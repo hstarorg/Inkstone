@@ -225,10 +225,7 @@ pub fn relative_markdown_path(from_doc_rel: &str, to_asset_rel: &str) -> String 
         common += 1;
     }
 
-    let mut rel = Vec::new();
-    for _ in common..doc_dir.len() {
-        rel.push("..");
-    }
+    let mut rel = vec![".."; doc_dir.len() - common];
     for part in &asset_parts[common..] {
         rel.push(part);
     }

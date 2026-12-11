@@ -148,23 +148,22 @@ impl SearchIndex {
             }
 
             let mut score = 0;
-            let match_kind;
-            if doc.display_name_lower == full_query_lower {
+            let match_kind = if doc.display_name_lower == full_query_lower {
                 score += 1000;
-                match_kind = "title";
+                "title"
             } else if doc.display_name_lower.starts_with(&full_query_lower) {
                 score += 600;
-                match_kind = "title";
+                "title"
             } else if terms.iter().all(|t| doc.display_name_lower.contains(t)) {
                 score += 400;
-                match_kind = "title";
+                "title"
             } else if terms.iter().all(|t| doc.rel_path_lower.contains(t)) {
                 score += 200;
-                match_kind = "path";
+                "path"
             } else {
                 score += 100;
-                match_kind = "content";
-            }
+                "content"
+            };
 
             scored.push((score, doc, match_kind));
         }
