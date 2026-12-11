@@ -295,11 +295,14 @@
   font-size: 0.85em;
 }
 
-/* Images */
-.tiptap img {
+/* Images — override Tailwind preflight `display: block` so ProseMirror's trailing <br> does not create a blank line below inline images */
+.tiptap img:not(.ProseMirror-separator) {
+  display: inline;
+  vertical-align: middle;
   max-width: 100%;
+  height: auto;
   border-radius: 0.5rem;
-  margin-block: 0.5em;
+  margin-block: 0;
 }
 
 .tiptap img.ProseMirror-selectednode {
