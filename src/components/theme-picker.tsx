@@ -136,7 +136,7 @@ export function ThemePicker({
         <div
           role="dialog"
           aria-label="Theme selector"
-          className="absolute top-9 right-0 z-50 w-72 rounded-xl border bg-popover p-3 text-popover-foreground shadow-xl"
+          className="absolute top-9 right-0 z-50 w-80 rounded-xl border bg-popover p-3 text-popover-foreground shadow-xl"
         >
           <div className="mb-2.5 flex items-center justify-between px-0.5">
             <span className="text-xs font-medium text-foreground">

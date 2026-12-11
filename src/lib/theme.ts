@@ -20,7 +20,7 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
   {
     id: "xuan",
     name: "Xuan Paper",
-    subtitle: "Warm rice paper & mineral indigo",
+    subtitle: "Warm rice paper",
     appearance: "light",
     swatches: {
       paper: "#F7F4EC",
@@ -32,7 +32,7 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
   {
     id: "porcelain",
     name: "Porcelain",
-    subtitle: "Crisp daylight white & celadon",
+    subtitle: "Crisp daylight",
     appearance: "light",
     swatches: {
       paper: "#FCFCFA",
@@ -44,7 +44,7 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
   {
     id: "slate",
     name: "Inkstone",
-    subtitle: "Carved dark slate & moonlit ink",
+    subtitle: "Carved slate",
     appearance: "dark",
     swatches: {
       paper: "#181A1D",
@@ -56,7 +56,7 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
   {
     id: "sumi",
     name: "Sumi Night",
-    subtitle: "Warm pine-soot dark & aged brass",
+    subtitle: "Warm charcoal",
     appearance: "dark",
     swatches: {
       paper: "#1B1917",

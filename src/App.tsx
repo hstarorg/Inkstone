@@ -281,11 +281,13 @@ function App() {
   }, []);
 
   // Sync dynamic window title with active note, dirty state, and vault name.
+  const activeDocPath = activeDoc?.path ?? null;
+  const activeDocDirty = activeDoc?.dirty ?? false;
   useEffect(() => {
     let title = "Inkstone";
-    if (vaultInfo && activeDoc) {
-      const prefix = activeDoc.dirty ? "• " : "";
-      title = `${prefix}${noteDisplayName(activeDoc.path)} — ${vaultInfo.name} — Inkstone`;
+    if (vaultInfo && activeDocPath) {
+      const prefix = activeDocDirty ? "• " : "";
+      title = `${prefix}${noteDisplayName(activeDocPath)} — ${vaultInfo.name} — Inkstone`;
     } else if (vaultInfo) {
       title = `${vaultInfo.name} — Inkstone`;
     }
@@ -293,7 +295,7 @@ function App() {
     void getCurrentWindow()
       .setTitle(title)
       .catch(() => {});
-  }, [vaultInfo, activeDoc?.path, activeDoc?.dirty]);
+  }, [vaultInfo, activeDocPath, activeDocDirty]);
 
   // Smooth horizontal drag resize for the file tree sidebar.
   useEffect(() => {
@@ -1526,7 +1528,7 @@ function App() {
       {!zenMode && sidebarOpen && (
         <aside
           style={{ width: sidebarWidth }}
-          className="relative flex shrink-0 flex-col border-r bg-sidebar select-none"
+          className="relative z-40 flex shrink-0 flex-col border-r bg-sidebar select-none"
         >
           <div className="flex h-11 items-center gap-1 border-b px-2">
             <VaultSwitcher
@@ -1635,7 +1637,7 @@ function App() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {!zenMode && (
-          <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background/80 px-3 backdrop-blur-xs">
+          <header className="relative z-30 flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background px-3">
             <div className="flex min-w-0 items-center gap-2">
               <Button
                 variant="ghost"
