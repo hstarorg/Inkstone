@@ -10,7 +10,7 @@ env:
 
 jobs:
   check:
-    name: Lint & check
+    name: Lint, test & check
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -39,13 +39,14 @@ jobs:
 
       - run: pnpm check
 
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+
   build:
     name: Build (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        # windows-latest disabled: vendored OpenSSL build for SQLCipher makes it too slow
-        os: [macos-latest, ubuntu-22.04]
+        os: [macos-latest, ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
