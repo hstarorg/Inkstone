@@ -26,12 +26,8 @@ export function createAssetImage(resolveSrc: ResolveAssetSrc) {
       };
     },
   }).configure({
-    resize: {
-      enabled: true,
-      minWidth: 80,
-      alwaysPreserveAspectRatio: true,
-      directions: ["left", "right", "bottom-left", "bottom-right"],
-    },
+    inline: true,
+    allowBase64: false,
   });
 }
 
@@ -44,6 +40,7 @@ export function createImageDropPaste(upload: UploadImage | undefined) {
       const editor = this.editor;
 
       const insertImages = (files: FileList | null | undefined): boolean => {
+        if (!editor.isEditable) return false;
         const images = Array.from(files ?? []).filter((file) =>
           file.type.startsWith("image/"),
         );
