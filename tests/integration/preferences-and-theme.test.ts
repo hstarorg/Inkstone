@@ -3,7 +3,10 @@ import {
   applyTypographyPreferences,
   DEFAULT_PREFERENCES,
   loadPreferences,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
   savePreferences,
+  stepFontSize,
 } from "@/lib/preferences";
 import {
   applyThemeToDocument,
@@ -151,11 +154,19 @@ describe("Editor preferences persistence & typography application", () => {
     );
 
     const loaded = loadPreferences(storage);
-    expect(loaded.fontSize).toBe(22);
+    expect(loaded.fontSize).toBe(MAX_FONT_SIZE);
     expect(loaded.lineHeight).toBe("comfortable");
     expect(loaded.pageWidth).toBe("standard");
     expect(loaded.autoCjkSpacing).toBe(true);
     expect(loaded.showCodeLineNumbers).toBe(false);
+
+    storage.setItem("inkstone:preferences-v1", JSON.stringify({ fontSize: 4 }));
+    expect(loadPreferences(storage).fontSize).toBe(MIN_FONT_SIZE);
+
+    expect(stepFontSize(16, 1)).toBe(17);
+    expect(stepFontSize(16, -1)).toBe(15);
+    expect(stepFontSize(MAX_FONT_SIZE, 1)).toBe(MAX_FONT_SIZE);
+    expect(stepFontSize(MIN_FONT_SIZE, -1)).toBe(MIN_FONT_SIZE);
   });
 
   it("persists customized preferences and applies CSS typography variables to document root", () => {

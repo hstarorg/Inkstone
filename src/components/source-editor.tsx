@@ -1,48 +1,310 @@
+import { useEffect, useRef } from "react";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+} from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import {
+  bracketMatching,
+  HighlightStyle,
+  indentOnInput,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import {
+  highlightSelectionMatches,
+  search,
+  searchKeymap,
+} from "@codemirror/search";
+import { Annotation, EditorState, Transaction } from "@codemirror/state";
+import {
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+  placeholder,
+} from "@codemirror/view";
+import { tags } from "@lezer/highlight";
+import type { LineEnding } from "@/lib/markdown";
+
+const externalSync = Annotation.define<boolean>();
+
+const inkstoneHighlightStyle = HighlightStyle.define([
+  {
+    tag: [tags.heading1, tags.heading2, tags.heading3, tags.heading],
+    fontWeight: "650",
+    color: "var(--foreground)",
+  },
+  {
+    tag: [tags.processingInstruction, tags.meta, tags.punctuation],
+    color: "color-mix(in srgb, var(--muted-foreground) 78%, transparent)",
+  },
+  {
+    tag: tags.strong,
+    fontWeight: "650",
+  },
+  {
+    tag: tags.emphasis,
+    fontStyle: "italic",
+  },
+  {
+    tag: tags.strikethrough,
+    textDecoration: "line-through",
+    color: "var(--muted-foreground)",
+  },
+  {
+    tag: [tags.link, tags.url],
+    color: "var(--ink-accent)",
+  },
+  {
+    tag: tags.monospace,
+    backgroundColor: "var(--inline-code-bg)",
+    borderRadius: "0.25em",
+  },
+  {
+    tag: [tags.quote, tags.comment],
+    color: "var(--muted-foreground)",
+  },
+  {
+    tag: [tags.keyword, tags.atom, tags.bool],
+    color: "var(--ink-accent)",
+  },
+  {
+    tag: [tags.string, tags.number],
+    color: "color-mix(in srgb, var(--foreground) 82%, var(--ink-accent))",
+  },
+]);
+
+const inkstoneSourceTheme = EditorView.theme({
+  "&": {
+    height: "100%",
+    backgroundColor: "transparent",
+    color: "var(--foreground)",
+    fontSize: "var(--editor-font-size, 16px)",
+  },
+  "&.cm-focused": {
+    outline: "none",
+  },
+  ".cm-scroller": {
+    height: "100%",
+    overflow: "auto",
+    justifyContent: "center",
+    fontFamily:
+      'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", monospace',
+    lineHeight: "var(--editor-line-height, 1.75)",
+  },
+  ".cm-content": {
+    flex: "0 1 var(--editor-max-width, 70ch)",
+    width: "100%",
+    maxWidth: "var(--editor-max-width, 70ch)",
+    minWidth: "0",
+    padding: "2rem 2rem 4rem 1rem",
+    caretColor: "var(--ink-accent)",
+  },
+  ".cm-line": {
+    padding: "0 0.25rem",
+  },
+  ".cm-gutters": {
+    backgroundColor: "transparent",
+    borderRight: "none",
+    color: "color-mix(in srgb, var(--muted-foreground) 55%, transparent)",
+    paddingLeft: "0.75rem",
+    userSelect: "none",
+  },
+  ".cm-lineNumbers .cm-gutterElement": {
+    minWidth: "2.25rem",
+    paddingRight: "0.5rem",
+    fontSize: "0.8em",
+  },
+  ".cm-activeLine": {
+    backgroundColor: "color-mix(in srgb, currentColor 3.5%, transparent)",
+    borderRadius: "0.25rem",
+  },
+  ".cm-activeLineGutter": {
+    backgroundColor: "transparent",
+    color: "var(--muted-foreground)",
+  },
+  ".cm-cursor, .cm-dropCursor": {
+    borderLeftWidth: "1.5px",
+    borderLeftColor: "var(--ink-accent)",
+  },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
+    {
+      backgroundColor: "var(--selection-bg)",
+    },
+  ".cm-selectionMatch": {
+    backgroundColor: "color-mix(in srgb, var(--ink-accent) 18%, transparent)",
+    borderRadius: "0.15em",
+  },
+  ".cm-searchMatch": {
+    backgroundColor: "color-mix(in srgb, #facc15 40%, transparent)",
+    borderRadius: "0.15em",
+  },
+  ".cm-searchMatch.cm-searchMatch-selected": {
+    backgroundColor: "color-mix(in srgb, #f97316 55%, transparent)",
+  },
+  ".cm-placeholder": {
+    color: "color-mix(in srgb, currentColor 35%, transparent)",
+  },
+  ".cm-panels": {
+    backgroundColor: "var(--popover)",
+    color: "var(--popover-foreground)",
+    borderColor: "var(--border)",
+  },
+  ".cm-panels.cm-panels-top": {
+    borderBottom: "1px solid var(--border)",
+  },
+  ".cm-panel.cm-search": {
+    padding: "0.5rem 0.75rem",
+    fontSize: "12px",
+    fontFamily: "var(--font-sans)",
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: "0.35rem",
+  },
+  ".cm-panel.cm-search input, .cm-panel.cm-search button": {
+    fontSize: "12px",
+    borderRadius: "0.375rem",
+    border: "1px solid var(--border)",
+    backgroundColor: "var(--background)",
+    color: "var(--foreground)",
+    padding: "0.2rem 0.45rem",
+  },
+  ".cm-panel.cm-search button": {
+    backgroundImage: "none",
+    cursor: "pointer",
+  },
+  ".cm-panel.cm-search button:hover": {
+    backgroundColor: "var(--accent)",
+    color: "var(--accent-foreground)",
+  },
+  ".cm-panel.cm-search button[name=close]": {
+    border: "none",
+    backgroundColor: "transparent",
+    color: "var(--muted-foreground)",
+    marginLeft: "auto",
+  },
+  ".cm-panel.cm-search label": {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "0.25rem",
+    fontSize: "11px",
+    color: "var(--muted-foreground)",
+  },
+});
+
+function normalizeLf(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
+
 export function SourceEditor({
   value,
+  lineEnding,
+  typographyKey,
   onChange,
 }: {
   value: string;
+  lineEnding?: LineEnding;
+  typographyKey?: string;
   onChange: (next: string) => void;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const onChangeRef = useRef(onChange);
+  const initialValueRef = useRef(value);
+  const lineEndingRef = useRef<LineEnding>(
+    lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n"),
+  );
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    lineEndingRef.current =
+      lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n");
+  }, [lineEnding, value]);
+
+  useEffect(() => {
+    const parent = containerRef.current;
+    if (!parent) return;
+
+    const state = EditorState.create({
+      doc: initialValueRef.current,
+      extensions: [
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        highlightSpecialChars(),
+        history(),
+        // Custom-drawn selection/caret avoids WebKit's oversized CJK caret bug in native controls.
+        drawSelection(),
+        dropCursor(),
+        indentOnInput(),
+        bracketMatching(),
+        highlightActiveLine(),
+        highlightSelectionMatches(),
+        EditorView.lineWrapping,
+        placeholder("Write raw Markdown…"),
+        markdown({ base: markdownLanguage }),
+        syntaxHighlighting(inkstoneHighlightStyle),
+        search({ top: true }),
+        keymap.of([
+          indentWithTab,
+          ...searchKeymap,
+          ...defaultKeymap,
+          ...historyKeymap,
+        ]),
+        inkstoneSourceTheme,
+        EditorView.updateListener.of((update) => {
+          if (
+            !update.docChanged ||
+            update.transactions.some((tr) => tr.annotation(externalSync))
+          ) {
+            return;
+          }
+          // Preserve the document's original CRLF/LF line endings on save.
+          onChangeRef.current(
+            update.state.doc.sliceString(0, undefined, lineEndingRef.current),
+          );
+        }),
+      ],
+    });
+
+    const view = new EditorView({ state, parent });
+    viewRef.current = view;
+
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+  }, []);
+
+  // Sync external document reloads or formatting transforms without marking the tab dirty.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const currentLf = view.state.doc.sliceString(0, undefined, "\n");
+    if (normalizeLf(value) === currentLf) return;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: value },
+      annotations: [externalSync.of(true), Transaction.addToHistory.of(false)],
+    });
+  }, [value]);
+
+  // Re-measure custom cursor, selection rects, and gutter alignment after CSS typography changes.
+  useEffect(() => {
+    viewRef.current?.requestMeasure();
+  }, [typographyKey]);
+
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <textarea
-        value={value}
-        spellCheck={false}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (
-            event.key === "Tab" &&
-            !event.ctrlKey &&
-            !event.metaKey &&
-            !event.altKey &&
-            !event.nativeEvent.isComposing
-          ) {
-            event.preventDefault();
-            const target = event.currentTarget;
-            // Use execCommand first so native textarea undo/redo history stays intact.
-            if (document.execCommand("insertText", false, "  ")) {
-              return;
-            }
-            const start = target.selectionStart;
-            const end = target.selectionEnd;
-            const next = `${value.slice(0, start)}  ${value.slice(end)}`;
-            onChange(next);
-            requestAnimationFrame(() => {
-              target.selectionStart = start + 2;
-              target.selectionEnd = start + 2;
-            });
-          }
-        }}
-        placeholder="Write raw Markdown…"
-        style={{
-          maxWidth: "var(--editor-max-width, 70ch)",
-          fontSize: "calc(var(--editor-font-size, 16px) * 0.875)",
-          lineHeight: "var(--editor-line-height, 1.75)",
-        }}
-        className="mx-auto h-full w-full flex-1 resize-none bg-transparent px-8 py-8 font-mono text-foreground focus:outline-none"
-      />
+      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden" />
     </div>
   );
 }

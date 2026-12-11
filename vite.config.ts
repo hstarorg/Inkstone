@@ -32,6 +32,9 @@ export default defineConfig(async () => ({
             ) {
               return "vendor-markdown";
             }
+            if (id.includes("@codemirror") || id.includes("@lezer")) {
+              return "vendor-codemirror";
+            }
             if (id.includes("lucide-react")) {
               return "vendor-icons";
             }

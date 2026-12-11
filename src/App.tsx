@@ -34,11 +34,15 @@ import {
   type JSONContent,
   type MdEditorHandle,
 } from "@/components/md-editor";
-import { SourceEditor } from "@/components/source-editor";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
 import { ThemePicker } from "@/components/theme-picker";
 import { VaultSwitcher } from "@/components/vault-switcher";
 
+const SourceEditor = lazy(() =>
+  import("@/components/source-editor").then((mod) => ({
+    default: mod.SourceEditor,
+  })),
+);
 const SearchPalette = lazy(() =>
   import("@/components/search-palette").then((mod) => ({
     default: mod.SearchPalette,
@@ -66,6 +70,7 @@ import {
   DEFAULT_PREFERENCES,
   loadPreferences,
   savePreferences,
+  stepFontSize,
   type EditorPreferences,
 } from "@/lib/preferences";
 import {
@@ -1136,6 +1141,7 @@ function App() {
 
       if (
         event.key === "Escape" &&
+        !event.defaultPrevented &&
         zenModeRef.current &&
         !searchOpenRef.current &&
         !settingsOpenRef.current
@@ -1171,6 +1177,48 @@ function App() {
       if (event.key === "," && !event.shiftKey) {
         event.preventDefault();
         setSettingsOpen((open) => !open);
+        return;
+      }
+
+      if (
+        event.key === "=" ||
+        event.key === "+" ||
+        event.code === "Equal" ||
+        event.code === "NumpadAdd"
+      ) {
+        event.preventDefault();
+        setPreferences((prev) => ({
+          ...prev,
+          fontSize: stepFontSize(prev.fontSize, 1),
+        }));
+        return;
+      }
+
+      if (
+        event.key === "-" ||
+        event.key === "_" ||
+        event.code === "Minus" ||
+        event.code === "NumpadSubtract"
+      ) {
+        event.preventDefault();
+        setPreferences((prev) => ({
+          ...prev,
+          fontSize: stepFontSize(prev.fontSize, -1),
+        }));
+        return;
+      }
+
+      if (
+        !event.shiftKey &&
+        (event.key === "0" ||
+          event.code === "Digit0" ||
+          event.code === "Numpad0")
+      ) {
+        event.preventDefault();
+        setPreferences((prev) => ({
+          ...prev,
+          fontSize: DEFAULT_PREFERENCES.fontSize,
+        }));
         return;
       }
 
@@ -2225,11 +2273,15 @@ function App() {
           <main className="min-w-0 flex-1">
             {activeDoc ? (
               viewMode === "source" ? (
-                <SourceEditor
-                  key={`${vaultInfo.path}:${activeDoc.path}`}
-                  value={activeDoc.rawMarkdown}
-                  onChange={handleSourceChange}
-                />
+                <Suspense fallback={null}>
+                  <SourceEditor
+                    key={`${vaultInfo.path}:${activeDoc.path}`}
+                    value={activeDoc.rawMarkdown}
+                    lineEnding={activeDoc.lineEnding}
+                    typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
+                    onChange={handleSourceChange}
+                  />
+                </Suspense>
               ) : (
                 <MdEditor
                   key={`${vaultInfo.path}:${activeDoc.path}`}

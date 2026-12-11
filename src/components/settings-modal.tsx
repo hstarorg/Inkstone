@@ -3,6 +3,8 @@ import { RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DEFAULT_PREFERENCES,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
   type EditorPreferences,
   type LineHeightPreset,
   type PageWidthPreset,
@@ -164,8 +166,8 @@ export function SettingsModal({
               <div className="flex items-center gap-2">
                 <input
                   type="range"
-                  min={13}
-                  max={22}
+                  min={MIN_FONT_SIZE}
+                  max={MAX_FONT_SIZE}
                   step={1}
                   value={preferences.fontSize}
                   onChange={(event) =>

@@ -55,11 +55,18 @@ function isPageWidth(value: unknown): value is PageWidthPreset {
   );
 }
 
-function clampFontSize(value: unknown): number {
+export const MIN_FONT_SIZE = 12;
+export const MAX_FONT_SIZE = 32;
+
+export function clampFontSize(value: unknown): number {
   if (typeof value !== "number" || Number.isNaN(value)) {
     return DEFAULT_PREFERENCES.fontSize;
   }
-  return Math.min(22, Math.max(13, Math.round(value)));
+  return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(value)));
+}
+
+export function stepFontSize(current: number, delta: number): number {
+  return clampFontSize(current + delta);
 }
 
 export function loadPreferences(
