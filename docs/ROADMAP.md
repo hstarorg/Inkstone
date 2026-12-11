@@ -1,206 +1,157 @@
-# Inkstone 开发计划
+# Inkstone 开发路线图
 
 ## 目标与非目标
 
-**目标**：跨平台桌面个人知识库。本地文件存储、离线全文检索、文档内混排画布（脑图/流程图/手绘）、静态加密可选、端到端加密的可插拔同步。平台策略：**macOS 一等公民**（深度测试、体验打磨），Windows / Linux 保证可用（CI 构建 + 发布安装包 + 基础冒烟，不逐版本深测）。
+**目标**：面向 AI 时代的极简本地优先桌面个人知识库（类 Obsidian，但足够克制）。
+核心聚焦三件事：
+
+1. **磁盘目录 + 纯 `.md` 文档作为唯一基础**：零侵入打开电脑上任意文件夹，人类、Git 与外部 AI 工具均可直接无障碍读写。
+2. **极佳的编辑体验与阅读体验**：Typora 风格的所见即所得写作体验 + 干净专注的阅读模式，同时以工程级约束把 Markdown 作为真正的一等公民。
+3. **原生面向 Git 的版本控制与备份机制**：目录天然即 Git 仓库，提供内建历史版本、Diff 对比、快照提交与远端仓库备份能力。
+
+平台策略：**macOS 一等公民**（深度测试、体验打磨），Windows / Linux 保证可用（CI 构建 + 发布安装包 + 基础冒烟）。
 
 **非目标**（明确不做，防止范围蔓延）：
 
 - 协同编辑（无 CRDT、无实时协议）
-- 移动端 / Web 端（架构不排斥，但不为其做任何预留工作）
-- AI 功能
-- 插件系统（画布节点的窄接口除外）
+- 移动端 / Web 端（架构不排斥，但不做额外预留）
+- 内置 AI 功能（不内嵌 LLM/聊天面板；转而做到对外部 AI 工具极致友好）
+- 插件系统
+- 静态加密与私有同步协议（纯明文 `.md` 交由磁盘加密 / Git 远端处理）
+- 内置白板/自由画布（图表需求由 Markdown 内 Mermaid 承担）
+- 复杂数据库 / 多维表 / Dataview 查询语言
 
-## 基础假设（有异议请在动工前推翻）
+## 基础假设与技术栈
 
-- 技术栈：Tauri 2 + React 18 + TypeScript + Vite，包管理 pnpm；UI 组件 shadcn/ui + Tailwind
-- License：MIT（已落 LICENSE 文件）
-- 跨平台约束从第一天生效：路径处理全走 Rust 侧统一 API（大小写敏感性、路径分隔符、文件名非法字符三平台不同）；快捷键用 Cmd/Ctrl 抽象
-- Rust 侧承担：文件 IO、SQLite、加密、同步；前端不直接碰文件系统
-- 数据目录（vault）：用户选定的一个文件夹，结构如下：
+- **框架**：Tauri 2 + React 19 + TypeScript + Vite，包管理 pnpm；UI 组件 shadcn/ui + Tailwind v4
+- **License**：MIT
+- **后端（Rust）**：文件 IO、目录树操作、OS 回收站、文件系统监听（实时感知外部/AI 改动）、**纯内存检索索引**（无 SQLite / 无 C 原生编译依赖）、Git 集成；前端绝不直接碰文件系统
+- **编辑器（前端）**：Tiptap v3（负责交互与渲染）+ **自研 `remark`（`mdast`）双向转换层**（负责 `.md` 读写）
+- **跨平台约束**：路径处理全走 Rust 侧统一 API；快捷键用 Cmd/Ctrl 抽象
 
-```
-MyVault/
-├── inkstone.json          # vault 元信息、格式版本号
-├── docs/
-│   └── <ulid>.json        # 每文档一个 ProseMirror JSON 文件（画布场景内联其中）
-├── assets/                # 图片等二进制资源，内容寻址命名（hash）
-└── .inkstone/
-    └── index.db           # SQLite 索引，可随时删除重建，不参与同步
-```
+### Tiptap 作为 Markdown 一等公民的 4 条工程铁律
 
-- 文档标识用 ULID（时间有序、文件名安全）；标题是文档内容的一部分，不是文件名
-- 所有磁盘格式（文档 JSON、manifest、加密 blob）从第一天起带 `formatVersion` 字段
+所有编辑器开发必须严格遵守以下红线，任何违反均视为缺陷：
+
+1. **Schema 锁死在 Markdown 能力范围内**：仅保留标准 Markdown 可干净表达的节点与标记；`TableCell` / `TableHeader` 覆盖为 `content: 'inline*'` 杜绝不可序列化的复杂表格；禁止引入字体颜色、段落对齐、多栏排版等富文本花活。
+2. **严格 Frontmatter 隔离 + 严格脏检查**：读取时拆分 YAML Frontmatter 并在未修改时原样字节拼回；仅监听真实用户编辑（`transaction.docChanged` 且排除初始加载/外部重载）才允许写盘，只读打开绝不触碰原文件。
+3. **自主掌控 Remark 转换层**：不把 `@tiptap/markdown` 当黑盒落盘；用 `remark` + `remark-gfm` 自研 `ProseMirror Doc <-> mdast` 双向转换器，并为未识别语法/HTML 注释提供保真节点，绝不静默丢内容。
+4. **黄金样本集 Round-trip 幂等测试**：维护 20–30 篇真实复杂 `.md` 样本进入 `pnpm check` CI 门禁，强制断言 `serialize(parse(serialize(parse(raw)))) === serialize(parse(raw))`。
+
+---
 
 ## 里程碑
 
-### M0 · 脚手架（预计 0.5 周）
+### M0 · 脚手架与工程化（已完成，保留复用）
 
-- [x] pnpm + Vite + React + TS 初始化，Tauri 2 接入，`pnpm tauri dev` 跑通（create-tauri-app 官方 CLI；`pnpm build` + `cargo check` 验证通过）
-- [x] 品牌 logo（`docs/assets/logo.svg`）与全平台应用图标（`pnpm tauri icon`）、web favicon —— 计划外提前完成
-- [x] Tailwind + shadcn/ui 接入，基础布局壳（侧栏 + 主区）（Tailwind v4 Vite 插件 + shadcn CLI，radix 基座 / Nova preset）
-- [x] 基础工程化：ESLint + Prettier + rustfmt + clippy，`pnpm check` 一键全查（ESLint 9 flat config + typescript-eslint；`@eslint/create-config` 向导不支持非交互，按官方文档手写）
-- [x] GitHub Actions：lint + 前后端测试，macOS / Windows / Linux 三平台矩阵构建（workflow 已就位，待首次 push 后在线验证）
+- [x] pnpm + Vite + React 19 + TS + Tauri 2 初始化，`pnpm tauri dev` 跑通
+- [x] 品牌 logo（`docs/assets/logo.svg`）、全平台应用图标与 web favicon
+- [x] Tailwind v4 + shadcn/ui 接入
+- [x] 基础工程化：ESLint 9 + Prettier + rustfmt + clippy，`pnpm check` 一键全查
+- [x] GitHub Actions 三平台矩阵 CI（macOS / Windows / Linux）
 
-**验收**：新克隆的仓库按 README 三条命令内能跑起空窗口应用；三平台 CI 绿。
+### R1 · 减法清理（移除历史重型模块）
 
-### M1 · Vault 与文档 CRUD（预计 1–1.5 周）
+> 目标：在构建新存储与转换层前，把不再符合定位的模块彻底清干净，让代码库轻装上阵。
 
-- [x] Rust：vault 创建/打开（记住最近路径，存 OS 配置目录）、`inkstone.json` 读写与版本校验
-- [x] Rust：文档 list / read / write / trash / restore 的 Tauri command，12 个单元测试全过（含损坏文件、版本超限、未知字段保真、孤儿 tmp 清扫）
-- [x] 前端：欢迎页（打开/新建 vault）、文档列表侧栏、新建/删除（重命名 = 改首行，标题派生）
-- [x] Tiptap 接入：StarterKit 级别的编辑（M0 后已远超此范围）
-- [x] 自动保存：500ms 防抖写盘 + 切换/删除时 flush + 原子写崩溃安全
-- [x] 文档 JSON schema 定稿并写文档（`docs/FORMAT.md`，已评审）
+- [x] Rust 侧移除静态加密与 SQLite：`src-tauri/src/crypto.rs`、`session.rs`、`index.rs`（旧 SQLCipher 版）、旧 `vault.rs`/`docs.rs`/`assets.rs` 加密分支；从 `Cargo.toml` 移除 `argon2`、`chacha20poly1305`、`hkdf`、`zeroize`、`getrandom`、`data-encoding`、`rusqlite`、`ulid`
+- [x] 前端移除加密 UI：`change-password-panel.tsx`、旧 `trash-panel.tsx`、解锁/恢复码/加密创建流程
+- [x] 移除 Plait 画布模块：`src/components/richer-canvas/`、`src/components/richer-editor/canvas-node*`、`src/spike/`、`patches/`，以及 `package.json` 中 `@drawnix/*`、`@plait*`、`laser-pen`、`mobile-detect` 依赖
+- [x] 保持应用能正常编译与启动（空壳或占位视图），前端检查全绿
 
-**验收**：断网、杀进程、重启后无数据丢失；手工构造损坏 JSON 时应用报错而非崩溃。
+**验收**：`pnpm check` 全绿；`Cargo.toml` 无 SQLite/OpenSSL/加密依赖；`package.json` 无 Plait/Drawnix 依赖；增量编译与 `cargo test` 极速完成。
 
-### M2 · 编辑器能力（核心，分批实现）
+### R2 · 磁盘目录 Vault、纯 `.md` 存储层与内存索引
 
-> 编辑器是产品核心。能力基线对标 Notion（块模型/交互）、语雀（中文场景的富内容块）、YouMind（Markdown 优先的干净写作面）。
-> 全部实现在 `richer-editor` 模块内，保持业务隔离。AI 辅助与协同类能力按非目标排除。
-> 已具备：StarterKit 基础块与行内标记、Markdown 快捷输入、气泡工具栏（块级切换 + 标记 + 链接 popover）、代码块语法高亮（lowlight）、Placeholder、智能排版。
+> 目标：实现零侵入的文件夹打开、目录树 CRUD、相对路径资源、外部变更监听与纯内存全文检索。
 
-**P0 · 结构与输入基线**
+- [x] Rust 配置存储：OS 应用配置目录存轻量 JSON（最近打开的目录列表、上次打开文档等），**不在 Vault 内生成任何隐藏文件**
+- [x] Rust 目录树与 `.md` IO 命令：打开任意文件夹、递归扫描目录树（遵守 `FORMAT.md` 忽略规则）、读取/原子写入 `.md`（含行尾保留与写入前外部变更校验）、新建/重命名/移动文件与文件夹、删除移入操作系统回收站（`trash` crate）
+- [x] Rust 图片资源命令：保存粘贴/拖入图片至 Vault `assets/<hash>.<ext>` 并返回相对当前文档的标准 Markdown 路径；按文档相对路径安全解析本地图片展示
+- [x] Rust 文件系统监听（`notify`）：实时感知外部程序 / AI Agent / Git 对 Vault 内文件的增删改重命名，过滤自身写盘事件，向前端推送变更事件
+- [x] Rust 纯内存搜索索引：打开 Vault 时扫描全部 `.md` 构建内存索引，支持文件名模糊快搜与正文全文检索（天然支持 1–2 字符中文与英文），随保存和文件监听增量更新
+- [x] 单元测试覆盖：路径穿越防御、跨平台非法文件名校验、原子写与外部变更冲突检测、中英文长短词内存搜索
 
-- [x] Slash 菜单：`/` 唤起块插入器，支持关键词过滤、键盘导航（12 种块类型）
-- [x] 表格：表头、行列增删（气泡栏表格操作组）；单元格对齐并入 P2 表格进阶
-- [x] 任务列表（可勾选，支持嵌套）
-- [x] Callout 信息块：info / tip / warn / danger 变体（点击图标循环切换，slash 菜单插入）
-- [x] 折叠块（toggle/details，标题 + 可折叠内容，保留开合状态）
-- [x] 高亮标记：`==text==` 快捷输入 + 气泡栏 5 色色板
-- [x] 图片：粘贴/拖入 → `assets/` 内容寻址去重 → 文档存 `asset://` 引用；拖拽手柄缩放，宽度持久化（说明文字 → P2 打磨）
-- [x] 块拖拽手柄：拖动重排、块选中（官方 DragHandle + NodeRange）
-- [x] Markdown 互操作：粘贴 Markdown 解析（启发式识别）、复制纯文本即 Markdown（官方 `@tiptap/markdown` + 自定义剪贴板扩展；callout/details 序列化留 M7 导出时补）
+**验收**：打开任意已有 Markdown 目录（含 Git 仓库）后 `git status` 零新增隐藏文件；用外部终端修改/新建 `.md` 文件后应用秒级感知；1000 篇文档规模下内存搜索响应 < 20ms。
 
-**P1 · 写作辅助**
+### R3 · Remark 双向转换层与 Tiptap Markdown 一等公民改造
 
-- [x] 查找替换（Cmd/Ctrl+F 唤起，逐个跳转/替换/全部替换，命中高亮）
-- [x] 字数统计（右下角常驻徽标，可用 `showCharacterCount` 关闭）
-- [x] Slash 菜单中文关键词与拼音别名（如 `/表格`、`/biaoge`）
-- [x] 清除格式（气泡栏按钮，`unsetAllMarks`）
+> 目标：把 Tiptap 改造成严格保真、幂等稳定的纯 Markdown 编辑器。
 
-**P2 · 体验打磨**
+- [x] 裁剪 `richer-editor` Schema：移除文字颜色（`TextStyle`/`Color`）、段落对齐（`TextAlign`）、高亮色板等非 Markdown 特性；覆盖 `TableCell` / `TableHeader` 为 `content: 'inline*'`；将 Callout 对齐为 GitHub Alerts（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION`）
+- [x] YAML Frontmatter 隔离模块：读取拆离 `rawFrontmatter` 与结构化属性，顶部可折叠属性栏展示；未改动 Frontmatter 时写回原样拼回
+- [x] 自研 `remark`（`mdast`）↔ `ProseMirror Doc` 双向转换层：支持标题、段落、嵌套列表、任务列表、引用、GitHub Alerts、围栏代码块、GFM 表格、图片（相对路径）、分割线及行内标记；为未识别块/HTML 注释/原始 HTML 提供只读保真节点，绝不静默丢弃
+- [x] 严格脏检查与防抖保存：仅真实用户编辑标记 dirty，500ms 防抖保存 + 切换/关闭前 flush；只读打开文档绝不触发写盘；外部修改与 dirty 状态冲突时弹窗保护
+- [x] 黄金样本集自动化测试（Vitest）：收集 25+ 篇真实复杂 `.md`（嵌套列表、代码块套反引号、表格含 `|` 与行内代码、中英文混排、Frontmatter、HTML 注释、GitHub Alerts、特殊符号转义），验证 `md1 === md2` 严格幂等并接入 `pnpm check`
 
-- [ ] 大纲面板：标题层级、点击跳转
-- [ ] 文档内 TOC 块
-- [ ] 多栏布局（columns）
-- [x] 表格进阶：合并/拆分单元格（气泡栏，不可用时禁用态）、列宽拖拽（官方 resizable）
-- [x] 专注/打字机模式：非当前段落淡出（装饰实现，同 search.ts 插件状态模式）+ 光标居中滚动，编辑器内左下角图标切换
-- [x] 段落对齐（左/中/右，官方 TextAlign，气泡栏新增一组）
-- [x] 文本颜色（气泡栏色板，与高亮同交互，官方 TextStyle + Color）
-- [x] 可选固定工具栏：undo/redo、标题下拉（原生 select）、对齐、文本颜色，`showToolbar` prop 控制，默认关闭
-- [ ] 界面文案抽离（全英文，见 AGENTS.md 工程约定；留 i18n 结构）
+**验收**：黄金样本集 100% 幂等通过；依次打开全部样本浏览后 `git status` 完全干净；表格内按回车或粘贴多行不会破坏 GFM 格式。
 
-**P3 · 富内容块（低优先级，按需再排期）**
+### R4 · 极佳编辑体验与阅读体验
 
-- [ ] 数学公式：行内 `$x$` + 块级（KaTeX）
-- [ ] Mermaid 图表块：源码编辑 + 渲染预览
-- [ ] 链接卡片/书签块：贴 URL 转卡片（本地抓取标题/摘要，做成可关闭的隐私开关）
-- [ ] 附件块：任意文件落 `assets/`，显示文件名/大小（依赖 M1 vault）
-- [ ] 视频/音频：本地文件嵌入播放
-- [ ] Emoji 选择器（`:` 触发）
+> 目标：打造干净克制、顺手耐看的桌面 Markdown 读写工作台。
 
-**明确排除或归属其他里程碑**
+- [x] **目录树侧栏**：文件夹折叠/展开、当前文件高亮与自动定位、新建文件/文件夹、内联重命名、移动、删除进回收站、侧栏收起
+- [x] **独立阅读模式（Reading View）**：一键（及快捷键）在「编辑模式」与「阅读模式」之间切换；阅读模式采用专注长文排版（克制的行宽、行高、标题层次、代码复制按钮、图片点击灯箱预览、任务列表可勾选或纯只读、零误触编辑）
+- [x] **源码视图切换（Source Mode）**：支持临时切至纯文本 Markdown 源码查看与编辑（排查复杂语法或直接编辑原始 Markdown）
+- [x] **文档大纲面板（Outline）**：实时提取标题层级、阅读/编辑滚动跟随高亮、点击平滑跳转
+- [x] **写作体验打磨**：复用并精修 Slash 菜单（含中文/拼音别名）、气泡工具栏、代码块语言选择与高亮、查找替换（Cmd/Ctrl+F）、聚焦/打字机模式、字数与预计阅读时长统计
+- [x] **Cmd/Ctrl+K 快速跳转与全文搜索**：融合「按文件名快速打开」与「全文内容检索」，支持高亮片段预览与纯键盘导航
+- [x] 全部 UI 文案统一规范英文
 
-- AI 写作/润色、AI 生成图片 → 非目标
-- 评论、协同光标、分享发布 → 非目标
-- 数据库/多维表（Notion database、语雀数据表）→ 超出个人文档定位，不做
-- 格式刷、行高/段落缩进 → 不做（保持文档语义化，不引入排版属性；Notion 亦无）
-- Status 标签块 → 不做（低频，Callout 可替代）
-- 文档历史版本（语雀 latest version）→ 非编辑器职责，属存储层，M6 后评估
-- 画布/白板块 → M3（Plait）
-- 双链 `[[`、反链、标签 → M4
-- Markdown/HTML 全库导出 → M7
+**验收**：把 10 篇真实长篇技术/个人笔记目录直接打开，在阅读模式、编辑模式、源码模式间自由切换，排版清晰、无格式抖动、外部 AI 改写文件后无缝刷新。
 
-**验收**：P0 完成后——把一篇含图片/表格/代码/callout 的真实笔记从 Notion 或语雀手工搬入，编辑体验无明显缺口；P1 完成后——含公式和 Mermaid 的技术笔记可完整表达。
+### R5 · 知识网络与技术写作扩展
 
-### M3 · Plait 画布节点（预计 1.5–2 周，含技术验证）
+> 目标：补齐轻量知识库连接能力与技术笔记刚需块（全部保持纯文本 Markdown）。
 
-- [x] **技术 spike：GO**。`@drawnix/drawnix`（npm 预发布版）+ Plait 0.89.x 验证通过：嵌入渲染、脑图/图形/画笔、序列化往返均可用。产出六条嵌入契约：①三份 CSS 须全引（board/text/drawnix）②隐藏独立应用菜单 ③容器 overflow-hidden ④CSS exports 缺失需 patch ⑤未声明依赖需显式装 ⑥文本度量基准（14px/20px）不可被应用样式污染。风险记录：预发布包工程粗糙（6 处打包缺口），对冲 = 版本锁定 + pnpm patch + 窄接口 + MIT 可 fork
-- [x] 画布窄接口：`richer-canvas` 模块（`RicherCanvas` 编辑 + `CanvasPreview` 只读预览，`defaultValue/onChange(scene)`），六条嵌入契约内化；`exportPNG()` 待补
-- [x] Tiptap `canvas` 节点 + NodeView：`/canvas` 插入，行内只读预览（320px，指针事件屏蔽）+ 点击全屏编辑（Done 提交 / Discard 放弃 / Esc=Done）
-- [x] 存储策略：场景 JSON 内联节点 `attrs.scene`，随文档落盘（画布内图片改走 assets 引用待做——Drawnix 图片当前为 base64 内嵌，见下条）
-- [ ] 画布内图片走 `assets/` 引用（Drawnix 默认 base64 内嵌，违反 FORMAT.md 约束，需接管其图片插入路径）
-- [x] 撤销/重做隔离：全屏编辑器内部历史独立，Done 提交为编辑器单一撤销步
-- [x] 画布块交互：单击选中（Backspace/Delete 删除）、双击进入编辑、悬停工具条（编辑/删除图标）
-- [x] 白屏修复：预览改用完整 Drawnix 实例（认识 freehand 等全部元素类型）+ `CanvasErrorBoundary` 兜底，单个画布崩溃不影响文档其余部分
-- [ ] **已知问题**：全屏编辑器内脑图节点，选中已有节点后按 Enter 需按两次才进入文字编辑（`insertSiblingNode` 走 `setTimeout` 延迟 `editTopic`）。已排查 StrictMode 双调用、Tiptap 焦点争抢两个假设，均已修复对应机制但问题依旧，怀疑是 Plait 自身在任意嵌入场景下的固有行为（未最终确认，需要下次找一段专门时间对比 spike 页在完全相同操作序列下的表现 + 浏览器控制台报错定位）。不阻塞主线，双击直接进入文字编辑作为当前可用的替代路径。
+- [ ] **双链 `[[wikilink]]`**：输入 `[[` 自动补全 Vault 内笔记、点击跳转（阅读/编辑模式均支持）、反向链接面板（基于 Rust 内存索引实时维护）
+- [ ] **标签系统**：解析 YAML Frontmatter `tags` 与正文 `#tag`，提供轻量标签筛选视图
+- [ ] **Mermaid 图表块**：` ```mermaid ` 代码块支持源码编辑与实时渲染预览（阅读模式直接渲染图表）
+- [ ] **数学公式（KaTeX）**：行内 `$x$` 与块级 `$$...$$` 渲染与编辑，纳入 Round-trip 黄金测试
 
-**验收**：一篇文档内嵌两个画布，混排编辑、保存、重启恢复、导出 PNG 全部正常。
+**验收**：双链跳转与反链实时准确；含公式、Mermaid 与双链的技术笔记在编辑/阅读/外部工具间无损往返。
 
-### M4 · 搜索与知识库（预计 1 周）
+### R6 · Git 版本控制与备份机制
 
-- [x] SQLite FTS5 索引：保存/新建/删除/恢复时增量更新，打开 vault 时全量重建（rusqlite bundled）
-- [x] **中文分词**：trigram tokenizer；≥3 字符走 FTS MATCH，1–2 字符（常见中文双字词）回退 LIKE 扫描；测试覆盖中英文长短词
-- [x] 全局搜索面板（Cmd/Ctrl+K：标题 + 全文，命中片段高亮，键盘导航）
-- [ ] 标签（文档属性面板）与标签筛选
-- [ ] 双链：`[[` 引用其他文档、反向链接面板（画布内文本暂不参与索引，记为已知限制）
+> 目标：让知识库拥有可靠的历史回溯与跨设备备份能力，同时完全基于标准 Git（零私有锁定）。
 
-**验收**：1000 篇文档规模下搜索响应 < 100ms；删除 `index.db` 后重启自动重建且结果一致。
+- [ ] **仓库状态感知**：自动检测 Vault 是否为 Git 仓库；非 Git 仓库时支持一键初始化（含合理默认 `.gitignore`）
+- [ ] **快照与自动提交**：展示当前未提交变更数与变更文件列表；支持一键手动提交与可配置间隔的自动本地提交（防误删/误改兜底）
+- [ ] **单文档历史与 Diff**：查看当前 `.md` 的提交时间线、逐版本 Diff 对比、一键恢复到指定历史版本
+- [ ] **远端备份与同步**：配置 Git Remote（SSH / HTTPS Token），一键 Push / Pull 备份；发生合并冲突时清晰展示冲突状态与文件，永不静默丢数据
 
-### M5 · 静态加密（预计 1.5 周）
+**验收**：修改文档 → 自动/手动快照 → 查看历史 Diff → 恢复旧版本全流程跑通；推送至远端私有 Git 仓库并在另一目录拉取完整还原。
 
-- [x] 密钥体系：主密码 → Argon2id → 主密钥；每文档随机 DEK，XChaCha20-Poly1305 信封加密（三层信封：password/recovery → KEK → MK → 每文档 DEK）
-- [x] 恢复码：创建加密 vault 时生成一次性恢复码（20 字节 CSPRNG，Crockford Base32 展示），前端强制"我已保存"确认后才进入 vault
-- [x] Vault 级加密开关：仅在创建时选择（`vault_create(path, password?)`），新建 vault 界面二选一
-- [x] 锁定/解锁 UX：启动自动检测锁定态、手动锁定按钮、密码/恢复码两种解锁路径；锁定时会话态清零（`Zeroizing`）。闲置自动锁定留待后续
-- [x] 加密文件格式定稿写入 `docs/FORMAT.md`（formatVersion、KDF 参数、nonce 布局、二进制头部偏移表），已实现验证一致
-- [x] 索引加密：`.inkstone/index.db` 加密 vault 下用 SQLCipher（HKDF 派生独立索引密钥），明文 vault 不变
-- [ ] 威胁模型文档：明确防什么（设备失窃、云端窥探）不防什么（解锁状态下的内存取证、键盘记录）——待补独立文档
-- [ ] **已知缺口**：加密 vault 内嵌图片目前无法在前端显示——`asset_read` 后端命令已就绪（返回解密后 base64），但前端仍用 `convertFileSrc` 直读文件（无法解密 `.enc`），需要改造成 data URL 或自定义协议
-- [ ] 闲置自动锁定（超时后自动 `vault_lock`）——留待后续打磨
-- [ ] **已知缺口**：明文 vault 无法迁移为加密 vault，加密与否只能在创建时选择。计划中的实现方式是"复制到新 vault"（选已有明文 vault + 目标新目录 + 密码，逐篇解密读出、加密写入新目录，旧 vault 原样保留不动，比就地转换更安全）——按需排期
-- [x] `inkstone.json` 自愈备份：每次写入 manifest 时在 `.inkstone/inkstone.json.bak` 同步一份；`open`/`unlock`/`change_password` 发现主文件缺失时先从备份自动恢复再继续。误删 `inkstone.json` 从"永久丢失全部数据"降级为"下次打开自动修复"（双双丢失才是真正不可恢复，边界情况已测试覆盖）
-- [x] 回收站 UI + 删除确认：`docs::list_trash`/`doc_list_trash` 命令列出 `.trash/` 下的文档；侧栏新增"Trash"面板可逐篇 Restore；`trashDoc` 前增加确认弹窗，防止误删无法挽回
-- [x] 新建加密 vault 增加"确认密码"栏：两次密码不一致时禁用创建按钮 + 提交前二次校验，避免密码打错却在创建时无从察觉
-- [x] 应用关闭前强制落盘：监听 Tauri `onCloseRequested`，flush 未写入的防抖编辑后再放行关闭，避免 500ms 防抖窗口内退出丢失最后几次按键
-- [x] 启动自动重开"最近 vault"失败时不再静默吞错误：欢迎屏会显示"Could not reopen your last vault: ..."，而不是一片空白
-- [x] 改密码功能补前端入口：侧栏新增"Change master password"面板（新密码 + 确认二次输入），后端 `vault_change_password` 命令从"实现了但摸不到"变为可用功能
-- [x] 改密码补当前密码校验：`vault_change_password` 此前信任缓存的会话 MK 就允许改密，导致解锁后离开电脑的 vault 可被任何人改密码锁死原主人；改为要求传入 `current_password` 并通过 `vault::unlock_with_password` 重新验证后才重包裹 MK，前端面板同步加"Current master password"输入栏
-- [x] 恢复码关闭窗口保护：恢复码仅存在于内存中，若确认保存前关闭窗口即永久丢失；`onCloseRequested` 监听中检测到恢复码确认屏尚未通过时直接阻止关闭并弹窗提示，而非放行后静默丢失
+### R7 · 打磨与发布
 
-**验收**：加密 vault 的所有文件（文档/资产/索引）用 `xxd` 检视无明文泄漏，Rust 单元测试覆盖（58 个测试含加密路径的明文泄漏检测、manifest 自愈）；错误密码/恢复码有明确报错；改主密码不重写文档本体（只重包裹 MK，`change_password` 已测试验证，且需先验证当前密码）。
-
-### M6 · 同步（预计 2 周）
-
-- [ ] `SyncBackend` trait 定稿：`list / get / put(带 base_version) / delete`，版本检查防覆盖
-- [ ] 同步引擎：加密 manifest（文档版本向量表）、增量推拉、删除传播
-- [ ] 冲突策略：同文档双端修改 → 落冲突副本文件，UI 内并列展示由用户处置
-- [ ] WebDAV 后端实现（用 Nextcloud 和坚果云各测一遍，两者 WebDAV 实现差异不小）
-- [ ] 端到端测试：本机两个 vault 副本模拟双设备，脚本化跑「改-同步-冲突-解决」全流程
-- [ ] 同步状态 UI：上次同步时间、进行中、错误明示（网络错误可重试 vs 版本冲突需处置）
-
-**验收**：服务端抓包/看文件只见密文与不可关联的文件名；断网中途同步可安全重入；冲突永不静默丢数据。
-
-### M7 · 打磨与发布（预计 1.5 周）
-
-- [ ] 导出：单篇/全库导出 Markdown（画布导出为 PNG 引用）与 HTML
 - [ ] 三平台打包进 CI：macOS dmg（签名 + 公证）、Windows msi/nsis、Linux AppImage + deb
-- [ ] 自动更新（Tauri updater，三平台）
-- [ ] 手工冒烟：macOS 全量清单（编辑、画布、搜索、加密解锁、中文输入法）；Windows / Linux 基础清单（安装启动、基本编辑、画布可用、中文输入法可输入）
-- [ ] 首次启动引导：建 vault → 是否加密 → 示例文档
-- [ ] README 补齐截图与下载链接，打 v0.1.0 tag
+- [ ] 自动更新（Tauri updater）
+- [ ] 首次启动引导：打开已有文件夹或创建含示例笔记的新目录
+- [ ] 三平台手工冒烟清单（目录树、读写/源码模式、外部变更重载、搜索、双链、Git 历史、中文输入法）
+- [ ] 更新 README 截图与下载链接，打 v0.1.0 tag
 
-**验收**：macOS 干净机器从下载 dmg 到写下第一篇图文混排笔记 ≤ 3 分钟、无终端操作；Windows / Linux 安装包能装、能写、能画。
+**验收**：macOS 干净机器从下载 dmg 到打开已有 Markdown 文件夹开始阅读/写作 ≤ 1 分钟、无终端操作；Windows / Linux 安装包可用。
+
+---
 
 ## 主要风险与对冲
 
-| 风险                                     | 对冲                                                                                  |
-| ---------------------------------------- | ------------------------------------------------------------------------------------- |
-| Plait 成熟度不足、文档少                 | M3 spike 前置做 go/no-go 决策；画布窄接口保证可整体替换；MIT 可 fork                  |
-| FTS5 中文检索质量                        | trigram 起步 + 基准用例集，预留 jieba/tantivy 升级路径                                |
-| 加密格式返工代价高                       | M5 前先写格式文档评审再写代码；所有格式带版本号                                       |
-| WebDAV 服务端行为不一致                  | 至少两家真实服务端做集成测试；`put` 的乐观锁语义降级方案（ETag 缺失时退回整库锁文件） |
-| 单人项目范围蔓延                         | 非目标清单 + 每里程碑验收标准；新想法一律进 backlog 不插队                            |
-| Linux WebView（webkit2gtk）渲染/IME 怪癖 | CI 三平台构建从 M0 开始；M3 画布 spike 与 M7 冒烟均覆盖 Linux                         |
+| 风险                                         | 对冲                                                                                   |
+| -------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Tiptap 写回 Markdown 出现转义膨胀或格式漂移  | 放弃 `@tiptap/markdown` 黑盒落盘；自研 `remark` 双向转换层 + 25 篇黄金样本 CI 幂等门禁 |
+| 打开只读文件误改磁盘导致 `git status` 变脏   | 严格区分初始加载/外部重载与真实用户编辑；未 dirty 绝不调用写盘命令                     |
+| 外部 AI Agent 编辑文件与编辑器未保存内容冲突 | Rust 文件监听 + 写盘前内容/mtime 校验；clean 自动重载、dirty 明确提示不静默覆盖        |
+| 外部 `.md` 含非标准语法或 HTML 注释被吃掉    | 转换层引入原始块保真节点；Frontmatter 未改时原样字节拼回                               |
+| 超大 Vault（>10,000 篇）内存索引启动慢       | 索引逻辑封装在 Rust 独立模块，未来可无痛升级为并发扫描或持久化索引而不改接口           |
 
 ## 已决策
 
-1. License：MIT
-2. UI 组件：shadcn/ui + Tailwind
-3. 平台：macOS 一等公民，Windows / Linux 保证可用
-4. 画布存储：始终内联文档 JSON，不做 sidecar；画布内图片走 `assets/` 引用（若实测出现性能问题再引入 sidecar）
+1. 产品形态：纯 Markdown（`.md`）+ 磁盘目录的极简本地知识库，面向 AI 时代与 Git 工作流
+2. 零侵入：任意目录即 Vault，不往 Vault 内写任何隐藏文件；删除走系统回收站；索引走 Rust 纯内存（无 SQLite）
+3. 编辑器路线：保留 Tiptap v3 + 自研 `remark` 双向转换层 + 严格遵守 4 条 Markdown 一等公民工程铁律
+4. 裁剪范围：彻底移除静态加密（M5）与 Plait 画布（M3）
+5. 版本控制与备份：基于标准 Git（历史、Diff、自动快照、远端仓库备份）
+6. 技术底座：Tauri 2 + React 19 + TS + Vite + Tailwind v4 + shadcn/ui，MIT License，macOS 一等公民
 
 ## 待决策
 
