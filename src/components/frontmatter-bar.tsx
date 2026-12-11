@@ -1,34 +1,12 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Tag, X } from "lucide-react";
+import { parsePropertyValue } from "@/lib/markdown";
 
 function formatPropertyValue(value: unknown): string {
   if (value === null || value === undefined) return "";
   if (Array.isArray(value)) return value.map(String).join(", ");
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
-}
-
-export function parsePropertyValue(raw: string, previous?: unknown): unknown {
-  const trimmed = raw.trim();
-  if (Array.isArray(previous)) {
-    return trimmed
-      ? trimmed
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean)
-      : [];
-  }
-  if (typeof previous === "boolean" || previous === undefined) {
-    if (trimmed.toLowerCase() === "true") return true;
-    if (trimmed.toLowerCase() === "false") return false;
-  }
-  if (
-    (typeof previous === "number" || previous === undefined) &&
-    /^-?\d+(?:\.\d+)?$/.test(trimmed)
-  ) {
-    return Number(trimmed);
-  }
-  return trimmed;
 }
 
 export function FrontmatterBar({

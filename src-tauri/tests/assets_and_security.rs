@@ -1,0 +1,151 @@
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use inkstone_lib::WorkspaceSession;
+use std::fs;
+
+#[test]
+fn deduplicates_pasted_images_and_computes_document_relative_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = WorkspaceSession::default();
+    let info = session.open_vault(dir.path().to_str().unwrap()).unwrap();
+    let vault = &info.path;
+
+    let png_payload = BASE64.encode(b"\x89PNG\r\n\x1a\nfake-diagram-bytes");
+
+    let rel_from_root = session
+        .save_asset(vault, "README.md", &png_payload, ".PNG")
+        .unwrap();
+    assert!(rel_from_root.starts_with("assets/"));
+    assert!(rel_from_root.ends_with(".png"));
+    assert!(dir.path().join(&rel_from_root).is_file());
+
+    // Saving identical bytes from a deeply nested note reuses the exact same asset file
+    // and produces a relative Markdown path (`../../assets/<hash>.png`).
+    let rel_from_nested = session
+        .save_asset(vault, "projects/2026/design.md", &png_payload, "png")
+        .unwrap();
+    assert_eq!(rel_from_nested, format!("../../{rel_from_root}"));
+
+    let asset_files: Vec<_> = fs::read_dir(dir.path().join("assets"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(asset_files.len(), 1);
+
+    // Unsafe or unknown extensions fall back to `.png`; invalid base64 is rejected.
+    let diff_payload = BASE64.encode(b"another-image-payload");
+    let sanitized = session
+        .save_asset(vault, "README.md", &diff_payload, "html")
+        .unwrap();
+    assert!(sanitized.ends_with(".png"));
+
+    assert!(session
+        .save_asset(vault, "README.md", "%%%not-valid-base64%%%", "png")
+        .is_err());
+}
+
+#[test]
+fn enforces_active_vault_boundary_and_cross_platform_path_security() {
+    let vault_a = tempfile::tempdir().unwrap();
+    let vault_b = tempfile::tempdir().unwrap();
+    fs::write(vault_a.path().join("a.md"), "# Vault A\n").unwrap();
+    fs::write(vault_b.path().join("b.md"), "# Vault B\n").unwrap();
+
+    let path_a = vault_a.path().to_str().unwrap();
+    let path_b = vault_b.path().to_str().unwrap();
+
+    let session = WorkspaceSession::default();
+
+    // Before opening any vault, every vault-scoped operation must fail.
+    assert!(session.list_tree(path_a).is_err());
+    assert!(session.read_doc(path_a, "a.md").is_err());
+
+    let info_a = session.open_vault(path_a).unwrap();
+    assert!(session.read_doc(&info_a.path, "a.md").is_ok());
+
+    // Cross-vault requests targeting `vault_b` while `vault_a` is active must be blocked.
+    assert!(session.list_tree(path_b).is_err());
+    assert!(session.read_doc(path_b, "b.md").is_err());
+    assert!(session.write_doc(path_b, "b.md", "hijack", None).is_err());
+    assert!(session
+        .create_doc(path_b, "injected.md", Some("hijack"))
+        .is_err());
+
+    // Path traversal, hidden dotfiles, Windows reserved names, trailing dots/spaces,
+    // invalid filename characters, and non-Markdown reads/writes must all be rejected.
+    let invalid_paths = [
+        "../outside.md",
+        "notes/../../outside.md",
+        ".env.md",
+        "notes/.secret.md",
+        "CON.md",
+        "notes/aux.md",
+        "notes/lpt1.md",
+        "notes/bad:colon.md",
+        "notes/bad?question.md",
+        "notes/bad*star.md",
+        "notes/trailing.",
+        "notes/trailing ",
+        "notes/fake.inkstone-tmp-1.md",
+    ];
+    for bad in invalid_paths {
+        assert!(
+            session
+                .create_doc(&info_a.path, bad, Some("blocked"))
+                .is_err(),
+            "expected path '{bad}' to be rejected"
+        );
+    }
+
+    fs::write(vault_a.path().join("credentials.json"), "{}").unwrap();
+    assert!(session.read_doc(&info_a.path, "credentials.json").is_err());
+    assert!(session
+        .write_doc(&info_a.path, "credentials.json", "{}", None)
+        .is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn blocks_symlink_escapes_dangling_symlinks_and_temp_sweep_symlink_traversal() {
+    use std::os::unix::fs::symlink;
+
+    let vault_dir = tempfile::tempdir().unwrap();
+    let outside_dir = tempfile::tempdir().unwrap();
+    let outside_secret = outside_dir.path().join("secret.md");
+    let outside_tmp = outside_dir.path().join("keep.md.inkstone-tmp-999");
+    fs::write(&outside_secret, "# Secret outside vault\n").unwrap();
+    fs::write(&outside_tmp, "must not be deleted by vault open").unwrap();
+
+    // Plant a symlink loop, a symlinked temp file, an escaping file symlink, and a dangling symlink.
+    symlink(vault_dir.path(), vault_dir.path().join("loop")).unwrap();
+    symlink(
+        &outside_tmp,
+        vault_dir.path().join("linked.md.inkstone-tmp-1"),
+    )
+    .unwrap();
+    symlink(&outside_secret, vault_dir.path().join("escaped.md")).unwrap();
+    symlink(
+        outside_dir.path().join("nonexistent.md"),
+        vault_dir.path().join("dangling.md"),
+    )
+    .unwrap();
+
+    let session = WorkspaceSession::default();
+    let info = session
+        .open_vault(vault_dir.path().to_str().unwrap())
+        .unwrap();
+
+    // Opening vault must not follow symlinks to delete external files or hang on loops.
+    assert!(outside_tmp.exists());
+
+    // Symlinked files are excluded from tree listing, search index, reads, and writes.
+    assert!(session.list_tree(&info.path).unwrap().is_empty());
+    assert!(session.search_docs("Secret", 10).is_empty());
+    assert!(session.read_doc(&info.path, "escaped.md").is_err());
+    assert!(session
+        .write_doc(&info.path, "escaped.md", "overwrite", None)
+        .is_err());
+    assert!(session
+        .write_doc(&info.path, "dangling.md", "overwrite", None)
+        .is_err());
+}

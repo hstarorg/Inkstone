@@ -18,7 +18,7 @@ static CONFIG_CACHE: Mutex<ConfigCache> = Mutex::new(ConfigCache {
     unreadable: false,
 });
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     #[serde(default)]
@@ -27,6 +27,149 @@ pub struct AppConfig {
     pub last_docs: HashMap<String, String>,
     #[serde(default)]
     pub open_tabs: HashMap<String, Vec<String>>,
+}
+
+pub struct ConfigStore {
+    path: PathBuf,
+    cache: Mutex<ConfigCache>,
+}
+
+impl ConfigStore {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            cache: Mutex::new(ConfigCache {
+                config: None,
+                unreadable: false,
+            }),
+        }
+    }
+
+    pub fn load(&self) -> AppConfig {
+        let Ok(mut cache) = self.cache.lock() else {
+            return AppConfig::default();
+        };
+        self.ensure_loaded(&mut cache).clone()
+    }
+
+    pub fn record_recent_vault(&self, vault_path: &str) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        let _ = self.ensure_loaded(&mut cache);
+        let unreadable = cache.unreadable;
+        if let Some(config) = cache.config.as_mut() {
+            config.recent_vaults.retain(|p| p != vault_path);
+            config.recent_vaults.insert(0, vault_path.to_string());
+            config.recent_vaults.truncate(MAX_RECENT_VAULTS);
+            self.save_unlocked(config, unreadable);
+        }
+    }
+
+    pub fn recent_existing_vaults(&self) -> Vec<String> {
+        self.load()
+            .recent_vaults
+            .into_iter()
+            .filter(|path| std::path::Path::new(path).is_dir())
+            .collect()
+    }
+
+    pub fn get_last_doc(&self, vault_path: &str) -> Option<String> {
+        self.load().last_docs.get(vault_path).cloned()
+    }
+
+    pub fn set_last_doc(&self, vault_path: &str, rel_path: Option<String>) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        let _ = self.ensure_loaded(&mut cache);
+        let unreadable = cache.unreadable;
+        if let Some(config) = cache.config.as_mut() {
+            if config.last_docs.get(vault_path) == rel_path.as_ref() {
+                return;
+            }
+            match rel_path {
+                Some(doc) => {
+                    config.last_docs.insert(vault_path.to_string(), doc);
+                }
+                None => {
+                    config.last_docs.remove(vault_path);
+                }
+            }
+            self.save_unlocked(config, unreadable);
+        }
+    }
+
+    pub fn get_open_tabs(&self, vault_path: &str) -> Vec<String> {
+        self.load()
+            .open_tabs
+            .get(vault_path)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn set_open_tabs(&self, vault_path: &str, paths: Vec<String>) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        let _ = self.ensure_loaded(&mut cache);
+        let unreadable = cache.unreadable;
+        if let Some(config) = cache.config.as_mut() {
+            let unchanged = if paths.is_empty() {
+                !config.open_tabs.contains_key(vault_path)
+            } else {
+                config.open_tabs.get(vault_path) == Some(&paths)
+            };
+            if unchanged {
+                return;
+            }
+            if paths.is_empty() {
+                config.open_tabs.remove(vault_path);
+            } else {
+                config.open_tabs.insert(vault_path.to_string(), paths);
+            }
+            self.save_unlocked(config, unreadable);
+        }
+    }
+
+    fn read_from_disk(&self) -> Result<AppConfig, String> {
+        if !self.path.exists() {
+            return Ok(AppConfig::default());
+        }
+        let bytes = fs::read(&self.path).map_err(|err| err.to_string())?;
+        serde_json::from_slice(&bytes).map_err(|err| err.to_string())
+    }
+
+    fn ensure_loaded<'a>(&self, cache: &'a mut ConfigCache) -> &'a mut AppConfig {
+        if cache.config.is_none() {
+            match self.read_from_disk() {
+                Ok(cfg) => {
+                    cache.config = Some(cfg);
+                    cache.unreadable = false;
+                }
+                Err(_) => {
+                    // Keep an in-memory default without overwriting the unreadable config file.
+                    cache.config = Some(AppConfig::default());
+                    cache.unreadable = true;
+                }
+            }
+        }
+        cache.config.as_mut().expect("config cache initialized")
+    }
+
+    fn save_unlocked(&self, config: &AppConfig, unreadable: bool) {
+        if unreadable {
+            return;
+        }
+        if let Some(parent) = self.path.parent() {
+            if fs::create_dir_all(parent).is_err() {
+                return;
+            }
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(config) {
+            let _ = atomic_write(&self.path, &bytes);
+        }
+    }
 }
 
 fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {

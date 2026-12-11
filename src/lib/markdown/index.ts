@@ -9,6 +9,7 @@ import {
 } from "./converter";
 import {
   joinFrontmatter,
+  parsePropertyValue,
   serializeFrontmatter,
   splitFrontmatter,
   type LineEnding,
@@ -60,6 +61,7 @@ export {
   serializeMarkdownBodyWithPreservation,
   splitFrontmatter,
   serializeFrontmatter,
+  parsePropertyValue,
   joinFrontmatter,
 };
 export {

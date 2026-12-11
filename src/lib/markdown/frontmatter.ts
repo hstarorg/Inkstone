@@ -112,6 +112,29 @@ export function serializeFrontmatter(
   return lineEnding === "\r\n" ? block.replace(/\n/g, "\r\n") : block;
 }
 
+export function parsePropertyValue(raw: string, previous?: unknown): unknown {
+  const trimmed = raw.trim();
+  if (Array.isArray(previous)) {
+    return trimmed
+      ? trimmed
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+  }
+  if (typeof previous === "boolean" || previous === undefined) {
+    if (trimmed.toLowerCase() === "true") return true;
+    if (trimmed.toLowerCase() === "false") return false;
+  }
+  if (
+    (typeof previous === "number" || previous === undefined) &&
+    /^-?\d+(?:\.\d+)?$/.test(trimmed)
+  ) {
+    return Number(trimmed);
+  }
+  return trimmed;
+}
+
 export function joinFrontmatter(
   rawFrontmatter: string | null,
   body: string,

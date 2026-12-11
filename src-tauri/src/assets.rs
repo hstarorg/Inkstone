@@ -55,29 +55,3 @@ pub fn save_asset(
     let markdown_rel = relative_markdown_path(&doc_norm, &asset_rel);
     Ok((markdown_rel, abs))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn saves_deduped_asset_and_returns_relative_markdown_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = dir.path().to_str().unwrap();
-        let payload = BASE64.encode(b"fake-png-bytes");
-
-        let (rel_root, abs1) = save_asset(vault, "README.md", &payload, "PNG").unwrap();
-        assert!(rel_root.starts_with("assets/"));
-        assert!(rel_root.ends_with(".png"));
-        assert!(abs1.exists());
-
-        let (rel_nested, abs2) =
-            save_asset(vault, "projects/deep/note.md", &payload, "png").unwrap();
-        assert_eq!(abs1, abs2);
-        assert!(rel_nested.starts_with("../../assets/"));
-
-        // Non-image extensions must fall back to png.
-        let (rel_fallback, _) = save_asset(vault, "README.md", &payload, "html").unwrap();
-        assert!(rel_fallback.ends_with(".png"));
-    }
-}

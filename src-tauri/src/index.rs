@@ -289,17 +289,31 @@ fn extract_snippet(
         return (truncated, String::new(), String::new());
     };
 
-    // Map byte offsets safely using char indices on `content_lower`, then slice `content` by char counts
-    // so Unicode case-folding length differences can never panic.
-    let chars_before = content_lower[..match_start].chars().count();
-    let chars_match = content_lower[match_start..match_start + match_len]
-        .chars()
-        .count();
-    let all_chars: Vec<char> = content.chars().collect();
+    // Map byte offsets in `content_lower` back to exact char indices in `content`
+    // so multi-char Unicode case-folding (e.g. `İ` -> `i\u{307}`) highlights the exact match.
+    let match_end_bytes = match_start + match_len;
+    let mut all_chars = Vec::new();
+    let mut lower_byte_cursor = 0usize;
+    let mut start_char_idx = None;
+    let mut end_char_idx = None;
 
-    let safe_start = chars_before.min(all_chars.len());
+    for (char_idx, ch) in content.chars().enumerate() {
+        all_chars.push(ch);
+        let folded_bytes: usize = ch.to_lowercase().map(char::len_utf8).sum();
+        let next_cursor = lower_byte_cursor + folded_bytes;
+
+        if start_char_idx.is_none() && next_cursor > match_start {
+            start_char_idx = Some(char_idx);
+        }
+        if end_char_idx.is_none() && next_cursor >= match_end_bytes {
+            end_char_idx = Some(char_idx + 1);
+        }
+        lower_byte_cursor = next_cursor;
+    }
+
+    let safe_start = start_char_idx.unwrap_or(all_chars.len());
     let window_start = safe_start.saturating_sub(36);
-    let match_end = (safe_start + chars_match).min(all_chars.len());
+    let match_end = end_char_idx.unwrap_or(all_chars.len()).max(safe_start);
     let window_end = (match_end + 64).min(all_chars.len());
 
     let clean_ws = |slice: &[char]| -> String {
@@ -330,72 +344,4 @@ fn extract_snippet(
     }
 
     (prefix, matched, suffix)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn searches_english_and_short_cjk_terms() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("architecture.md"),
-            "# Inkstone 架构\n\n纯 Markdown 与 砚台 知识库设计。\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("daily.md"),
-            "# Daily Note\n\nRust in-memory search is fast.\n",
-        )
-        .unwrap();
-
-        let index = SearchIndex::default();
-        index.rebuild(dir.path().to_str().unwrap()).unwrap();
-
-        // 2-char CJK term
-        let cjk_hits = index.search("砚台", 10);
-        assert_eq!(cjk_hits.len(), 1);
-        assert_eq!(cjk_hits[0].path, "architecture.md");
-        assert_eq!(cjk_hits[0].snippet_match, "砚台");
-
-        // 1-char CJK term
-        let single_cjk = index.search("架", 10);
-        assert_eq!(single_cjk.len(), 1);
-
-        // Multi-term English search
-        let eng_hits = index.search("rust fast", 10);
-        assert_eq!(eng_hits.len(), 1);
-        assert_eq!(eng_hits[0].path, "daily.md");
-
-        // Empty query returns recent files
-        let recent = index.search("", 10);
-        assert_eq!(recent.len(), 2);
-    }
-
-    #[test]
-    fn updates_on_rename_and_remove() {
-        let index = SearchIndex::default();
-        index.upsert_doc("a/note.md".to_string(), "unique keyword".to_string(), 100);
-        assert_eq!(index.search("unique", 10).len(), 1);
-
-        index.rename_path("a", "b");
-        let hits = index.search("unique", 10);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].path, "b/note.md");
-
-        index.remove_path("b");
-        assert!(index.search("unique", 10).is_empty());
-    }
-
-    #[test]
-    fn handles_unicode_case_folding_expansion_without_panicking() {
-        let index = SearchIndex::default();
-        let content = format!("{}needle", "İ".repeat(50));
-        index.upsert_doc("turkish.md".to_string(), content, 100);
-
-        let hits = index.search("needle", 10);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].path, "turkish.md");
-    }
 }

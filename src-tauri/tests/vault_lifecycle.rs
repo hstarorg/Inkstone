@@ -1,0 +1,222 @@
+use inkstone_lib::vault::TreeNode;
+use inkstone_lib::WorkspaceSession;
+use std::fs;
+
+#[test]
+fn opens_existing_directory_with_zero_intrusion_and_sweeps_stale_temp_files() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("README.md"), "# Welcome\n").unwrap();
+    fs::write(
+        dir.path().join("README.md.inkstone-tmp-9981"),
+        "interrupted atomic write",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("notes")).unwrap();
+    fs::write(
+        dir.path().join("notes/.inkstone-tmp-1234-5678-0"),
+        "stale nested temp",
+    )
+    .unwrap();
+    fs::write(dir.path().join("notes/idea.md"), "# Idea\n").unwrap();
+
+    let session = WorkspaceSession::default();
+    let info = session.open_vault(dir.path().to_str().unwrap()).unwrap();
+    assert!(!info.path.is_empty());
+    assert!(!info.name.is_empty());
+
+    let mut root_entries: Vec<String> = fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    root_entries.sort();
+    assert_eq!(
+        root_entries,
+        vec!["README.md".to_string(), "notes".to_string()]
+    );
+
+    let nested_entries: Vec<String> = fs::read_dir(dir.path().join("notes"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    assert_eq!(nested_entries, vec!["idea.md".to_string()]);
+}
+
+#[test]
+fn filters_ignored_entries_and_sorts_folders_before_files_case_insensitively() {
+    let dir = tempfile::tempdir().unwrap();
+    for ignored in [
+        ".git",
+        ".obsidian",
+        "node_modules",
+        "target",
+        "dist",
+        "build",
+    ] {
+        fs::create_dir_all(dir.path().join(ignored)).unwrap();
+        fs::write(dir.path().join(ignored).join("hidden.md"), "# Ignored").unwrap();
+    }
+    fs::write(dir.path().join(".DS_Store"), b"binary").unwrap();
+    fs::write(dir.path().join("cover.png"), b"not-markdown").unwrap();
+
+    fs::create_dir_all(dir.path().join("zeta")).unwrap();
+    fs::write(dir.path().join("zeta/log.markdown"), "# Markdown ext").unwrap();
+    fs::create_dir_all(dir.path().join("Alpha")).unwrap();
+    fs::write(dir.path().join("Alpha/first.md"), "# First").unwrap();
+
+    fs::write(dir.path().join("zoo.md"), "# Zoo").unwrap();
+    fs::write(dir.path().join("architecture.md"), "# Arch").unwrap();
+
+    let session = WorkspaceSession::default();
+    let info = session.open_vault(dir.path().to_str().unwrap()).unwrap();
+    let tree = session.list_tree(&info.path).unwrap();
+
+    assert_eq!(tree.len(), 4);
+    match &tree[0] {
+        TreeNode::Folder {
+            name,
+            path,
+            children,
+        } => {
+            assert_eq!(name, "Alpha");
+            assert_eq!(path, "Alpha");
+            assert_eq!(children.len(), 1);
+        }
+        _ => panic!("expected Alpha folder first"),
+    }
+    match &tree[1] {
+        TreeNode::Folder {
+            name,
+            path,
+            children,
+        } => {
+            assert_eq!(name, "zeta");
+            assert_eq!(path, "zeta");
+            assert_eq!(children.len(), 1);
+            match &children[0] {
+                TreeNode::File {
+                    display_name, path, ..
+                } => {
+                    assert_eq!(display_name, "log");
+                    assert_eq!(path, "zeta/log.markdown");
+                }
+                _ => panic!("expected .markdown file inside zeta"),
+            }
+        }
+        _ => panic!("expected zeta folder second"),
+    }
+    match &tree[2] {
+        TreeNode::File {
+            display_name, path, ..
+        } => {
+            assert_eq!(display_name, "architecture");
+            assert_eq!(path, "architecture.md");
+        }
+        _ => panic!("expected architecture.md third"),
+    }
+    match &tree[3] {
+        TreeNode::File {
+            display_name, path, ..
+        } => {
+            assert_eq!(display_name, "zoo");
+            assert_eq!(path, "zoo.md");
+        }
+        _ => panic!("expected zoo.md fourth"),
+    }
+}
+
+#[test]
+fn full_note_and_folder_crud_workflow_through_workspace_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = WorkspaceSession::default();
+    let info = session.open_vault(dir.path().to_str().unwrap()).unwrap();
+    let vault = &info.path;
+
+    let folder = session.create_folder(vault, "projects/2026").unwrap();
+    assert_eq!(folder, "projects/2026");
+    assert!(dir.path().join("projects/2026").is_dir());
+
+    // Duplicate folder name must fail cleanly.
+    assert!(session.create_folder(vault, "projects/2026").is_err());
+
+    // Creating a note without extension appends `.md` and normalizes CRLF to LF for new files.
+    let created = session
+        .create_doc(
+            vault,
+            "projects/2026/roadmap",
+            Some("# Roadmap\r\n\r\nShip v1.\r\n"),
+        )
+        .unwrap();
+    assert_eq!(created.path, "projects/2026/roadmap.md");
+    assert_eq!(
+        fs::read(dir.path().join("projects/2026/roadmap.md")).unwrap(),
+        b"# Roadmap\n\nShip v1.\n"
+    );
+
+    // Case-colliding sibling creation must be rejected across platforms.
+    assert!(session
+        .create_doc(vault, "projects/2026/ROADMAP.md", Some("duplicate"))
+        .is_err());
+
+    // Reading strips UTF-8 BOM transparently while keeping disk hash accurate.
+    fs::write(
+        dir.path().join("bom-note.md"),
+        b"\xEF\xBB\xBF# BOM Heading\nBody\n",
+    )
+    .unwrap();
+    let bom_doc = session.read_doc(vault, "bom-note.md").unwrap();
+    assert_eq!(bom_doc.content, "# BOM Heading\nBody\n");
+
+    // Move note into another folder and then perform a case-only rename.
+    let moved = session
+        .rename_entry(vault, "projects/2026/roadmap.md", "archive/roadmap.md")
+        .unwrap();
+    assert_eq!(moved, "archive/roadmap.md");
+    assert!(!dir.path().join("projects/2026/roadmap.md").exists());
+    assert!(dir.path().join("archive/roadmap.md").exists());
+
+    let case_renamed = session
+        .rename_entry(vault, "archive/roadmap.md", "archive/Roadmap.md")
+        .unwrap();
+    assert_eq!(case_renamed, "archive/Roadmap.md");
+
+    // Moving a folder inside itself must be rejected.
+    assert!(session
+        .rename_entry(vault, "archive", "archive/nested/sub")
+        .is_err());
+
+    // Delete file and folder using injected remover (simulating OS Trash without polluting host Trash).
+    session
+        .delete_entry_with(vault, "archive/Roadmap.md", |abs| {
+            fs::remove_file(abs).map_err(|e| e.to_string())
+        })
+        .unwrap();
+    assert!(!dir.path().join("archive/Roadmap.md").exists());
+
+    // Deleting a non-existent path returns an error.
+    assert!(session
+        .delete_entry_with(vault, "archive/Roadmap.md", |_| Ok(()))
+        .is_err());
+}
+
+#[test]
+fn rejects_case_only_rename_collision_when_distinct_cased_files_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = WorkspaceSession::default();
+    let info = session.open_vault(dir.path().to_str().unwrap()).unwrap();
+
+    let lower = dir.path().join("note.md");
+    let upper = dir.path().join("Note.md");
+    fs::write(&lower, "lower").unwrap();
+    fs::write(&upper, "upper").unwrap();
+
+    // On case-sensitive filesystems (Linux), both files exist independently and rename must not clobber.
+    let both_distinct = fs::read_to_string(&lower).unwrap() != fs::read_to_string(&upper).unwrap();
+    if both_distinct {
+        assert!(session
+            .rename_entry(&info.path, "note.md", "Note.md")
+            .is_err());
+        assert_eq!(fs::read_to_string(&upper).unwrap(), "upper");
+    }
+}

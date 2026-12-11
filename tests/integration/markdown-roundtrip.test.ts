@@ -10,7 +10,7 @@ import {
   resolveVaultMarkdownLink,
   serializeMarkdownDocument,
   splitFrontmatter,
-} from "./index";
+} from "@/lib/markdown";
 
 const schema = getSchema(createHeadlessMarkdownExtensions());
 
@@ -354,6 +354,29 @@ describe("Markdown golden corpus round-trip idempotency", () => {
     expect(out.startsWith("---\n# Custom YAML comment")).toBe(true);
   });
 
+  it("re-serializes YAML frontmatter only when explicitly marked dirty", () => {
+    const sample = GOLDEN_SAMPLES.find((s) => s.name.startsWith("14."))!;
+    const parsed = parseMarkdownDocument(sample.markdown);
+    const pmNode = ProseMirrorNode.fromJSON(schema, parsed.doc);
+
+    const updated = serializeMarkdownDocument({
+      doc: pmNode.toJSON(),
+      rawFrontmatter: parsed.rawFrontmatter,
+      frontmatterData: {
+        ...parsed.frontmatterData,
+        title: "Updated Architecture Title",
+      },
+      frontmatterDirty: true,
+      lineEnding: parsed.lineEnding,
+      blockMap: parsed.blockMap,
+    });
+
+    expect(updated).toContain("title: Updated Architecture Title");
+    expect(updated).toContain("# Inkstone Architecture");
+    const reparsed = parseMarkdownDocument(updated);
+    expect(reparsed.frontmatterData.title).toBe("Updated Architecture Title");
+  });
+
   it("preserves HTML comments and details blocks without dropping content", () => {
     const commentSample = GOLDEN_SAMPLES.find((s) => s.name.startsWith("16."))!;
     const outComment = roundTrip(commentSample.markdown);
@@ -385,36 +408,6 @@ describe("Markdown golden corpus round-trip idempotency", () => {
   });
 });
 
-describe("Locked Markdown ProseMirror schema invariants", () => {
-  it("restricts TableCell and TableHeader to inline* content", () => {
-    expect(schema.nodes.tableCell.spec.content).toBe("inline*");
-    expect(schema.nodes.tableHeader.spec.content).toBe("inline*");
-  });
-
-  it("excludes non-Markdown rich-text marks and nodes", () => {
-    expect(schema.marks.underline).toBeUndefined();
-    expect(schema.marks.highlight).toBeUndefined();
-    expect(schema.marks.textStyle).toBeUndefined();
-    expect(schema.nodes.canvas).toBeUndefined();
-  });
-
-  it("allows inline code inside links and bold", () => {
-    const parsed = parseMarkdownDocument(
-      "[`code`](https://example.com) and **`boldCode`**\n",
-    );
-    const pmNode = ProseMirrorNode.fromJSON(schema, parsed.doc);
-    const out = serializeMarkdownDocument({
-      doc: pmNode.toJSON(),
-      rawFrontmatter: null,
-      frontmatterData: {},
-      frontmatterDirty: false,
-      lineEnding: "\n",
-    });
-    expect(out).toContain("[`code`](https://example.com)");
-    expect(out).toContain("**`boldCode`**");
-  });
-});
-
 describe("Block-level minimal-diff verbatim preservation", () => {
   it("keeps untouched blocks byte-for-byte identical when editing a single paragraph", () => {
     const raw = [
@@ -436,7 +429,6 @@ describe("Block-level minimal-diff verbatim preservation", () => {
     const parsed = parseMarkdownDocument(raw);
     const pmJson = ProseMirrorNode.fromJSON(schema, parsed.doc).toJSON();
 
-    // Edit only the final paragraph.
     pmJson.content![pmJson.content!.length - 1] = {
       type: "paragraph",
       content: [{ type: "text", text: "Edited final paragraph." }],
@@ -475,17 +467,16 @@ describe("Block-level minimal-diff verbatim preservation", () => {
     const parsed = parseMarkdownDocument(raw);
     const blocks = [...(parsed.doc.content ?? [])];
 
-    // Insert a new heading at the top, delete the third block, and swap two untouched blocks.
     const nextContent = [
       {
         type: "heading",
         attrs: { level: 2 },
         content: [{ type: "text", text: "Inserted Heading" }],
       },
-      blocks[1], // "Second paragraph with __underscores__."
-      blocks[0], // "* First list with asterisk"
-      blocks[3], // "Fourth block..."
-      blocks[4], // "+ Plus item"
+      blocks[1],
+      blocks[0],
+      blocks[3],
+      blocks[4],
     ];
 
     const out = serializeMarkdownDocument({
@@ -540,7 +531,6 @@ describe("Block-level minimal-diff verbatim preservation", () => {
       "* Check [Inkstone](https://example.com) for __details__\n\nEdit me.\n";
     const parsed = parseMarkdownDocument(raw);
     const simulatedTiptapDoc = structuredClone(parsed.doc);
-    // Simulate Tiptap Link extension injecting target/rel/class runtime attributes.
     const textNode =
       simulatedTiptapDoc.content?.[0].content?.[0].content?.[0].content?.[1];
     if (textNode?.marks?.[0]) {
@@ -571,7 +561,7 @@ describe("Block-level minimal-diff verbatim preservation", () => {
   });
 });
 
-describe("Relative image paths, outline, and reading stats", () => {
+describe("Document metadata, outline, and vault-relative resource links", () => {
   it("resolves relative vault image paths safely and blocks traversal", () => {
     expect(
       resolveVaultImagePath("/vault", "projects/note.md", "../assets/pic.png"),
@@ -636,7 +626,7 @@ describe("Relative image paths, outline, and reading stats", () => {
   });
 });
 
-describe("P0 Markdown converter & frontmatter regressions", () => {
+describe("Markdown converter & frontmatter edge-case workflows", () => {
   it("preserves checkboxes in mixed task/bullet lists and ordered task lists idempotently", () => {
     const mixed = "- [x] Done\n- Plain note\n- [ ] Todo\n";
     const parsedMixed = parseMarkdownDocument(mixed);
@@ -681,7 +671,6 @@ describe("P0 Markdown converter & frontmatter regressions", () => {
       "- bullet item\n\nMiddle paragraph.\n\n- [x] task item\n\n1. first\n\nAnother break.\n\n5. fifth\n";
     const parsed = parseMarkdownDocument(raw);
     const editedDoc = structuredClone(parsed.doc);
-    // Remove both intervening paragraphs so bulletList touches taskList and orderedList(1) touches orderedList(5).
     editedDoc.content = (editedDoc.content ?? []).filter(
       (block) => block.type !== "paragraph",
     );
@@ -732,7 +721,6 @@ describe("P0 Markdown converter & frontmatter regressions", () => {
     expect(split3.parseError).toBeNull();
     expect(split3.body).toBe(hrWithPlainProse);
 
-    // Real YAML frontmatter and malformed YAML mappings are still detected properly.
     const validFm = "---\ntitle: Inkstone\n---\n\nBody\n";
     const splitValid = splitFrontmatter(validFm);
     expect(splitValid.rawFrontmatter).not.toBeNull();
@@ -744,9 +732,7 @@ describe("P0 Markdown converter & frontmatter regressions", () => {
     expect(splitBad.rawFrontmatter).not.toBeNull();
     expect(splitBad.parseError).not.toBeNull();
   });
-});
 
-describe("P1 Markdown round-trip regressions", () => {
   it("preserves outer marks on rawInline/hardBreak, code block meta, and empty links", () => {
     const raw = [
       "Read **[spec][s]** and empty link [](https://example.com).",

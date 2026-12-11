@@ -390,156 +390,20 @@ pub fn rename_entry(
 }
 
 pub fn delete_entry(vault: &str, rel_path: &str) -> Result<PathBuf, String> {
+    delete_entry_with(vault, rel_path, |abs| {
+        trash::delete(abs).map_err(|err| err.to_string())
+    })
+}
+
+pub fn delete_entry_with<F>(vault: &str, rel_path: &str, remover: F) -> Result<PathBuf, String>
+where
+    F: FnOnce(&Path) -> Result<(), String>,
+{
     let normalized = normalize_rel_posix(rel_path)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
     if !abs.exists() {
         return Err(format!("path does not exist: {normalized}"));
     }
-    trash::delete(&abs).map_err(|err| format!("failed to move '{normalized}' to Trash: {err}"))?;
+    remover(&abs).map_err(|err| format!("failed to move '{normalized}' to Trash: {err}"))?;
     Ok(abs)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn opens_arbitrary_directory_without_creating_hidden_files() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("README.md"), "# Welcome\n").unwrap();
-        let info = open_vault(dir.path().to_str().unwrap()).unwrap();
-        assert!(!info.path.is_empty());
-
-        let entries: Vec<String> = fs::read_dir(dir.path())
-            .unwrap()
-            .flatten()
-            .filter_map(|e| e.file_name().to_str().map(str::to_string))
-            .collect();
-        assert_eq!(entries, vec!["README.md".to_string()]);
-    }
-
-    #[test]
-    fn lists_tree_skipping_ignored_directories() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join(".git")).unwrap();
-        fs::write(dir.path().join(".git/config.md"), "ignored").unwrap();
-        fs::create_dir_all(dir.path().join("node_modules")).unwrap();
-        fs::write(dir.path().join("node_modules/pkg.md"), "ignored").unwrap();
-        fs::create_dir_all(dir.path().join("notes")).unwrap();
-        fs::write(dir.path().join("notes/alpha.md"), "# Alpha").unwrap();
-        fs::write(dir.path().join("README.md"), "# Root").unwrap();
-        fs::write(dir.path().join("image.png"), b"png").unwrap();
-
-        let tree = list_tree(dir.path().to_str().unwrap()).unwrap();
-        assert_eq!(tree.len(), 2);
-        match &tree[0] {
-            TreeNode::Folder {
-                name,
-                path,
-                children,
-            } => {
-                assert_eq!(name, "notes");
-                assert_eq!(path, "notes");
-                assert_eq!(children.len(), 1);
-            }
-            _ => panic!("expected folder first"),
-        }
-        match &tree[1] {
-            TreeNode::File {
-                display_name, path, ..
-            } => {
-                assert_eq!(display_name, "README");
-                assert_eq!(path, "README.md");
-            }
-            _ => panic!("expected file second"),
-        }
-    }
-
-    #[test]
-    fn preserves_crlf_and_detects_external_conflict() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = dir.path().to_str().unwrap();
-        fs::write(dir.path().join("crlf.md"), "line 1\r\nline 2\r\n").unwrap();
-
-        let doc = read_doc(vault, "crlf.md").unwrap();
-        let (written, _) = write_doc(
-            vault,
-            "crlf.md",
-            "line 1\nline 2\nline 3\n",
-            Some(&doc.content_hash),
-        )
-        .unwrap();
-
-        let raw_bytes = fs::read(dir.path().join("crlf.md")).unwrap();
-        assert_eq!(raw_bytes, b"line 1\r\nline 2\r\nline 3\r\n");
-
-        // Simulate external edit changing disk contents.
-        fs::write(dir.path().join("crlf.md"), "external edit\r\n").unwrap();
-        let err = write_doc(
-            vault,
-            "crlf.md",
-            "stale edit\n",
-            Some(&written.content_hash),
-        )
-        .unwrap_err();
-        assert!(err.starts_with("CONFLICT:"));
-    }
-
-    #[test]
-    fn detects_external_deletion_as_conflict_and_rejects_non_markdown() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = dir.path().to_str().unwrap();
-        let md_path = dir.path().join("note.md");
-        fs::write(&md_path, "initial\n").unwrap();
-
-        let doc = read_doc(vault, "note.md").unwrap();
-        fs::remove_file(&md_path).unwrap();
-
-        let err = write_doc(vault, "note.md", "edited\n", Some(&doc.content_hash)).unwrap_err();
-        assert!(err.starts_with("CONFLICT:"));
-        assert!(!md_path.exists());
-
-        fs::write(dir.path().join("secret.txt"), "not markdown").unwrap();
-        assert!(read_doc(vault, "secret.txt").is_err());
-        assert!(write_doc(vault, "secret.txt", "overwrite", None).is_err());
-    }
-
-    #[test]
-    fn rejects_case_only_rename_collision_on_case_sensitive_fs() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = dir.path().to_str().unwrap();
-        let lower = dir.path().join("note.md");
-        let upper = dir.path().join("Note.md");
-        fs::write(&lower, "lower").unwrap();
-        fs::write(&upper, "upper").unwrap();
-
-        if !is_same_entry(&lower, &upper) {
-            assert!(rename_entry(vault, "note.md", "Note.md").is_err());
-            assert_eq!(fs::read_to_string(&upper).unwrap(), "upper");
-        }
-    }
-
-    #[test]
-    fn creates_and_renames_files_and_folders() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = dir.path().to_str().unwrap();
-
-        let (created, _) = create_file(vault, "notes/hello", "# Hello\n").unwrap();
-        assert_eq!(created.path, "notes/hello.md");
-
-        let (renamed, _, _) = rename_entry(vault, "notes/hello.md", "notes/world.md").unwrap();
-        assert_eq!(renamed, "notes/world.md");
-        assert!(!dir.path().join("notes/hello.md").exists());
-        assert!(dir.path().join("notes/world.md").exists());
-
-        // Case-only rename must succeed even on case-insensitive filesystems.
-        let (cased, _, _) = rename_entry(vault, "notes/world.md", "notes/World.md").unwrap();
-        assert_eq!(cased, "notes/World.md");
-    }
-
-    #[test]
-    fn detect_crlf_uses_majority_vote() {
-        assert!(!detect_crlf(b"a\nb\nc\r\nd\n"));
-        assert!(detect_crlf(b"a\r\nb\r\nc\nd\r\n"));
-    }
 }

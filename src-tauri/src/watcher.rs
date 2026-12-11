@@ -20,7 +20,7 @@ struct SelfWriteRecord {
     at: Instant,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FsChangedEvent {
     pub changed_paths: Vec<String>,
@@ -58,7 +58,26 @@ impl VaultWatcher {
         }
     }
 
+    pub fn process_paths(
+        &self,
+        index: &SearchIndex,
+        vault_root: &Path,
+        paths: impl IntoIterator<Item = PathBuf>,
+    ) -> Option<FsChangedEvent> {
+        let root = canonicalize_clean(vault_root).unwrap_or_else(|_| vault_root.to_path_buf());
+        collect_fs_changes(index, &root, &self.self_writes, paths)
+    }
+
     pub fn watch(&self, app: tauri::AppHandle, index: SearchIndex, vault_root: PathBuf) {
+        self.watch_with(index, vault_root, move |payload| {
+            let _ = app.emit("vault:fs-changed", payload);
+        });
+    }
+
+    pub fn watch_with<F>(&self, index: SearchIndex, vault_root: PathBuf, on_change: F)
+    where
+        F: Fn(FsChangedEvent) + Send + 'static,
+    {
         // Always stop the previous watcher first so a failed watch never leaks old events.
         if let Ok(mut slot) = self.debouncer.lock() {
             *slot = None;
@@ -76,7 +95,14 @@ impl VaultWatcher {
                 let Ok(events) = events else {
                     return;
                 };
-                handle_events(&app, &index, &root_for_cb, &self_writes, events);
+                if let Some(payload) = collect_fs_changes(
+                    &index,
+                    &root_for_cb,
+                    &self_writes,
+                    events.into_iter().map(|ev| ev.path),
+                ) {
+                    on_change(payload);
+                }
             },
         );
 
@@ -127,18 +153,16 @@ fn is_recent_self_write(
     true
 }
 
-fn handle_events(
-    app: &tauri::AppHandle,
+fn collect_fs_changes(
     index: &SearchIndex,
     vault_root: &Path,
     self_writes: &Arc<Mutex<HashMap<PathBuf, SelfWriteRecord>>>,
-    events: Vec<DebouncedEvent>,
-) {
+    paths: impl IntoIterator<Item = PathBuf>,
+) -> Option<FsChangedEvent> {
     let mut changed_paths = HashSet::new();
     let mut structural = false;
 
-    for event in events {
-        let path = event.path;
+    for path in paths {
         if path == vault_root {
             continue;
         }
@@ -178,12 +202,11 @@ fn handle_events(
     if !changed_paths.is_empty() || structural {
         let mut sorted: Vec<String> = changed_paths.into_iter().collect();
         sorted.sort();
-        let _ = app.emit(
-            "vault:fs-changed",
-            FsChangedEvent {
-                changed_paths: sorted,
-                structural,
-            },
-        );
+        Some(FsChangedEvent {
+            changed_paths: sorted,
+            structural,
+        })
+    } else {
+        None
     }
 }
