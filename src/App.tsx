@@ -160,6 +160,27 @@ function buildTabState(
   };
 }
 
+const SIDEBAR_WIDTH_KEY = "inkstone:sidebar-width";
+const DEFAULT_SIDEBAR_WIDTH = 256;
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 440;
+
+function loadSidebarWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (
+      !Number.isNaN(raw) &&
+      raw >= MIN_SIDEBAR_WIDTH &&
+      raw <= MAX_SIDEBAR_WIDTH
+    ) {
+      return Math.round(raw);
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+  return DEFAULT_SIDEBAR_WIDTH;
+}
+
 function App() {
   const [vaultInfo, setVaultInfo] = useState<VaultInfo | null>(null);
   const [recentVaults, setRecentVaults] = useState<string[]>([]);
@@ -169,6 +190,8 @@ function App() {
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("edit");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(loadSidebarWidth);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
   const [activeHeadingIdx, setActiveHeadingIdx] = useState(0);
@@ -256,6 +279,57 @@ function App() {
   const resetPreferences = useCallback(() => {
     setPreferences(DEFAULT_PREFERENCES);
   }, []);
+
+  // Sync dynamic window title with active note, dirty state, and vault name.
+  useEffect(() => {
+    let title = "Inkstone";
+    if (vaultInfo && activeDoc) {
+      const prefix = activeDoc.dirty ? "• " : "";
+      title = `${prefix}${noteDisplayName(activeDoc.path)} — ${vaultInfo.name} — Inkstone`;
+    } else if (vaultInfo) {
+      title = `${vaultInfo.name} — Inkstone`;
+    }
+    document.title = title;
+    void getCurrentWindow()
+      .setTitle(title)
+      .catch(() => {});
+  }, [vaultInfo, activeDoc?.path, activeDoc?.dirty]);
+
+  // Smooth horizontal drag resize for the file tree sidebar.
+  useEffect(() => {
+    if (!resizingSidebar) return;
+    const handleMouseMove = (event: MouseEvent) => {
+      const next = Math.min(
+        MAX_SIDEBAR_WIDTH,
+        Math.max(MIN_SIDEBAR_WIDTH, Math.round(event.clientX)),
+      );
+      setSidebarWidth(next);
+    };
+    const handleMouseUp = () => {
+      setResizingSidebar(false);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [resizingSidebar]);
+
+  useEffect(() => {
+    if (resizingSidebar) return;
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, [sidebarWidth, resizingSidebar]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1450,7 +1524,10 @@ function App() {
       )}
 
       {!zenMode && sidebarOpen && (
-        <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar select-none">
+        <aside
+          style={{ width: sidebarWidth }}
+          className="relative flex shrink-0 flex-col border-r bg-sidebar select-none"
+        >
           <div className="flex h-11 items-center gap-1 border-b px-2">
             <VaultSwitcher
               current={vaultInfo}
@@ -1537,6 +1614,22 @@ function App() {
               </button>
             </div>
           )}
+
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            title="Drag to resize sidebar (double-click to reset)"
+            onMouseDown={(event) => {
+              event.preventDefault();
+              setResizingSidebar(true);
+            }}
+            onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
+            className={cn(
+              "print-hide absolute top-0 right-[-2px] bottom-0 z-30 w-1 cursor-col-resize transition-colors hover:bg-primary/45",
+              resizingSidebar && "bg-primary/60",
+            )}
+          />
         </aside>
       )}
 
