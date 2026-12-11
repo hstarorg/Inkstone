@@ -80,7 +80,7 @@
 
 - [x] 裁剪 `richer-editor` Schema：移除文字颜色（`TextStyle`/`Color`）、段落对齐（`TextAlign`）、高亮色板等非 Markdown 特性；覆盖 `TableCell` / `TableHeader` 为 `content: 'inline*'`；将 Callout 对齐为 GitHub Alerts（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION`）
 - [x] YAML Frontmatter 隔离模块：读取拆离 `rawFrontmatter` 与结构化属性，顶部可折叠属性栏展示；未改动 Frontmatter 时写回原样拼回
-- [x] 自研 `remark`（`mdast`）↔ `ProseMirror Doc` 双向转换层：支持标题、段落、嵌套列表、任务列表、引用、GitHub Alerts、围栏代码块、GFM 表格、图片（相对路径）、分割线及行内标记；为未识别块/HTML 注释/原始 HTML 提供只读保真节点，绝不静默丢弃
+- [x] 自研 `remark`（`mdast`）↔ `ProseMirror Doc` 双向转换层：支持标题、段落、嵌套列表、任务列表、引用、GitHub Alerts、围栏代码块、GFM 表格、图片（相对路径）、分割线及行内标记；为未识别块/HTML 注释/原始 HTML 提供只读保真节点，绝不静默丢弃；支持**块级最小 Diff 原样保存**（未改动顶层块原样切片写回，最小化 `git diff`）
 - [x] 严格脏检查与防抖保存：仅真实用户编辑标记 dirty，500ms 防抖保存 + 切换/关闭前 flush；只读打开文档绝不触发写盘；外部修改与 dirty 状态冲突时弹窗保护
 - [x] 黄金样本集自动化测试（Vitest）：收集 25+ 篇真实复杂 `.md`（嵌套列表、代码块套反引号、表格含 `|` 与行内代码、中英文混排、Frontmatter、HTML 注释、GitHub Alerts、特殊符号转义），验证 `md1 === md2` 严格幂等并接入 `pnpm check`
 
@@ -96,6 +96,8 @@
 - [x] **文档大纲面板（Outline）**：实时提取标题层级、阅读/编辑滚动跟随高亮、点击平滑跳转
 - [x] **写作体验打磨**：复用并精修 Slash 菜单（含中文/拼音别名）、气泡工具栏、代码块语言选择与高亮、查找替换（Cmd/Ctrl+F）、聚焦/打字机模式、字数与预计阅读时长统计
 - [x] **Cmd/Ctrl+K 快速跳转与全文搜索**：融合「按文件名快速打开」与「全文内容检索」，支持高亮片段预览与纯键盘导航
+- [x] **纸墨主题系统**：预置 4 套高对比度纸墨主题（浅色：Xuan Paper / Porcelain；深色：Inkstone / Sumi Night），支持系统深浅色自动跟随与全界面/Prose/代码块色彩统一
+- [x] **多标签页与禅模式**：顶部多标签栏（同名目录消歧、脏态/冲突标示、中键/快捷键关闭与 `Cmd/Ctrl+1..9` 切换）与一键全屏禅模式（`Cmd/Ctrl+Shift+Enter`，悬浮轻提示退出）
 - [x] 全部 UI 文案统一规范英文
 
 **验收**：把 10 篇真实长篇技术/个人笔记目录直接打开，在阅读模式、编辑模式、源码模式间自由切换，排版清晰、无格式抖动、外部 AI 改写文件后无缝刷新。

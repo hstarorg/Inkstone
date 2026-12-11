@@ -10,11 +10,11 @@ import {
   FolderOpen,
   FolderPlus,
   ListTree,
-  Moon,
+  Maximize2,
+  Minimize2,
   PanelLeft,
   Pencil,
   Search,
-  Sun,
 } from "lucide-react";
 import { FileTree, type InlineCreateState } from "@/components/file-tree";
 import { FrontmatterBar } from "@/components/frontmatter-bar";
@@ -26,6 +26,8 @@ import {
 } from "@/components/richer-editor";
 import { SearchPalette } from "@/components/search-palette";
 import { SourceEditor } from "@/components/source-editor";
+import { TabBar, type TabBarItem } from "@/components/tab-bar";
+import { ThemePicker } from "@/components/theme-picker";
 import { Button } from "@/components/ui/button";
 import {
   computeReadingStats,
@@ -33,14 +35,25 @@ import {
   parseMarkdownDocument,
   resolveVaultImagePath,
   serializeMarkdownDocument,
+  type BlockPreservationMap,
   type LineEnding,
 } from "@/lib/markdown";
+import {
+  applyThemeToDocument,
+  loadThemePreference,
+  resolveTheme,
+  saveThemePreference,
+  selectTheme,
+  setFollowSystem,
+  type ThemeId,
+  type ThemePreference,
+} from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { vaultApi, type TreeNode, type VaultInfo } from "@/lib/vault";
 
 type ViewMode = "edit" | "read" | "source";
 
-interface ActiveDocState {
+interface OpenTabState {
   path: string;
   contentHash: string;
   rawMarkdown: string;
@@ -49,10 +62,18 @@ interface ActiveDocState {
   frontmatterError: string | null;
   frontmatterDirty: boolean;
   lineEnding: LineEnding;
+  blockMap: BlockPreservationMap;
   doc: JSONContent;
   dirty: boolean;
   externalRevision: number;
   conflict: boolean;
+}
+
+interface PendingSave {
+  timer: ReturnType<typeof setTimeout>;
+  path: string;
+  markdown: string;
+  expectedHash: string;
 }
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -78,6 +99,11 @@ function folderDisplayName(path: string): string {
   return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
 }
 
+function noteDisplayName(relPath: string): string {
+  const file = relPath.split("/").pop() ?? relPath;
+  return file.replace(/\.(md|markdown)$/i, "");
+}
+
 function findFirstFile(nodes: TreeNode[]): string | null {
   for (const node of nodes) {
     if (node.kind === "file") return node.path;
@@ -97,127 +123,246 @@ function treeContainsFile(nodes: TreeNode[], target: string): boolean {
   return false;
 }
 
-function getInitialDarkTheme(): boolean {
-  const stored = localStorage.getItem("inkstone:theme");
-  if (stored === "dark") return true;
-  if (stored === "light") return false;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+function buildTabState(
+  path: string,
+  content: string,
+  contentHash: string,
+  externalRevision = 0,
+): OpenTabState {
+  const parsed = parseMarkdownDocument(content);
+  return {
+    path,
+    contentHash,
+    rawMarkdown: content,
+    rawFrontmatter: parsed.rawFrontmatter,
+    frontmatterData: parsed.frontmatterData,
+    frontmatterError: parsed.frontmatterError,
+    frontmatterDirty: false,
+    lineEnding: parsed.lineEnding,
+    blockMap: parsed.blockMap,
+    doc: parsed.doc,
+    dirty: false,
+    externalRevision,
+    conflict: false,
+  };
 }
 
 function App() {
   const [vaultInfo, setVaultInfo] = useState<VaultInfo | null>(null);
   const [recentVaults, setRecentVaults] = useState<string[]>([]);
   const [tree, setTree] = useState<TreeNode[]>([]);
-  const [activeDoc, setActiveDoc] = useState<ActiveDocState | null>(null);
+  const [tabs, setTabs] = useState<Record<string, OpenTabState>>({});
+  const [tabOrder, setTabOrder] = useState<string[]>([]);
+  const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("edit");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
   const [activeHeadingIdx, setActiveHeadingIdx] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(
     null,
   );
-  const [darkMode, setDarkMode] = useState(getInitialDarkTheme);
+  const [themePref, setThemePref] = useState<ThemePreference>(() =>
+    loadThemePreference(),
+  );
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
   const [error, setError] = useState<string | null>(null);
 
   const editorRef = useRef<RicherEditorHandle>(null);
-  const activeDocRef = useRef<ActiveDocState | null>(activeDoc);
+  const tabsRef = useRef<Record<string, OpenTabState>>(tabs);
+  const tabOrderRef = useRef<string[]>(tabOrder);
+  const activeTabPathRef = useRef<string | null>(activeTabPath);
   const vaultRef = useRef<string | null>(vaultInfo?.path ?? null);
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  const zenModeRef = useRef<boolean>(zenMode);
+  const searchOpenRef = useRef<boolean>(searchOpen);
+  const preZenPanelsRef = useRef<{ sidebar: boolean; outline: boolean }>({
+    sidebar: true,
+    outline: false,
+  });
+
+  const activeDoc = activeTabPath ? (tabs[activeTabPath] ?? null) : null;
 
   useEffect(() => {
-    activeDocRef.current = activeDoc;
-  }, [activeDoc]);
+    tabsRef.current = tabs;
+  }, [tabs]);
+
+  useEffect(() => {
+    tabOrderRef.current = tabOrder;
+  }, [tabOrder]);
+
+  useEffect(() => {
+    activeTabPathRef.current = activeTabPath;
+  }, [activeTabPath]);
 
   useEffect(() => {
     vaultRef.current = vaultInfo?.path ?? null;
   }, [vaultInfo]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", darkMode);
-    localStorage.setItem("inkstone:theme", darkMode ? "dark" : "light");
-  }, [darkMode]);
+    viewModeRef.current = viewMode;
+  }, [viewMode]);
 
-  const pendingSaveRef = useRef<{
-    timer: ReturnType<typeof setTimeout>;
-    path: string;
-    markdown: string;
-    expectedHash: string;
-  } | null>(null);
+  useEffect(() => {
+    zenModeRef.current = zenMode;
+  }, [zenMode]);
 
-  const cancelPendingSave = useCallback(() => {
-    if (pendingSaveRef.current) {
-      clearTimeout(pendingSaveRef.current.timer);
-      pendingSaveRef.current = null;
-    }
+  useEffect(() => {
+    searchOpenRef.current = searchOpen;
+  }, [searchOpen]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleChange = (event: MediaQueryListEvent) => {
+      setSystemDark(event.matches);
+    };
+    media.addEventListener("change", handleChange);
+    return () => media.removeEventListener("change", handleChange);
   }, []);
 
-  const flushPendingSave = useCallback(async (forceOverwrite = false) => {
-    const pending = pendingSaveRef.current;
-    const vault = vaultRef.current;
-    if (!pending || !vault) return;
+  const activeTheme = useMemo(
+    () => resolveTheme(themePref, systemDark),
+    [themePref, systemDark],
+  );
 
-    clearTimeout(pending.timer);
-    pendingSaveRef.current = null;
+  useEffect(() => {
+    applyThemeToDocument(activeTheme);
+    saveThemePreference(themePref);
+  }, [activeTheme, themePref]);
 
-    try {
-      const result = await vaultApi.writeDoc(
-        vault,
-        pending.path,
-        pending.markdown,
-        forceOverwrite ? null : pending.expectedHash,
-      );
-      setActiveDoc((current) =>
-        current && current.path === result.path
-          ? {
+  const handleSelectTheme = useCallback((id: ThemeId) => {
+    setThemePref((prev) => selectTheme(prev, id));
+  }, []);
+
+  const handleToggleFollowSystem = useCallback(
+    (follow: boolean) => {
+      setThemePref((prev) => setFollowSystem(prev, follow, systemDark));
+    },
+    [systemDark],
+  );
+
+  const toggleZenMode = useCallback(() => {
+    setZenMode((currentlyZen) => {
+      if (!currentlyZen) {
+        preZenPanelsRef.current = {
+          sidebar: sidebarOpen,
+          outline: outlineOpen,
+        };
+        return true;
+      }
+      setSidebarOpen(preZenPanelsRef.current.sidebar);
+      setOutlineOpen(preZenPanelsRef.current.outline);
+      return false;
+    });
+  }, [sidebarOpen, outlineOpen]);
+
+  const pendingSavesRef = useRef<Map<string, PendingSave>>(new Map());
+
+  const cancelPendingSave = useCallback((path?: string) => {
+    if (path) {
+      const pending = pendingSavesRef.current.get(path);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingSavesRef.current.delete(path);
+      }
+      return;
+    }
+    for (const pending of pendingSavesRef.current.values()) {
+      clearTimeout(pending.timer);
+    }
+    pendingSavesRef.current.clear();
+  }, []);
+
+  const flushTabSave = useCallback(
+    async (path: string, forceOverwrite = false) => {
+      const pending = pendingSavesRef.current.get(path);
+      const vault = vaultRef.current;
+      if (!pending || !vault) return;
+
+      clearTimeout(pending.timer);
+      pendingSavesRef.current.delete(path);
+
+      try {
+        const result = await vaultApi.writeDoc(
+          vault,
+          pending.path,
+          pending.markdown,
+          forceOverwrite ? null : pending.expectedHash,
+        );
+        // Refresh block snapshots from the saved markdown so subsequent edits keep minimal diff.
+        const reparsed = parseMarkdownDocument(pending.markdown);
+        setTabs((prev) => {
+          const current = prev[result.path];
+          if (!current) return prev;
+          return {
+            ...prev,
+            [result.path]: {
               ...current,
               contentHash: result.contentHash,
               rawMarkdown: pending.markdown,
+              rawFrontmatter: reparsed.rawFrontmatter,
+              frontmatterDirty: false,
+              blockMap: reparsed.blockMap,
               dirty: false,
               conflict: false,
-            }
-          : current,
-      );
-    } catch (writeError) {
-      const message = String(writeError);
-      if (message.includes("CONFLICT:")) {
-        setActiveDoc((current) =>
-          current && current.path === pending.path
-            ? { ...current, conflict: true, dirty: true }
-            : current,
-        );
-      } else {
-        setError(message);
+            },
+          };
+        });
+      } catch (writeError) {
+        const message = String(writeError);
+        if (message.includes("CONFLICT:")) {
+          setTabs((prev) => {
+            const current = prev[pending.path];
+            if (!current) return prev;
+            return {
+              ...prev,
+              [pending.path]: { ...current, conflict: true, dirty: true },
+            };
+          });
+        } else {
+          setError(message);
+        }
       }
-    }
-  }, []);
+    },
+    [],
+  );
+
+  const flushAllPendingSaves = useCallback(async () => {
+    const paths = Array.from(pendingSavesRef.current.keys());
+    await Promise.all(paths.map((path) => flushTabSave(path)));
+  }, [flushTabSave]);
 
   const scheduleSave = useCallback(
     (path: string, markdown: string, expectedHash: string) => {
-      cancelPendingSave();
-      pendingSaveRef.current = {
+      cancelPendingSave(path);
+      const timer = setTimeout(() => {
+        void flushTabSave(path);
+      }, 500);
+      pendingSavesRef.current.set(path, {
+        timer,
         path,
         markdown,
         expectedHash,
-        timer: setTimeout(() => {
-          void flushPendingSave();
-        }, 500),
-      };
+      });
     },
-    [cancelPendingSave, flushPendingSave],
+    [cancelPendingSave, flushTabSave],
   );
 
-  // Flush any dirty edit before allowing the desktop window to close.
-  const flushRef = useRef(flushPendingSave);
+  // Flush every dirty tab before allowing the desktop window to close.
+  const flushAllRef = useRef(flushAllPendingSaves);
   useEffect(() => {
-    flushRef.current = flushPendingSave;
-  }, [flushPendingSave]);
+    flushAllRef.current = flushAllPendingSaves;
+  }, [flushAllPendingSaves]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     void getCurrentWindow()
       .onCloseRequested(async (event) => {
         event.preventDefault();
-        await flushRef.current();
+        await flushAllRef.current();
         await getCurrentWindow().destroy();
       })
       .then((fn) => {
@@ -237,45 +382,117 @@ function App() {
     }
   }, []);
 
-  const openDocument = useCallback(
-    async (vaultPath: string, relPath: string) => {
-      if (
-        activeDocRef.current?.path === relPath &&
-        !activeDocRef.current.conflict
-      ) {
-        return;
-      }
-      await flushPendingSave();
-      setError(null);
-      try {
-        const payload = await vaultApi.readDoc(vaultPath, relPath);
-        const parsed = parseMarkdownDocument(payload.content);
-        setActiveDoc({
-          path: payload.path,
-          contentHash: payload.contentHash,
-          rawMarkdown: payload.content,
+  const syncSourceTabBeforeLeaving = useCallback((path: string | null) => {
+    if (!path || viewModeRef.current !== "source") return;
+    const current = tabsRef.current[path];
+    if (!current || !current.dirty) return;
+    const parsed = parseMarkdownDocument(current.rawMarkdown);
+    setTabs((prev) => {
+      const tab = prev[path];
+      if (!tab) return prev;
+      return {
+        ...prev,
+        [path]: {
+          ...tab,
           rawFrontmatter: parsed.rawFrontmatter,
           frontmatterData: parsed.frontmatterData,
           frontmatterError: parsed.frontmatterError,
           frontmatterDirty: false,
           lineEnding: parsed.lineEnding,
+          blockMap: parsed.blockMap,
           doc: parsed.doc,
-          dirty: false,
-          externalRevision: 0,
-          conflict: false,
-        });
+          externalRevision: tab.externalRevision + 1,
+        },
+      };
+    });
+  }, []);
+
+  const activateTab = useCallback(
+    async (path: string) => {
+      const currentActive = activeTabPathRef.current;
+      if (currentActive === path) return;
+      if (currentActive) {
+        syncSourceTabBeforeLeaving(currentActive);
+        await flushTabSave(currentActive);
+      }
+      setActiveTabPath(path);
+      setActiveHeadingIdx(0);
+      if (vaultRef.current) {
+        void vaultApi.setLastDoc(vaultRef.current, path);
+      }
+    },
+    [flushTabSave, syncSourceTabBeforeLeaving],
+  );
+
+  const openDocument = useCallback(
+    async (vaultPath: string, relPath: string) => {
+      if (tabsRef.current[relPath]) {
+        await activateTab(relPath);
+        return;
+      }
+
+      const currentActive = activeTabPathRef.current;
+      if (currentActive) {
+        syncSourceTabBeforeLeaving(currentActive);
+        await flushTabSave(currentActive);
+      }
+
+      setError(null);
+      try {
+        const payload = await vaultApi.readDoc(vaultPath, relPath);
+        const tabState = buildTabState(
+          payload.path,
+          payload.content,
+          payload.contentHash,
+        );
+        setTabs((prev) => ({ ...prev, [payload.path]: tabState }));
+        setTabOrder((prev) =>
+          prev.includes(payload.path) ? prev : [...prev, payload.path],
+        );
+        setActiveTabPath(payload.path);
         setActiveHeadingIdx(0);
         void vaultApi.setLastDoc(vaultPath, payload.path);
       } catch (readError) {
         setError(String(readError));
       }
     },
-    [flushPendingSave],
+    [activateTab, flushTabSave, syncSourceTabBeforeLeaving],
+  );
+
+  const closeTab = useCallback(
+    async (path: string) => {
+      await flushTabSave(path);
+      const order = tabOrderRef.current;
+      const idx = order.indexOf(path);
+      if (idx === -1) return;
+
+      const nextOrder = order.filter((p) => p !== path);
+      setTabOrder(nextOrder);
+      setTabs((prev) => {
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
+
+      if (activeTabPathRef.current === path) {
+        const nextActive =
+          nextOrder[Math.min(idx, nextOrder.length - 1)] ?? null;
+        setActiveTabPath(nextActive);
+        setActiveHeadingIdx(0);
+        if (vaultRef.current) {
+          void vaultApi.setLastDoc(vaultRef.current, nextActive);
+        }
+        if (!nextActive && zenModeRef.current) {
+          setZenMode(false);
+        }
+      }
+    },
+    [flushTabSave],
   );
 
   const openVault = useCallback(
     async (path: string) => {
-      await flushPendingSave();
+      await flushAllPendingSaves();
       setError(null);
       try {
         const info = await vaultApi.open(path);
@@ -284,7 +501,10 @@ function App() {
         setVaultInfo(info);
         setTree(nextTree);
         setRecentVaults(recent);
-        setActiveDoc(null);
+        setTabs({});
+        setTabOrder([]);
+        setActiveTabPath(null);
+        setZenMode(false);
 
         const lastDoc = await vaultApi.getLastDoc(info.path);
         const initialDoc =
@@ -298,7 +518,7 @@ function App() {
         setError(`Could not open folder: ${String(openError)}`);
       }
     },
-    [flushPendingSave, openDocument],
+    [flushAllPendingSaves, openDocument],
   );
 
   // Restore last opened vault on startup.
@@ -317,7 +537,7 @@ function App() {
       });
   }, [openVault]);
 
-  // Listen for external filesystem changes (AI agents, external editors, git).
+  // Listen for external filesystem changes across all open tabs.
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     void vaultApi
@@ -329,93 +549,145 @@ function App() {
           void refreshTree(vaultPath);
         }
 
-        const current = activeDocRef.current;
-        if (!current) return;
-        if (!event.changedPaths.includes(current.path)) return;
+        const openMap = tabsRef.current;
+        for (const changedPath of event.changedPaths) {
+          const tab = openMap[changedPath];
+          if (!tab) continue;
 
-        void vaultApi
-          .readDoc(vaultPath, current.path)
-          .then((diskDoc) => {
-            if (diskDoc.contentHash === current.contentHash) return;
+          void vaultApi
+            .readDoc(vaultPath, changedPath)
+            .then((diskDoc) => {
+              const latestTab = tabsRef.current[changedPath];
+              if (!latestTab || diskDoc.contentHash === latestTab.contentHash) {
+                return;
+              }
 
-            if (!current.dirty) {
-              const parsed = parseMarkdownDocument(diskDoc.content);
-              setActiveDoc((prev) =>
-                prev && prev.path === diskDoc.path
-                  ? {
-                      ...prev,
-                      contentHash: diskDoc.contentHash,
-                      rawMarkdown: diskDoc.content,
-                      rawFrontmatter: parsed.rawFrontmatter,
-                      frontmatterData: parsed.frontmatterData,
-                      frontmatterError: parsed.frontmatterError,
-                      frontmatterDirty: false,
-                      lineEnding: parsed.lineEnding,
-                      doc: parsed.doc,
-                      dirty: false,
-                      conflict: false,
-                      externalRevision: prev.externalRevision + 1,
-                    }
-                  : prev,
-              );
-            } else {
-              setActiveDoc((prev) =>
-                prev && prev.path === diskDoc.path
-                  ? { ...prev, conflict: true }
-                  : prev,
-              );
-            }
-          })
-          .catch(() => {
-            // File was likely deleted externally.
-            if (!current.dirty) {
-              setActiveDoc(null);
-            } else {
-              setActiveDoc((prev) =>
-                prev && prev.path === current.path
-                  ? { ...prev, conflict: true }
-                  : prev,
-              );
-            }
-          });
+              if (!latestTab.dirty) {
+                const reloaded = buildTabState(
+                  diskDoc.path,
+                  diskDoc.content,
+                  diskDoc.contentHash,
+                  latestTab.externalRevision + 1,
+                );
+                setTabs((prev) =>
+                  prev[diskDoc.path]
+                    ? { ...prev, [diskDoc.path]: reloaded }
+                    : prev,
+                );
+              } else {
+                setTabs((prev) =>
+                  prev[diskDoc.path]
+                    ? {
+                        ...prev,
+                        [diskDoc.path]: {
+                          ...prev[diskDoc.path],
+                          conflict: true,
+                        },
+                      }
+                    : prev,
+                );
+              }
+            })
+            .catch(() => {
+              const latestTab = tabsRef.current[changedPath];
+              if (!latestTab) return;
+              if (!latestTab.dirty) {
+                void closeTab(changedPath);
+              } else {
+                setTabs((prev) =>
+                  prev[changedPath]
+                    ? {
+                        ...prev,
+                        [changedPath]: {
+                          ...prev[changedPath],
+                          conflict: true,
+                        },
+                      }
+                    : prev,
+                );
+              }
+            });
+        }
       })
       .then((fn) => {
         unlisten = fn;
       });
     return () => unlisten?.();
-  }, [refreshTree]);
+  }, [closeTab, refreshTree]);
 
   // Global cross-platform keyboard shortcuts (Cmd on macOS, Ctrl on Windows/Linux).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        zenModeRef.current &&
+        !searchOpenRef.current
+      ) {
+        event.preventDefault();
+        toggleZenMode();
+        return;
+      }
+
+      // Ctrl+Tab / Ctrl+Shift+Tab cycles open tabs.
+      if (event.ctrlKey && !event.metaKey && event.key === "Tab") {
+        const order = tabOrderRef.current;
+        if (order.length > 1 && activeTabPathRef.current) {
+          event.preventDefault();
+          const idx = order.indexOf(activeTabPathRef.current);
+          const delta = event.shiftKey ? -1 : 1;
+          const nextIdx = (idx + delta + order.length) % order.length;
+          void activateTab(order[nextIdx]);
+        }
+        return;
+      }
+
       const mod = event.metaKey || event.ctrlKey;
       if (!mod) return;
       const key = event.key.toLowerCase();
 
-      if (key === "k" && vaultRef.current) {
+      if (key === "enter" && event.shiftKey && activeTabPathRef.current) {
+        event.preventDefault();
+        toggleZenMode();
+      } else if (key === "k" && vaultRef.current) {
         event.preventDefault();
         setSearchOpen((open) => !open);
-      } else if (key === "e" && activeDocRef.current) {
+      } else if (key === "e" && activeTabPathRef.current) {
         event.preventDefault();
         setViewMode((prev) => (prev === "read" ? "edit" : "read"));
-      } else if (key === "\\" && vaultRef.current) {
+      } else if (key === "\\" && vaultRef.current && !zenModeRef.current) {
         event.preventDefault();
         setSidebarOpen((open) => !open);
-      } else if (key === "o" && event.shiftKey && activeDocRef.current) {
+      } else if (
+        key === "o" &&
+        event.shiftKey &&
+        activeTabPathRef.current &&
+        !zenModeRef.current
+      ) {
         event.preventDefault();
         setOutlineOpen((open) => !open);
       } else if (key === "n" && vaultRef.current) {
         event.preventDefault();
+        if (zenModeRef.current) setZenMode(false);
         setSidebarOpen(true);
         setInlineCreate({ parentDir: "", kind: "file" });
-      } else if (key === "s" && activeDocRef.current) {
+      } else if (key === "w" && activeTabPathRef.current) {
         event.preventDefault();
-        void flushPendingSave();
+        void closeTab(activeTabPathRef.current);
+      } else if (key === "s" && activeTabPathRef.current) {
+        event.preventDefault();
+        void flushTabSave(activeTabPathRef.current);
+      } else if (/^[1-9]$/.test(key) && tabOrderRef.current.length > 0) {
+        event.preventDefault();
+        const order = tabOrderRef.current;
+        const idx = key === "9" ? order.length - 1 : Number(key) - 1;
+        if (order[idx]) {
+          void activateTab(order[idx]);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [flushPendingSave]);
+  }, [activateTab, closeTab, flushTabSave, toggleZenMode]);
 
   const pickFolder = async () => {
     setError(null);
@@ -431,27 +703,30 @@ function App() {
 
   const switchMode = (nextMode: ViewMode) => {
     if (nextMode === viewMode) return;
-    const current = activeDocRef.current;
+    const activePath = activeTabPathRef.current;
+    const current = activePath ? tabsRef.current[activePath] : null;
 
     if (current && viewMode === "source" && nextMode !== "source") {
-      // Sync edits made in raw Source mode back into ProseMirror doc without losing dirty state.
       const parsed = parseMarkdownDocument(current.rawMarkdown);
-      setActiveDoc((prev) =>
-        prev
-          ? {
-              ...prev,
-              rawFrontmatter: parsed.rawFrontmatter,
-              frontmatterData: parsed.frontmatterData,
-              frontmatterError: parsed.frontmatterError,
-              frontmatterDirty: false,
-              lineEnding: parsed.lineEnding,
-              doc: parsed.doc,
-              externalRevision: prev.externalRevision + 1,
-            }
-          : prev,
-      );
+      setTabs((prev) => {
+        const tab = prev[current.path];
+        if (!tab) return prev;
+        return {
+          ...prev,
+          [current.path]: {
+            ...tab,
+            rawFrontmatter: parsed.rawFrontmatter,
+            frontmatterData: parsed.frontmatterData,
+            frontmatterError: parsed.frontmatterError,
+            frontmatterDirty: false,
+            lineEnding: parsed.lineEnding,
+            blockMap: parsed.blockMap,
+            doc: parsed.doc,
+            externalRevision: tab.externalRevision + 1,
+          },
+        };
+      });
     } else if (current && viewMode !== "source" && nextMode === "source") {
-      // Refresh rawMarkdown only if document is dirty; clean files show exact disk bytes.
       if (current.dirty) {
         const serialized = serializeMarkdownDocument({
           doc: current.doc,
@@ -459,9 +734,18 @@ function App() {
           frontmatterData: current.frontmatterData,
           frontmatterDirty: current.frontmatterDirty,
           lineEnding: current.lineEnding,
+          blockMap: current.blockMap,
         });
-        setActiveDoc((prev) =>
-          prev ? { ...prev, rawMarkdown: serialized } : prev,
+        setTabs((prev) =>
+          prev[current.path]
+            ? {
+                ...prev,
+                [current.path]: {
+                  ...prev[current.path],
+                  rawMarkdown: serialized,
+                },
+              }
+            : prev,
         );
       }
     }
@@ -471,7 +755,8 @@ function App() {
 
   const handleEditorChange = useCallback(
     (nextDoc: JSONContent) => {
-      const current = activeDocRef.current;
+      const path = activeTabPathRef.current;
+      const current = path ? tabsRef.current[path] : null;
       if (!current) return;
 
       const serialized = serializeMarkdownDocument({
@@ -480,15 +765,19 @@ function App() {
         frontmatterData: current.frontmatterData,
         frontmatterDirty: current.frontmatterDirty,
         lineEnding: current.lineEnding,
+        blockMap: current.blockMap,
       });
 
-      setActiveDoc((prev) =>
-        prev && prev.path === current.path
+      setTabs((prev) =>
+        prev[current.path]
           ? {
               ...prev,
-              doc: nextDoc,
-              rawMarkdown: serialized,
-              dirty: true,
+              [current.path]: {
+                ...prev[current.path],
+                doc: nextDoc,
+                rawMarkdown: serialized,
+                dirty: true,
+              },
             }
           : prev,
       );
@@ -500,7 +789,8 @@ function App() {
 
   const handleFrontmatterChange = useCallback(
     (nextData: Record<string, unknown>) => {
-      const current = activeDocRef.current;
+      const path = activeTabPathRef.current;
+      const current = path ? tabsRef.current[path] : null;
       if (!current) return;
 
       const serialized = serializeMarkdownDocument({
@@ -509,16 +799,20 @@ function App() {
         frontmatterData: nextData,
         frontmatterDirty: true,
         lineEnding: current.lineEnding,
+        blockMap: current.blockMap,
       });
 
-      setActiveDoc((prev) =>
-        prev && prev.path === current.path
+      setTabs((prev) =>
+        prev[current.path]
           ? {
               ...prev,
-              frontmatterData: nextData,
-              frontmatterDirty: true,
-              rawMarkdown: serialized,
-              dirty: true,
+              [current.path]: {
+                ...prev[current.path],
+                frontmatterData: nextData,
+                frontmatterDirty: true,
+                rawMarkdown: serialized,
+                dirty: true,
+              },
             }
           : prev,
       );
@@ -530,15 +824,19 @@ function App() {
 
   const handleSourceChange = useCallback(
     (nextRaw: string) => {
-      const current = activeDocRef.current;
+      const path = activeTabPathRef.current;
+      const current = path ? tabsRef.current[path] : null;
       if (!current) return;
 
-      setActiveDoc((prev) =>
-        prev && prev.path === current.path
+      setTabs((prev) =>
+        prev[current.path]
           ? {
               ...prev,
-              rawMarkdown: nextRaw,
-              dirty: true,
+              [current.path]: {
+                ...prev[current.path],
+                rawMarkdown: nextRaw,
+                dirty: true,
+              },
             }
           : prev,
       );
@@ -550,44 +848,68 @@ function App() {
 
   const reloadActiveFromDisk = async () => {
     const vault = vaultRef.current;
-    const current = activeDocRef.current;
+    const path = activeTabPathRef.current;
+    const current = path ? tabsRef.current[path] : null;
     if (!vault || !current) return;
 
-    cancelPendingSave();
+    cancelPendingSave(current.path);
     try {
       const diskDoc = await vaultApi.readDoc(vault, current.path);
-      const parsed = parseMarkdownDocument(diskDoc.content);
-      setActiveDoc({
-        path: diskDoc.path,
-        contentHash: diskDoc.contentHash,
-        rawMarkdown: diskDoc.content,
-        rawFrontmatter: parsed.rawFrontmatter,
-        frontmatterData: parsed.frontmatterData,
-        frontmatterError: parsed.frontmatterError,
-        frontmatterDirty: false,
-        lineEnding: parsed.lineEnding,
-        doc: parsed.doc,
-        dirty: false,
-        conflict: false,
-        externalRevision: current.externalRevision + 1,
-      });
+      const reloaded = buildTabState(
+        diskDoc.path,
+        diskDoc.content,
+        diskDoc.contentHash,
+        current.externalRevision + 1,
+      );
+      setTabs((prev) => ({ ...prev, [diskDoc.path]: reloaded }));
     } catch (readError) {
       setError(String(readError));
     }
   };
 
   const overwriteDiskWithLocal = async () => {
-    const current = activeDocRef.current;
+    const path = activeTabPathRef.current;
+    const current = path ? tabsRef.current[path] : null;
     if (!current) return;
 
-    pendingSaveRef.current = {
+    pendingSavesRef.current.set(current.path, {
       path: current.path,
       markdown: current.rawMarkdown,
       expectedHash: current.contentHash,
       timer: setTimeout(() => {}, 0),
-    };
-    await flushPendingSave(true);
+    });
+    await flushTabSave(current.path, true);
   };
+
+  const remapOpenTabsPath = useCallback(
+    (oldPath: string, newPath: string, isFolder: boolean) => {
+      const vault = vaultRef.current;
+      const matches = (p: string) =>
+        p === oldPath || (isFolder && p.startsWith(`${oldPath}/`));
+      const rewrite = (p: string) =>
+        p === oldPath ? newPath : `${newPath}${p.slice(oldPath.length)}`;
+
+      setTabs((prev) => {
+        const next: Record<string, OpenTabState> = {};
+        for (const [key, tab] of Object.entries(prev)) {
+          if (matches(key)) {
+            const updated = rewrite(key);
+            next[updated] = { ...tab, path: updated };
+          } else {
+            next[key] = tab;
+          }
+        }
+        return next;
+      });
+      setTabOrder((prev) => prev.map((p) => (matches(p) ? rewrite(p) : p)));
+      if (activeTabPathRef.current && matches(activeTabPathRef.current)) {
+        const updatedActive = rewrite(activeTabPathRef.current);
+        setActiveTabPath(updatedActive);
+        if (vault) void vaultApi.setLastDoc(vault, updatedActive);
+      }
+    },
+    [],
+  );
 
   const handleCommitCreate = async (
     parentDir: string,
@@ -632,24 +954,11 @@ function App() {
     const newPath = parent ? `${parent}/${finalName}` : finalName;
     if (newPath === oldPath) return;
 
-    await flushPendingSave();
+    await flushAllPendingSaves();
     try {
       const renamed = await vaultApi.renameEntry(vault, oldPath, newPath);
       await refreshTree(vault);
-
-      const current = activeDocRef.current;
-      if (current) {
-        if (current.path === oldPath) {
-          setActiveDoc((prev) => (prev ? { ...prev, path: renamed } : prev));
-          void vaultApi.setLastDoc(vault, renamed);
-        } else if (isFolder && current.path.startsWith(`${oldPath}/`)) {
-          const updatedPath = `${renamed}${current.path.slice(oldPath.length)}`;
-          setActiveDoc((prev) =>
-            prev ? { ...prev, path: updatedPath } : prev,
-          );
-          void vaultApi.setLastDoc(vault, updatedPath);
-        }
-      }
+      remapOpenTabsPath(oldPath, renamed, isFolder);
     } catch (renameError) {
       setError(String(renameError));
     }
@@ -664,23 +973,12 @@ function App() {
     const newPath = targetFolder ? `${targetFolder}/${name}` : name;
     if (newPath === oldPath) return;
 
-    await flushPendingSave();
+    await flushAllPendingSaves();
     try {
       const moved = await vaultApi.renameEntry(vault, oldPath, newPath);
       await refreshTree(vault);
-      const current = activeDocRef.current;
-      if (current) {
-        if (current.path === oldPath) {
-          setActiveDoc((prev) => (prev ? { ...prev, path: moved } : prev));
-          void vaultApi.setLastDoc(vault, moved);
-        } else if (current.path.startsWith(`${oldPath}/`)) {
-          const updatedPath = `${moved}${current.path.slice(oldPath.length)}`;
-          setActiveDoc((prev) =>
-            prev ? { ...prev, path: updatedPath } : prev,
-          );
-          void vaultApi.setLastDoc(vault, updatedPath);
-        }
-      }
+      const isFolder = !/\.(md|markdown)$/i.test(oldPath);
+      remapOpenTabsPath(oldPath, moved, isFolder);
     } catch (moveError) {
       setError(String(moveError));
     }
@@ -698,26 +996,36 @@ function App() {
     );
     if (!confirmed) return;
 
-    const current = activeDocRef.current;
-    if (
-      current &&
-      (current.path === path ||
-        (isFolder && current.path.startsWith(`${path}/`)))
-    ) {
-      cancelPendingSave();
+    const affected = tabOrderRef.current.filter(
+      (p) => p === path || (isFolder && p.startsWith(`${path}/`)),
+    );
+    for (const p of affected) {
+      cancelPendingSave(p);
     }
 
     setError(null);
     try {
       await vaultApi.deleteEntry(vault, path);
       await refreshTree(vault);
-      if (
-        current &&
-        (current.path === path ||
-          (isFolder && current.path.startsWith(`${path}/`)))
-      ) {
-        setActiveDoc(null);
-        void vaultApi.setLastDoc(vault, null);
+      if (affected.length > 0) {
+        const affectedSet = new Set(affected);
+        const remaining = tabOrderRef.current.filter(
+          (p) => !affectedSet.has(p),
+        );
+        setTabOrder(remaining);
+        setTabs((prev) => {
+          const next = { ...prev };
+          for (const p of affected) delete next[p];
+          return next;
+        });
+        if (
+          activeTabPathRef.current &&
+          affectedSet.has(activeTabPathRef.current)
+        ) {
+          const nextActive = remaining[0] ?? null;
+          setActiveTabPath(nextActive);
+          void vaultApi.setLastDoc(vault, nextActive);
+        }
       }
     } catch (deleteError) {
       setError(String(deleteError));
@@ -726,12 +1034,12 @@ function App() {
 
   const uploadImage = useCallback(async (file: File) => {
     const vault = vaultRef.current;
-    const current = activeDocRef.current;
-    if (!vault || !current) throw new Error("No active document");
+    const docPath = activeTabPathRef.current;
+    if (!vault || !docPath) throw new Error("No active document");
     const ext = EXT_BY_MIME[file.type] ?? file.name.split(".").pop() ?? "png";
     return vaultApi.saveAsset(
       vault,
-      current.path,
+      docPath,
       toBase64(await file.arrayBuffer()),
       ext,
     );
@@ -761,10 +1069,32 @@ function App() {
     [activeDoc],
   );
 
+  const tabBarItems: TabBarItem[] = useMemo(
+    () =>
+      tabOrder
+        .map((path) => tabs[path])
+        .filter((tab): tab is OpenTabState => Boolean(tab))
+        .map((tab) => ({
+          path: tab.path,
+          displayName: noteDisplayName(tab.path),
+          dirty: tab.dirty,
+          conflict: tab.conflict,
+        })),
+    [tabOrder, tabs],
+  );
+
   // Welcome screen when no folder is open.
   if (!vaultInfo) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-foreground">
+      <div className="relative flex h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-foreground">
+        <div className="absolute top-3 right-3">
+          <ThemePicker
+            preference={themePref}
+            activePreset={activeTheme}
+            onSelectTheme={handleSelectTheme}
+            onToggleFollowSystem={handleToggleFollowSystem}
+          />
+        </div>
         <div className="flex flex-col items-center gap-3 text-center">
           <img
             src="/logo.svg"
@@ -820,7 +1150,7 @@ function App() {
   const breadcrumbs = activeDoc ? activeDoc.path.split("/") : [];
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background text-foreground">
+    <div className="relative flex h-screen overflow-hidden bg-background text-foreground">
       {searchOpen && (
         <SearchPalette
           onOpen={(path) => void openDocument(vaultInfo.path, path)}
@@ -828,7 +1158,7 @@ function App() {
         />
       )}
 
-      {sidebarOpen && (
+      {!zenMode && sidebarOpen && (
         <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar select-none">
           <div className="flex h-11 items-center gap-1.5 border-b px-3">
             <img src="/logo.svg" alt="" className="size-5 shrink-0 rounded" />
@@ -921,140 +1251,185 @@ function App() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background/80 px-3 backdrop-blur-xs">
-          <div className="flex min-w-0 items-center gap-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7 shrink-0"
-              aria-label="Toggle sidebar"
-              title="Toggle sidebar (Cmd/Ctrl+\)"
-              onClick={() => setSidebarOpen((open) => !open)}
-            >
-              <PanelLeft className="size-4" />
-            </Button>
-            {activeDoc ? (
-              <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                {breadcrumbs.map((segment, index) => (
-                  <span
-                    key={`${segment}-${index}`}
-                    className="flex min-w-0 items-center gap-1.5"
-                  >
-                    {index > 0 && <span className="opacity-40">/</span>}
-                    <span
-                      className={cn(
-                        "truncate",
-                        index === breadcrumbs.length - 1 &&
-                          "font-medium text-foreground",
-                      )}
-                    >
-                      {segment}
-                    </span>
-                  </span>
-                ))}
-                {activeDoc.dirty && (
-                  <span
-                    className="ml-1 size-1.5 shrink-0 rounded-full bg-amber-500"
-                    title="Unsaved changes"
-                  />
-                )}
-              </div>
-            ) : (
-              <span className="text-xs text-muted-foreground">
-                {vaultInfo.name}
-              </span>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            {activeDoc && (
-              <div
-                role="tablist"
-                aria-label="View mode"
-                className="flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === "read"}
-                  onClick={() => switchMode("read")}
-                  title="Reading view (Cmd/Ctrl+E)"
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
-                    viewMode === "read"
-                      ? "bg-background font-medium text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <BookOpen className="size-3.5" />
-                  <span>Read</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === "edit"}
-                  onClick={() => switchMode("edit")}
-                  title="Edit view (Cmd/Ctrl+E)"
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
-                    viewMode === "edit"
-                      ? "bg-background font-medium text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <Pencil className="size-3.5" />
-                  <span>Edit</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === "source"}
-                  onClick={() => switchMode("source")}
-                  title="Raw Markdown source"
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
-                    viewMode === "source"
-                      ? "bg-background font-medium text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <Code2 className="size-3.5" />
-                  <span>Source</span>
-                </button>
-              </div>
-            )}
-
-            {activeDoc && (
+        {!zenMode && (
+          <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background/80 px-3 backdrop-blur-xs">
+            <div className="flex min-w-0 items-center gap-2">
               <Button
-                variant={outlineOpen ? "secondary" : "ghost"}
+                variant="ghost"
                 size="icon"
-                className="size-7"
-                aria-label="Toggle outline"
-                title="Toggle outline (Cmd/Ctrl+Shift+O)"
-                onClick={() => setOutlineOpen((open) => !open)}
+                className="size-7 shrink-0"
+                aria-label="Toggle sidebar"
+                title="Toggle sidebar (Cmd/Ctrl+\)"
+                onClick={() => setSidebarOpen((open) => !open)}
               >
-                <ListTree className="size-4" />
+                <PanelLeft className="size-4" />
               </Button>
-            )}
-
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              aria-label="Toggle color theme"
-              title={
-                darkMode ? "Switch to light theme" : "Switch to dark theme"
-              }
-              onClick={() => setDarkMode((d) => !d)}
-            >
-              {darkMode ? (
-                <Sun className="size-4" />
+              {activeDoc ? (
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  {breadcrumbs.map((segment, index) => (
+                    <span
+                      key={`${segment}-${index}`}
+                      className="flex min-w-0 items-center gap-1.5"
+                    >
+                      {index > 0 && <span className="opacity-40">/</span>}
+                      <span
+                        className={cn(
+                          "truncate",
+                          index === breadcrumbs.length - 1 &&
+                            "font-medium text-foreground",
+                        )}
+                      >
+                        {segment}
+                      </span>
+                    </span>
+                  ))}
+                  {activeDoc.dirty && (
+                    <span
+                      className="ml-1 size-1.5 shrink-0 rounded-full bg-amber-500"
+                      title="Unsaved changes"
+                    />
+                  )}
+                </div>
               ) : (
-                <Moon className="size-4" />
+                <span className="text-xs text-muted-foreground">
+                  {vaultInfo.name}
+                </span>
               )}
-            </Button>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {activeDoc && (
+                <div
+                  role="tablist"
+                  aria-label="View mode"
+                  className="flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === "read"}
+                    onClick={() => switchMode("read")}
+                    title="Reading view (Cmd/Ctrl+E)"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                      viewMode === "read"
+                        ? "bg-background font-medium text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <BookOpen className="size-3.5" />
+                    <span>Read</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === "edit"}
+                    onClick={() => switchMode("edit")}
+                    title="Edit view (Cmd/Ctrl+E)"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                      viewMode === "edit"
+                        ? "bg-background font-medium text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Pencil className="size-3.5" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === "source"}
+                    onClick={() => switchMode("source")}
+                    title="Raw Markdown source"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                      viewMode === "source"
+                        ? "bg-background font-medium text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Code2 className="size-3.5" />
+                    <span>Source</span>
+                  </button>
+                </div>
+              )}
+
+              {activeDoc && (
+                <>
+                  <Button
+                    variant={outlineOpen ? "secondary" : "ghost"}
+                    size="icon"
+                    className="size-7"
+                    aria-label="Toggle outline"
+                    title="Toggle outline (Cmd/Ctrl+Shift+O)"
+                    onClick={() => setOutlineOpen((open) => !open)}
+                  >
+                    <ListTree className="size-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    aria-label="Enter Zen mode"
+                    title="Zen mode (Cmd/Ctrl+Shift+Enter)"
+                    onClick={toggleZenMode}
+                  >
+                    <Maximize2 className="size-3.5" />
+                  </Button>
+                </>
+              )}
+
+              <ThemePicker
+                preference={themePref}
+                activePreset={activeTheme}
+                onSelectTheme={handleSelectTheme}
+                onToggleFollowSystem={handleToggleFollowSystem}
+              />
+            </div>
+          </header>
+        )}
+
+        {!zenMode && (
+          <TabBar
+            tabs={tabBarItems}
+            activePath={activeTabPath}
+            onSelect={(path) => void activateTab(path)}
+            onClose={(path) => void closeTab(path)}
+          />
+        )}
+
+        {zenMode && activeDoc && (
+          <div className="fixed top-3 right-4 z-40 flex items-center gap-1.5 rounded-lg border bg-popover/90 px-2 py-1 text-xs opacity-25 shadow-sm backdrop-blur-xs transition-opacity hover:opacity-100 focus-within:opacity-100">
+            <button
+              type="button"
+              onClick={() => switchMode(viewMode === "read" ? "edit" : "read")}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              {viewMode === "read" ? (
+                <>
+                  <Pencil className="size-3" />
+                  <span>Edit</span>
+                </>
+              ) : (
+                <>
+                  <BookOpen className="size-3" />
+                  <span>Read</span>
+                </>
+              )}
+            </button>
+            <div className="h-3.5 w-px bg-border" />
+            <button
+              type="button"
+              onClick={toggleZenMode}
+              title="Exit Zen mode (Esc)"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <Minimize2 className="size-3" />
+              <span>Exit Zen</span>
+            </button>
           </div>
-        </header>
+        )}
 
         {activeDoc?.conflict && (
           <div className="flex items-center justify-between gap-3 border-b bg-amber-500/15 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
@@ -1147,7 +1522,7 @@ function App() {
             )}
           </main>
 
-          {activeDoc && outlineOpen && (
+          {!zenMode && activeDoc && outlineOpen && (
             <OutlinePanel
               headings={headings}
               activeIndex={activeHeadingIdx}

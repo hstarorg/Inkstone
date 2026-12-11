@@ -63,15 +63,18 @@ pnpm tauri dev
 
 ### Keyboard shortcuts
 
-| Shortcut               | Action                            |
-| ---------------------- | --------------------------------- |
-| `Cmd/Ctrl + K`         | Quick switcher & full-text search |
-| `Cmd/Ctrl + E`         | Toggle Read / Edit mode           |
-| `Cmd/Ctrl + \`         | Toggle file tree sidebar          |
-| `Cmd/Ctrl + Shift + O` | Toggle document outline           |
-| `Cmd/Ctrl + F`         | Find & replace in current note    |
-| `Cmd/Ctrl + N`         | New Markdown note                 |
-| `Cmd/Ctrl + S`         | Flush save immediately            |
+| Shortcut                   | Action                            |
+| -------------------------- | --------------------------------- |
+| `Cmd/Ctrl + K`             | Quick switcher & full-text search |
+| `Cmd/Ctrl + E`             | Toggle Read / Edit mode           |
+| `Cmd/Ctrl + Shift + Enter` | Toggle Zen mode (`Esc` to exit)   |
+| `Cmd/Ctrl + W`             | Close active tab                  |
+| `Cmd/Ctrl + 1–9`           | Switch open tab                   |
+| `Cmd/Ctrl + \`             | Toggle file tree sidebar          |
+| `Cmd/Ctrl + Shift + O`     | Toggle document outline           |
+| `Cmd/Ctrl + F`             | Find & replace in current note    |
+| `Cmd/Ctrl + N`             | New Markdown note                 |
+| `Cmd/Ctrl + S`             | Flush save immediately            |
 
 ## Docs & roadmap
 
