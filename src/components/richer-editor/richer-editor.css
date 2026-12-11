@@ -72,13 +72,31 @@
 
 .inkstone-reading-view .tiptap a {
   cursor: pointer;
+  color: var(--ink-accent);
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--ink-accent) 42%, transparent);
 }
 
 .inkstone-reading-view .tiptap a:hover {
-  text-decoration-color: currentColor;
+  text-decoration-color: var(--ink-accent);
+}
+
+.tiptap a {
+  color: var(--ink-accent);
+}
+
+.tiptap :not(pre) > code {
+  background: var(--inline-code-bg);
+  padding: 0.14em 0.38em;
+  border-radius: 0.3em;
+  font-weight: 450;
+  font-size: 0.875em;
+}
+
+.tiptap :not(pre) > code::before,
+.tiptap :not(pre) > code::after {
+  content: none;
 }
 
 .tiptap ul,
@@ -294,6 +312,8 @@
 .tiptap .code-block pre {
   margin: 0;
   border-radius: 0.55rem;
+  background: var(--code-bg);
+  color: var(--code-fg);
 }
 
 .tiptap .code-block-controls {
