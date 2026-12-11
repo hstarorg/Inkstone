@@ -90,17 +90,74 @@ pub fn normalize_rel_posix(rel: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
+#[cfg(windows)]
+fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
+    if let Some(s) = path.to_str() {
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            let bytes = rest.as_bytes();
+            if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    path
+}
+
+#[cfg(not(windows))]
+fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
+    path
+}
+
+pub fn canonicalize_clean(path: &Path) -> Result<PathBuf, String> {
+    fs::canonicalize(path)
+        .map(strip_windows_verbatim)
+        .map_err(|err| err.to_string())
+}
+
+fn canonicalize_allowing_missing(path: &Path) -> Option<PathBuf> {
+    if let Ok(clean) = canonicalize_clean(path) {
+        return Some(clean);
+    }
+    let mut tail = Vec::new();
+    let mut cur = path;
+    while let Some(name) = cur.file_name() {
+        tail.push(name.to_os_string());
+        match cur.parent() {
+            Some(parent) => {
+                cur = parent;
+                if let Ok(mut base) = canonicalize_clean(cur) {
+                    for seg in tail.into_iter().rev() {
+                        base.push(seg);
+                    }
+                    return Some(base);
+                }
+            }
+            None => break,
+        }
+    }
+    None
+}
+
 pub fn resolve_vault_path(vault_root: &Path, rel_posix: &str) -> Result<PathBuf, String> {
     let normalized = normalize_rel_posix(rel_posix)?;
-    let canonical_root = fs::canonicalize(vault_root)
+    let canonical_root = canonicalize_clean(vault_root)
         .map_err(|err| format!("failed to resolve vault root: {err}"))?;
 
     let mut target = canonical_root.clone();
     for segment in normalized.split('/') {
         target.push(segment);
+        // Reject both existing and dangling symlinks along the resolved path.
+        if let Ok(meta) = fs::symlink_metadata(&target) {
+            if meta.file_type().is_symlink() {
+                return Err("symlinks are not allowed inside vault paths".to_string());
+            }
+        }
     }
 
-    // Walk up to the nearest existing ancestor and verify symlinks cannot escape vault_root.
+    // Walk up to the nearest existing ancestor and verify resolution cannot escape vault_root.
     let mut probe = target.as_path();
     while !probe.exists() {
         match probe.parent() {
@@ -110,7 +167,7 @@ pub fn resolve_vault_path(vault_root: &Path, rel_posix: &str) -> Result<PathBuf,
     }
     if probe.exists() {
         let canonical_probe =
-            fs::canonicalize(probe).map_err(|err| format!("failed to resolve path: {err}"))?;
+            canonicalize_clean(probe).map_err(|err| format!("failed to resolve path: {err}"))?;
         if !canonical_probe.starts_with(&canonical_root) {
             return Err("path escapes vault directory".to_string());
         }
@@ -120,17 +177,18 @@ pub fn resolve_vault_path(vault_root: &Path, rel_posix: &str) -> Result<PathBuf,
 }
 
 pub fn to_rel_posix(vault_root: &Path, abs_path: &Path) -> Result<String, String> {
-    let canonical_root = fs::canonicalize(vault_root)
+    let canonical_root = canonicalize_clean(vault_root)
         .map_err(|err| format!("failed to resolve vault root: {err}"))?;
-    let stripped = if let Ok(canonical_abs) = fs::canonicalize(abs_path) {
+    let stripped = if let Some(canonical_abs) = canonicalize_allowing_missing(abs_path) {
         canonical_abs
             .strip_prefix(&canonical_root)
             .map(Path::to_path_buf)
             .map_err(|_| "path is outside vault".to_string())?
     } else {
-        abs_path
+        let clean_abs = strip_windows_verbatim(abs_path.to_path_buf());
+        clean_abs
             .strip_prefix(&canonical_root)
-            .or_else(|_| abs_path.strip_prefix(vault_root))
+            .or_else(|_| clean_abs.strip_prefix(vault_root))
             .map(Path::to_path_buf)
             .map_err(|_| "path is outside vault".to_string())?
     };
@@ -195,17 +253,14 @@ pub fn atomic_write(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = target
         .parent()
         .ok_or_else(|| "target path has no parent directory".to_string())?;
-    let file_name = target
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| "target path has invalid file name".to_string())?;
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let tmp_name = format!("{file_name}{TEMP_MARKER}{pid}-{nanos}-{seq}");
+    // Fixed-length temp name avoids ENAMETOOLONG for long UTF-8/CJK filenames.
+    let tmp_name = format!("{TEMP_MARKER}{pid}-{nanos}-{seq}");
     let tmp_path = parent.join(tmp_name);
 
     let write_result = (|| -> Result<(), String> {
@@ -316,5 +371,18 @@ mod tests {
 
         sweep_temp_files(vault_dir.path());
         assert!(outside_tmp.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_dangling_symlinks_in_resolve_vault_path() {
+        use std::os::unix::fs::symlink;
+
+        let vault_dir = tempfile::tempdir().unwrap();
+        let outside_missing = vault_dir.path().join("../outside-missing.md");
+        let dangling = vault_dir.path().join("dangling.md");
+        symlink(&outside_missing, &dangling).unwrap();
+
+        assert!(resolve_vault_path(vault_dir.path(), "dangling.md").is_err());
     }
 }

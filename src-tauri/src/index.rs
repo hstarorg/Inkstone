@@ -1,4 +1,6 @@
-use crate::paths::{display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms};
+use crate::paths::{
+    canonicalize_clean, display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms,
+};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -41,7 +43,7 @@ pub struct SearchHit {
 
 impl SearchIndex {
     pub fn rebuild(&self, vault: &str) -> Result<(), String> {
-        let root = fs::canonicalize(vault).map_err(|err| err.to_string())?;
+        let root = canonicalize_clean(Path::new(vault))?;
         let mut docs = HashMap::new();
         collect_docs(&root, "", &mut docs);
 
@@ -51,6 +53,16 @@ impl SearchIndex {
             .map_err(|_| "search index lock poisoned".to_string())?;
         guard.docs = docs;
         Ok(())
+    }
+
+    pub fn index_dir(&self, abs_dir: &Path, rel_prefix: &str) {
+        let mut found = HashMap::new();
+        collect_docs(abs_dir, rel_prefix, &mut found);
+        if let Ok(mut guard) = self.inner.write() {
+            for (k, v) in found {
+                guard.docs.insert(k, v);
+            }
+        }
     }
 
     pub fn upsert_doc(&self, rel_path: String, content: String, mtime_ms: u64) {

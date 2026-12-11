@@ -1,4 +1,6 @@
-use crate::paths::{atomic_write, normalize_rel_posix, relative_markdown_path, sha256_hex};
+use crate::paths::{
+    atomic_write, normalize_rel_posix, relative_markdown_path, resolve_vault_path, sha256_hex,
+};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use std::fs;
@@ -33,10 +35,10 @@ pub fn save_asset(
     let safe_ext = sanitize_ext(ext);
     let asset_rel = format!("assets/{hash_prefix}.{safe_ext}");
 
-    let canonical_root = fs::canonicalize(Path::new(vault)).map_err(|err| err.to_string())?;
-    let assets_dir = canonical_root.join("assets");
-    fs::create_dir_all(&assets_dir).map_err(|err| err.to_string())?;
-    let abs = assets_dir.join(format!("{hash_prefix}.{safe_ext}"));
+    let abs = resolve_vault_path(Path::new(vault), &asset_rel)?;
+    if let Some(assets_dir) = abs.parent() {
+        fs::create_dir_all(assets_dir).map_err(|err| err.to_string())?;
+    }
 
     if !abs.exists() {
         atomic_write(&abs, &bytes)?;

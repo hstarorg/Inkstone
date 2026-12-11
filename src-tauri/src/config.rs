@@ -3,9 +3,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use tauri::Manager;
 
 const MAX_RECENT_VAULTS: usize = 10;
+static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,7 +29,7 @@ fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("config.json"))
 }
 
-pub fn load(app: &tauri::AppHandle) -> AppConfig {
+fn load_unlocked(app: &tauri::AppHandle) -> AppConfig {
     let Ok(path) = config_file(app) else {
         return AppConfig::default();
     };
@@ -37,7 +39,7 @@ pub fn load(app: &tauri::AppHandle) -> AppConfig {
     serde_json::from_slice(&bytes).unwrap_or_default()
 }
 
-pub fn save(app: &tauri::AppHandle, config: &AppConfig) {
+fn save_unlocked(app: &tauri::AppHandle, config: &AppConfig) {
     let Ok(path) = config_file(app) else {
         return;
     };
@@ -46,12 +48,18 @@ pub fn save(app: &tauri::AppHandle, config: &AppConfig) {
     }
 }
 
+pub fn load(app: &tauri::AppHandle) -> AppConfig {
+    let _guard = CONFIG_LOCK.lock();
+    load_unlocked(app)
+}
+
 pub fn record_recent_vault(app: &tauri::AppHandle, vault_path: &str) {
-    let mut config = load(app);
+    let _guard = CONFIG_LOCK.lock();
+    let mut config = load_unlocked(app);
     config.recent_vaults.retain(|p| p != vault_path);
     config.recent_vaults.insert(0, vault_path.to_string());
     config.recent_vaults.truncate(MAX_RECENT_VAULTS);
-    save(app, &config);
+    save_unlocked(app, &config);
 }
 
 pub fn get_last_doc(app: &tauri::AppHandle, vault_path: &str) -> Option<String> {
@@ -59,7 +67,8 @@ pub fn get_last_doc(app: &tauri::AppHandle, vault_path: &str) -> Option<String> 
 }
 
 pub fn set_last_doc(app: &tauri::AppHandle, vault_path: &str, rel_path: Option<String>) {
-    let mut config = load(app);
+    let _guard = CONFIG_LOCK.lock();
+    let mut config = load_unlocked(app);
     match rel_path {
         Some(doc) => {
             config.last_docs.insert(vault_path.to_string(), doc);
@@ -68,7 +77,7 @@ pub fn set_last_doc(app: &tauri::AppHandle, vault_path: &str, rel_path: Option<S
             config.last_docs.remove(vault_path);
         }
     }
-    save(app, &config);
+    save_unlocked(app, &config);
 }
 
 pub fn get_open_tabs(app: &tauri::AppHandle, vault_path: &str) -> Vec<String> {
@@ -80,11 +89,12 @@ pub fn get_open_tabs(app: &tauri::AppHandle, vault_path: &str) -> Vec<String> {
 }
 
 pub fn set_open_tabs(app: &tauri::AppHandle, vault_path: &str, paths: Vec<String>) {
-    let mut config = load(app);
+    let _guard = CONFIG_LOCK.lock();
+    let mut config = load_unlocked(app);
     if paths.is_empty() {
         config.open_tabs.remove(vault_path);
     } else {
         config.open_tabs.insert(vault_path.to_string(), paths);
     }
-    save(app, &config);
+    save_unlocked(app, &config);
 }

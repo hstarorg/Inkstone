@@ -5,13 +5,13 @@ mod paths;
 mod vault;
 mod watcher;
 
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
-#[derive(Default)]
-struct ActiveVault(Mutex<Option<String>>);
+#[derive(Default, Clone)]
+struct ActiveVault(Arc<Mutex<Option<String>>>);
 
 fn verify_active_vault(active: &ActiveVault, requested: &str) -> Result<String, String> {
     let guard = active
@@ -21,7 +21,7 @@ fn verify_active_vault(active: &ActiveVault, requested: &str) -> Result<String, 
     let current = guard
         .as_deref()
         .ok_or_else(|| "no active vault is open".to_string())?;
-    let canonical_req = std::fs::canonicalize(requested)
+    let canonical_req = paths::canonicalize_clean(Path::new(requested))
         .map_err(|err| format!("failed to resolve vault path: {err}"))?;
     let canonical_str = canonical_req
         .to_str()
@@ -39,226 +39,330 @@ fn allow_vault_assets(app: &tauri::AppHandle, vault_path: &str) {
 }
 
 #[tauri::command]
-fn vault_open(
+async fn vault_open(
     app: tauri::AppHandle,
-    active_vault: tauri::State<ActiveVault>,
-    search_index: tauri::State<index::SearchIndex>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+    active_vault: tauri::State<'_, ActiveVault>,
+    search_index: tauri::State<'_, index::SearchIndex>,
+    vault_watcher: tauri::State<'_, watcher::VaultWatcher>,
     path: String,
 ) -> Result<vault::VaultInfo, String> {
-    let info = vault::open_vault(&path)?;
-    if let Ok(mut guard) = active_vault.0.lock() {
-        *guard = Some(info.path.clone());
-    }
-    config::record_recent_vault(&app, &info.path);
-    allow_vault_assets(&app, &info.path);
-    let _ = search_index.rebuild(&info.path);
-    vault_watcher.watch(
-        app.clone(),
-        search_index.inner().clone(),
-        PathBuf::from(&info.path),
-    );
-    Ok(info)
+    let active_vault = active_vault.inner().clone();
+    let search_index = search_index.inner().clone();
+    let vault_watcher = vault_watcher.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let info = vault::open_vault(&path)?;
+        if let Ok(mut guard) = active_vault.0.lock() {
+            *guard = Some(info.path.clone());
+        }
+        config::record_recent_vault(&app, &info.path);
+        allow_vault_assets(&app, &info.path);
+        let _ = search_index.rebuild(&info.path);
+        vault_watcher.watch(app.clone(), search_index, PathBuf::from(&info.path));
+        Ok(info)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn vault_recent(app: tauri::AppHandle) -> Vec<String> {
-    config::load(&app)
-        .recent_vaults
-        .into_iter()
-        .filter(|path| std::path::Path::new(path).is_dir())
-        .collect()
+async fn vault_recent(app: tauri::AppHandle) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        config::load(&app)
+            .recent_vaults
+            .into_iter()
+            .filter(|path| Path::new(path).is_dir())
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-fn vault_get_last_doc(
+async fn vault_get_last_doc(
     app: tauri::AppHandle,
-    active_vault: tauri::State<ActiveVault>,
+    active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
 ) -> Option<String> {
-    let active = verify_active_vault(&active_vault, &vault).ok()?;
-    config::get_last_doc(&app, &active)
+    let active_vault = active_vault.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = verify_active_vault(&active_vault, &vault).ok()?;
+        config::get_last_doc(&app, &active)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
-fn vault_set_last_doc(
+async fn vault_set_last_doc(
     app: tauri::AppHandle,
-    active_vault: tauri::State<ActiveVault>,
+    active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
     path: Option<String>,
 ) {
-    if let Ok(active) = verify_active_vault(&active_vault, &vault) {
-        config::set_last_doc(&app, &active, path);
-    }
+    let active_vault = active_vault.inner().clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(active) = verify_active_vault(&active_vault, &vault) {
+            config::set_last_doc(&app, &active, path);
+        }
+    })
+    .await;
 }
 
 #[tauri::command]
-fn vault_get_open_tabs(
+async fn vault_get_open_tabs(
     app: tauri::AppHandle,
-    active_vault: tauri::State<ActiveVault>,
+    active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
 ) -> Vec<String> {
-    match verify_active_vault(&active_vault, &vault) {
-        Ok(active) => config::get_open_tabs(&app, &active),
-        Err(_) => Vec::new(),
-    }
+    let active_vault = active_vault.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        verify_active_vault(&active_vault, &vault)
+            .map(|active| config::get_open_tabs(&app, &active))
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-fn vault_set_open_tabs(
+async fn vault_set_open_tabs(
     app: tauri::AppHandle,
-    active_vault: tauri::State<ActiveVault>,
+    active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
     paths: Vec<String>,
 ) {
-    if let Ok(active) = verify_active_vault(&active_vault, &vault) {
-        config::set_open_tabs(&app, &active, paths);
-    }
+    let active_vault = active_vault.inner().clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(active) = verify_active_vault(&active_vault, &vault) {
+            config::set_open_tabs(&app, &active, paths);
+        }
+    })
+    .await;
 }
 
 #[tauri::command]
-fn vault_list_tree(
-    active_vault: tauri::State<ActiveVault>,
+async fn vault_list_tree(
+    active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
 ) -> Result<Vec<vault::TreeNode>, String> {
-    let active = verify_active_vault(&active_vault, &vault)?;
-    vault::list_tree(&active)
+    let active_vault = active_vault.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = verify_active_vault(&active_vault, &vault)?;
+        vault::list_tree(&active)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn doc_read(
-    active_vault: tauri::State<ActiveVault>,
+async fn doc_read(
+    active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
     path: String,
 ) -> Result<vault::DocPayload, String> {
-    let active = verify_active_vault(&active_vault, &vault)?;
-    vault::read_doc(&active, &path)
+    let active_vault = active_vault.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = verify_active_vault(&active_vault, &vault)?;
+        vault::read_doc(&active, &path)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn doc_write(
-    active_vault: tauri::State<ActiveVault>,
-    search_index: tauri::State<index::SearchIndex>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn doc_write(
+    active_vault: tauri::State<'_, ActiveVault>,
+    search_index: tauri::State<'_, index::SearchIndex>,
+    vault_watcher: tauri::State<'_, watcher::VaultWatcher>,
     vault: String,
     path: String,
     content: String,
     expected_hash: Option<String>,
 ) -> Result<vault::WriteResult, String> {
-    let active = verify_active_vault(&active_vault, &vault)?;
-    let (result, abs) = vault::write_doc(&active, &path, &content, expected_hash.as_deref())?;
-    vault_watcher.mark_self_write(&abs);
-    search_index.upsert_doc(result.path.clone(), content, result.mtime_ms);
-    Ok(result)
+    let active_vault = active_vault.inner().clone();
+    let search_index = search_index.inner().clone();
+    let vault_watcher = vault_watcher.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = verify_active_vault(&active_vault, &vault)?;
+        if let Ok(target) = paths::resolve_vault_path(Path::new(&active), &path) {
+            vault_watcher.expect_self_write(&target, None);
+        }
+        let (result, abs) = vault::write_doc(&active, &path, &content, expected_hash.as_deref())?;
+        vault_watcher.expect_self_write(&abs, Some(result.content_hash.clone()));
+        search_index.upsert_doc(result.path.clone(), content, result.mtime_ms);
+        Ok(result)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn doc_create(
-    active_vault: tauri::State<ActiveVault>,
-    search_index: tauri::State<index::SearchIndex>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn doc_create(
+    active_vault: tauri::State<'_, ActiveVault>,
+    search_index: tauri::State<'_, index::SearchIndex>,
+    vault_watcher: tauri::State<'_, watcher::VaultWatcher>,
     vault: String,
     path: String,
     initial_content: Option<String>,
 ) -> Result<vault::DocPayload, String> {
-    let active = verify_active_vault(&active_vault, &vault)?;
-    let content = initial_content.unwrap_or_default();
-    let (payload, abs) = vault::create_file(&active, &path, &content)?;
-    vault_watcher.mark_self_write(&abs);
-    search_index.upsert_doc(
-        payload.path.clone(),
-        payload.content.clone(),
-        payload.mtime_ms,
-    );
-    Ok(payload)
+    let active_vault = active_vault.inner().clone();
+    let search_index = search_index.inner().clone();
+    let vault_watcher = vault_watcher.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = verify_active_vault(&active_vault, &vault)?;
+        let content = initial_content.unwrap_or_default();
+        let (payload, abs) = vault::create_file(&active, &path, &content)?;
+        vault_watcher.expect_self_write(&abs, Some(payload.content_hash.clone()));
+        search_index.upsert_doc(
+            payload.path.clone(),
+            payload.content.clone(),
+            payload.mtime_ms,
+        );
+        Ok(payload)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn folder_create(
-    active_vault: tauri::State<ActiveVault>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn folder_create(
+    active_vault: tauri::State<'_, ActiveVault>,
+    vault_watcher: tauri::State<'_, watcher::VaultWatcher>,
     vault: String,
     path: String,
 ) -> Result<String, String> {
-    let active = verify_active_vault(&active_vault, &vault)?;
-    let (created, abs) = vault::create_folder(&active, &path)?;
-    vault_watcher.mark_self_write(&abs);
-    Ok(created)
+    let active_vault = active_vault.inner().clone();
+    let vault_watcher = vault_watcher.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = verify_active_vault(&active_vault, &vault)?;
+        if let Ok(target) = paths::resolve_vault_path(Path::new(&active), &path) {
+            vault_watcher.expect_self_write(&target, None);
+        }
+        let (created, abs) = vault::create_folder(&active, &path)?;
+        vault_watcher.expect_self_write(&abs, None);
+        Ok(created)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn entry_rename(
-    active_vault: tauri::State<ActiveVault>,
-    search_index: tauri::State<index::SearchIndex>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn entry_rename(
+    active_vault: tauri::State<'_, ActiveVault>,
+    search_index: tauri::State<'_, index::SearchIndex>,
+    vault_watcher: tauri::State<'_, watcher::VaultWatcher>,
     vault: String,
     old_path: String,
     new_path: String,
 ) -> Result<String, String> {
-    let active = verify_active_vault(&active_vault, &vault)?;
-    let (renamed, old_abs, new_abs) = vault::rename_entry(&active, &old_path, &new_path)?;
-    vault_watcher.mark_self_write(&old_abs);
-    vault_watcher.mark_self_write(&new_abs);
-    search_index.rename_path(&old_path, &renamed);
-    Ok(renamed)
+    let active_vault = active_vault.inner().clone();
+    let search_index = search_index.inner().clone();
+    let vault_watcher = vault_watcher.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = verify_active_vault(&active_vault, &vault)?;
+        if let Ok(old_target) = paths::resolve_vault_path(Path::new(&active), &old_path) {
+            vault_watcher.expect_self_write(&old_target, None);
+        }
+        if let Ok(new_target) = paths::resolve_vault_path(Path::new(&active), &new_path) {
+            vault_watcher.expect_self_write(&new_target, None);
+        }
+        let (renamed, old_abs, new_abs) = vault::rename_entry(&active, &old_path, &new_path)?;
+        vault_watcher.expect_self_write(&old_abs, None);
+        vault_watcher.expect_self_write(&new_abs, None);
+        search_index.rename_path(&old_path, &renamed);
+        Ok(renamed)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn entry_delete(
-    active_vault: tauri::State<ActiveVault>,
-    search_index: tauri::State<index::SearchIndex>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn entry_delete(
+    active_vault: tauri::State<'_, ActiveVault>,
+    search_index: tauri::State<'_, index::SearchIndex>,
+    vault_watcher: tauri::State<'_, watcher::VaultWatcher>,
     vault: String,
     path: String,
 ) -> Result<(), String> {
-    let active = verify_active_vault(&active_vault, &vault)?;
-    let abs = vault::delete_entry(&active, &path)?;
-    vault_watcher.mark_self_write(&abs);
-    search_index.remove_path(&path);
-    Ok(())
+    let active_vault = active_vault.inner().clone();
+    let search_index = search_index.inner().clone();
+    let vault_watcher = vault_watcher.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = verify_active_vault(&active_vault, &vault)?;
+        if let Ok(target) = paths::resolve_vault_path(Path::new(&active), &path) {
+            vault_watcher.expect_self_write(&target, None);
+        }
+        let abs = vault::delete_entry(&active, &path)?;
+        vault_watcher.expect_self_write(&abs, None);
+        search_index.remove_path(&path);
+        Ok(())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn entry_reveal(
+async fn entry_reveal(
     app: tauri::AppHandle,
-    active_vault: tauri::State<ActiveVault>,
+    active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
     path: Option<String>,
 ) -> Result<(), String> {
-    let active = verify_active_vault(&active_vault, &vault)?;
-    let target = match path.as_deref() {
-        Some(rel) if !rel.is_empty() => {
-            paths::resolve_vault_path(std::path::Path::new(&active), rel)?
-        }
-        _ => std::fs::canonicalize(&active).map_err(|err| err.to_string())?,
-    };
-    app.opener()
-        .reveal_item_in_dir(&target)
-        .map_err(|err| err.to_string())
+    let active_vault = active_vault.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = verify_active_vault(&active_vault, &vault)?;
+        let target = match path.as_deref() {
+            Some(rel) if !rel.is_empty() => paths::resolve_vault_path(Path::new(&active), rel)?,
+            _ => paths::canonicalize_clean(Path::new(&active))?,
+        };
+        app.opener()
+            .reveal_item_in_dir(&target)
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn asset_save(
-    active_vault: tauri::State<ActiveVault>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn asset_save(
+    active_vault: tauri::State<'_, ActiveVault>,
+    vault_watcher: tauri::State<'_, watcher::VaultWatcher>,
     vault: String,
     doc_path: String,
     data: String,
     ext: String,
 ) -> Result<String, String> {
-    let active = verify_active_vault(&active_vault, &vault)?;
-    let (markdown_rel, abs) = assets::save_asset(&active, &doc_path, &data, &ext)?;
-    vault_watcher.mark_self_write(&abs);
-    Ok(markdown_rel)
+    let active_vault = active_vault.inner().clone();
+    let vault_watcher = vault_watcher.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = verify_active_vault(&active_vault, &vault)?;
+        let (markdown_rel, abs) = assets::save_asset(&active, &doc_path, &data, &ext)?;
+        vault_watcher.expect_self_write(&abs, None);
+        Ok(markdown_rel)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn search_docs(
-    search_index: tauri::State<index::SearchIndex>,
+async fn search_docs(
+    search_index: tauri::State<'_, index::SearchIndex>,
     query: String,
     limit: Option<usize>,
 ) -> Vec<index::SearchHit> {
-    search_index.search(&query, limit.unwrap_or(30))
+    let search_index = search_index.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || search_index.search(&query, limit.unwrap_or(30)))
+        .await
+        .unwrap_or_default()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

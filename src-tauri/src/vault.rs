@@ -1,6 +1,6 @@
 use crate::paths::{
-    atomic_write, display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms,
-    normalize_rel_posix, resolve_vault_path, sha256_hex, sweep_temp_files,
+    atomic_write, canonicalize_clean, display_name_from_rel, is_ignored_name, is_markdown_file,
+    mtime_ms, normalize_rel_posix, resolve_vault_path, sha256_hex, sweep_temp_files,
 };
 use serde::Serialize;
 use std::fs;
@@ -56,7 +56,7 @@ pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
     if !root.is_dir() {
         return Err(format!("path is not a directory: {path}"));
     }
-    let canonical = fs::canonicalize(root).map_err(|err| err.to_string())?;
+    let canonical = canonicalize_clean(root)?;
     sweep_temp_files(&canonical);
     let name = canonical
         .file_name()
@@ -74,7 +74,7 @@ pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
 }
 
 pub fn list_tree(vault: &str) -> Result<Vec<TreeNode>, String> {
-    let root = fs::canonicalize(vault).map_err(|err| err.to_string())?;
+    let root = canonicalize_clean(Path::new(vault))?;
     scan_dir(&root, "")
 }
 
@@ -325,7 +325,10 @@ pub fn rename_entry(
         return Err(format!("source path does not exist: {old_norm}"));
     }
 
-    if old_abs.is_dir() && new_abs.starts_with(&old_abs) {
+    let old_lower = old_norm.to_ascii_lowercase();
+    let new_lower = new_norm.to_ascii_lowercase();
+    let nested_prefix = format!("{old_lower}/");
+    if old_abs.is_dir() && new_lower.starts_with(&nested_prefix) {
         return Err("cannot move a folder inside itself".to_string());
     }
 
@@ -356,14 +359,8 @@ pub fn rename_entry(
     if is_case_only_rename {
         // Case-insensitive filesystems (macOS/Windows) require a two-step rename
         // so changing only letter casing reliably updates the directory entry.
-        let intermediate = old_abs.with_file_name(format!(
-            "{}.inkstone-tmp-rename-{}",
-            old_abs
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("entry"),
-            std::process::id()
-        ));
+        let pid = std::process::id();
+        let intermediate = old_abs.with_file_name(format!(".inkstone-tmp-rename-{pid}"));
         fs::rename(&old_abs, &intermediate).map_err(|err| err.to_string())?;
         if let Err(err) = fs::rename(&intermediate, &new_abs) {
             let _ = fs::rename(&intermediate, &old_abs);
