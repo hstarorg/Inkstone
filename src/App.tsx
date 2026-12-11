@@ -397,8 +397,11 @@ function App() {
     void getCurrentWindow()
       .onCloseRequested(async (event) => {
         event.preventDefault();
-        await flushAllRef.current();
-        await getCurrentWindow().destroy();
+        try {
+          await flushAllRef.current();
+        } finally {
+          await getCurrentWindow().destroy();
+        }
       })
       .then((fn) => {
         unlisten = fn;
