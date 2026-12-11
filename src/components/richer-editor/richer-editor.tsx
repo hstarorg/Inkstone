@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   EditorContent,
   ReactNodeViewRenderer,
@@ -11,20 +18,10 @@ import StarterKit from "@tiptap/starter-kit";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import Typography from "@tiptap/extension-typography";
 import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
-import { TableKit } from "@tiptap/extension-table";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
-import Highlight from "@tiptap/extension-highlight";
-import TextAlign from "@tiptap/extension-text-align";
-import { TextStyle, Color } from "@tiptap/extension-text-style";
-import {
-  Details,
-  DetailsContent,
-  DetailsSummary,
-} from "@tiptap/extension-details";
 import NodeRange from "@tiptap/extension-node-range";
-import { Markdown } from "@tiptap/markdown";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
-import { Focus, GripVertical } from "lucide-react";
+import { Focus, GripVertical, X } from "lucide-react";
 import { common, createLowlight } from "lowlight";
 import { cn } from "@/lib/utils";
 import {
@@ -35,14 +32,20 @@ import {
 } from "./asset-image";
 import { RicherEditorBubbleMenu } from "./bubble-menu";
 import { Callout } from "./callout";
-import { CanvasNode } from "./canvas-node";
 import { CodeBlockView } from "./code-block-view";
 import { FocusMode } from "./focus-mode";
 import { MarkdownClipboard } from "./markdown-clipboard";
+import { MarkdownCode } from "./markdown-code";
+import {
+  MarkdownTable,
+  MarkdownTableCell,
+  MarkdownTableHeader,
+  MarkdownTableRow,
+} from "./markdown-table";
+import { RawBlock, RawInline } from "./raw-markdown";
 import { Search } from "./search";
 import { SearchPanel } from "./search-panel";
 import { SlashCommand } from "./slash-menu";
-import { RicherEditorToolbar } from "./toolbar";
 import "./richer-editor.css";
 
 const lowlight = createLowlight(common);
@@ -53,177 +56,355 @@ const CodeBlock = CodeBlockLowlight.extend({
   },
 }).configure({ lowlight });
 
+export interface RicherEditorHandle {
+  scrollToHeading: (index: number) => void;
+  focus: () => void;
+}
+
 export interface RicherEditorProps {
   defaultValue?: JSONContent;
+  /** Increment whenever external disk content replaces the document cleanly. */
+  externalRevision?: number;
+  /** Latest document value to apply when externalRevision increments. */
+  externalValue?: JSONContent;
   onChange?: (value: JSONContent) => void;
+  onActiveHeadingChange?: (index: number) => void;
   editable?: boolean;
   autofocus?: boolean;
   placeholder?: string;
-  showCharacterCount?: boolean;
-  showToolbar?: boolean;
+  showStats?: boolean;
+  readingMinutes?: number;
   uploadImage?: UploadImage;
   resolveAssetSrc?: ResolveAssetSrc;
+  topSlot?: React.ReactNode;
   className?: string;
   contentClassName?: string;
 }
 
-function CharacterCountBadge({ editor }: { editor: Editor }) {
-  const characters = useEditorState({
+function StatsBadge({
+  editor,
+  readingMinutes,
+}: {
+  editor: Editor;
+  readingMinutes?: number;
+}) {
+  const { words, characters } = useEditorState({
     editor,
-    selector: ({ editor }) => editor.storage.characterCount.characters(),
+    selector: ({ editor }) => ({
+      words: editor.storage.characterCount.words(),
+      characters: editor.storage.characterCount.characters(),
+    }),
   });
 
   return (
-    <div className="pointer-events-none absolute right-4 bottom-2 z-30 rounded-md bg-background/80 px-1.5 py-0.5 text-xs text-muted-foreground">
-      {characters} characters
+    <div className="pointer-events-none absolute right-4 bottom-2.5 z-20 flex items-center gap-2 rounded-md bg-background/85 px-2 py-0.5 text-[11px] text-muted-foreground backdrop-blur-xs">
+      <span>{words} words</span>
+      <span className="opacity-40">·</span>
+      <span>{characters} chars</span>
+      {readingMinutes !== undefined && readingMinutes > 0 && (
+        <>
+          <span className="opacity-40">·</span>
+          <span>{readingMinutes} min read</span>
+        </>
+      )}
     </div>
   );
 }
 
-export function RicherEditor({
-  defaultValue,
-  onChange,
-  editable = true,
-  autofocus = false,
-  placeholder = "Start writing…",
-  showCharacterCount = true,
-  showToolbar = false,
-  uploadImage,
-  resolveAssetSrc = (src) => src,
-  className,
-  contentClassName,
-}: RicherEditorProps) {
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [focusMode, setFocusMode] = useState(false);
-  const contentRef = useRef<HTMLDivElement>(null);
+export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
+  function RicherEditor(
+    {
+      defaultValue,
+      externalRevision = 0,
+      externalValue,
+      onChange,
+      onActiveHeadingChange,
+      editable = true,
+      autofocus = false,
+      placeholder = "Start writing, or type / for blocks…",
+      showStats = true,
+      readingMinutes,
+      uploadImage,
+      resolveAssetSrc = (src) => src,
+      topSlot,
+      className,
+      contentClassName,
+    },
+    ref,
+  ) {
+    const [searchOpen, setSearchOpen] = useState(false);
+    const [focusMode, setFocusMode] = useState(false);
+    const [lightbox, setLightbox] = useState<{
+      src: string;
+      alt: string;
+    } | null>(null);
+    const scrollContainerRef = useRef<HTMLDivElement>(null);
+    const lastExternalRevisionRef = useRef(externalRevision);
+    const suppressingUpdateRef = useRef(false);
+    const onChangeRef = useRef(onChange);
+    const editableRef = useRef(editable);
 
-  const editor = useEditor({
-    extensions: [
-      createAssetImage(resolveAssetSrc),
-      createImageDropPaste(uploadImage),
-      StarterKit.configure({
-        codeBlock: false,
-        link: { openOnClick: false },
-      }),
-      CodeBlock,
-      TableKit.configure({ table: { resizable: true } }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      Highlight.configure({ multicolor: true }),
-      TextStyle,
-      Color,
-      TextAlign.configure({
-        types: ["heading", "paragraph"],
-        alignments: ["left", "center", "right"],
-        defaultAlignment: "left",
-      }),
-      Details.configure({ persist: true }),
-      DetailsSummary,
-      DetailsContent,
-      Typography,
-      Placeholder.configure({ placeholder }),
-      CharacterCount,
-      Search,
-      FocusMode,
-      Callout,
-      CanvasNode,
-      SlashCommand,
-      NodeRange,
-      Markdown,
-      MarkdownClipboard,
-    ],
-    content: defaultValue,
-    editable,
-    autofocus: autofocus ? "end" : false,
-    editorProps: {
-      attributes: {
-        class: cn(
-          "prose prose-neutral dark:prose-invert mx-auto max-w-3xl px-8 py-10 focus:outline-none",
-          contentClassName,
-        ),
+    useEffect(() => {
+      onChangeRef.current = onChange;
+    }, [onChange]);
+
+    useEffect(() => {
+      editableRef.current = editable;
+    }, [editable]);
+
+    const editor = useEditor({
+      extensions: [
+        createAssetImage(resolveAssetSrc),
+        createImageDropPaste(uploadImage),
+        StarterKit.configure({
+          codeBlock: false,
+          code: false,
+          underline: false,
+          link: { openOnClick: false },
+        }),
+        MarkdownCode,
+        CodeBlock,
+        MarkdownTable,
+        MarkdownTableRow,
+        MarkdownTableHeader,
+        MarkdownTableCell,
+        TaskList,
+        TaskItem.configure({ nested: true }),
+        Typography,
+        Placeholder.configure({ placeholder }),
+        CharacterCount,
+        Search,
+        FocusMode,
+        Callout,
+        RawBlock,
+        RawInline,
+        SlashCommand,
+        NodeRange,
+        MarkdownClipboard,
+      ],
+      content: defaultValue,
+      editable,
+      autofocus: autofocus && editable ? "end" : false,
+      editorProps: {
+        attributes: {
+          class: cn(
+            "prose prose-neutral dark:prose-invert mx-auto max-w-[70ch] px-8 py-10 focus:outline-none",
+            contentClassName,
+          ),
+        },
+        handleClick: (_view, _pos, event) => {
+          const target = event.target as HTMLElement | null;
+          if (!target) return false;
+
+          // Open links on click in reading mode, or Cmd/Ctrl+click in edit mode.
+          const anchor = target.closest("a[href]") as HTMLAnchorElement | null;
+          if (
+            anchor &&
+            (!editableRef.current || event.metaKey || event.ctrlKey)
+          ) {
+            const href = anchor.getAttribute("href");
+            if (href && /^https?:\/\//i.test(href)) {
+              event.preventDefault();
+              void openUrl(href);
+              return true;
+            }
+          }
+
+          // Lightbox zoom on image click in reading mode.
+          if (!editableRef.current && target.tagName === "IMG") {
+            const img = target as HTMLImageElement;
+            if (img.src) {
+              setLightbox({ src: img.src, alt: img.alt ?? "" });
+              return true;
+            }
+          }
+          return false;
+        },
       },
-    },
-    onUpdate: ({ editor }) => {
-      onChange?.(editor.getJSON());
-    },
-  });
+      onUpdate: ({ editor, transaction }) => {
+        if (suppressingUpdateRef.current || !transaction.docChanged) return;
+        onChangeRef.current?.(editor.getJSON());
+      },
+    });
 
-  useEffect(() => {
-    if (!editor) return;
-    editor.commands.setFocusMode(focusMode);
-    editor.view.dom.classList.toggle("focus-typewriter", focusMode);
-  }, [editor, focusMode]);
+    // Synchronize edit vs reading mode in place without remounting or marking dirty.
+    useEffect(() => {
+      if (!editor) return;
+      editor.setEditable(editable, false);
+    }, [editor, editable]);
 
-  useEffect(() => {
-    if (!editor || !focusMode) return;
-    const recenter = () => {
-      const container = contentRef.current;
-      if (!container) return;
-      const cursorRect = editor.view.coordsAtPos(editor.state.selection.from);
-      const containerRect = container.getBoundingClientRect();
-      const target = containerRect.top + containerRect.height * 0.4;
-      container.scrollBy({ top: cursorRect.top - target, behavior: "smooth" });
-    };
-    editor.on("selectionUpdate", recenter);
-    recenter();
-    return () => {
-      editor.off("selectionUpdate", recenter);
-    };
-  }, [editor, focusMode]);
+    // Apply external reloads without emitting dirty change callbacks.
+    useEffect(() => {
+      if (!editor || externalRevision === lastExternalRevisionRef.current) {
+        return;
+      }
+      lastExternalRevisionRef.current = externalRevision;
+      if (!externalValue) return;
+      suppressingUpdateRef.current = true;
+      try {
+        editor.commands.setContent(externalValue, { emitUpdate: false });
+      } finally {
+        suppressingUpdateRef.current = false;
+      }
+    }, [editor, externalRevision, externalValue]);
 
-  return (
-    <div
-      className={cn("relative flex h-full flex-col", className)}
-      onKeyDown={(event) => {
-        if (
-          (event.metaKey || event.ctrlKey) &&
-          event.key.toLowerCase() === "f"
-        ) {
-          event.preventDefault();
-          setSearchOpen(true);
-        }
-      }}
-    >
-      {editor && editable && <RicherEditorBubbleMenu editor={editor} />}
-      {editor && editable && (
-        <DragHandle editor={editor}>
-          <div className="mr-1 cursor-grab rounded-md p-0.5 text-popover-foreground/40 hover:bg-accent hover:text-accent-foreground">
-            <GripVertical className="size-4" />
-          </div>
-        </DragHandle>
-      )}
-      {editor && searchOpen && (
-        <SearchPanel
-          editor={editor}
-          onClose={() => {
-            setSearchOpen(false);
-            editor.commands.focus();
-          }}
-        />
-      )}
-      {editor && editable && showToolbar && (
-        <RicherEditorToolbar editor={editor} />
-      )}
-      <EditorContent
-        ref={contentRef}
-        editor={editor}
-        className="min-h-0 flex-1 overflow-y-auto"
-      />
-      {editor && editable && (
-        <button
-          type="button"
-          aria-label="Toggle focus mode"
-          aria-pressed={focusMode}
-          onClick={() => setFocusMode((value) => !value)}
-          className={cn(
-            "absolute bottom-2 left-4 z-30 rounded-md border bg-background/80 p-1.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-            focusMode && "bg-accent text-accent-foreground",
-          )}
+    useEffect(() => {
+      if (!editor) return;
+      const active = editable && focusMode;
+      editor.commands.setFocusMode(active);
+      editor.view.dom.classList.toggle("focus-typewriter", active);
+    }, [editor, editable, focusMode]);
+
+    useEffect(() => {
+      if (!editor || !editable || !focusMode) return;
+      const recenter = () => {
+        const container = scrollContainerRef.current;
+        if (!container) return;
+        const cursorRect = editor.view.coordsAtPos(editor.state.selection.from);
+        const containerRect = container.getBoundingClientRect();
+        const target = containerRect.top + containerRect.height * 0.4;
+        container.scrollBy({
+          top: cursorRect.top - target,
+          behavior: "smooth",
+        });
+      };
+      editor.on("selectionUpdate", recenter);
+      recenter();
+      return () => {
+        editor.off("selectionUpdate", recenter);
+      };
+    }, [editor, editable, focusMode]);
+
+    // Track active heading in viewport for the Outline sidebar.
+    useEffect(() => {
+      const container = scrollContainerRef.current;
+      if (!container || !onActiveHeadingChange) return;
+
+      const handleScroll = () => {
+        const headings = container.querySelectorAll(
+          ".tiptap h1, .tiptap h2, .tiptap h3, .tiptap h4, .tiptap h5, .tiptap h6",
+        );
+        if (headings.length === 0) return;
+        const containerTop = container.getBoundingClientRect().top;
+        let activeIdx = 0;
+        headings.forEach((heading, idx) => {
+          if (heading.getBoundingClientRect().top - containerTop <= 96) {
+            activeIdx = idx;
+          }
+        });
+        onActiveHeadingChange(activeIdx);
+      };
+
+      container.addEventListener("scroll", handleScroll, { passive: true });
+      handleScroll();
+      return () => container.removeEventListener("scroll", handleScroll);
+    }, [onActiveHeadingChange, editor]);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        scrollToHeading(index: number) {
+          const container = scrollContainerRef.current;
+          if (!container) return;
+          const headings = container.querySelectorAll(
+            ".tiptap h1, .tiptap h2, .tiptap h3, .tiptap h4, .tiptap h5, .tiptap h6",
+          );
+          const target = headings[index];
+          if (target) {
+            target.scrollIntoView({ behavior: "smooth", block: "start" });
+          }
+        },
+        focus() {
+          editor?.commands.focus();
+        },
+      }),
+      [editor],
+    );
+
+    return (
+      <div
+        className={cn(
+          "relative flex h-full flex-col",
+          !editable && "inkstone-reading-view",
+          className,
+        )}
+        onKeyDown={(event) => {
+          if (
+            (event.metaKey || event.ctrlKey) &&
+            event.key.toLowerCase() === "f"
+          ) {
+            event.preventDefault();
+            setSearchOpen(true);
+          }
+          if (event.key === "Escape" && lightbox) {
+            setLightbox(null);
+          }
+        }}
+      >
+        {editor && editable && <RicherEditorBubbleMenu editor={editor} />}
+        {editor && editable && (
+          <DragHandle editor={editor}>
+            <div className="mr-1 cursor-grab rounded-md p-0.5 text-popover-foreground/40 hover:bg-accent hover:text-accent-foreground">
+              <GripVertical className="size-4" />
+            </div>
+          </DragHandle>
+        )}
+        {editor && searchOpen && (
+          <SearchPanel
+            editor={editor}
+            onClose={() => {
+              setSearchOpen(false);
+              if (editable) editor.commands.focus();
+            }}
+          />
+        )}
+        <div
+          ref={scrollContainerRef}
+          className="min-h-0 flex-1 overflow-y-auto"
         >
-          <Focus className="size-3.5" />
-        </button>
-      )}
-      {editor && showCharacterCount && <CharacterCountBadge editor={editor} />}
-    </div>
-  );
-}
+          {topSlot}
+          <EditorContent editor={editor} />
+        </div>
+        {editor && editable && (
+          <button
+            type="button"
+            aria-label="Toggle focus mode"
+            aria-pressed={focusMode}
+            title="Toggle typewriter focus mode"
+            onClick={() => setFocusMode((value) => !value)}
+            className={cn(
+              "absolute bottom-2.5 left-4 z-20 rounded-md border bg-background/85 p-1.5 text-muted-foreground backdrop-blur-xs hover:bg-accent hover:text-accent-foreground",
+              focusMode && "bg-accent text-accent-foreground",
+            )}
+          >
+            <Focus className="size-3.5" />
+          </button>
+        )}
+        {editor && showStats && (
+          <StatsBadge editor={editor} readingMinutes={readingMinutes} />
+        )}
+        {lightbox && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
+            onClick={() => setLightbox(null)}
+          >
+            <button
+              type="button"
+              aria-label="Close image preview"
+              onClick={() => setLightbox(null)}
+              className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
+            >
+              <X className="size-5" />
+            </button>
+            <img
+              src={lightbox.src}
+              alt={lightbox.alt}
+              className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            />
+          </div>
+        )}
+      </div>
+    );
+  },
+);
