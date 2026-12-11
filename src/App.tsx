@@ -31,6 +31,7 @@ import { SettingsModal } from "@/components/settings-modal";
 import { SourceEditor } from "@/components/source-editor";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
 import { ThemePicker } from "@/components/theme-picker";
+import { VaultSwitcher } from "@/components/vault-switcher";
 import { Button } from "@/components/ui/button";
 import { applyCjkSpacingToDoc } from "@/lib/cjk-spacing";
 import {
@@ -208,8 +209,14 @@ function App() {
     tabsRef.current = tabs;
   }, [tabs]);
 
+  const vaultHydratingRef = useRef(false);
+
   useEffect(() => {
     tabOrderRef.current = tabOrder;
+    const vaultPath = vaultRef.current;
+    if (vaultPath && !vaultHydratingRef.current) {
+      void vaultApi.setOpenTabs(vaultPath, tabOrder);
+    }
   }, [tabOrder]);
 
   useEffect(() => {
@@ -586,28 +593,73 @@ function App() {
         cancelPendingSave();
       }
       setError(null);
+      vaultHydratingRef.current = true;
       try {
         const info = await vaultApi.open(path);
-        const nextTree = await vaultApi.listTree(info.path);
-        const recent = await vaultApi.recent();
+        const [nextTree, recent, savedTabs, lastDoc] = await Promise.all([
+          vaultApi.listTree(info.path),
+          vaultApi.recent(),
+          vaultApi.getOpenTabs(info.path),
+          vaultApi.getLastDoc(info.path),
+        ]);
         setVaultInfo(info);
         setTree(nextTree);
         setRecentVaults(recent);
-        setTabs({});
-        setTabOrder([]);
-        setActiveTabPath(null);
         setZenMode(false);
 
-        const lastDoc = await vaultApi.getLastDoc(info.path);
-        const initialDoc =
-          lastDoc && treeContainsFile(nextTree, lastDoc)
-            ? lastDoc
-            : findFirstFile(nextTree);
-        if (initialDoc) {
-          await openDocument(info.path, initialDoc);
+        const validSavedTabs = Array.from(
+          new Set(savedTabs.filter((p) => treeContainsFile(nextTree, p))),
+        );
+        if (
+          lastDoc &&
+          treeContainsFile(nextTree, lastDoc) &&
+          !validSavedTabs.includes(lastDoc)
+        ) {
+          validSavedTabs.push(lastDoc);
+        }
+
+        if (validSavedTabs.length > 0) {
+          const settled = await Promise.allSettled(
+            validSavedTabs.map((relPath) =>
+              vaultApi.readDoc(info.path, relPath),
+            ),
+          );
+          const restoredTabs: Record<string, OpenTabState> = {};
+          const restoredOrder: string[] = [];
+          for (const entry of settled) {
+            if (entry.status === "fulfilled") {
+              const payload = entry.value;
+              restoredTabs[payload.path] = buildTabState(
+                payload.path,
+                payload.content,
+                payload.contentHash,
+              );
+              restoredOrder.push(payload.path);
+            }
+          }
+          const initialActive =
+            lastDoc && restoredTabs[lastDoc]
+              ? lastDoc
+              : (restoredOrder[0] ?? null);
+          setTabs(restoredTabs);
+          setTabOrder(restoredOrder);
+          setActiveTabPath(initialActive);
+          setActiveHeadingIdx(0);
+          void vaultApi.setOpenTabs(info.path, restoredOrder);
+          void vaultApi.setLastDoc(info.path, initialActive);
+        } else {
+          setTabs({});
+          setTabOrder([]);
+          setActiveTabPath(null);
+          const first = findFirstFile(nextTree);
+          if (first) {
+            await openDocument(info.path, first);
+          }
         }
       } catch (openError) {
         setError(`Could not open folder: ${String(openError)}`);
+      } finally {
+        vaultHydratingRef.current = false;
       }
     },
     [cancelPendingSave, flushAllPendingSaves, openDocument],
@@ -1399,18 +1451,22 @@ function App() {
 
       {!zenMode && sidebarOpen && (
         <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar select-none">
-          <div className="flex h-11 items-center gap-1.5 border-b px-3">
-            <img src="/logo.svg" alt="" className="size-5 shrink-0 rounded" />
-            <span
-              className="min-w-0 flex-1 truncate text-sm font-semibold"
-              title={vaultInfo.path}
-            >
-              {vaultInfo.name}
-            </span>
+          <div className="flex h-11 items-center gap-1 border-b px-2">
+            <VaultSwitcher
+              current={vaultInfo}
+              recentVaults={recentVaults}
+              onSwitchVault={(targetPath) => void openVault(targetPath)}
+              onPickFolder={() => void pickFolder()}
+              onRevealCurrent={() => {
+                void vaultApi
+                  .revealEntry(vaultInfo.path)
+                  .catch((err) => setError(String(err)));
+              }}
+            />
             <Button
               variant="ghost"
               size="icon"
-              className="size-7"
+              className="size-7 shrink-0"
               aria-label="New note"
               title="New note (Cmd/Ctrl+N)"
               onClick={() => setInlineCreate({ parentDir: "", kind: "file" })}
@@ -1420,22 +1476,12 @@ function App() {
             <Button
               variant="ghost"
               size="icon"
-              className="size-7"
+              className="size-7 shrink-0"
               aria-label="New folder"
               title="New folder"
               onClick={() => setInlineCreate({ parentDir: "", kind: "folder" })}
             >
               <FolderPlus className="size-3.5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              aria-label="Open another folder"
-              title="Open another folder"
-              onClick={() => void pickFolder()}
-            >
-              <FolderOpen className="size-3.5" />
             </Button>
           </div>
 

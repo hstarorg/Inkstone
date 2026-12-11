@@ -1,0 +1,132 @@
+import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, FolderOpen, FolderSearch } from "lucide-react";
+import type { VaultInfo } from "@/lib/vault";
+
+function folderName(path: string): string {
+  return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
+}
+
+function revealFolderLabel(): string {
+  const platform = navigator.platform || "";
+  if (/Mac/i.test(platform)) return "Reveal folder in Finder";
+  if (/Win/i.test(platform)) return "Show folder in Explorer";
+  return "Show folder in file manager";
+}
+
+export function VaultSwitcher({
+  current,
+  recentVaults,
+  onSwitchVault,
+  onPickFolder,
+  onRevealCurrent,
+}: {
+  current: VaultInfo;
+  recentVaults: string[];
+  onSwitchVault: (path: string) => void;
+  onPickFolder: () => void;
+  onRevealCurrent: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative min-w-0 flex-1">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title={current.path}
+        className="flex max-w-full items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-sidebar-accent/70"
+      >
+        <img src="/logo.svg" alt="" className="size-5 shrink-0 rounded" />
+        <span className="min-w-0 truncate text-sm font-semibold">
+          {current.name}
+        </span>
+        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute top-9 left-0 z-50 w-64 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
+        >
+          <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
+            Recent folders
+          </div>
+          <div className="max-h-56 overflow-y-auto">
+            {recentVaults.map((path) => {
+              const isCurrent = path === current.path;
+              return (
+                <button
+                  key={path}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    if (!isCurrent) onSwitchVault(path);
+                  }}
+                  className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+                >
+                  <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
+                    {isCurrent && <Check className="size-3.5 text-primary" />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium text-foreground">
+                      {folderName(path)}
+                    </span>
+                    <span className="block truncate text-[10px] text-muted-foreground">
+                      {path}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="my-1 h-px bg-border" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onPickFolder();
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+          >
+            <FolderOpen className="size-3.5 text-muted-foreground" />
+            <span>Open another folder…</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onRevealCurrent();
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+          >
+            <FolderSearch className="size-3.5 text-muted-foreground" />
+            <span>{revealFolderLabel()}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

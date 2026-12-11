@@ -54,6 +54,16 @@ fn vault_set_last_doc(app: tauri::AppHandle, vault: String, path: Option<String>
 }
 
 #[tauri::command]
+fn vault_get_open_tabs(app: tauri::AppHandle, vault: String) -> Vec<String> {
+    config::get_open_tabs(&app, &vault)
+}
+
+#[tauri::command]
+fn vault_set_open_tabs(app: tauri::AppHandle, vault: String, paths: Vec<String>) {
+    config::set_open_tabs(&app, &vault, paths);
+}
+
+#[tauri::command]
 fn vault_list_tree(vault: String) -> Result<Vec<vault::TreeNode>, String> {
     vault::list_tree(&vault)
 }
@@ -179,6 +189,8 @@ pub fn run() {
             vault_recent,
             vault_get_last_doc,
             vault_set_last_doc,
+            vault_get_open_tabs,
+            vault_set_open_tabs,
             vault_list_tree,
             doc_read,
             doc_write,

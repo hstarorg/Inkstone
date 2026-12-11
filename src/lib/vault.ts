@@ -59,6 +59,10 @@ export const vaultApi = {
     invoke<string | null>("vault_get_last_doc", { vault }),
   setLastDoc: (vault: string, path: string | null) =>
     invoke<void>("vault_set_last_doc", { vault, path }),
+  getOpenTabs: (vault: string) =>
+    invoke<string[]>("vault_get_open_tabs", { vault }),
+  setOpenTabs: (vault: string, paths: string[]) =>
+    invoke<void>("vault_set_open_tabs", { vault, paths }),
   listTree: (vault: string) => invoke<TreeNode[]>("vault_list_tree", { vault }),
   readDoc: (vault: string, path: string) =>
     invoke<DocPayload>("doc_read", { vault, path }),

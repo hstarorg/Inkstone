@@ -14,6 +14,8 @@ pub struct AppConfig {
     pub recent_vaults: Vec<String>,
     #[serde(default)]
     pub last_docs: HashMap<String, String>,
+    #[serde(default)]
+    pub open_tabs: HashMap<String, Vec<String>>,
 }
 
 fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -65,6 +67,24 @@ pub fn set_last_doc(app: &tauri::AppHandle, vault_path: &str, rel_path: Option<S
         None => {
             config.last_docs.remove(vault_path);
         }
+    }
+    save(app, &config);
+}
+
+pub fn get_open_tabs(app: &tauri::AppHandle, vault_path: &str) -> Vec<String> {
+    load(app)
+        .open_tabs
+        .get(vault_path)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub fn set_open_tabs(app: &tauri::AppHandle, vault_path: &str, paths: Vec<String>) {
+    let mut config = load(app);
+    if paths.is_empty() {
+        config.open_tabs.remove(vault_path);
+    } else {
+        config.open_tabs.insert(vault_path.to_string(), paths);
     }
     save(app, &config);
 }
