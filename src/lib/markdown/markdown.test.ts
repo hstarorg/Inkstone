@@ -413,6 +413,162 @@ describe("Locked Markdown ProseMirror schema invariants", () => {
   });
 });
 
+describe("Block-level minimal-diff verbatim preservation", () => {
+  it("keeps untouched blocks byte-for-byte identical when editing a single paragraph", () => {
+    const raw = [
+      "# Non-canonical Markdown",
+      "",
+      "* Asterisk bullet one",
+      "* Asterisk bullet two",
+      "",
+      "Keep __double underscores__ and _single underscores_ untouched.",
+      "",
+      "|A|B|",
+      "|---|---|",
+      "|1|2|",
+      "",
+      "Original final paragraph.",
+      "",
+    ].join("\n");
+
+    const parsed = parseMarkdownDocument(raw);
+    const pmJson = ProseMirrorNode.fromJSON(schema, parsed.doc).toJSON();
+
+    // Edit only the final paragraph.
+    pmJson.content![pmJson.content!.length - 1] = {
+      type: "paragraph",
+      content: [{ type: "text", text: "Edited final paragraph." }],
+    };
+
+    const out = serializeMarkdownDocument({
+      doc: pmJson,
+      rawFrontmatter: parsed.rawFrontmatter,
+      frontmatterData: parsed.frontmatterData,
+      frontmatterDirty: false,
+      lineEnding: parsed.lineEnding,
+      blockMap: parsed.blockMap,
+    });
+
+    const expected = raw.replace(
+      "Original final paragraph.",
+      "Edited final paragraph.",
+    );
+    expect(out).toBe(expected);
+  });
+
+  it("preserves untouched blocks across insertions, deletions, and reordering", () => {
+    const raw = [
+      "* First list with asterisk",
+      "",
+      "Second paragraph with __underscores__.",
+      "",
+      "Third paragraph to delete.",
+      "",
+      "Fourth block with + plus bullet:",
+      "",
+      "+ Plus item",
+      "",
+    ].join("\n");
+
+    const parsed = parseMarkdownDocument(raw);
+    const blocks = [...(parsed.doc.content ?? [])];
+
+    // Insert a new heading at the top, delete the third block, and swap two untouched blocks.
+    const nextContent = [
+      {
+        type: "heading",
+        attrs: { level: 2 },
+        content: [{ type: "text", text: "Inserted Heading" }],
+      },
+      blocks[1], // "Second paragraph with __underscores__."
+      blocks[0], // "* First list with asterisk"
+      blocks[3], // "Fourth block..."
+      blocks[4], // "+ Plus item"
+    ];
+
+    const out = serializeMarkdownDocument({
+      doc: { type: "doc", content: nextContent },
+      rawFrontmatter: null,
+      frontmatterData: {},
+      frontmatterDirty: false,
+      lineEnding: "\n",
+      blockMap: parsed.blockMap,
+    });
+
+    expect(out).toContain("## Inserted Heading");
+    expect(out).toContain("Second paragraph with __underscores__.");
+    expect(out).toContain("* First list with asterisk");
+    expect(out).toContain("+ Plus item");
+    expect(out).not.toContain("Third paragraph to delete.");
+  });
+
+  it("stays strictly idempotent (md1 === md2) when preserving blocks across repeated saves", () => {
+    const raw = "* item\n\n__bold__ text\n\nchange me\n";
+    const parsed1 = parseMarkdownDocument(raw);
+    const edited = structuredClone(parsed1.doc);
+    edited.content![2] = {
+      type: "paragraph",
+      content: [{ type: "text", text: "changed!" }],
+    };
+
+    const md1 = serializeMarkdownDocument({
+      doc: edited,
+      rawFrontmatter: parsed1.rawFrontmatter,
+      frontmatterData: parsed1.frontmatterData,
+      frontmatterDirty: false,
+      lineEnding: parsed1.lineEnding,
+      blockMap: parsed1.blockMap,
+    });
+    const parsed2 = parseMarkdownDocument(md1);
+    const md2 = serializeMarkdownDocument({
+      doc: parsed2.doc,
+      rawFrontmatter: parsed2.rawFrontmatter,
+      frontmatterData: parsed2.frontmatterData,
+      frontmatterDirty: false,
+      lineEnding: parsed2.lineEnding,
+      blockMap: parsed2.blockMap,
+    });
+
+    expect(md1).toBe("* item\n\n__bold__ text\n\nchanged!\n");
+    expect(md2).toBe(md1);
+  });
+
+  it("ignores Tiptap runtime link attributes when fingerprinting untouched blocks", () => {
+    const raw =
+      "* Check [Inkstone](https://example.com) for __details__\n\nEdit me.\n";
+    const parsed = parseMarkdownDocument(raw);
+    const simulatedTiptapDoc = structuredClone(parsed.doc);
+    // Simulate Tiptap Link extension injecting target/rel/class runtime attributes.
+    const textNode =
+      simulatedTiptapDoc.content?.[0].content?.[0].content?.[0].content?.[1];
+    if (textNode?.marks?.[0]) {
+      textNode.marks[0].attrs = {
+        ...textNode.marks[0].attrs,
+        target: "_blank",
+        rel: "noopener noreferrer nofollow",
+        class: null,
+      };
+    }
+    simulatedTiptapDoc.content![1] = {
+      type: "paragraph",
+      content: [{ type: "text", text: "Edited." }],
+    };
+
+    const out = serializeMarkdownDocument({
+      doc: simulatedTiptapDoc,
+      rawFrontmatter: null,
+      frontmatterData: {},
+      frontmatterDirty: false,
+      lineEnding: "\n",
+      blockMap: parsed.blockMap,
+    });
+
+    expect(out).toBe(
+      "* Check [Inkstone](https://example.com) for __details__\n\nEdited.\n",
+    );
+  });
+});
+
 describe("Relative image paths, outline, and reading stats", () => {
   it("resolves relative vault image paths safely and blocks traversal", () => {
     expect(

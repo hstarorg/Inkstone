@@ -1,5 +1,12 @@
 import type { JSONContent } from "@tiptap/core";
-import { parseMarkdownBody, serializeMarkdownBody } from "./converter";
+import {
+  parseMarkdownBody,
+  parseMarkdownBodyWithBlocks,
+  serializeMarkdownBody,
+  serializeMarkdownBodyWithPreservation,
+  type BlockPreservationMap,
+  type BlockSnapshot,
+} from "./converter";
 import {
   joinFrontmatter,
   serializeFrontmatter,
@@ -13,17 +20,19 @@ export interface ParsedMarkdownDocument {
   frontmatterError: string | null;
   lineEnding: LineEnding;
   doc: JSONContent;
+  blockMap: BlockPreservationMap;
 }
 
 export function parseMarkdownDocument(raw: string): ParsedMarkdownDocument {
   const split = splitFrontmatter(raw);
-  const doc = parseMarkdownBody(split.body);
+  const { doc, blockMap } = parseMarkdownBodyWithBlocks(split.body);
   return {
     rawFrontmatter: split.rawFrontmatter,
     frontmatterData: split.data,
     frontmatterError: split.parseError,
     lineEnding: split.lineEnding,
     doc,
+    blockMap,
   };
 }
 
@@ -33,8 +42,11 @@ export function serializeMarkdownDocument(params: {
   frontmatterData: Record<string, unknown>;
   frontmatterDirty: boolean;
   lineEnding: LineEnding;
+  blockMap?: BlockPreservationMap | null;
 }): string {
-  const body = serializeMarkdownBody(params.doc);
+  const body = params.blockMap
+    ? serializeMarkdownBodyWithPreservation(params.doc, params.blockMap)
+    : serializeMarkdownBody(params.doc);
   const frontmatter = params.frontmatterDirty
     ? serializeFrontmatter(params.frontmatterData, params.lineEnding)
     : params.rawFrontmatter;
@@ -43,7 +55,9 @@ export function serializeMarkdownDocument(params: {
 
 export {
   parseMarkdownBody,
+  parseMarkdownBodyWithBlocks,
   serializeMarkdownBody,
+  serializeMarkdownBodyWithPreservation,
   splitFrontmatter,
   serializeFrontmatter,
   joinFrontmatter,
@@ -56,3 +70,4 @@ export {
   type ReadingStats,
 } from "./paths";
 export type { LineEnding, FrontmatterSplit } from "./frontmatter";
+export type { BlockPreservationMap, BlockSnapshot };
