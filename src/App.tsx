@@ -84,9 +84,11 @@ interface OpenTabState {
 
 interface PendingSave {
   timer: ReturnType<typeof setTimeout>;
+  vault: string;
   path: string;
   markdown: string;
   expectedHash: string;
+  seq: number;
 }
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -379,6 +381,14 @@ function App() {
   }, [sidebarOpen, outlineOpen]);
 
   const pendingSavesRef = useRef<Map<string, PendingSave>>(new Map());
+  const inFlightSavesRef = useRef<Map<string, Promise<void>>>(new Map());
+  const editSeqRef = useRef<Map<string, number>>(new Map());
+
+  const bumpEditSeq = useCallback((path: string): number => {
+    const next = (editSeqRef.current.get(path) ?? 0) + 1;
+    editSeqRef.current.set(path, next);
+    return next;
+  }, []);
 
   const cancelPendingSave = useCallback((path?: string) => {
     if (path) {
@@ -397,62 +407,121 @@ function App() {
 
   const flushTabSave = useCallback(
     async (path: string, forceOverwrite = false) => {
+      const existing = inFlightSavesRef.current.get(path);
+      if (existing) {
+        await existing;
+      }
+
       const pending = pendingSavesRef.current.get(path);
       const vault = vaultRef.current;
-      if (!pending || !vault) return;
+      if (!pending || !vault || pending.vault !== vault) {
+        if (pending && pending.vault !== vault) {
+          clearTimeout(pending.timer);
+          pendingSavesRef.current.delete(path);
+        }
+        return;
+      }
 
       clearTimeout(pending.timer);
       pendingSavesRef.current.delete(path);
 
-      try {
-        const result = await vaultApi.writeDoc(
-          vault,
-          pending.path,
-          pending.markdown,
-          forceOverwrite ? null : pending.expectedHash,
-        );
-        // Refresh block snapshots from the saved markdown so subsequent edits keep minimal diff.
-        const reparsed = parseMarkdownDocument(pending.markdown);
-        setTabs((prev) => {
-          const current = prev[result.path];
-          if (!current) return prev;
-          return {
-            ...prev,
-            [result.path]: {
+      const runSave = async () => {
+        const expectedHash = forceOverwrite
+          ? null
+          : (tabsRef.current[pending.path]?.contentHash ??
+            pending.expectedHash);
+
+        try {
+          const result = await vaultApi.writeDoc(
+            vault,
+            pending.path,
+            pending.markdown,
+            expectedHash,
+          );
+          if (vaultRef.current !== vault) return;
+
+          const stillLatest =
+            (editSeqRef.current.get(result.path) ?? 0) === pending.seq;
+          // Refresh parsed doc & block snapshots from the saved markdown so Source-mode
+          // autosaves stay in sync and subsequent edits preserve minimal diffs.
+          const reparsed = parseMarkdownDocument(pending.markdown);
+          const wasSourceMode = viewModeRef.current === "source";
+
+          const applySuccess = (current: OpenTabState): OpenTabState => {
+            if (!stillLatest) {
+              return { ...current, contentHash: result.contentHash };
+            }
+            return {
               ...current,
               contentHash: result.contentHash,
               rawMarkdown: pending.markdown,
               rawFrontmatter: reparsed.rawFrontmatter,
+              frontmatterData: reparsed.frontmatterData,
+              frontmatterError: reparsed.frontmatterError,
               frontmatterDirty: false,
+              lineEnding: reparsed.lineEnding,
               blockMap: reparsed.blockMap,
+              doc: reparsed.doc,
               dirty: false,
               conflict: false,
-            },
+              externalRevision: wasSourceMode
+                ? current.externalRevision + 1
+                : current.externalRevision,
+            };
           };
-        });
-      } catch (writeError) {
-        const message = String(writeError);
-        if (message.includes("CONFLICT:")) {
-          if (tabsRef.current[pending.path]) {
+
+          // Sync tabsRef immediately so chained saves see the fresh contentHash.
+          const refCurrent = tabsRef.current[result.path];
+          if (refCurrent) {
             tabsRef.current = {
               ...tabsRef.current,
-              [pending.path]: {
-                ...tabsRef.current[pending.path],
-                conflict: true,
-                dirty: true,
-              },
+              [result.path]: applySuccess(refCurrent),
             };
           }
+
           setTabs((prev) => {
-            const current = prev[pending.path];
+            const current = prev[result.path];
             if (!current) return prev;
             return {
               ...prev,
-              [pending.path]: { ...current, conflict: true, dirty: true },
+              [result.path]: applySuccess(current),
             };
           });
-        } else {
-          setError(message);
+        } catch (writeError) {
+          if (vaultRef.current !== vault) return;
+          const message = String(writeError);
+          if (message.includes("CONFLICT:")) {
+            if (tabsRef.current[pending.path]) {
+              tabsRef.current = {
+                ...tabsRef.current,
+                [pending.path]: {
+                  ...tabsRef.current[pending.path],
+                  conflict: true,
+                  dirty: true,
+                },
+              };
+            }
+            setTabs((prev) => {
+              const current = prev[pending.path];
+              if (!current) return prev;
+              return {
+                ...prev,
+                [pending.path]: { ...current, conflict: true, dirty: true },
+              };
+            });
+          } else {
+            setError(message);
+          }
+        }
+      };
+
+      const promise = runSave();
+      inFlightSavesRef.current.set(path, promise);
+      try {
+        await promise;
+      } finally {
+        if (inFlightSavesRef.current.get(path) === promise) {
+          inFlightSavesRef.current.delete(path);
         }
       }
     },
@@ -460,21 +529,36 @@ function App() {
   );
 
   const flushAllPendingSaves = useCallback(async () => {
-    const paths = Array.from(pendingSavesRef.current.keys());
-    await Promise.all(paths.map((path) => flushTabSave(path)));
+    const allPaths = new Set([
+      ...inFlightSavesRef.current.keys(),
+      ...pendingSavesRef.current.keys(),
+    ]);
+    await Promise.all(
+      Array.from(allPaths).map(async (path) => {
+        const active = inFlightSavesRef.current.get(path);
+        if (active) await active;
+        if (pendingSavesRef.current.has(path)) {
+          await flushTabSave(path);
+        }
+      }),
+    );
   }, [flushTabSave]);
 
   const scheduleSave = useCallback(
-    (path: string, markdown: string, expectedHash: string) => {
+    (path: string, markdown: string, expectedHash: string, seq: number) => {
+      const vault = vaultRef.current;
+      if (!vault) return;
       cancelPendingSave(path);
       const timer = setTimeout(() => {
         void flushTabSave(path);
       }, 500);
       pendingSavesRef.current.set(path, {
         timer,
+        vault,
         path,
         markdown,
         expectedHash,
+        seq,
       });
     },
     [cancelPendingSave, flushTabSave],
@@ -535,8 +619,20 @@ function App() {
   const syncSourceTabBeforeLeaving = useCallback((path: string | null) => {
     if (!path || viewModeRef.current !== "source") return;
     const current = tabsRef.current[path];
-    if (!current || !current.dirty) return;
+    if (!current) return;
     const parsed = parseMarkdownDocument(current.rawMarkdown);
+    const synced: OpenTabState = {
+      ...current,
+      rawFrontmatter: parsed.rawFrontmatter,
+      frontmatterData: parsed.frontmatterData,
+      frontmatterError: parsed.frontmatterError,
+      frontmatterDirty: false,
+      lineEnding: parsed.lineEnding,
+      blockMap: parsed.blockMap,
+      doc: parsed.doc,
+      externalRevision: current.externalRevision + 1,
+    };
+    tabsRef.current = { ...tabsRef.current, [path]: synced };
     setTabs((prev) => {
       const tab = prev[path];
       if (!tab) return prev;
@@ -678,6 +774,8 @@ function App() {
           vaultApi.getOpenTabs(info.path),
           vaultApi.getLastDoc(info.path),
         ]);
+        editSeqRef.current.clear();
+        vaultRef.current = info.path;
         setVaultInfo(info);
         setTree(nextTree);
         setRecentVaults(recent);
@@ -717,6 +815,9 @@ function App() {
             lastDoc && restoredTabs[lastDoc]
               ? lastDoc
               : (restoredOrder[0] ?? null);
+          tabsRef.current = restoredTabs;
+          tabOrderRef.current = restoredOrder;
+          activeTabPathRef.current = initialActive;
           setTabs(restoredTabs);
           setTabOrder(restoredOrder);
           setActiveTabPath(initialActive);
@@ -724,6 +825,10 @@ function App() {
           void vaultApi.setOpenTabs(info.path, restoredOrder);
           void vaultApi.setLastDoc(info.path, initialActive);
         } else {
+          // Reset refs synchronously so openDocument never mistakes a tab from the previous vault as already open.
+          tabsRef.current = {};
+          tabOrderRef.current = [];
+          activeTabPathRef.current = null;
           setTabs({});
           setTabOrder([]);
           setActiveTabPath(null);
@@ -777,6 +882,7 @@ function App() {
           void vaultApi
             .readDoc(vaultPath, changedPath)
             .then((diskDoc) => {
+              if (vaultRef.current !== vaultPath) return;
               const latestTab = tabsRef.current[changedPath];
               if (!latestTab || diskDoc.contentHash === latestTab.contentHash) {
                 return;
@@ -809,6 +915,7 @@ function App() {
               }
             })
             .catch(() => {
+              if (vaultRef.current !== vaultPath) return;
               const latestTab = tabsRef.current[changedPath];
               if (!latestTab) return;
               if (!latestTab.dirty) {
@@ -834,6 +941,78 @@ function App() {
       });
     return () => unlisten?.();
   }, [closeTab, refreshTree]);
+
+  const switchMode = useCallback((nextMode: ViewMode) => {
+    const prevMode = viewModeRef.current;
+    if (nextMode === prevMode) return;
+    const activePath = activeTabPathRef.current;
+    const current = activePath ? tabsRef.current[activePath] : null;
+
+    if (current && prevMode === "source" && nextMode !== "source") {
+      const parsed = parseMarkdownDocument(current.rawMarkdown);
+      const updatedTab: OpenTabState = {
+        ...current,
+        rawFrontmatter: parsed.rawFrontmatter,
+        frontmatterData: parsed.frontmatterData,
+        frontmatterError: parsed.frontmatterError,
+        frontmatterDirty: false,
+        lineEnding: parsed.lineEnding,
+        blockMap: parsed.blockMap,
+        doc: parsed.doc,
+        externalRevision: current.externalRevision + 1,
+      };
+      tabsRef.current = { ...tabsRef.current, [current.path]: updatedTab };
+      setTabs((prev) => {
+        const tab = prev[current.path];
+        if (!tab) return prev;
+        return {
+          ...prev,
+          [current.path]: {
+            ...tab,
+            rawFrontmatter: parsed.rawFrontmatter,
+            frontmatterData: parsed.frontmatterData,
+            frontmatterError: parsed.frontmatterError,
+            frontmatterDirty: false,
+            lineEnding: parsed.lineEnding,
+            blockMap: parsed.blockMap,
+            doc: parsed.doc,
+            externalRevision: tab.externalRevision + 1,
+          },
+        };
+      });
+    } else if (current && prevMode !== "source" && nextMode === "source") {
+      if (current.dirty) {
+        const serialized = serializeMarkdownDocument({
+          doc: current.doc,
+          rawFrontmatter: current.rawFrontmatter,
+          frontmatterData: current.frontmatterData,
+          frontmatterDirty: current.frontmatterDirty,
+          lineEnding: current.lineEnding,
+          blockMap: preferencesRef.current.preserveUntouchedBlocks
+            ? current.blockMap
+            : null,
+        });
+        tabsRef.current = {
+          ...tabsRef.current,
+          [current.path]: { ...current, rawMarkdown: serialized },
+        };
+        setTabs((prev) =>
+          prev[current.path]
+            ? {
+                ...prev,
+                [current.path]: {
+                  ...prev[current.path],
+                  rawMarkdown: serialized,
+                },
+              }
+            : prev,
+        );
+      }
+    }
+
+    viewModeRef.current = nextMode;
+    setViewMode(nextMode);
+  }, []);
 
   // Global cross-platform keyboard shortcuts (Cmd on macOS, Ctrl on Windows/Linux).
   useEffect(() => {
@@ -880,7 +1059,7 @@ function App() {
         setSearchOpen((open) => !open);
       } else if (key === "e" && activeTabPathRef.current) {
         event.preventDefault();
-        setViewMode((prev) => (prev === "read" ? "edit" : "read"));
+        switchMode(viewModeRef.current === "read" ? "edit" : "read");
       } else if (key === "\\" && vaultRef.current && !zenModeRef.current) {
         event.preventDefault();
         setSidebarOpen((open) => !open);
@@ -914,7 +1093,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activateTab, closeTab, flushTabSave, toggleZenMode]);
+  }, [activateTab, closeTab, flushTabSave, switchMode, toggleZenMode]);
 
   const pickFolder = async () => {
     setError(null);
@@ -926,60 +1105,6 @@ function App() {
     } catch (pickError) {
       setError(String(pickError));
     }
-  };
-
-  const switchMode = (nextMode: ViewMode) => {
-    if (nextMode === viewMode) return;
-    const activePath = activeTabPathRef.current;
-    const current = activePath ? tabsRef.current[activePath] : null;
-
-    if (current && viewMode === "source" && nextMode !== "source") {
-      const parsed = parseMarkdownDocument(current.rawMarkdown);
-      setTabs((prev) => {
-        const tab = prev[current.path];
-        if (!tab) return prev;
-        return {
-          ...prev,
-          [current.path]: {
-            ...tab,
-            rawFrontmatter: parsed.rawFrontmatter,
-            frontmatterData: parsed.frontmatterData,
-            frontmatterError: parsed.frontmatterError,
-            frontmatterDirty: false,
-            lineEnding: parsed.lineEnding,
-            blockMap: parsed.blockMap,
-            doc: parsed.doc,
-            externalRevision: tab.externalRevision + 1,
-          },
-        };
-      });
-    } else if (current && viewMode !== "source" && nextMode === "source") {
-      if (current.dirty) {
-        const serialized = serializeMarkdownDocument({
-          doc: current.doc,
-          rawFrontmatter: current.rawFrontmatter,
-          frontmatterData: current.frontmatterData,
-          frontmatterDirty: current.frontmatterDirty,
-          lineEnding: current.lineEnding,
-          blockMap: preferencesRef.current.preserveUntouchedBlocks
-            ? current.blockMap
-            : null,
-        });
-        setTabs((prev) =>
-          prev[current.path]
-            ? {
-                ...prev,
-                [current.path]: {
-                  ...prev[current.path],
-                  rawMarkdown: serialized,
-                },
-              }
-            : prev,
-        );
-      }
-    }
-
-    setViewMode(nextMode);
   };
 
   const handleEditorChange = useCallback(
@@ -999,6 +1124,16 @@ function App() {
           : null,
       });
 
+      const seq = bumpEditSeq(current.path);
+      tabsRef.current = {
+        ...tabsRef.current,
+        [current.path]: {
+          ...current,
+          doc: nextDoc,
+          rawMarkdown: serialized,
+          dirty: true,
+        },
+      };
       setTabs((prev) =>
         prev[current.path]
           ? {
@@ -1013,9 +1148,9 @@ function App() {
           : prev,
       );
 
-      scheduleSave(current.path, serialized, current.contentHash);
+      scheduleSave(current.path, serialized, current.contentHash, seq);
     },
-    [scheduleSave],
+    [bumpEditSeq, scheduleSave],
   );
 
   const handleFrontmatterChange = useCallback(
@@ -1035,6 +1170,17 @@ function App() {
           : null,
       });
 
+      const seq = bumpEditSeq(current.path);
+      tabsRef.current = {
+        ...tabsRef.current,
+        [current.path]: {
+          ...current,
+          frontmatterData: nextData,
+          frontmatterDirty: true,
+          rawMarkdown: serialized,
+          dirty: true,
+        },
+      };
       setTabs((prev) =>
         prev[current.path]
           ? {
@@ -1050,9 +1196,9 @@ function App() {
           : prev,
       );
 
-      scheduleSave(current.path, serialized, current.contentHash);
+      scheduleSave(current.path, serialized, current.contentHash, seq);
     },
-    [scheduleSave],
+    [bumpEditSeq, scheduleSave],
   );
 
   const handleSourceChange = useCallback(
@@ -1061,6 +1207,15 @@ function App() {
       const current = path ? tabsRef.current[path] : null;
       if (!current) return;
 
+      const seq = bumpEditSeq(current.path);
+      tabsRef.current = {
+        ...tabsRef.current,
+        [current.path]: {
+          ...current,
+          rawMarkdown: nextRaw,
+          dirty: true,
+        },
+      };
       setTabs((prev) =>
         prev[current.path]
           ? {
@@ -1074,9 +1229,9 @@ function App() {
           : prev,
       );
 
-      scheduleSave(current.path, nextRaw, current.contentHash);
+      scheduleSave(current.path, nextRaw, current.contentHash, seq);
     },
-    [scheduleSave],
+    [bumpEditSeq, scheduleSave],
   );
 
   const handleCopyRichText = useCallback(async () => {
@@ -1130,6 +1285,17 @@ function App() {
         : null,
     });
 
+    const seq = bumpEditSeq(current.path);
+    tabsRef.current = {
+      ...tabsRef.current,
+      [current.path]: {
+        ...current,
+        doc: spacedDoc,
+        rawMarkdown: serialized,
+        dirty: true,
+        externalRevision: current.externalRevision + 1,
+      },
+    };
     setTabs((prev) =>
       prev[current.path]
         ? {
@@ -1144,17 +1310,17 @@ function App() {
           }
         : prev,
     );
-    scheduleSave(current.path, serialized, current.contentHash);
-  }, [scheduleSave]);
+    scheduleSave(current.path, serialized, current.contentHash, seq);
+  }, [bumpEditSeq, scheduleSave]);
 
   const handlePrintPdf = useCallback(() => {
     if (viewModeRef.current === "source") {
-      setViewMode("read");
+      switchMode("read");
       setTimeout(() => window.print(), 80);
     } else {
       window.print();
     }
-  }, []);
+  }, [switchMode]);
 
   const reloadActiveFromDisk = async () => {
     const vault = vaultRef.current;
@@ -1178,14 +1344,19 @@ function App() {
   };
 
   const overwriteDiskWithLocal = async () => {
+    const vault = vaultRef.current;
     const path = activeTabPathRef.current;
     const current = path ? tabsRef.current[path] : null;
-    if (!current) return;
+    if (!vault || !current) return;
 
+    const seq = bumpEditSeq(current.path);
+    cancelPendingSave(current.path);
     pendingSavesRef.current.set(current.path, {
+      vault,
       path: current.path,
       markdown: current.rawMarkdown,
       expectedHash: current.contentHash,
+      seq,
       timer: setTimeout(() => {}, 0),
     });
     await flushTabSave(current.path, true);
@@ -1577,6 +1748,7 @@ function App() {
           </div>
 
           <FileTree
+            key={vaultInfo.path}
             nodes={tree}
             activePath={activeDoc?.path ?? null}
             inlineCreate={inlineCreate}
@@ -1869,12 +2041,13 @@ function App() {
             {activeDoc ? (
               viewMode === "source" ? (
                 <SourceEditor
+                  key={`${vaultInfo.path}:${activeDoc.path}`}
                   value={activeDoc.rawMarkdown}
                   onChange={handleSourceChange}
                 />
               ) : (
                 <RicherEditor
-                  key={activeDoc.path}
+                  key={`${vaultInfo.path}:${activeDoc.path}`}
                   ref={editorRef}
                   defaultValue={activeDoc.doc}
                   externalRevision={activeDoc.externalRevision}
