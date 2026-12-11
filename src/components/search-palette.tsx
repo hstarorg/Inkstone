@@ -14,20 +14,28 @@ export function SearchPalette({
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [selected, setSelected] = useState(0);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
     if (debounce.current) clearTimeout(debounce.current);
+    const seq = ++requestSeqRef.current;
+    let cancelled = false;
     const delay = query.trim() ? 80 : 0;
     debounce.current = setTimeout(() => {
       vaultApi
         .searchDocs(query, 30)
         .then((results) => {
+          if (cancelled || seq !== requestSeqRef.current) return;
           setHits(results);
           setSelected(0);
         })
-        .catch(() => setHits([]));
+        .catch(() => {
+          if (cancelled || seq !== requestSeqRef.current) return;
+          setHits([]);
+        });
     }, delay);
     return () => {
+      cancelled = true;
       if (debounce.current) clearTimeout(debounce.current);
     };
   }, [query]);
@@ -39,6 +47,7 @@ export function SearchPalette({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();

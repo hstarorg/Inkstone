@@ -12,9 +12,19 @@ export function SourceEditor({
         spellCheck={false}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Tab") {
+          if (
+            event.key === "Tab" &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            !event.nativeEvent.isComposing
+          ) {
             event.preventDefault();
             const target = event.currentTarget;
+            // Use execCommand first so native textarea undo/redo history stays intact.
+            if (document.execCommand("insertText", false, "  ")) {
+              return;
+            }
             const start = target.selectionStart;
             const end = target.selectionEnd;
             const next = `${value.slice(0, start)}  ${value.slice(end)}`;

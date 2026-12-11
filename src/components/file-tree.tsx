@@ -197,6 +197,7 @@ export function FileTree({
           onChange={(event) => setCreateValue(event.target.value)}
           onBlur={submitCreate}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === "Enter") {
               event.preventDefault();
               submitCreate();
@@ -241,6 +242,7 @@ export function FileTree({
               onDragOver={(event) => {
                 if (event.dataTransfer.types.includes("text/inkstone-path")) {
                   event.preventDefault();
+                  event.stopPropagation();
                   setDragOverFolder(node.path);
                 }
               }}
@@ -291,6 +293,7 @@ export function FileTree({
                     onChange={(event) => setRenameValue(event.target.value)}
                     onBlur={() => commitRename(node.path, true)}
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return;
                       if (event.key === "Enter") {
                         event.preventDefault();
                         commitRename(node.path, true);
@@ -415,6 +418,7 @@ export function FileTree({
                 onChange={(event) => setRenameValue(event.target.value)}
                 onBlur={() => commitRename(node.path, false)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
                   if (event.key === "Enter") {
                     event.preventDefault();
                     commitRename(node.path, false);
