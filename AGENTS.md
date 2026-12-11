@@ -12,7 +12,7 @@ Inkstone（砚台）：面向 AI 时代的极简本地优先跨平台桌面 Mark
 ## 硬性规则
 
 - **逐任务确认**：每个任务动手前先向用户说明要做什么并获得确认，一次只推进一个已确认的任务；用户一句"继续推进"不构成对后续任务的批量授权。
-- **git 只读**：禁止一切 git 写操作（add / commit / push / reset / branch / stash / tag 等），只允许 status、log、diff 等只读查询。提交永远由用户本人完成。
+- **git 写操作需显式指令**：默认只执行 status、log、diff 等只读查询；仅在用户明确下达指令时才可执行 branch / add / commit / push 等写操作，禁止自行提交或推送，也禁止 force push / reset --hard 等破坏性操作。
 - **格式先行**：任何落盘格式或 Markdown 读写约定的新增/修改，必须先更新 `docs/FORMAT.md` 并经用户确认，再写代码；实现须遵守其总则（零侵入、严格脏写、原子写、行尾保留）。
 - **Markdown 一等公民（4 条铁律）**：
   1. 编辑器 Schema 严格锁死在 Markdown 可表达范围内（`TableCell`/`TableHeader` 限 `inline*`，禁止颜色/对齐/多栏等非 Markdown 排版属性）。
