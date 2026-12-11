@@ -22,8 +22,9 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "types": ["node", "@wdio/globals/types", "@wdio/mocha-framework"]
   },
-  "include": ["src", "tests"],
+  "include": ["src", "tests", "wdio.conf.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

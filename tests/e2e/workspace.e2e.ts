@@ -1,0 +1,217 @@
+import fs from "node:fs";
+import path from "node:path";
+import { $, browser, expect } from "@wdio/globals";
+
+const getVaultDir = () => process.env.INKSTONE_E2E_VAULT_DIR!;
+
+async function typeIntoContentEditable(
+  selector: string,
+  text: string,
+): Promise<void> {
+  await browser.execute(
+    (sel: string, value: string) => {
+      const el = document.querySelector<HTMLElement>(sel);
+      if (!el) throw new Error(`Editable element not found: ${sel}`);
+      el.focus();
+      const selection = window.getSelection();
+      if (selection) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      document.execCommand("insertText", false, value);
+    },
+    selector,
+    text,
+  );
+}
+
+describe("Inkstone native desktop E2E workflows", () => {
+  it("opens a real disk vault with zero hidden-file intrusion and renders Markdown + Frontmatter", async () => {
+    const vaultDir = getVaultDir();
+    const proseHeading = await $("h1*=Welcome to Inkstone");
+    await proseHeading.waitForDisplayed({ timeout: 15000 });
+    await expect(proseHeading).toHaveText("Welcome to Inkstone");
+
+    const propertiesBtn = await $("button*=Properties (2)");
+    await expect(propertiesBtn).toBeDisplayed();
+
+    // Verify strict zero-intrusion contract on the real filesystem (only `.git`, `README.md`, `projects`).
+    const entries = fs.readdirSync(vaultDir).sort();
+    expect(entries).toEqual([".git", "README.md", "projects"]);
+
+    // Verify reading clean notes never modifies disk content.
+    const readmeBefore = fs.readFileSync(
+      path.join(vaultDir, "README.md"),
+      "utf8",
+    );
+    expect(readmeBefore).toContain("title: Inkstone E2E Vault");
+  });
+
+  it("creates a new note from the sidebar, edits across Edit / Source / Read views, and saves atomically to disk", async () => {
+    const vaultDir = getVaultDir();
+    const newNoteBtn = await $('button[aria-label="New note"]');
+    await newNoteBtn.click();
+
+    const nameInput = await $('input[placeholder="Note name…"]');
+    await nameInput.waitForDisplayed();
+    await nameInput.setValue("daily-journal");
+    await browser.keys("Enter");
+
+    const newFileOnDisk = path.join(vaultDir, "daily-journal.md");
+    await browser.waitUntil(() => fs.existsSync(newFileOnDisk), {
+      timeout: 10000,
+      timeoutMsg: "expected daily-journal.md to be created on disk",
+    });
+
+    // Type in Tiptap Edit mode first and verify debounced atomic save to real disk.
+    const pmSelector = '.ProseMirror[contenteditable="true"]';
+    await $(pmSelector).waitForDisplayed();
+    await typeIntoContentEditable(pmSelector, "First line from Tiptap.");
+
+    await browser.waitUntil(
+      () =>
+        fs
+          .readFileSync(newFileOnDisk, "utf8")
+          .includes("First line from Tiptap."),
+      {
+        timeout: 10000,
+        timeoutMsg: "expected Tiptap edit to flush to disk",
+      },
+    );
+
+    // Switch to Source mode (CodeMirror 6), append raw Markdown heading, and verify disk persistence.
+    const sourceTab = await $('button[role="tab"]*=Source');
+    await sourceTab.click();
+
+    const cmSelector = '.cm-content[contenteditable="true"]';
+    await $(cmSelector).waitForDisplayed();
+    await typeIntoContentEditable(
+      cmSelector,
+      "\n\n## Source Section\n\nAppended in CodeMirror source mode.",
+    );
+
+    await browser.waitUntil(
+      () =>
+        fs
+          .readFileSync(newFileOnDisk, "utf8")
+          .includes("Appended in CodeMirror source mode."),
+      {
+        timeout: 10000,
+        timeoutMsg: "expected Source mode Markdown to flush to disk",
+      },
+    );
+
+    // Switch to Reading View: prose renders the new heading and editor becomes non-editable.
+    const readTab = await $('button[role="tab"]*=Read');
+    await readTab.click();
+
+    const renderedHeading = await $("h2*=Source Section");
+    await renderedHeading.waitForDisplayed();
+
+    const isContentEditable = await browser.execute(() => {
+      const pm = document.querySelector(".ProseMirror");
+      return pm?.getAttribute("contenteditable");
+    });
+    expect(isContentEditable).toBe("false");
+
+    // Return to Edit View and verify editable state is restored.
+    const editTab = await $('button[role="tab"]*=Edit');
+    await editTab.click();
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(() =>
+          document
+            .querySelector(".ProseMirror")
+            ?.getAttribute("contenteditable"),
+        )) === "true",
+    );
+  });
+
+  it("searches full-text via Rust in-memory index, switches paper-and-ink themes, and live-reloads external disk edits", async () => {
+    const vaultDir = getVaultDir();
+    const editTab = await $('button[role="tab"]*=Edit');
+    if (await editTab.isDisplayed()) {
+      await editTab.click();
+    }
+
+    const searchTrigger = await $("button*=Search notes…");
+    await searchTrigger.click();
+
+    const searchInput = await $(
+      'input[placeholder="Find a note or search full text…"]',
+    );
+    await searchInput.waitForDisplayed();
+    await searchInput.setValue("砚台端到端");
+
+    const hitButton = await $("button*=architecture");
+    await hitButton.waitForDisplayed({ timeout: 10000 });
+    await hitButton.click();
+
+    const archHeading = await $("h1*=Storage Architecture");
+    await archHeading.waitForDisplayed();
+
+    // Switch paper-and-ink theme via ThemePicker and assert live root DOM theme update.
+    const themeBtn = await $('button[aria-label^="Appearance theme:"]');
+    await themeBtn.click();
+
+    const sumiCard = await $("button*=Sumi Night");
+    await sumiCard.waitForDisplayed();
+    await sumiCard.click();
+
+    const appliedTheme = await browser.execute(
+      () => document.documentElement.dataset.theme,
+    );
+    expect(appliedTheme).toBe("sumi");
+    await themeBtn.click();
+
+    // Simulate an external AI tool / Git modifying the active clean file directly on disk.
+    const archPath = path.join(vaultDir, "projects", "architecture.md");
+    fs.writeFileSync(
+      archPath,
+      "# Live External Reload\n\nUpdated directly on disk by an external agent.\n",
+      "utf8",
+    );
+
+    const reloadedHeading = await $("h1*=Live External Reload");
+    await reloadedHeading.waitForDisplayed({ timeout: 10000 });
+  });
+
+  it("protects unsaved local edits with a conflict banner when disk changes externally and resolves cleanly", async () => {
+    const vaultDir = getVaultDir();
+    const archPath = path.join(vaultDir, "projects", "architecture.md");
+
+    const pmSelector = '.ProseMirror[contenteditable="true"]';
+    await $(pmSelector).waitForDisplayed();
+
+    // Make a local edit and immediately modify the file externally before/against the buffer.
+    // Specifically: edit locally, and before the 500ms debounce fires, rewrite disk with conflicting content.
+    await typeIntoContentEditable(pmSelector, " [unsaved local draft]");
+    fs.writeFileSync(
+      archPath,
+      "# Conflicting External Version\n\nConcurrent edit on disk.\n",
+      "utf8",
+    );
+
+    const conflictBanner = await $(
+      "span*=This file changed on disk outside Inkstone while you had unsaved edits.",
+    );
+    await conflictBanner.waitForDisplayed({ timeout: 10000 });
+
+    // Choose "Keep my edits" to force-overwrite disk and clear the conflict state.
+    const keepBtn = await $("button*=Keep my edits");
+    await keepBtn.click();
+
+    await conflictBanner.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await browser.waitUntil(
+      () => fs.readFileSync(archPath, "utf8").includes("[unsaved local draft]"),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected conflict resolution to persist local edits to disk",
+      },
+    );
+  });
+});

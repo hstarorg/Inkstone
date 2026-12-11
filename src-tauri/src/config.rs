@@ -173,6 +173,14 @@ impl ConfigStore {
 }
 
 fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Ok(override_dir) = std::env::var("INKSTONE_CONFIG_DIR") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            let dir = PathBuf::from(trimmed);
+            fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+            return Ok(dir.join("config.json"));
+        }
+    }
     let dir = app
         .path()
         .app_config_dir()
