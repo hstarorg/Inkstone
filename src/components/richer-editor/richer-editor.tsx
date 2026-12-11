@@ -115,6 +115,7 @@ export interface RicherEditorProps {
   readingMinutes?: number;
   uploadImage?: UploadImage;
   resolveAssetSrc?: ResolveAssetSrc;
+  onOpenLink?: (href: string) => void;
   topSlot?: React.ReactNode;
   className?: string;
   contentClassName?: string;
@@ -168,6 +169,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
       readingMinutes,
       uploadImage,
       resolveAssetSrc = (src) => src,
+      onOpenLink,
       topSlot,
       className,
       contentClassName,
@@ -185,6 +187,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
     const suppressingUpdateRef = useRef(false);
     const onChangeRef = useRef(onChange);
     const editableRef = useRef(editable);
+    const onOpenLinkRef = useRef(onOpenLink);
 
     useEffect(() => {
       onChangeRef.current = onChange;
@@ -193,6 +196,10 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
     useEffect(() => {
       editableRef.current = editable;
     }, [editable]);
+
+    useEffect(() => {
+      onOpenLinkRef.current = onOpenLink;
+    }, [onOpenLink]);
 
     const editor = useEditor({
       extensions: [
@@ -245,9 +252,14 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
             (!editableRef.current || event.metaKey || event.ctrlKey)
           ) {
             const href = anchor.getAttribute("href");
-            if (href && /^https?:\/\//i.test(href)) {
+            if (href && /^(https?:|mailto:)/i.test(href)) {
               event.preventDefault();
               void openUrl(href);
+              return true;
+            }
+            if (href && onOpenLinkRef.current) {
+              event.preventDefault();
+              onOpenLinkRef.current(href);
               return true;
             }
           }

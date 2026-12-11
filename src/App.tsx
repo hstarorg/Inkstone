@@ -38,6 +38,7 @@ import {
   extractOutline,
   parseMarkdownDocument,
   resolveVaultImagePath,
+  resolveVaultMarkdownLink,
   serializeMarkdownDocument,
   type BlockPreservationMap,
   type LineEnding,
@@ -1184,6 +1185,36 @@ function App() {
     [vaultInfo?.path, activeDoc?.path],
   );
 
+  const handleOpenRelativeLink = useCallback(
+    (href: string) => {
+      const vault = vaultRef.current;
+      const docPath = activeTabPathRef.current;
+      if (!vault || !docPath) return;
+
+      const trimmed = href.trim();
+      if (trimmed.startsWith("#")) {
+        const slug = decodeURIComponent(trimmed.slice(1)).toLowerCase();
+        const current = tabsRef.current[docPath];
+        if (!current) return;
+        const match = extractOutline(current.doc).find(
+          (h) =>
+            h.text.toLowerCase().replace(/\s+/g, "-") === slug ||
+            h.text.toLowerCase() === slug,
+        );
+        if (match) {
+          editorRef.current?.scrollToHeading(match.index);
+        }
+        return;
+      }
+
+      const resolved = resolveVaultMarkdownLink(docPath, trimmed);
+      if (resolved) {
+        void openDocument(vault, resolved.path);
+      }
+    },
+    [openDocument],
+  );
+
   const headings = useMemo(() => {
     if (!activeDoc) return [];
     if (viewMode === "source") {
@@ -1660,6 +1691,7 @@ function App() {
                   onActiveHeadingChange={setActiveHeadingIdx}
                   uploadImage={uploadImage}
                   resolveAssetSrc={resolveAssetSrc}
+                  onOpenLink={handleOpenRelativeLink}
                   topSlot={
                     <FrontmatterBar
                       data={activeDoc.frontmatterData}

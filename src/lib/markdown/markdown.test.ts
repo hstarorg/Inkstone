@@ -7,6 +7,7 @@ import {
   extractOutline,
   parseMarkdownDocument,
   resolveVaultImagePath,
+  resolveVaultMarkdownLink,
   serializeMarkdownDocument,
 } from "./index";
 
@@ -597,5 +598,29 @@ describe("Relative image paths, outline, and reading stats", () => {
     const stats = computeReadingStats("Hello world 你好世界");
     expect(stats.words).toBe(6);
     expect(stats.readingMinutes).toBe(1);
+  });
+
+  it("resolves local relative Markdown links and rejects traversal or external URLs", () => {
+    expect(resolveVaultMarkdownLink("README.md", "./docs/FORMAT.md")).toEqual({
+      path: "docs/FORMAT.md",
+      anchor: null,
+    });
+    expect(
+      resolveVaultMarkdownLink("docs/spec.md", "../My%20Note.md#overview"),
+    ).toEqual({
+      path: "My Note.md",
+      anchor: "overview",
+    });
+    expect(resolveVaultMarkdownLink("docs/spec.md", "/README.md")).toEqual({
+      path: "README.md",
+      anchor: null,
+    });
+    expect(
+      resolveVaultMarkdownLink("docs/spec.md", "../../escape.md"),
+    ).toBeNull();
+    expect(
+      resolveVaultMarkdownLink("README.md", "https://example.com/a.md"),
+    ).toBeNull();
+    expect(resolveVaultMarkdownLink("README.md", "./image.png")).toBeNull();
   });
 });

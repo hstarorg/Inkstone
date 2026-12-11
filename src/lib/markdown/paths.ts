@@ -111,3 +111,60 @@ export function resolveVaultImagePath(
   const sep = cleanVault.includes("\\") ? "\\" : "/";
   return [cleanVault, ...resolvedSegments].join(sep);
 }
+
+export interface ResolvedMarkdownLink {
+  path: string;
+  anchor: string | null;
+}
+
+export function resolveVaultMarkdownLink(
+  docRelPath: string,
+  href: string,
+): ResolvedMarkdownLink | null {
+  const trimmed = href.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith("#") ||
+    /^(https?:|mailto:|tel:|data:|blob:|javascript:)/i.test(trimmed)
+  ) {
+    return null;
+  }
+
+  const hashIdx = trimmed.indexOf("#");
+  const rawPath = hashIdx === -1 ? trimmed : trimmed.slice(0, hashIdx);
+  const anchor = hashIdx === -1 ? null : trimmed.slice(hashIdx + 1) || null;
+  if (!rawPath) return null;
+
+  let decoded: string;
+  try {
+    decoded = decodeURI(rawPath);
+  } catch {
+    decoded = rawPath;
+  }
+
+  if (!/\.(md|markdown)$/i.test(decoded)) {
+    return null;
+  }
+
+  const isRootRelative = decoded.startsWith("/");
+  const baseSegments = isRootRelative
+    ? []
+    : docRelPath.replace(/\\/g, "/").split("/").filter(Boolean).slice(0, -1);
+
+  const resolvedSegments = [...baseSegments];
+  for (const part of decoded.replace(/\\/g, "/").split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (resolvedSegments.length === 0) return null;
+      resolvedSegments.pop();
+    } else {
+      resolvedSegments.push(part);
+    }
+  }
+
+  if (resolvedSegments.length === 0) return null;
+  return {
+    path: resolvedSegments.join("/"),
+    anchor,
+  };
+}

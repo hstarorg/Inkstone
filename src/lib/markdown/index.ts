@@ -66,8 +66,10 @@ export {
   extractOutline,
   computeReadingStats,
   resolveVaultImagePath,
+  resolveVaultMarkdownLink,
   type HeadingItem,
   type ReadingStats,
+  type ResolvedMarkdownLink,
 } from "./paths";
 export type { LineEnding, FrontmatterSplit } from "./frontmatter";
 export type { BlockPreservationMap, BlockSnapshot };
