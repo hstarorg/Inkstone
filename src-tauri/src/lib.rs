@@ -83,15 +83,14 @@ async fn vault_get_last_doc(
     app: tauri::AppHandle,
     active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
-) -> Option<String> {
+) -> Result<Option<String>, String> {
     let active_vault = active_vault.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let active = verify_active_vault(&active_vault, &vault).ok()?;
         config::get_last_doc(&app, &active)
     })
     .await
-    .ok()
-    .flatten()
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -100,14 +99,15 @@ async fn vault_set_last_doc(
     active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
     path: Option<String>,
-) {
+) -> Result<(), String> {
     let active_vault = active_vault.inner().clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         if let Ok(active) = verify_active_vault(&active_vault, &vault) {
             config::set_last_doc(&app, &active, path);
         }
     })
-    .await;
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -115,7 +115,7 @@ async fn vault_get_open_tabs(
     app: tauri::AppHandle,
     active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let active_vault = active_vault.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         verify_active_vault(&active_vault, &vault)
@@ -123,7 +123,7 @@ async fn vault_get_open_tabs(
             .unwrap_or_default()
     })
     .await
-    .unwrap_or_default()
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -132,14 +132,15 @@ async fn vault_set_open_tabs(
     active_vault: tauri::State<'_, ActiveVault>,
     vault: String,
     paths: Vec<String>,
-) {
+) -> Result<(), String> {
     let active_vault = active_vault.inner().clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         if let Ok(active) = verify_active_vault(&active_vault, &vault) {
             config::set_open_tabs(&app, &active, paths);
         }
     })
-    .await;
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -358,11 +359,11 @@ async fn search_docs(
     search_index: tauri::State<'_, index::SearchIndex>,
     query: String,
     limit: Option<usize>,
-) -> Vec<index::SearchHit> {
+) -> Result<Vec<index::SearchHit>, String> {
     let search_index = search_index.inner().clone();
     tauri::async_runtime::spawn_blocking(move || search_index.search(&query, limit.unwrap_or(30)))
         .await
-        .unwrap_or_default()
+        .map_err(|err| err.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
