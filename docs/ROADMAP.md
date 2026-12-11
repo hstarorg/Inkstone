@@ -177,7 +177,7 @@ MyVault/
 
 - [ ] 导出：单篇/全库导出 Markdown（画布导出为 PNG 引用）与 HTML
 - [ ] 三平台打包进 CI：macOS dmg（签名 + 公证）、Windows msi/nsis、Linux AppImage + deb
-- [ ] 自动更新（Tauri updater，三平台）
+- [ ] 自动更新（Tauri updater + minisign 签名，`latest.json` manifest 托管在 GitHub Release）——**范围仅 Windows / Linux AppImage**：无 Apple Developer 账号，macOS 暂不接入自动更新，继续手动下载 dmg 安装，后续办好账号再补；Windows 暂不买代码签名证书，接受 SmartScreen"未知发布者"警告先上线。检查策略：启动后静默请求一次 `latest.json`，发现新版本以非侵入提示条展示（不打断当前编辑），用户手动点击"更新并重启"才继续；重启前必须先跑与关闭窗口相同的 flush 未保存编辑 + 恢复码未确认则拦截的保护逻辑，不能让更新流程绕开数据保护。落地步骤：① 生成 minisign 密钥对，私钥进 GitHub Actions Secret、绝不进仓库，公钥写入 `tauri.conf.json` 的 `plugins.updater.pubkey` ② 接入 `tauri-plugin-updater` + `tauri-plugin-process`，配置 `plugins.updater.endpoints` ③ 前端加启动检查 + 提示条 + 重启前保护逻辑 ④ 新增 `release.yml`：push tag 触发 Windows/Linux 矩阵构建、签名、生成/合并 `latest.json`、发布到 GitHub Release ⑤ 端到端联调一次真实版本跳变（旧版本 build 指向真实 Release 地址，验证检测→下载→重启全流程）
 - [ ] 手工冒烟：macOS 全量清单（编辑、画布、搜索、加密解锁、中文输入法）；Windows / Linux 基础清单（安装启动、基本编辑、画布可用、中文输入法可输入）
 - [ ] 首次启动引导：建 vault → 是否加密 → 示例文档
 - [ ] README 补齐截图与下载链接，打 v0.1.0 tag
