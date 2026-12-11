@@ -79,7 +79,12 @@ pub fn list_tree(vault: &str) -> Result<Vec<TreeNode>, String> {
 }
 
 fn scan_dir(dir: &Path, prefix: &str) -> Result<Vec<TreeNode>, String> {
-    let entries = fs::read_dir(dir).map_err(|err| err.to_string())?;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        // Skip unreadable nested folders instead of aborting the whole vault tree scan.
+        Err(_) if !prefix.is_empty() => return Ok(Vec::new()),
+        Err(err) => return Err(err.to_string()),
+    };
     let mut folders = Vec::new();
     let mut files = Vec::new();
 
@@ -160,7 +165,18 @@ pub fn read_doc(vault: &str, rel_path: &str) -> Result<DocPayload, String> {
 }
 
 fn detect_crlf(existing_bytes: &[u8]) -> bool {
-    existing_bytes.windows(2).any(|w| w == b"\r\n")
+    let mut crlf = 0usize;
+    let mut lf = 0usize;
+    for (idx, &byte) in existing_bytes.iter().enumerate() {
+        if byte == b'\n' {
+            if idx > 0 && existing_bytes[idx - 1] == b'\r' {
+                crlf += 1;
+            } else {
+                lf += 1;
+            }
+        }
+    }
+    crlf > lf
 }
 
 fn apply_line_ending(content: &str, use_crlf: bool) -> String {
@@ -519,5 +535,11 @@ mod tests {
         // Case-only rename must succeed even on case-insensitive filesystems.
         let (cased, _, _) = rename_entry(vault, "notes/world.md", "notes/World.md").unwrap();
         assert_eq!(cased, "notes/World.md");
+    }
+
+    #[test]
+    fn detect_crlf_uses_majority_vote() {
+        assert!(!detect_crlf(b"a\nb\nc\r\nd\n"));
+        assert!(detect_crlf(b"a\r\nb\r\nc\nd\r\n"));
     }
 }

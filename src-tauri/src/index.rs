@@ -65,11 +65,12 @@ impl SearchIndex {
         }
     }
 
-    pub fn upsert_doc(&self, rel_path: String, content: String, mtime_ms: u64) {
+    pub fn upsert_doc(&self, rel_path: String, content: String, mtime_ms: u64) -> bool {
         if let Ok(mut guard) = self.inner.write() {
             let doc = build_indexed_doc(rel_path.clone(), content, mtime_ms);
-            guard.docs.insert(rel_path, doc);
+            return guard.docs.insert(rel_path, doc).is_none();
         }
+        false
     }
 
     pub fn remove_path(&self, rel_path: &str) {
@@ -135,7 +136,7 @@ impl SearchIndex {
             return Vec::new();
         }
 
-        let mut scored: Vec<(i32, &IndexedDoc, SearchHit)> = Vec::new();
+        let mut scored: Vec<(i32, &IndexedDoc, &'static str)> = Vec::new();
         let full_query_lower = trimmed.to_lowercase();
 
         for doc in guard.docs.values() {
@@ -165,10 +166,7 @@ impl SearchIndex {
                 match_kind = "content";
             }
 
-            let (prefix, matched, suffix) =
-                extract_snippet(&doc.content, &doc.content_lower, &terms);
-            let hit = make_hit(doc, match_kind, &prefix, &matched, &suffix);
-            scored.push((score, doc, hit));
+            scored.push((score, doc, match_kind));
         }
 
         scored.sort_by(|a, b| {
@@ -177,7 +175,16 @@ impl SearchIndex {
                 .then_with(|| a.1.rel_path_lower.cmp(&b.1.rel_path_lower))
         });
 
-        scored.into_iter().take(limit).map(|(_, _, h)| h).collect()
+        // Only build snippets for the top-K hits instead of allocating Vec<char> for every match.
+        scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, doc, match_kind)| {
+                let (prefix, matched, suffix) =
+                    extract_snippet(&doc.content, &doc.content_lower, &terms);
+                make_hit(doc, match_kind, &prefix, &matched, &suffix)
+            })
+            .collect()
     }
 }
 

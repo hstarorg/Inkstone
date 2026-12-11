@@ -158,12 +158,15 @@ fn handle_events(
                 index.index_dir(&path, &rel);
                 structural = true;
             } else if path.is_file() && is_markdown_file(&path) {
+                let mut was_new = true;
                 if let Ok(content) = fs::read_to_string(&path) {
                     let clean = content.strip_prefix('\u{feff}').unwrap_or(&content);
-                    index.upsert_doc(rel.clone(), clean.to_string(), mtime_ms(&path));
+                    was_new = index.upsert_doc(rel.clone(), clean.to_string(), mtime_ms(&path));
                 }
                 changed_paths.insert(rel);
-                structural = true;
+                if was_new {
+                    structural = true;
+                }
             }
         } else {
             index.remove_path(&rel);
