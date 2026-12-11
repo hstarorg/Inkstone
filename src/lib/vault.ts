@@ -1,81 +1,105 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { JSONContent } from "@/components/richer-editor";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export interface VaultInfo {
   path: string;
-  vaultId: string;
-  formatVersion: number;
-  encryption: string;
+  name: string;
 }
 
-export interface VaultCreateResult {
-  info: VaultInfo;
-  recoveryCode: string | null;
+export interface FolderNode {
+  kind: "folder";
+  name: string;
+  path: string;
+  children: TreeNode[];
 }
 
-export interface DocMeta {
-  id: string;
-  title: string;
-  createdAt: string;
-  updatedAt: string;
+export interface FileNode {
+  kind: "file";
+  name: string;
+  displayName: string;
+  path: string;
+  mtimeMs: number;
 }
 
-export interface DocList {
-  docs: DocMeta[];
-  warnings: string[];
+export type TreeNode = FolderNode | FileNode;
+
+export interface DocPayload {
+  path: string;
+  content: string;
+  mtimeMs: number;
+  contentHash: string;
 }
 
-export interface DocFile {
-  id: string;
-  createdAt: string;
-  updatedAt: string;
-  tags: string[];
-  content: JSONContent;
+export interface WriteResult {
+  path: string;
+  mtimeMs: number;
+  contentHash: string;
 }
 
 export interface SearchHit {
-  id: string;
-  title: string;
-  snippet: string;
+  path: string;
+  displayName: string;
+  folder: string;
+  matchKind: string;
+  snippetPrefix: string;
+  snippetMatch: string;
+  snippetSuffix: string;
+  mtimeMs: number;
+}
+
+export interface FsChangedEvent {
+  changedPaths: string[];
+  structural: boolean;
 }
 
 export const vaultApi = {
-  create: (path: string, password?: string) =>
-    invoke<VaultCreateResult>("vault_create", { path, password }),
   open: (path: string) => invoke<VaultInfo>("vault_open", { path }),
-  unlock: (path: string, password: string) =>
-    invoke<VaultInfo>("vault_unlock", { path, password }),
-  unlockWithRecoveryCode: (path: string, recoveryCode: string) =>
-    invoke<VaultInfo>("vault_unlock_with_recovery_code", {
-      path,
-      recoveryCode,
-    }),
-  lock: (path: string) => invoke<void>("vault_lock", { path }),
-  isUnlocked: (path: string) => invoke<boolean>("vault_is_unlocked", { path }),
-  changePassword: (
+  recent: () => invoke<string[]>("vault_recent"),
+  getLastDoc: (vault: string) =>
+    invoke<string | null>("vault_get_last_doc", { vault }),
+  setLastDoc: (vault: string, path: string | null) =>
+    invoke<void>("vault_set_last_doc", { vault, path }),
+  getOpenTabs: (vault: string) =>
+    invoke<string[]>("vault_get_open_tabs", { vault }),
+  setOpenTabs: (vault: string, paths: string[]) =>
+    invoke<void>("vault_set_open_tabs", { vault, paths }),
+  listTree: (vault: string) => invoke<TreeNode[]>("vault_list_tree", { vault }),
+  readDoc: (vault: string, path: string) =>
+    invoke<DocPayload>("doc_read", { vault, path }),
+  writeDoc: (
+    vault: string,
     path: string,
-    currentPassword: string,
-    newPassword: string,
+    content: string,
+    expectedHash?: string | null,
   ) =>
-    invoke<void>("vault_change_password", {
+    invoke<WriteResult>("doc_write", {
+      vault,
       path,
-      currentPassword,
-      newPassword,
+      content,
+      expectedHash: expectedHash ?? null,
     }),
-  recent: () => invoke<string | null>("vault_recent"),
-  listDocs: (vault: string) => invoke<DocList>("doc_list", { vault }),
-  listTrash: (vault: string) => invoke<DocList>("doc_list_trash", { vault }),
-  createDoc: (vault: string) => invoke<DocFile>("doc_create", { vault }),
-  readDoc: (vault: string, id: string) =>
-    invoke<DocFile>("doc_read", { vault, id }),
-  writeDoc: (vault: string, id: string, content: JSONContent) =>
-    invoke<DocMeta>("doc_write", { vault, id, content }),
-  trashDoc: (vault: string, id: string) =>
-    invoke<void>("doc_trash", { vault, id }),
-  restoreDoc: (vault: string, id: string) =>
-    invoke<void>("doc_restore", { vault, id }),
-  saveAsset: (vault: string, dataBase64: string, ext: string) =>
-    invoke<string>("asset_save", { vault, data: dataBase64, ext }),
-  searchDocs: (vault: string, query: string) =>
-    invoke<SearchHit[]>("search_docs", { vault, query }),
+  createDoc: (vault: string, path: string, initialContent?: string) =>
+    invoke<DocPayload>("doc_create", {
+      vault,
+      path,
+      initialContent: initialContent ?? null,
+    }),
+  createFolder: (vault: string, path: string) =>
+    invoke<string>("folder_create", { vault, path }),
+  renameEntry: (vault: string, oldPath: string, newPath: string) =>
+    invoke<string>("entry_rename", { vault, oldPath, newPath }),
+  deleteEntry: (vault: string, path: string) =>
+    invoke<void>("entry_delete", { vault, path }),
+  revealEntry: (vault: string, path?: string | null) =>
+    invoke<void>("entry_reveal", { vault, path: path ?? null }),
+  saveAsset: (vault: string, docPath: string, data: string, ext: string) =>
+    invoke<string>("asset_save", { vault, docPath, data, ext }),
+  searchDocs: (query: string, limit = 30) =>
+    invoke<SearchHit[]>("search_docs", { query, limit }),
+  onFsChanged: (
+    handler: (event: FsChangedEvent) => void,
+  ): Promise<UnlistenFn> =>
+    listen<FsChangedEvent>("vault:fs-changed", (event) =>
+      handler(event.payload),
+    ),
 };

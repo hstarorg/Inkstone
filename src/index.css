@@ -49,73 +49,205 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-:root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+/* ============================================================================
+   1. Xuan Paper (Default Light) — Warm unbleached rice paper & mineral indigo
+   ============================================================================ */
+:root,
+:root[data-theme="xuan"] {
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --background: #f7f4ec;
+  --foreground: #26231f;
+  --card: #fbf9f3;
+  --card-foreground: #26231f;
+  --popover: #fbf9f3;
+  --popover-foreground: #26231f;
+  --primary: #2f5577;
+  --primary-foreground: #faf8f2;
+  --secondary: #ede8dc;
+  --secondary-foreground: #26231f;
+  --muted: #eee9dd;
+  --muted-foreground: #6e685f;
+  --accent: #e9e3d5;
+  --accent-foreground: #26231f;
+  --destructive: #b43c32;
+  --border: #e2ddd0;
+  --input: #dcd6c7;
+  --ring: #2f5577;
+  --sidebar: #efece2;
+  --sidebar-foreground: #2c2823;
+  --sidebar-primary: #2f5577;
+  --sidebar-primary-foreground: #faf8f2;
+  --sidebar-accent: #e5e0d2;
+  --sidebar-accent-foreground: #1e1b18;
+  --sidebar-border: #e2ddd0;
+  --sidebar-ring: #2f5577;
+  --chart-1: #2f5577;
+  --chart-2: #5b7862;
+  --chart-3: #8c6d46;
+  --chart-4: #7b5f70;
+  --chart-5: #5a554c;
+
+  --ink-accent: #2f5577;
+  --code-bg: #252320;
+  --code-fg: #e8e4dc;
+  --inline-code-bg: #eae4d6;
+  --selection-bg: rgba(47, 85, 119, 0.18);
 }
 
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+/* ============================================================================
+   2. Porcelain (Light) — Crisp studio daylight white & deep celadon ink
+   ============================================================================ */
+:root[data-theme="porcelain"] {
+  --background: #fcfcfa;
+  --foreground: #181a1b;
+  --card: #ffffff;
+  --card-foreground: #181a1b;
+  --popover: #ffffff;
+  --popover-foreground: #181a1b;
+  --primary: #1d5b4c;
+  --primary-foreground: #fafcfb;
+  --secondary: #f2f4f1;
+  --secondary-foreground: #181a1b;
+  --muted: #f2f4f1;
+  --muted-foreground: #646a6e;
+  --accent: #ecefed;
+  --accent-foreground: #181a1b;
+  --destructive: #c43d33;
+  --border: #e5e7e4;
+  --input: #dcdfdb;
+  --ring: #1d5b4c;
+  --sidebar: #f4f5f3;
+  --sidebar-foreground: #1f2324;
+  --sidebar-primary: #1d5b4c;
+  --sidebar-primary-foreground: #fafcfb;
+  --sidebar-accent: #e8ebe8;
+  --sidebar-accent-foreground: #141718;
+  --sidebar-border: #e5e7e4;
+  --sidebar-ring: #1d5b4c;
+
+  --ink-accent: #1d5b4c;
+  --code-bg: #1d2023;
+  --code-fg: #e6e9ec;
+  --inline-code-bg: #eef0ed;
+  --selection-bg: rgba(29, 91, 76, 0.16);
+}
+
+/* ============================================================================
+   3. Inkstone (Dark) — Wet carved Duan slate & moonlit silver-blue ink
+   ============================================================================ */
+.dark,
+:root[data-theme="slate"] {
+  --background: #181a1d;
+  --foreground: #e3e5e8;
+  --card: #1f2227;
+  --card-foreground: #e3e5e8;
+  --popover: #202329;
+  --popover-foreground: #e3e5e8;
+  --primary: #6ba3be;
+  --primary-foreground: #121518;
+  --secondary: #24282e;
+  --secondary-foreground: #e3e5e8;
+  --muted: #22262c;
+  --muted-foreground: #8e959e;
+  --accent: #272c33;
+  --accent-foreground: #f0f2f5;
+  --destructive: #d96b63;
+  --border: #282c32;
+  --input: #32373f;
+  --ring: #6ba3be;
+  --sidebar: #131518;
+  --sidebar-foreground: #d8dce0;
+  --sidebar-primary: #6ba3be;
+  --sidebar-primary-foreground: #121518;
+  --sidebar-accent: #22262c;
+  --sidebar-accent-foreground: #f0f2f5;
+  --sidebar-border: #24282e;
+  --sidebar-ring: #6ba3be;
+  --chart-1: #6ba3be;
+  --chart-2: #76ab88;
+  --chart-3: #c49b63;
+  --chart-4: #a88ab5;
+  --chart-5: #8e959e;
+
+  --ink-accent: #6ba3be;
+  --code-bg: #111316;
+  --code-fg: #dde1e7;
+  --inline-code-bg: #23272d;
+  --selection-bg: rgba(107, 163, 190, 0.24);
+}
+
+/* ============================================================================
+   4. Sumi Night (Dark) — Warm pine-soot obsidian & aged brass accent
+   ============================================================================ */
+:root[data-theme="sumi"] {
+  --background: #1b1917;
+  --foreground: #e8e2d7;
+  --card: #22201d;
+  --card-foreground: #e8e2d7;
+  --popover: #24211e;
+  --popover-foreground: #e8e2d7;
+  --primary: #c99a5b;
+  --primary-foreground: #191613;
+  --secondary: #292521;
+  --secondary-foreground: #e8e2d7;
+  --muted: #26221e;
+  --muted-foreground: #9a9184;
+  --accent: #2e2a25;
+  --accent-foreground: #f2ede3;
+  --destructive: #dc6d61;
+  --border: #2d2925;
+  --input: #38332d;
+  --ring: #c99a5b;
+  --sidebar: #151311;
+  --sidebar-foreground: #dfd8cc;
+  --sidebar-primary: #c99a5b;
+  --sidebar-primary-foreground: #191613;
+  --sidebar-accent: #26221e;
+  --sidebar-accent-foreground: #f2ede3;
+  --sidebar-border: #27231f;
+  --sidebar-ring: #c99a5b;
+
+  --ink-accent: #c99a5b;
+  --code-bg: #12100e;
+  --code-fg: #e5dfd5;
+  --inline-code-bg: #282420;
+  --selection-bg: rgba(201, 154, 91, 0.24);
+}
+
+/* Bind Tailwind Typography prose variables to active paper-and-ink tokens */
+.prose {
+  --tw-prose-body: var(--foreground);
+  --tw-prose-headings: var(--foreground);
+  --tw-prose-lead: var(--muted-foreground);
+  --tw-prose-links: var(--ink-accent);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-counters: var(--muted-foreground);
+  --tw-prose-bullets: var(--muted-foreground);
+  --tw-prose-hr: var(--border);
+  --tw-prose-quotes: var(--muted-foreground);
+  --tw-prose-quote-borders: var(--border);
+  --tw-prose-captions: var(--muted-foreground);
+  --tw-prose-code: var(--foreground);
+  --tw-prose-pre-code: var(--code-fg);
+  --tw-prose-pre-bg: var(--code-bg);
+  --tw-prose-th-borders: var(--border);
+  --tw-prose-td-borders: var(--border);
+  --tw-prose-invert-body: var(--foreground);
+  --tw-prose-invert-headings: var(--foreground);
+  --tw-prose-invert-lead: var(--muted-foreground);
+  --tw-prose-invert-links: var(--ink-accent);
+  --tw-prose-invert-bold: var(--foreground);
+  --tw-prose-invert-counters: var(--muted-foreground);
+  --tw-prose-invert-bullets: var(--muted-foreground);
+  --tw-prose-invert-hr: var(--border);
+  --tw-prose-invert-quotes: var(--muted-foreground);
+  --tw-prose-invert-quote-borders: var(--border);
+  --tw-prose-invert-captions: var(--muted-foreground);
+  --tw-prose-invert-code: var(--foreground);
+  --tw-prose-invert-pre-code: var(--code-fg);
+  --tw-prose-invert-pre-bg: var(--code-bg);
+  --tw-prose-invert-th-borders: var(--border);
+  --tw-prose-invert-td-borders: var(--border);
 }
 
 @layer base {
@@ -127,5 +259,60 @@
   }
   html {
     @apply font-sans;
+  }
+  ::selection {
+    background: var(--selection-bg);
+  }
+}
+
+@media print {
+  @page {
+    margin: 18mm 16mm;
+  }
+
+  .print-hide,
+  aside,
+  header,
+  [role="tablist"],
+  .code-block-header {
+    display: none !important;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .h-screen,
+  .overflow-hidden,
+  .overflow-y-auto {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .tiptap {
+    max-width: 100% !important;
+    padding: 0 !important;
+    color: #111111 !important;
+  }
+
+  .tiptap .code-block {
+    background: #f5f5f4 !important;
+    color: #1c1917 !important;
+    border-color: #d6d3d1 !important;
+    break-inside: avoid;
+  }
+
+  .tiptap .code-block pre {
+    color: #1c1917 !important;
+  }
+
+  .tiptap .code-block-gutter {
+    color: #78716c !important;
+    border-right-color: #d6d3d1 !important;
   }
 }

@@ -1,0 +1,72 @@
+import { useState } from "react";
+import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react";
+import { Code2 } from "lucide-react";
+
+const HTML_COMMENT_RE = /^\s*<!--[\s\S]*-->\s*$/;
+
+export function RawBlockView({
+  node,
+  editor,
+  updateAttributes,
+}: ReactNodeViewProps) {
+  const markdown = String(node.attrs.markdown ?? "");
+  const isComment = HTML_COMMENT_RE.test(markdown);
+  const [editing, setEditing] = useState(false);
+
+  if (!editor.isEditable) {
+    if (isComment) {
+      return <NodeViewWrapper className="hidden" />;
+    }
+    return (
+      <NodeViewWrapper className="raw-block-readonly my-3">
+        <pre className="overflow-x-auto rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground">
+          {markdown}
+        </pre>
+      </NodeViewWrapper>
+    );
+  }
+
+  return (
+    <NodeViewWrapper
+      data-type="raw-block"
+      className="my-2 rounded-md border border-dashed border-border bg-muted/30 px-3 py-2"
+    >
+      <div
+        contentEditable={false}
+        className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground select-none"
+      >
+        <span className="flex items-center gap-1.5 font-medium">
+          <Code2 className="size-3.5" />
+          {isComment ? "HTML comment (preserved)" : "Raw Markdown / HTML"}
+        </span>
+        <button
+          type="button"
+          onClick={() => setEditing((v) => !v)}
+          className="rounded px-1.5 py-0.5 hover:bg-accent hover:text-accent-foreground"
+        >
+          {editing ? "Done" : "Edit raw"}
+        </button>
+      </div>
+      {editing ? (
+        <textarea
+          contentEditable={false}
+          value={markdown}
+          onChange={(event) =>
+            updateAttributes({ markdown: event.target.value })
+          }
+          rows={Math.min(12, Math.max(2, markdown.split("\n").length))}
+          spellCheck={false}
+          className="w-full resize-y rounded border bg-background p-2 font-mono text-xs text-foreground focus:outline-none"
+        />
+      ) : (
+        <pre
+          contentEditable={false}
+          onDoubleClick={() => setEditing(true)}
+          className="m-0 overflow-x-auto bg-transparent p-0 font-mono text-xs whitespace-pre-wrap text-muted-foreground"
+        >
+          {markdown}
+        </pre>
+      )}
+    </NodeViewWrapper>
+  );
+}

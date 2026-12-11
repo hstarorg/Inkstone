@@ -12,7 +12,7 @@ declare module "@tiptap/core" {
   }
 }
 
-export const Callout = Node.create({
+export const CalloutBase = Node.create({
   name: "callout",
   group: "block",
   content: "block+",
@@ -21,8 +21,8 @@ export const Callout = Node.create({
   addAttributes() {
     return {
       variant: {
-        default: "info",
-        parseHTML: (element) => element.getAttribute("data-variant"),
+        default: "note",
+        parseHTML: (element) => element.getAttribute("data-variant") ?? "note",
         renderHTML: (attributes) => ({ "data-variant": attributes.variant }),
       },
     };
@@ -40,10 +40,6 @@ export const Callout = Node.create({
     ];
   },
 
-  addNodeView() {
-    return ReactNodeViewRenderer(CalloutView);
-  },
-
   addCommands() {
     return {
       setCallout:
@@ -55,5 +51,11 @@ export const Callout = Node.create({
         ({ commands }) =>
           commands.toggleWrap(this.name, attributes),
     };
+  },
+});
+
+export const Callout = CalloutBase.extend({
+  addNodeView() {
+    return ReactNodeViewRenderer(CalloutView);
   },
 });

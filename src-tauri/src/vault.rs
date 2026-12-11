@@ -1,401 +1,357 @@
-use crate::crypto::{self, Argon2Params, MK_LEN, SALT_LEN};
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
+use crate::paths::{
+    atomic_write, display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms,
+    normalize_rel_posix, resolve_vault_path, sha256_hex, sweep_temp_files,
+};
 use serde::Serialize;
-use serde_json::{json, Value};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use time::format_description::well_known::Rfc3339;
-use time::OffsetDateTime;
 
-pub const VAULT_FORMAT_VERSION: u64 = 1;
-const KEYS_FORMAT_VERSION: u64 = 1;
-
-const VAULT_MANIFEST: &str = "inkstone.json";
-const VAULT_MANIFEST_BACKUP: &str = "inkstone.json.bak";
-const SUB_DIRS: [&str; 4] = ["docs", "assets", ".trash", ".inkstone"];
-
-#[derive(Serialize, Clone)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultInfo {
     pub path: String,
-    pub vault_id: String,
-    pub format_version: u64,
-    pub encryption: String,
+    pub name: String,
 }
 
-pub fn now_rfc3339() -> String {
-    OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .expect("RFC 3339 formatting of current time cannot fail")
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TreeNode {
+    Folder {
+        name: String,
+        path: String,
+        children: Vec<TreeNode>,
+    },
+    File {
+        name: String,
+        #[serde(rename = "displayName")]
+        display_name: String,
+        path: String,
+        #[serde(rename = "mtimeMs")]
+        mtime_ms: u64,
+    },
 }
 
-pub fn new_id() -> String {
-    ulid::Ulid::new().to_string().to_lowercase()
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocPayload {
+    pub path: String,
+    pub content: String,
+    pub mtime_ms: u64,
+    pub content_hash: String,
 }
 
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let file_name = path
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteResult {
+    pub path: String,
+    pub mtime_ms: u64,
+    pub content_hash: String,
+}
+
+pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
+    let root = Path::new(path);
+    if !root.exists() {
+        return Err(format!("folder does not exist: {path}"));
+    }
+    if !root.is_dir() {
+        return Err(format!("path is not a directory: {path}"));
+    }
+    let canonical = fs::canonicalize(root).map_err(|err| err.to_string())?;
+    sweep_temp_files(&canonical);
+    let name = canonical
         .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| format!("invalid path: {}", path.display()))?;
-    let tmp_path = path.with_file_name(format!("{file_name}.tmp-{}", new_id()));
-
-    let result = (|| -> std::io::Result<()> {
-        let mut file = fs::File::create(&tmp_path)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&tmp_path, path)
-    })();
-
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp_path);
-    }
-    result.map_err(|error| format!("failed to write {}: {error}", path.display()))
-}
-
-pub fn read_json(path: &Path) -> Result<Value, String> {
-    let bytes =
-        fs::read(path).map_err(|error| format!("failed to read {}: {error}", path.display()))?;
-    serde_json::from_slice(&bytes)
-        .map_err(|error| format!("invalid JSON in {}: {error}", path.display()))
-}
-
-pub fn format_version_of(value: &Value, path: &Path) -> Result<u64, String> {
-    value
-        .get("formatVersion")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| format!("missing formatVersion in {}", path.display()))
-}
-
-fn sweep_tmp_files(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name.to_string_lossy().contains(".tmp-") {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
-}
-
-fn ensure_layout(root: &Path) -> Result<(), String> {
-    for sub in SUB_DIRS {
-        fs::create_dir_all(root.join(sub))
-            .map_err(|error| format!("failed to create {sub}/: {error}"))?;
-    }
-    Ok(())
-}
-
-/// Writes `inkstone.json` and a same-content backup copy under `.inkstone/`.
-/// The backup is the recovery path if the primary manifest is ever lost
-/// (accidental deletion, filesystem issue): [`heal_manifest_from_backup`]
-/// restores it transparently on the next open/unlock attempt. Losing the
-/// manifest of an *encrypted* vault is otherwise unrecoverable, since it
-/// holds the only wrapped copies of the master key.
-fn write_manifest(root: &Path, manifest: &Value) -> Result<(), String> {
-    let bytes = serde_json::to_string_pretty(manifest)
-        .map_err(|error| error.to_string())?
-        .into_bytes();
-    write_atomic(&root.join(VAULT_MANIFEST), &bytes)?;
-    let backup_dir = root.join(".inkstone");
-    fs::create_dir_all(&backup_dir)
-        .map_err(|error| format!("failed to create .inkstone/: {error}"))?;
-    write_atomic(&backup_dir.join(VAULT_MANIFEST_BACKUP), &bytes)
-}
-
-/// If `inkstone.json` is missing but its backup under `.inkstone/` survives,
-/// restores it before the caller proceeds. A no-op when the manifest is
-/// already present, or when there is no backup to restore from (in which
-/// case the caller's usual "not a vault" error still applies).
-fn heal_manifest_from_backup(root: &Path) -> Result<(), String> {
-    let manifest_path = root.join(VAULT_MANIFEST);
-    if manifest_path.exists() {
-        return Ok(());
-    }
-    let backup_path = root.join(".inkstone").join(VAULT_MANIFEST_BACKUP);
-    if !backup_path.exists() {
-        return Ok(());
-    }
-    let bytes = fs::read(&backup_path)
-        .map_err(|error| format!("failed to read manifest backup: {error}"))?;
-    write_atomic(&manifest_path, &bytes)
-}
-
-fn info_from_manifest(root: &Path, manifest: &Value) -> Result<VaultInfo, String> {
-    let manifest_path = root.join(VAULT_MANIFEST);
-    let format_version = format_version_of(manifest, &manifest_path)?;
-    if format_version > VAULT_FORMAT_VERSION {
-        return Err(format!(
-            "vault requires a newer version of Inkstone (vault formatVersion {format_version}, supported {VAULT_FORMAT_VERSION})"
-        ));
-    }
+        .and_then(|s| s.to_str())
+        .unwrap_or("Vault")
+        .to_string();
+    let canonical_str = canonical
+        .to_str()
+        .ok_or_else(|| "vault path contains invalid UTF-8".to_string())?
+        .to_string();
     Ok(VaultInfo {
-        path: root.to_string_lossy().into_owned(),
-        vault_id: manifest
-            .get("vaultId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        format_version,
-        encryption: manifest
-            .get("encryption")
-            .and_then(Value::as_str)
-            .unwrap_or("none")
-            .to_string(),
+        path: canonical_str,
+        name,
     })
 }
 
-pub fn create(path: &str) -> Result<VaultInfo, String> {
-    let root = PathBuf::from(path);
-    let manifest_path = root.join(VAULT_MANIFEST);
-    if manifest_path.exists() {
-        return Err(format!("{} is already a vault", root.display()));
-    }
-    fs::create_dir_all(&root)
-        .map_err(|error| format!("failed to create vault directory: {error}"))?;
-
-    let manifest = json!({
-        "formatVersion": VAULT_FORMAT_VERSION,
-        "vaultId": new_id(),
-        "createdAt": now_rfc3339(),
-        "encryption": "none",
-    });
-    ensure_layout(&root)?;
-    write_manifest(&root, &manifest)?;
-    info_from_manifest(&root, &manifest)
+pub fn list_tree(vault: &str) -> Result<Vec<TreeNode>, String> {
+    let root = fs::canonicalize(vault).map_err(|err| err.to_string())?;
+    scan_dir(&root, "")
 }
 
-fn envelope_to_json(envelope: &crypto::Envelope) -> Value {
-    json!({
-        "nonce": BASE64.encode(envelope.nonce),
-        "ciphertext": BASE64.encode(&envelope.ciphertext),
+fn scan_dir(dir: &Path, prefix: &str) -> Result<Vec<TreeNode>, String> {
+    let entries = fs::read_dir(dir).map_err(|err| err.to_string())?;
+    let mut folders = Vec::new();
+    let mut files = Vec::new();
+
+    for entry in entries.flatten() {
+        let os_name = entry.file_name();
+        let Some(name) = os_name.to_str() else {
+            continue;
+        };
+        if is_ignored_name(name) {
+            continue;
+        }
+        let abs = entry.path();
+        let rel = if prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            let children = scan_dir(&abs, &rel)?;
+            folders.push(TreeNode::Folder {
+                name: name.to_string(),
+                path: rel,
+                children,
+            });
+        } else if file_type.is_file() && is_markdown_file(&abs) {
+            files.push(TreeNode::File {
+                name: name.to_string(),
+                display_name: display_name_from_rel(&rel),
+                path: rel,
+                mtime_ms: mtime_ms(&abs),
+            });
+        }
+    }
+
+    folders.sort_by(|a, b| match (a, b) {
+        (TreeNode::Folder { name: na, .. }, TreeNode::Folder { name: nb, .. }) => {
+            na.to_lowercase().cmp(&nb.to_lowercase())
+        }
+        _ => std::cmp::Ordering::Equal,
+    });
+    files.sort_by(|a, b| match (a, b) {
+        (TreeNode::File { name: na, .. }, TreeNode::File { name: nb, .. }) => {
+            na.to_lowercase().cmp(&nb.to_lowercase())
+        }
+        _ => std::cmp::Ordering::Equal,
+    });
+
+    folders.extend(files);
+    Ok(folders)
+}
+
+pub fn read_doc(vault: &str, rel_path: &str) -> Result<DocPayload, String> {
+    let normalized = normalize_rel_posix(rel_path)?;
+    let abs = resolve_vault_path(Path::new(vault), &normalized)?;
+    let bytes = fs::read(&abs).map_err(|err| format!("failed to read '{normalized}': {err}"))?;
+    let content_hash = sha256_hex(&bytes);
+    let raw_str = String::from_utf8(bytes)
+        .map_err(|_| format!("file '{normalized}' is not valid UTF-8"))?;
+    let content = raw_str
+        .strip_prefix('\u{feff}')
+        .unwrap_or(&raw_str)
+        .to_string();
+    Ok(DocPayload {
+        path: normalized,
+        content,
+        mtime_ms: mtime_ms(&abs),
+        content_hash,
     })
 }
 
-fn envelope_from_json(value: &Value, what: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let nonce = value
-        .get("nonce")
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("missing {what} nonce"))?;
-    let ciphertext = value
-        .get("ciphertext")
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("missing {what} ciphertext"))?;
-    let nonce = BASE64
-        .decode(nonce)
-        .map_err(|error| format!("invalid {what} nonce: {error}"))?;
-    let ciphertext = BASE64
-        .decode(ciphertext)
-        .map_err(|error| format!("invalid {what} ciphertext: {error}"))?;
-    Ok((nonce, ciphertext))
+fn detect_crlf(existing_bytes: &[u8]) -> bool {
+    existing_bytes.windows(2).any(|w| w == b"\r\n")
 }
 
-fn open_wrapped_key(value: &Value, kek: &[u8; 32], what: &str) -> Result<[u8; MK_LEN], String> {
-    let (nonce, ciphertext) = envelope_from_json(value, what)?;
-    let nonce: [u8; crypto::NONCE_LEN] = nonce
-        .try_into()
-        .map_err(|_| format!("invalid {what} nonce length"))?;
-    let mk = crypto::open(kek, &nonce, &ciphertext)?;
-    mk.try_into()
-        .map_err(|_| format!("invalid {what}: wrong key length after decryption"))
-}
-
-/// Creates a new vault protected by a master password. Returns the vault
-/// info plus a one-time recovery code the caller MUST show the user — it is
-/// never stored or derivable again once this call returns.
-pub fn create_encrypted(path: &str, password: &str) -> Result<(VaultInfo, String), String> {
-    let root = PathBuf::from(path);
-    let manifest_path = root.join(VAULT_MANIFEST);
-    if manifest_path.exists() {
-        return Err(format!("{} is already a vault", root.display()));
+fn apply_line_ending(content: &str, use_crlf: bool) -> String {
+    let normalized = content.replace("\r\n", "\n");
+    if use_crlf {
+        normalized.replace('\n', "\r\n")
+    } else {
+        normalized
     }
-    fs::create_dir_all(&root)
-        .map_err(|error| format!("failed to create vault directory: {error}"))?;
-
-    let mk = crypto::random_bytes::<MK_LEN>();
-
-    let password_salt = crypto::random_bytes::<SALT_LEN>();
-    let password_params = Argon2Params::DEFAULT;
-    let kek_password =
-        crypto::derive_kek_from_password(password, &password_salt, &password_params)?;
-    let password_envelope = crypto::seal(&kek_password, &mk);
-
-    let (recovery_code, recovery_bytes) = crypto::generate_recovery_code();
-    let recovery_salt = crypto::random_bytes::<SALT_LEN>();
-    let kek_recovery = crypto::derive_kek_from_recovery(&recovery_bytes, &recovery_salt);
-    let recovery_envelope = crypto::seal(&kek_recovery, &mk);
-
-    let manifest = json!({
-        "formatVersion": VAULT_FORMAT_VERSION,
-        "vaultId": new_id(),
-        "createdAt": now_rfc3339(),
-        "encryption": "v1",
-        "keys": {
-            "formatVersion": KEYS_FORMAT_VERSION,
-            "password": {
-                "kdf": "argon2id",
-                "kdfParams": {
-                    "memoryKib": password_params.memory_kib,
-                    "iterations": password_params.iterations,
-                    "parallelism": password_params.parallelism,
-                },
-                "salt": BASE64.encode(password_salt),
-                "wrappedKey": envelope_to_json(&password_envelope),
-            },
-            "recovery": {
-                "kdf": "hkdf-sha256",
-                "salt": BASE64.encode(recovery_salt),
-                "wrappedKey": envelope_to_json(&recovery_envelope),
-            },
-        },
-    });
-    ensure_layout(&root)?;
-    write_manifest(&root, &manifest)?;
-    let info = info_from_manifest(&root, &manifest)?;
-    Ok((info, recovery_code))
 }
 
-enum UnlockPath {
-    Password,
-    Recovery,
-}
+pub fn write_doc(
+    vault: &str,
+    rel_path: &str,
+    content: &str,
+    expected_hash: Option<&str>,
+) -> Result<(WriteResult, PathBuf), String> {
+    let normalized = normalize_rel_posix(rel_path)?;
+    let abs = resolve_vault_path(Path::new(vault), &normalized)?;
 
-fn unlock_with(path: &str, secret: &str, which: UnlockPath) -> Result<[u8; MK_LEN], String> {
-    let root = PathBuf::from(path);
-    heal_manifest_from_backup(&root)?;
-    let manifest_path = root.join(VAULT_MANIFEST);
-    let manifest = read_json(&manifest_path)?;
-    if manifest.get("encryption").and_then(Value::as_str) != Some("v1") {
-        return Err(format!("{} is not an encrypted vault", root.display()));
-    }
-    let keys = manifest
-        .get("keys")
-        .ok_or_else(|| "vault manifest is missing its keys section".to_string())?;
-
-    match which {
-        UnlockPath::Password => {
-            let entry = keys
-                .get("password")
-                .ok_or_else(|| "vault manifest is missing the password key entry".to_string())?;
-            let salt: [u8; SALT_LEN] = BASE64
-                .decode(
-                    entry
-                        .get("salt")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| "missing password salt".to_string())?,
-                )
-                .map_err(|error| format!("invalid password salt: {error}"))?
-                .try_into()
-                .map_err(|_| "invalid password salt length".to_string())?;
-            let params = entry
-                .get("kdfParams")
-                .ok_or_else(|| "missing password KDF params".to_string())?;
-            let argon2_params = Argon2Params {
-                memory_kib: params
-                    .get("memoryKib")
-                    .and_then(Value::as_u64)
-                    .ok_or_else(|| "missing memoryKib".to_string())?
-                    as u32,
-                iterations: params
-                    .get("iterations")
-                    .and_then(Value::as_u64)
-                    .ok_or_else(|| "missing iterations".to_string())?
-                    as u32,
-                parallelism: params
-                    .get("parallelism")
-                    .and_then(Value::as_u64)
-                    .ok_or_else(|| "missing parallelism".to_string())?
-                    as u32,
-            };
-            let kek = crypto::derive_kek_from_password(secret, &salt, &argon2_params)?;
-            let wrapped = entry
-                .get("wrappedKey")
-                .ok_or_else(|| "missing password wrappedKey".to_string())?;
-            open_wrapped_key(wrapped, &kek, "password-wrapped key")
+    let use_crlf = if abs.exists() {
+        let existing_bytes =
+            fs::read(&abs).map_err(|err| format!("failed to check existing file: {err}"))?;
+        if let Some(expected) = expected_hash {
+            let current_hash = sha256_hex(&existing_bytes);
+            if current_hash != expected {
+                return Err("CONFLICT: file was modified externally on disk".to_string());
+            }
         }
-        UnlockPath::Recovery => {
-            let entry = keys
-                .get("recovery")
-                .ok_or_else(|| "vault manifest is missing the recovery key entry".to_string())?;
-            let salt: [u8; SALT_LEN] = BASE64
-                .decode(
-                    entry
-                        .get("salt")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| "missing recovery salt".to_string())?,
-                )
-                .map_err(|error| format!("invalid recovery salt: {error}"))?
-                .try_into()
-                .map_err(|_| "invalid recovery salt length".to_string())?;
-            let recovery_bytes = crypto::parse_recovery_code(secret)
-                .map_err(|_| "invalid recovery code".to_string())?;
-            let kek = crypto::derive_kek_from_recovery(&recovery_bytes, &salt);
-            let wrapped = entry
-                .get("wrappedKey")
-                .ok_or_else(|| "missing recovery wrappedKey".to_string())?;
-            open_wrapped_key(wrapped, &kek, "recovery-wrapped key")
+        detect_crlf(&existing_bytes)
+    } else {
+        false
+    };
+
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+
+    let outgoing = apply_line_ending(content, use_crlf);
+    let outgoing_bytes = outgoing.as_bytes();
+    atomic_write(&abs, outgoing_bytes)?;
+
+    let result = WriteResult {
+        path: normalized,
+        mtime_ms: mtime_ms(&abs),
+        content_hash: sha256_hex(outgoing_bytes),
+    };
+    Ok((result, abs))
+}
+
+fn sibling_exists_case_insensitive(parent: &Path, target_name: &str) -> bool {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_str()
+            .map(|name| name.eq_ignore_ascii_case(target_name))
+            .unwrap_or(false)
+    })
+}
+
+pub fn create_file(
+    vault: &str,
+    rel_path: &str,
+    initial_content: &str,
+) -> Result<(DocPayload, PathBuf), String> {
+    let normalized = normalize_rel_posix(rel_path)?;
+    let normalized = if normalized.ends_with(".md")
+        || normalized.ends_with(".MD")
+        || normalized.ends_with(".markdown")
+    {
+        normalized
+    } else {
+        format!("{normalized}.md")
+    };
+    let abs = resolve_vault_path(Path::new(vault), &normalized)?;
+    if abs.exists() {
+        return Err(format!("file already exists: {normalized}"));
+    }
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        if let Some(name) = abs.file_name().and_then(|s| s.to_str()) {
+            if sibling_exists_case_insensitive(parent, name) {
+                return Err(format!(
+                    "a file or folder with a conflicting name already exists: {normalized}"
+                ));
+            }
         }
     }
-    .map_err(|_| "incorrect password or recovery code".to_string())
+
+    let outgoing = apply_line_ending(initial_content, false);
+    atomic_write(&abs, outgoing.as_bytes())?;
+    let payload = DocPayload {
+        path: normalized,
+        content_hash: sha256_hex(outgoing.as_bytes()),
+        content: outgoing,
+        mtime_ms: mtime_ms(&abs),
+    };
+    Ok((payload, abs))
 }
 
-/// Unlocks an encrypted vault with the master password, returning the
-/// decrypted master key. The caller is responsible for holding it (e.g. in
-/// session state) and zeroizing it on lock.
-pub fn unlock_with_password(path: &str, password: &str) -> Result<[u8; MK_LEN], String> {
-    unlock_with(path, password, UnlockPath::Password)
-}
-
-/// Unlocks an encrypted vault with the one-time recovery code.
-pub fn unlock_with_recovery_code(path: &str, recovery_code: &str) -> Result<[u8; MK_LEN], String> {
-    unlock_with(path, recovery_code, UnlockPath::Recovery)
-}
-
-/// Re-wraps the master key under a new password (e.g. changing the master
-/// password). Does not touch the recovery-code envelope or any document.
-pub fn change_password(path: &str, mk: &[u8; MK_LEN], new_password: &str) -> Result<(), String> {
-    let root = PathBuf::from(path);
-    heal_manifest_from_backup(&root)?;
-    let manifest_path = root.join(VAULT_MANIFEST);
-    let mut manifest = read_json(&manifest_path)?;
-
-    let salt = crypto::random_bytes::<SALT_LEN>();
-    let params = Argon2Params::DEFAULT;
-    let kek = crypto::derive_kek_from_password(new_password, &salt, &params)?;
-    let envelope = crypto::seal(&kek, mk);
-
-    manifest["keys"]["password"] = json!({
-        "kdf": "argon2id",
-        "kdfParams": {
-            "memoryKib": params.memory_kib,
-            "iterations": params.iterations,
-            "parallelism": params.parallelism,
-        },
-        "salt": BASE64.encode(salt),
-        "wrappedKey": envelope_to_json(&envelope),
-    });
-    write_manifest(&root, &manifest)
-}
-
-pub fn open(path: &str) -> Result<VaultInfo, String> {
-    let root = PathBuf::from(path);
-    heal_manifest_from_backup(&root)?;
-    let manifest_path = root.join(VAULT_MANIFEST);
-    if !manifest_path.exists() {
-        return Err(format!("{} is not an Inkstone vault", root.display()));
+pub fn create_folder(vault: &str, rel_path: &str) -> Result<(String, PathBuf), String> {
+    let normalized = normalize_rel_posix(rel_path)?;
+    let abs = resolve_vault_path(Path::new(vault), &normalized)?;
+    if abs.exists() {
+        return Err(format!("folder already exists: {normalized}"));
     }
-    let manifest = read_json(&manifest_path)?;
-    let info = info_from_manifest(&root, &manifest)?;
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        if let Some(name) = abs.file_name().and_then(|s| s.to_str()) {
+            if sibling_exists_case_insensitive(parent, name) {
+                return Err(format!(
+                    "a file or folder with a conflicting name already exists: {normalized}"
+                ));
+            }
+        }
+    }
+    fs::create_dir(&abs).map_err(|err| err.to_string())?;
+    Ok((normalized, abs))
+}
 
-    ensure_layout(&root)?;
-    sweep_tmp_files(&root);
-    sweep_tmp_files(&root.join("docs"));
-    sweep_tmp_files(&root.join(".trash"));
+pub fn rename_entry(
+    vault: &str,
+    old_rel: &str,
+    new_rel: &str,
+) -> Result<(String, PathBuf, PathBuf), String> {
+    let old_norm = normalize_rel_posix(old_rel)?;
+    let new_norm = normalize_rel_posix(new_rel)?;
+    if old_norm == new_norm {
+        let abs = resolve_vault_path(Path::new(vault), &old_norm)?;
+        return Ok((new_norm, abs.clone(), abs));
+    }
 
-    Ok(info)
+    let old_abs = resolve_vault_path(Path::new(vault), &old_norm)?;
+    let new_abs = resolve_vault_path(Path::new(vault), &new_norm)?;
+    if !old_abs.exists() {
+        return Err(format!("source path does not exist: {old_norm}"));
+    }
+
+    if old_abs.is_dir() && new_abs.starts_with(&old_abs) {
+        return Err("cannot move a folder inside itself".to_string());
+    }
+
+    let is_case_only_rename = old_norm.eq_ignore_ascii_case(&new_norm);
+    if !is_case_only_rename {
+        if new_abs.exists() {
+            return Err(format!("destination already exists: {new_norm}"));
+        }
+        if let (Some(parent), Some(name)) =
+            (new_abs.parent(), new_abs.file_name().and_then(|s| s.to_str()))
+        {
+            if sibling_exists_case_insensitive(parent, name) {
+                return Err(format!("destination name conflict: {new_norm}"));
+            }
+        }
+    }
+
+    if let Some(parent) = new_abs.parent() {
+        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+
+    if is_case_only_rename {
+        // Case-insensitive filesystems (macOS/Windows) require a two-step rename
+        // so changing only letter casing reliably updates the directory entry.
+        let intermediate = old_abs.with_file_name(format!(
+            "{}.inkstone-tmp-rename-{}",
+            old_abs
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("entry"),
+            std::process::id()
+        ));
+        fs::rename(&old_abs, &intermediate).map_err(|err| err.to_string())?;
+        if let Err(err) = fs::rename(&intermediate, &new_abs) {
+            let _ = fs::rename(&intermediate, &old_abs);
+            return Err(err.to_string());
+        }
+    } else {
+        fs::rename(&old_abs, &new_abs).map_err(|err| err.to_string())?;
+    }
+
+    Ok((new_norm, old_abs, new_abs))
+}
+
+pub fn delete_entry(vault: &str, rel_path: &str) -> Result<PathBuf, String> {
+    let normalized = normalize_rel_posix(rel_path)?;
+    let abs = resolve_vault_path(Path::new(vault), &normalized)?;
+    if !abs.exists() {
+        return Err(format!("path does not exist: {normalized}"));
+    }
+    trash::delete(&abs).map_err(|err| format!("failed to move '{normalized}' to Trash: {err}"))?;
+    Ok(abs)
 }
 
 #[cfg(test)]
@@ -403,165 +359,93 @@ mod tests {
     use super::*;
 
     #[test]
-    fn create_encrypted_then_unlock_with_password() {
+    fn opens_arbitrary_directory_without_creating_hidden_files() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        let (info, _recovery) = create_encrypted(&path, "correct horse battery staple").unwrap();
-        assert_eq!(info.encryption, "v1");
+        fs::write(dir.path().join("README.md"), "# Welcome\n").unwrap();
+        let info = open_vault(dir.path().to_str().unwrap()).unwrap();
+        assert!(!info.path.is_empty());
 
-        let mk = unlock_with_password(&path, "correct horse battery staple").unwrap();
-        assert_eq!(mk.len(), MK_LEN);
+        let entries: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+            .collect();
+        assert_eq!(entries, vec!["README.md".to_string()]);
     }
 
     #[test]
-    fn unlock_with_password_rejects_wrong_password() {
+    fn lists_tree_skipping_ignored_directories() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        create_encrypted(&path, "correct horse battery staple").unwrap();
-        assert!(unlock_with_password(&path, "wrong password").is_err());
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        fs::write(dir.path().join(".git/config.md"), "ignored").unwrap();
+        fs::create_dir_all(dir.path().join("node_modules")).unwrap();
+        fs::write(dir.path().join("node_modules/pkg.md"), "ignored").unwrap();
+        fs::create_dir_all(dir.path().join("notes")).unwrap();
+        fs::write(dir.path().join("notes/alpha.md"), "# Alpha").unwrap();
+        fs::write(dir.path().join("README.md"), "# Root").unwrap();
+        fs::write(dir.path().join("image.png"), b"png").unwrap();
+
+        let tree = list_tree(dir.path().to_str().unwrap()).unwrap();
+        assert_eq!(tree.len(), 2);
+        match &tree[0] {
+            TreeNode::Folder {
+                name,
+                path,
+                children,
+            } => {
+                assert_eq!(name, "notes");
+                assert_eq!(path, "notes");
+                assert_eq!(children.len(), 1);
+            }
+            _ => panic!("expected folder first"),
+        }
+        match &tree[1] {
+            TreeNode::File {
+                display_name, path, ..
+            } => {
+                assert_eq!(display_name, "README");
+                assert_eq!(path, "README.md");
+            }
+            _ => panic!("expected file second"),
+        }
     }
 
     #[test]
-    fn create_encrypted_recovery_code_unlocks_to_same_key() {
+    fn preserves_crlf_and_detects_external_conflict() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        let (_info, recovery) = create_encrypted(&path, "correct horse battery staple").unwrap();
+        let vault = dir.path().to_str().unwrap();
+        fs::write(dir.path().join("crlf.md"), "line 1\r\nline 2\r\n").unwrap();
 
-        let via_password = unlock_with_password(&path, "correct horse battery staple").unwrap();
-        let via_recovery = unlock_with_recovery_code(&path, &recovery).unwrap();
-        assert_eq!(via_password, via_recovery);
+        let doc = read_doc(vault, "crlf.md").unwrap();
+        let (written, _) =
+            write_doc(vault, "crlf.md", "line 1\nline 2\nline 3\n", Some(&doc.content_hash))
+                .unwrap();
+
+        let raw_bytes = fs::read(dir.path().join("crlf.md")).unwrap();
+        assert_eq!(raw_bytes, b"line 1\r\nline 2\r\nline 3\r\n");
+
+        // Simulate external edit changing disk contents.
+        fs::write(dir.path().join("crlf.md"), "external edit\r\n").unwrap();
+        let err = write_doc(vault, "crlf.md", "stale edit\n", Some(&written.content_hash))
+            .unwrap_err();
+        assert!(err.starts_with("CONFLICT:"));
     }
 
     #[test]
-    fn unlock_with_recovery_code_rejects_wrong_code() {
+    fn creates_and_renames_files_and_folders() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        create_encrypted(&path, "correct horse battery staple").unwrap();
-        assert!(
-            unlock_with_recovery_code(&path, "0000-0000-0000-0000-0000-0000-0000-0000").is_err()
-        );
-    }
+        let vault = dir.path().to_str().unwrap();
 
-    #[test]
-    fn change_password_rewraps_without_changing_master_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        let (_info, recovery) = create_encrypted(&path, "old password").unwrap();
-        let mk = unlock_with_password(&path, "old password").unwrap();
+        let (created, _) = create_file(vault, "notes/hello", "# Hello\n").unwrap();
+        assert_eq!(created.path, "notes/hello.md");
 
-        change_password(&path, &mk, "new password").unwrap();
+        let (renamed, _, _) = rename_entry(vault, "notes/hello.md", "notes/world.md").unwrap();
+        assert_eq!(renamed, "notes/world.md");
+        assert!(!dir.path().join("notes/hello.md").exists());
+        assert!(dir.path().join("notes/world.md").exists());
 
-        assert!(unlock_with_password(&path, "old password").is_err());
-        let mk_after = unlock_with_password(&path, "new password").unwrap();
-        assert_eq!(mk, mk_after);
-
-        // Recovery path is untouched by a password change.
-        let via_recovery = unlock_with_recovery_code(&path, &recovery).unwrap();
-        assert_eq!(mk, via_recovery);
-    }
-
-    #[test]
-    fn unlock_rejects_plaintext_vault() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        create(&path).unwrap();
-        assert!(unlock_with_password(&path, "anything").is_err());
-    }
-
-    #[test]
-    fn create_then_open_roundtrip() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("MyVault");
-        let created = create(path.to_str().unwrap()).unwrap();
-        let opened = open(path.to_str().unwrap()).unwrap();
-        assert_eq!(created.vault_id, opened.vault_id);
-        assert_eq!(opened.format_version, VAULT_FORMAT_VERSION);
-        assert!(path.join("docs").is_dir());
-        assert!(path.join(".trash").is_dir());
-    }
-
-    #[test]
-    fn open_heals_deleted_manifest_from_backup() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        let created = create(&path).unwrap();
-
-        fs::remove_file(dir.path().join(VAULT_MANIFEST)).unwrap();
-        assert!(!dir.path().join(VAULT_MANIFEST).exists());
-
-        let healed = open(&path).unwrap();
-        assert_eq!(healed.vault_id, created.vault_id);
-    }
-
-    #[test]
-    fn unlock_heals_deleted_manifest_from_backup() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        create_encrypted(&path, "correct horse battery staple").unwrap();
-
-        fs::remove_file(dir.path().join(VAULT_MANIFEST)).unwrap();
-
-        // Unlocking (not just opening) must also trigger the heal, since it
-        // reads the manifest independently.
-        assert!(unlock_with_password(&path, "correct horse battery staple").is_ok());
-    }
-
-    #[test]
-    fn open_still_fails_if_both_manifest_and_backup_are_gone() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        create(&path).unwrap();
-
-        fs::remove_file(dir.path().join(VAULT_MANIFEST)).unwrap();
-        fs::remove_file(dir.path().join(".inkstone").join(VAULT_MANIFEST_BACKUP)).unwrap();
-
-        assert!(open(&path).is_err());
-    }
-
-    #[test]
-    fn create_rejects_existing_vault() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        create(&path).unwrap();
-        assert!(create(&path).is_err());
-    }
-
-    #[test]
-    fn open_rejects_non_vault() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(open(dir.path().to_str().unwrap()).is_err());
-    }
-
-    #[test]
-    fn open_rejects_newer_format_version() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        create(&path).unwrap();
-        let manifest_path = dir.path().join(VAULT_MANIFEST);
-        let mut manifest = read_json(&manifest_path).unwrap();
-        manifest["formatVersion"] = json!(999);
-        fs::write(&manifest_path, manifest.to_string()).unwrap();
-        assert!(open(&path).is_err());
-    }
-
-    #[test]
-    fn open_sweeps_orphan_tmp_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        create(&path).unwrap();
-        let orphan = dir.path().join("docs").join("abc.json.tmp-xyz");
-        fs::write(&orphan, b"partial").unwrap();
-        open(&path).unwrap();
-        assert!(!orphan.exists());
-    }
-
-    #[test]
-    fn write_atomic_replaces_content() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("file.json");
-        write_atomic(&target, b"one").unwrap();
-        write_atomic(&target, b"two").unwrap();
-        assert_eq!(fs::read_to_string(&target).unwrap(), "two");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        // Case-only rename must succeed even on case-insensitive filesystems.
+        let (cased, _, _) = rename_entry(vault, "notes/world.md", "notes/World.md").unwrap();
+        assert_eq!(cased, "notes/World.md");
     }
 }

@@ -1,38 +1,13 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileText, SearchIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { vaultApi, type SearchHit } from "@/lib/vault";
 
-const HIGHLIGHT_OPEN = "";
-const HIGHLIGHT_CLOSE = "";
-
-function Snippet({ text }: { text: string }) {
-  const parts = text.split(HIGHLIGHT_OPEN);
-  return (
-    <>
-      {parts.map((part, index) => {
-        if (index === 0) return <Fragment key={index}>{part}</Fragment>;
-        const [hit, rest] = part.split(HIGHLIGHT_CLOSE);
-        return (
-          <Fragment key={index}>
-            <mark className="rounded-sm bg-transparent font-semibold text-foreground">
-              {hit}
-            </mark>
-            {rest}
-          </Fragment>
-        );
-      })}
-    </>
-  );
-}
-
 export function SearchPalette({
-  vault,
   onOpen,
   onClose,
 }: {
-  vault: string;
-  onOpen: (id: string) => void;
+  onOpen: (path: string) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -42,23 +17,24 @@ export function SearchPalette({
 
   useEffect(() => {
     if (debounce.current) clearTimeout(debounce.current);
+    const delay = query.trim() ? 80 : 0;
     debounce.current = setTimeout(() => {
       vaultApi
-        .searchDocs(vault, query)
+        .searchDocs(query, 30)
         .then((results) => {
           setHits(results);
           setSelected(0);
         })
         .catch(() => setHits([]));
-    }, 150);
+    }, delay);
     return () => {
       if (debounce.current) clearTimeout(debounce.current);
     };
-  }, [vault, query]);
+  }, [query]);
 
   const openHit = (hit: SearchHit | undefined) => {
     if (!hit) return;
-    onOpen(hit.id);
+    onOpen(hit.path);
     onClose();
   };
 
@@ -69,7 +45,9 @@ export function SearchPalette({
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setSelected((current) => Math.min(current + 1, hits.length - 1));
+      setSelected((current) =>
+        hits.length === 0 ? 0 : Math.min(current + 1, hits.length - 1),
+      );
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
@@ -83,49 +61,71 @@ export function SearchPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 pt-[15vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 pt-[14vh] backdrop-blur-[1px]"
       onMouseDown={onClose}
     >
       <div
-        className="w-full max-w-lg overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <div className="flex items-center gap-2 border-b px-3">
-          <SearchIcon className="size-4 text-muted-foreground" />
+        <div className="flex items-center gap-2.5 border-b px-3.5">
+          <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
           <input
             autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search documents…"
+            placeholder="Find a note or search full text…"
             className="h-11 flex-1 bg-transparent text-sm focus:outline-none"
           />
+          <kbd className="rounded border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            ESC
+          </kbd>
         </div>
-        <div className="max-h-80 overflow-y-auto p-1">
+        <div className="max-h-96 overflow-y-auto p-1.5">
           {hits.length === 0 ? (
-            <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-              {query.trim() ? "No results" : "Type to search your vault"}
+            <p className="px-3 py-8 text-center text-sm text-muted-foreground">
+              {query.trim()
+                ? "No matching notes found"
+                : "No Markdown files in this folder yet"}
             </p>
           ) : (
             hits.map((hit, index) => (
               <button
-                key={hit.id}
+                key={hit.path}
                 type="button"
                 onClick={() => openHit(hit)}
                 onMouseEnter={() => setSelected(index)}
                 className={cn(
-                  "flex w-full items-start gap-2 rounded-md px-3 py-2 text-left",
+                  "flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors",
                   index === selected && "bg-accent text-accent-foreground",
                 )}
               >
                 <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium">
-                    {hit.title}
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline gap-2">
+                    <span className="truncate text-sm font-medium">
+                      {hit.displayName}
+                    </span>
+                    {hit.folder && (
+                      <span className="truncate text-[11px] text-muted-foreground">
+                        {hit.folder}
+                      </span>
+                    )}
                   </span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    <Snippet text={hit.snippet} />
-                  </span>
+                  {(hit.snippetPrefix ||
+                    hit.snippetMatch ||
+                    hit.snippetSuffix) && (
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                      {hit.snippetPrefix}
+                      {hit.snippetMatch && (
+                        <mark className="rounded-xs bg-amber-300/40 px-0.5 font-semibold text-foreground dark:bg-amber-400/25">
+                          {hit.snippetMatch}
+                        </mark>
+                      )}
+                      {hit.snippetSuffix}
+                    </span>
+                  )}
                 </span>
               </button>
             ))

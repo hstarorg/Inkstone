@@ -11,12 +11,10 @@ import {
   Heading3,
   Info,
   List,
-  ListCollapse,
   ListOrdered,
   ListTodo,
   Minus,
   Pilcrow,
-  Shapes,
   Table,
   TextQuote,
 } from "lucide-react";
@@ -114,29 +112,18 @@ const COMMANDS: SlashCommandItem[] = [
       editor.chain().focus().deleteRange(range).toggleCodeBlock().run(),
   },
   {
-    key: "canvas",
-    label: "Canvas",
-    keywords: "draw board whiteboard mind 画布 白板 脑图 手绘 huaban baiban",
-    icon: Shapes,
-    run: (editor, range) =>
-      editor.chain().focus().deleteRange(range).insertCanvas().run(),
-  },
-  {
     key: "callout",
-    label: "Callout",
+    label: "Alert / Callout",
     keywords:
-      "info tip warning danger note admonition 信息块 提示 xinxikuai tishi",
+      "note tip important warning caution info admonition 信息块 提示 xinxikuai tishi",
     icon: Info,
     run: (editor, range) =>
-      editor.chain().focus().deleteRange(range).toggleCallout().run(),
-  },
-  {
-    key: "details",
-    label: "Toggle",
-    keywords: "details collapse fold 折叠 zhedie",
-    icon: ListCollapse,
-    run: (editor, range) =>
-      editor.chain().focus().deleteRange(range).setDetails().run(),
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .toggleCallout({ variant: "note" })
+        .run(),
   },
   {
     key: "divider",
@@ -175,14 +162,43 @@ function positionElement(
   }
 }
 
-export const SlashCommand = Extension.create({
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    slashCommand: {
+      setSlashCommandEnabled: (enabled: boolean) => ReturnType;
+    };
+  }
+}
+
+export const SlashCommand = Extension.create<
+  { enabled: boolean },
+  { enabled: boolean }
+>({
   name: "slashCommand",
+
+  addOptions() {
+    return { enabled: true };
+  },
+
+  addStorage() {
+    return { enabled: this.options.enabled };
+  },
+
+  addCommands() {
+    return {
+      setSlashCommandEnabled: (enabled: boolean) => () => {
+        this.storage.enabled = enabled;
+        return true;
+      },
+    };
+  },
 
   addProseMirrorPlugins() {
     return [
       Suggestion<SlashCommandItem>({
         editor: this.editor,
         char: "/",
+        allow: ({ editor }) => editor.isEditable && this.storage.enabled,
         command: ({ editor, range, props }) => props.run(editor, range),
         items: ({ query }) => filterCommands(query),
         render: () => {

@@ -1,46 +1,92 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
+  AlertTriangle,
+  BookOpen,
+  Code2,
+  FilePlus,
   FolderOpen,
   FolderPlus,
-  KeyRound,
-  Lock,
-  Plus,
-  Trash2,
-  Unlock,
+  ListTree,
+  Maximize2,
+  Minimize2,
+  PanelLeft,
+  Pencil,
+  Search,
+  Settings,
 } from "lucide-react";
-import { RicherEditor, type JSONContent } from "@/components/richer-editor";
+import { FileTree, type InlineCreateState } from "@/components/file-tree";
+import { FrontmatterBar } from "@/components/frontmatter-bar";
+import { NoteActionsMenu } from "@/components/note-actions-menu";
+import { OutlinePanel } from "@/components/outline-panel";
+import {
+  RicherEditor,
+  type JSONContent,
+  type RicherEditorHandle,
+} from "@/components/richer-editor";
 import { SearchPalette } from "@/components/search-palette";
-import { ChangePasswordPanel } from "@/components/change-password-panel";
-import { TrashPanel } from "@/components/trash-panel";
+import { SettingsModal } from "@/components/settings-modal";
+import { SourceEditor } from "@/components/source-editor";
+import { TabBar, type TabBarItem } from "@/components/tab-bar";
+import { ThemePicker } from "@/components/theme-picker";
+import { VaultSwitcher } from "@/components/vault-switcher";
 import { Button } from "@/components/ui/button";
+import { applyCjkSpacingToDoc } from "@/lib/cjk-spacing";
+import {
+  computeReadingStats,
+  extractOutline,
+  parseMarkdownDocument,
+  resolveVaultImagePath,
+  resolveVaultMarkdownLink,
+  serializeMarkdownDocument,
+  type BlockPreservationMap,
+  type LineEnding,
+} from "@/lib/markdown";
+import {
+  applyTypographyPreferences,
+  DEFAULT_PREFERENCES,
+  loadPreferences,
+  savePreferences,
+  type EditorPreferences,
+} from "@/lib/preferences";
+import {
+  applyThemeToDocument,
+  loadThemePreference,
+  resolveTheme,
+  saveThemePreference,
+  selectTheme,
+  setFollowSystem,
+  type ThemeId,
+  type ThemePreference,
+} from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { vaultApi, type DocMeta, type VaultInfo } from "@/lib/vault";
+import { vaultApi, type TreeNode, type VaultInfo } from "@/lib/vault";
 
-interface ActiveDoc {
-  id: string;
-  content: JSONContent;
+type ViewMode = "edit" | "read" | "source";
+
+interface OpenTabState {
+  path: string;
+  contentHash: string;
+  rawMarkdown: string;
+  rawFrontmatter: string | null;
+  frontmatterData: Record<string, unknown>;
+  frontmatterError: string | null;
+  frontmatterDirty: boolean;
+  lineEnding: LineEnding;
+  blockMap: BlockPreservationMap;
+  doc: JSONContent;
+  dirty: boolean;
+  externalRevision: number;
+  conflict: boolean;
 }
 
-interface PendingRecovery {
-  info: VaultInfo;
-  code: string;
-}
-
-function collectText(node?: JSONContent): string {
-  if (!node) return "";
-  if (node.type === "text") return node.text ?? "";
-  return (node.content ?? []).map(collectText).join("");
-}
-
-function deriveTitle(content: JSONContent): string {
-  return collectText(content.content?.[0]).trim() || "Untitled";
-}
-
-function vaultName(path: string): string {
-  return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
+interface PendingSave {
+  timer: ReturnType<typeof setTimeout>;
+  path: string;
+  markdown: string;
+  expectedHash: string;
 }
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -62,95 +108,412 @@ function toBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-const ASSET_PREFIX = "asset://";
+function folderDisplayName(path: string): string {
+  return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
+}
 
-interface PreviousView {
-  info: VaultInfo;
-  docs: DocMeta[];
-  locked: boolean;
+function noteDisplayName(relPath: string): string {
+  const file = relPath.split("/").pop() ?? relPath;
+  return file.replace(/\.(md|markdown)$/i, "");
+}
+
+function findFirstFile(nodes: TreeNode[]): string | null {
+  for (const node of nodes) {
+    if (node.kind === "file") return node.path;
+    const nested = findFirstFile(node.children);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function treeContainsFile(nodes: TreeNode[], target: string): boolean {
+  for (const node of nodes) {
+    if (node.kind === "file" && node.path === target) return true;
+    if (node.kind === "folder" && treeContainsFile(node.children, target)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildTabState(
+  path: string,
+  content: string,
+  contentHash: string,
+  externalRevision = 0,
+): OpenTabState {
+  const parsed = parseMarkdownDocument(content);
+  return {
+    path,
+    contentHash,
+    rawMarkdown: content,
+    rawFrontmatter: parsed.rawFrontmatter,
+    frontmatterData: parsed.frontmatterData,
+    frontmatterError: parsed.frontmatterError,
+    frontmatterDirty: false,
+    lineEnding: parsed.lineEnding,
+    blockMap: parsed.blockMap,
+    doc: parsed.doc,
+    dirty: false,
+    externalRevision,
+    conflict: false,
+  };
+}
+
+const SIDEBAR_WIDTH_KEY = "inkstone:sidebar-width";
+const DEFAULT_SIDEBAR_WIDTH = 256;
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 440;
+
+function loadSidebarWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (
+      !Number.isNaN(raw) &&
+      raw >= MIN_SIDEBAR_WIDTH &&
+      raw <= MAX_SIDEBAR_WIDTH
+    ) {
+      return Math.round(raw);
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+  return DEFAULT_SIDEBAR_WIDTH;
 }
 
 function App() {
   const [vaultInfo, setVaultInfo] = useState<VaultInfo | null>(null);
-  const [previousView, setPreviousView] = useState<PreviousView | null>(null);
-  const [locked, setLocked] = useState(false);
-  const [docs, setDocs] = useState<DocMeta[]>([]);
-  const [activeDoc, setActiveDoc] = useState<ActiveDoc | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [recentVaults, setRecentVaults] = useState<string[]>([]);
+  const [tree, setTree] = useState<TreeNode[]>([]);
+  const [tabs, setTabs] = useState<Record<string, OpenTabState>>({});
+  const [tabOrder, setTabOrder] = useState<string[]>([]);
+  const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>("edit");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(loadSidebarWidth);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
+  const [activeHeadingIdx, setActiveHeadingIdx] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [trashOpen, setTrashOpen] = useState(false);
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(
+    null,
+  );
+  const [themePref, setThemePref] = useState<ThemePreference>(() =>
+    loadThemePreference(),
+  );
+  const [preferences, setPreferences] = useState<EditorPreferences>(() =>
+    loadPreferences(),
+  );
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  const [error, setError] = useState<string | null>(null);
 
-  const [pendingVaultPath, setPendingVaultPath] = useState<string | null>(null);
-  const [encryptNewVault, setEncryptNewVault] = useState(false);
-  const [newVaultPassword, setNewVaultPassword] = useState("");
-  const [newVaultPasswordConfirm, setNewVaultPasswordConfirm] = useState("");
-  const [pendingRecovery, setPendingRecovery] =
-    useState<PendingRecovery | null>(null);
+  const editorRef = useRef<RicherEditorHandle>(null);
+  const tabsRef = useRef<Record<string, OpenTabState>>(tabs);
+  const tabOrderRef = useRef<string[]>(tabOrder);
+  const activeTabPathRef = useRef<string | null>(activeTabPath);
+  const vaultRef = useRef<string | null>(vaultInfo?.path ?? null);
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  const zenModeRef = useRef<boolean>(zenMode);
+  const searchOpenRef = useRef<boolean>(searchOpen);
+  const settingsOpenRef = useRef<boolean>(settingsOpen);
+  const preferencesRef = useRef<EditorPreferences>(preferences);
+  const preZenPanelsRef = useRef<{ sidebar: boolean; outline: boolean }>({
+    sidebar: true,
+    outline: false,
+  });
 
-  const [unlockSecret, setUnlockSecret] = useState("");
-  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
-
-  const vault = vaultInfo?.path ?? null;
+  const activeDoc = activeTabPath ? (tabs[activeTabPath] ?? null) : null;
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearchOpen((open) => !open);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    tabsRef.current = tabs;
+  }, [tabs]);
+
+  const vaultHydratingRef = useRef(false);
+
+  useEffect(() => {
+    tabOrderRef.current = tabOrder;
+    const vaultPath = vaultRef.current;
+    if (vaultPath && !vaultHydratingRef.current) {
+      void vaultApi.setOpenTabs(vaultPath, tabOrder);
+    }
+  }, [tabOrder]);
+
+  useEffect(() => {
+    activeTabPathRef.current = activeTabPath;
+  }, [activeTabPath]);
+
+  useEffect(() => {
+    vaultRef.current = vaultInfo?.path ?? null;
+  }, [vaultInfo]);
+
+  useEffect(() => {
+    viewModeRef.current = viewMode;
+  }, [viewMode]);
+
+  useEffect(() => {
+    zenModeRef.current = zenMode;
+  }, [zenMode]);
+
+  useEffect(() => {
+    searchOpenRef.current = searchOpen;
+  }, [searchOpen]);
+
+  useEffect(() => {
+    settingsOpenRef.current = settingsOpen;
+  }, [settingsOpen]);
+
+  useEffect(() => {
+    preferencesRef.current = preferences;
+    applyTypographyPreferences(preferences);
+    savePreferences(preferences);
+  }, [preferences]);
+
+  const updatePreferences = useCallback((patch: Partial<EditorPreferences>) => {
+    setPreferences((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  const pendingWrite = useRef<{
-    timer: ReturnType<typeof setTimeout>;
-    id: string;
-    content: JSONContent;
-  } | null>(null);
+  const resetPreferences = useCallback(() => {
+    setPreferences(DEFAULT_PREFERENCES);
+  }, []);
 
-  const flushPendingWrite = useCallback(async () => {
-    const pending = pendingWrite.current;
-    if (!pending || !vault) return;
-    clearTimeout(pending.timer);
-    pendingWrite.current = null;
-    try {
-      const meta = await vaultApi.writeDoc(vault, pending.id, pending.content);
-      setDocs((prev) => prev.map((doc) => (doc.id === meta.id ? meta : doc)));
-    } catch (writeError) {
-      setError(String(writeError));
+  // Sync dynamic window title with active note, dirty state, and vault name.
+  const activeDocPath = activeDoc?.path ?? null;
+  const activeDocDirty = activeDoc?.dirty ?? false;
+  useEffect(() => {
+    let title = "Inkstone";
+    if (vaultInfo && activeDocPath) {
+      const prefix = activeDocDirty ? "• " : "";
+      title = `${prefix}${noteDisplayName(activeDocPath)} — ${vaultInfo.name} — Inkstone`;
+    } else if (vaultInfo) {
+      title = `${vaultInfo.name} — Inkstone`;
     }
-  }, [vault]);
+    document.title = title;
+    void getCurrentWindow()
+      .setTitle(title)
+      .catch(() => {});
+  }, [vaultInfo, activeDocPath, activeDocDirty]);
 
-  // Flush any debounced edit before the window is actually allowed to
-  // close, so quitting right after typing can't drop the last keystrokes.
-  const flushPendingWriteRef = useRef(flushPendingWrite);
+  // Smooth horizontal drag resize for the file tree sidebar.
   useEffect(() => {
-    flushPendingWriteRef.current = flushPendingWrite;
-  }, [flushPendingWrite]);
+    if (!resizingSidebar) return;
+    const handleMouseMove = (event: MouseEvent) => {
+      const next = Math.min(
+        MAX_SIDEBAR_WIDTH,
+        Math.max(MIN_SIDEBAR_WIDTH, Math.round(event.clientX)),
+      );
+      setSidebarWidth(next);
+    };
+    const handleMouseUp = () => {
+      setResizingSidebar(false);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [resizingSidebar]);
 
-  // The recovery code only ever exists in memory — if the window closes
-  // before the user acknowledges it, it is gone for good. Block closing
-  // outright rather than let it slip past silently.
-  const pendingRecoveryRef = useRef(pendingRecovery);
   useEffect(() => {
-    pendingRecoveryRef.current = pendingRecovery;
-  }, [pendingRecovery]);
+    if (resizingSidebar) return;
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, [sidebarWidth, resizingSidebar]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleChange = (event: MediaQueryListEvent) => {
+      setSystemDark(event.matches);
+    };
+    media.addEventListener("change", handleChange);
+    return () => media.removeEventListener("change", handleChange);
+  }, []);
+
+  const activeTheme = useMemo(
+    () => resolveTheme(themePref, systemDark),
+    [themePref, systemDark],
+  );
+
+  useEffect(() => {
+    applyThemeToDocument(activeTheme);
+    saveThemePreference(themePref);
+  }, [activeTheme, themePref]);
+
+  const handleSelectTheme = useCallback((id: ThemeId) => {
+    setThemePref((prev) => selectTheme(prev, id));
+  }, []);
+
+  const handleToggleFollowSystem = useCallback(
+    (follow: boolean) => {
+      setThemePref((prev) => setFollowSystem(prev, follow, systemDark));
+    },
+    [systemDark],
+  );
+
+  const toggleZenMode = useCallback(() => {
+    setZenMode((currentlyZen) => {
+      if (!currentlyZen) {
+        preZenPanelsRef.current = {
+          sidebar: sidebarOpen,
+          outline: outlineOpen,
+        };
+        return true;
+      }
+      setSidebarOpen(preZenPanelsRef.current.sidebar);
+      setOutlineOpen(preZenPanelsRef.current.outline);
+      return false;
+    });
+  }, [sidebarOpen, outlineOpen]);
+
+  const pendingSavesRef = useRef<Map<string, PendingSave>>(new Map());
+
+  const cancelPendingSave = useCallback((path?: string) => {
+    if (path) {
+      const pending = pendingSavesRef.current.get(path);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingSavesRef.current.delete(path);
+      }
+      return;
+    }
+    for (const pending of pendingSavesRef.current.values()) {
+      clearTimeout(pending.timer);
+    }
+    pendingSavesRef.current.clear();
+  }, []);
+
+  const flushTabSave = useCallback(
+    async (path: string, forceOverwrite = false) => {
+      const pending = pendingSavesRef.current.get(path);
+      const vault = vaultRef.current;
+      if (!pending || !vault) return;
+
+      clearTimeout(pending.timer);
+      pendingSavesRef.current.delete(path);
+
+      try {
+        const result = await vaultApi.writeDoc(
+          vault,
+          pending.path,
+          pending.markdown,
+          forceOverwrite ? null : pending.expectedHash,
+        );
+        // Refresh block snapshots from the saved markdown so subsequent edits keep minimal diff.
+        const reparsed = parseMarkdownDocument(pending.markdown);
+        setTabs((prev) => {
+          const current = prev[result.path];
+          if (!current) return prev;
+          return {
+            ...prev,
+            [result.path]: {
+              ...current,
+              contentHash: result.contentHash,
+              rawMarkdown: pending.markdown,
+              rawFrontmatter: reparsed.rawFrontmatter,
+              frontmatterDirty: false,
+              blockMap: reparsed.blockMap,
+              dirty: false,
+              conflict: false,
+            },
+          };
+        });
+      } catch (writeError) {
+        const message = String(writeError);
+        if (message.includes("CONFLICT:")) {
+          if (tabsRef.current[pending.path]) {
+            tabsRef.current = {
+              ...tabsRef.current,
+              [pending.path]: {
+                ...tabsRef.current[pending.path],
+                conflict: true,
+                dirty: true,
+              },
+            };
+          }
+          setTabs((prev) => {
+            const current = prev[pending.path];
+            if (!current) return prev;
+            return {
+              ...prev,
+              [pending.path]: { ...current, conflict: true, dirty: true },
+            };
+          });
+        } else {
+          setError(message);
+        }
+      }
+    },
+    [],
+  );
+
+  const flushAllPendingSaves = useCallback(async () => {
+    const paths = Array.from(pendingSavesRef.current.keys());
+    await Promise.all(paths.map((path) => flushTabSave(path)));
+  }, [flushTabSave]);
+
+  const scheduleSave = useCallback(
+    (path: string, markdown: string, expectedHash: string) => {
+      cancelPendingSave(path);
+      const timer = setTimeout(() => {
+        void flushTabSave(path);
+      }, 500);
+      pendingSavesRef.current.set(path, {
+        timer,
+        path,
+        markdown,
+        expectedHash,
+      });
+    },
+    [cancelPendingSave, flushTabSave],
+  );
+
+  // Flush every dirty tab before allowing the desktop window to close.
+  const flushAllRef = useRef(flushAllPendingSaves);
+  useEffect(() => {
+    flushAllRef.current = flushAllPendingSaves;
+  }, [flushAllPendingSaves]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     void getCurrentWindow()
       .onCloseRequested(async (event) => {
         event.preventDefault();
-        if (pendingRecoveryRef.current) {
-          window.alert(
-            "Please save your recovery code before closing Inkstone — it will not be shown again.",
+        let shouldDestroy = true;
+        try {
+          await flushAllRef.current();
+          const conflicted = Object.values(tabsRef.current).filter(
+            (tab) => tab.conflict,
           );
-          return;
+          if (conflicted.length > 0) {
+            const names = conflicted
+              .map((tab) => `"${noteDisplayName(tab.path)}"`)
+              .join(", ");
+            const confirmed = window.confirm(
+              `${names} ${conflicted.length === 1 ? "has" : "have"} unresolved external changes. Quit anyway and discard unsaved edits?`,
+            );
+            if (!confirmed) {
+              shouldDestroy = false;
+              setActiveTabPath(conflicted[0].path);
+            }
+          }
+        } finally {
+          if (shouldDestroy) {
+            await getCurrentWindow().destroy();
+          }
         }
-        await flushPendingWriteRef.current();
-        await getCurrentWindow().destroy();
       })
       .then((fn) => {
         unlisten = fn;
@@ -158,331 +521,983 @@ function App() {
     return () => unlisten?.();
   }, []);
 
-  const loadVaultDocs = useCallback(async (info: VaultInfo) => {
-    const list = await vaultApi.listDocs(info.path);
-    setVaultInfo(info);
-    setLocked(false);
-    setDocs(list.docs);
-    setActiveDoc(null);
-    setError(list.warnings[0] ?? null);
+  const refreshTree = useCallback(async (vaultPath: string) => {
+    try {
+      const nextTree = await vaultApi.listTree(vaultPath);
+      setTree(nextTree);
+      return nextTree;
+    } catch (listError) {
+      setError(String(listError));
+      return [];
+    }
   }, []);
 
-  const loadVault = useCallback(
+  const syncSourceTabBeforeLeaving = useCallback((path: string | null) => {
+    if (!path || viewModeRef.current !== "source") return;
+    const current = tabsRef.current[path];
+    if (!current || !current.dirty) return;
+    const parsed = parseMarkdownDocument(current.rawMarkdown);
+    setTabs((prev) => {
+      const tab = prev[path];
+      if (!tab) return prev;
+      return {
+        ...prev,
+        [path]: {
+          ...tab,
+          rawFrontmatter: parsed.rawFrontmatter,
+          frontmatterData: parsed.frontmatterData,
+          frontmatterError: parsed.frontmatterError,
+          frontmatterDirty: false,
+          lineEnding: parsed.lineEnding,
+          blockMap: parsed.blockMap,
+          doc: parsed.doc,
+          externalRevision: tab.externalRevision + 1,
+        },
+      };
+    });
+  }, []);
+
+  const activateTab = useCallback(
     async (path: string) => {
-      const info = await vaultApi.open(path);
-      if (info.encryption !== "none") {
-        const unlocked = await vaultApi.isUnlocked(info.path);
-        if (!unlocked) {
-          setVaultInfo(info);
-          setLocked(true);
-          return;
-        }
+      const currentActive = activeTabPathRef.current;
+      if (currentActive === path) return;
+      if (currentActive) {
+        syncSourceTabBeforeLeaving(currentActive);
+        await flushTabSave(currentActive);
       }
-      await loadVaultDocs(info);
+      setActiveTabPath(path);
+      setActiveHeadingIdx(0);
+      if (vaultRef.current) {
+        void vaultApi.setLastDoc(vaultRef.current, path);
+      }
     },
-    [loadVaultDocs],
+    [flushTabSave, syncSourceTabBeforeLeaving],
   );
 
+  const openDocument = useCallback(
+    async (vaultPath: string, relPath: string) => {
+      if (tabsRef.current[relPath]) {
+        await activateTab(relPath);
+        return;
+      }
+
+      const currentActive = activeTabPathRef.current;
+      if (currentActive) {
+        syncSourceTabBeforeLeaving(currentActive);
+        await flushTabSave(currentActive);
+      }
+
+      setError(null);
+      try {
+        const payload = await vaultApi.readDoc(vaultPath, relPath);
+        const tabState = buildTabState(
+          payload.path,
+          payload.content,
+          payload.contentHash,
+        );
+        setTabs((prev) => ({ ...prev, [payload.path]: tabState }));
+        setTabOrder((prev) =>
+          prev.includes(payload.path) ? prev : [...prev, payload.path],
+        );
+        setActiveTabPath(payload.path);
+        setActiveHeadingIdx(0);
+        void vaultApi.setLastDoc(vaultPath, payload.path);
+      } catch (readError) {
+        setError(String(readError));
+      }
+    },
+    [activateTab, flushTabSave, syncSourceTabBeforeLeaving],
+  );
+
+  const closeTab = useCallback(
+    async (path: string, skipConflictPrompt = false) => {
+      await flushTabSave(path);
+      const tab = tabsRef.current[path];
+      if (!skipConflictPrompt && tab?.conflict) {
+        const confirmed = window.confirm(
+          `"${noteDisplayName(path)}" has unresolved external changes. Close tab and discard your unsaved edits?`,
+        );
+        if (!confirmed) {
+          setActiveTabPath(path);
+          return;
+        }
+        cancelPendingSave(path);
+      }
+
+      const order = tabOrderRef.current;
+      const idx = order.indexOf(path);
+      if (idx === -1) return;
+
+      const nextOrder = order.filter((p) => p !== path);
+      setTabOrder(nextOrder);
+      setTabs((prev) => {
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
+
+      if (activeTabPathRef.current === path) {
+        const nextActive =
+          nextOrder[Math.min(idx, nextOrder.length - 1)] ?? null;
+        setActiveTabPath(nextActive);
+        setActiveHeadingIdx(0);
+        if (vaultRef.current) {
+          void vaultApi.setLastDoc(vaultRef.current, nextActive);
+        }
+        if (!nextActive && zenModeRef.current) {
+          setZenMode(false);
+        }
+      }
+    },
+    [cancelPendingSave, flushTabSave],
+  );
+
+  const openVault = useCallback(
+    async (path: string) => {
+      await flushAllPendingSaves();
+      const conflicted = Object.values(tabsRef.current).filter(
+        (tab) => tab.conflict,
+      );
+      if (conflicted.length > 0) {
+        const confirmed = window.confirm(
+          `You have ${conflicted.length} open ${conflicted.length === 1 ? "note" : "notes"} with unresolved external changes. Switch folder and discard unsaved edits?`,
+        );
+        if (!confirmed) {
+          setActiveTabPath(conflicted[0].path);
+          return;
+        }
+        cancelPendingSave();
+      }
+      setError(null);
+      vaultHydratingRef.current = true;
+      try {
+        const info = await vaultApi.open(path);
+        const [nextTree, recent, savedTabs, lastDoc] = await Promise.all([
+          vaultApi.listTree(info.path),
+          vaultApi.recent(),
+          vaultApi.getOpenTabs(info.path),
+          vaultApi.getLastDoc(info.path),
+        ]);
+        setVaultInfo(info);
+        setTree(nextTree);
+        setRecentVaults(recent);
+        setZenMode(false);
+
+        const validSavedTabs = Array.from(
+          new Set(savedTabs.filter((p) => treeContainsFile(nextTree, p))),
+        );
+        if (
+          lastDoc &&
+          treeContainsFile(nextTree, lastDoc) &&
+          !validSavedTabs.includes(lastDoc)
+        ) {
+          validSavedTabs.push(lastDoc);
+        }
+
+        if (validSavedTabs.length > 0) {
+          const settled = await Promise.allSettled(
+            validSavedTabs.map((relPath) =>
+              vaultApi.readDoc(info.path, relPath),
+            ),
+          );
+          const restoredTabs: Record<string, OpenTabState> = {};
+          const restoredOrder: string[] = [];
+          for (const entry of settled) {
+            if (entry.status === "fulfilled") {
+              const payload = entry.value;
+              restoredTabs[payload.path] = buildTabState(
+                payload.path,
+                payload.content,
+                payload.contentHash,
+              );
+              restoredOrder.push(payload.path);
+            }
+          }
+          const initialActive =
+            lastDoc && restoredTabs[lastDoc]
+              ? lastDoc
+              : (restoredOrder[0] ?? null);
+          setTabs(restoredTabs);
+          setTabOrder(restoredOrder);
+          setActiveTabPath(initialActive);
+          setActiveHeadingIdx(0);
+          void vaultApi.setOpenTabs(info.path, restoredOrder);
+          void vaultApi.setLastDoc(info.path, initialActive);
+        } else {
+          setTabs({});
+          setTabOrder([]);
+          setActiveTabPath(null);
+          const first = findFirstFile(nextTree);
+          if (first) {
+            await openDocument(info.path, first);
+          }
+        }
+      } catch (openError) {
+        setError(`Could not open folder: ${String(openError)}`);
+      } finally {
+        vaultHydratingRef.current = false;
+      }
+    },
+    [cancelPendingSave, flushAllPendingSaves, openDocument],
+  );
+
+  // Restore last opened vault on startup.
   useEffect(() => {
     vaultApi
       .recent()
-      .then((recent) => (recent ? loadVault(recent) : undefined))
+      .then((recent) => {
+        setRecentVaults(recent);
+        if (recent[0]) {
+          return openVault(recent[0]);
+        }
+        return undefined;
+      })
       .catch((recentError) => {
-        setError(`Could not reopen your last vault: ${String(recentError)}`);
+        setError(String(recentError));
       });
-  }, [loadVault]);
+  }, [openVault]);
 
-  const pickVault = async (mode: "open" | "create") => {
-    setError(null);
-    try {
-      const path = await openDialog({ directory: true });
-      if (typeof path !== "string") return;
-      if (mode === "create") {
-        setEncryptNewVault(false);
-        setNewVaultPassword("");
-        setNewVaultPasswordConfirm("");
-        setPendingVaultPath(path);
+  // Listen for external filesystem changes across all open tabs.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void vaultApi
+      .onFsChanged((event) => {
+        const vaultPath = vaultRef.current;
+        if (!vaultPath) return;
+
+        if (event.structural) {
+          void refreshTree(vaultPath);
+        }
+
+        const openMap = tabsRef.current;
+        for (const changedPath of event.changedPaths) {
+          const tab = openMap[changedPath];
+          if (!tab) continue;
+
+          void vaultApi
+            .readDoc(vaultPath, changedPath)
+            .then((diskDoc) => {
+              const latestTab = tabsRef.current[changedPath];
+              if (!latestTab || diskDoc.contentHash === latestTab.contentHash) {
+                return;
+              }
+
+              if (!latestTab.dirty) {
+                const reloaded = buildTabState(
+                  diskDoc.path,
+                  diskDoc.content,
+                  diskDoc.contentHash,
+                  latestTab.externalRevision + 1,
+                );
+                setTabs((prev) =>
+                  prev[diskDoc.path]
+                    ? { ...prev, [diskDoc.path]: reloaded }
+                    : prev,
+                );
+              } else {
+                setTabs((prev) =>
+                  prev[diskDoc.path]
+                    ? {
+                        ...prev,
+                        [diskDoc.path]: {
+                          ...prev[diskDoc.path],
+                          conflict: true,
+                        },
+                      }
+                    : prev,
+                );
+              }
+            })
+            .catch(() => {
+              const latestTab = tabsRef.current[changedPath];
+              if (!latestTab) return;
+              if (!latestTab.dirty) {
+                void closeTab(changedPath);
+              } else {
+                setTabs((prev) =>
+                  prev[changedPath]
+                    ? {
+                        ...prev,
+                        [changedPath]: {
+                          ...prev[changedPath],
+                          conflict: true,
+                        },
+                      }
+                    : prev,
+                );
+              }
+            });
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => unlisten?.();
+  }, [closeTab, refreshTree]);
+
+  // Global cross-platform keyboard shortcuts (Cmd on macOS, Ctrl on Windows/Linux).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        zenModeRef.current &&
+        !searchOpenRef.current &&
+        !settingsOpenRef.current
+      ) {
+        event.preventDefault();
+        toggleZenMode();
         return;
       }
-      await loadVault(path);
+
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.key === ",") {
+        event.preventDefault();
+        setSettingsOpen((open) => !open);
+        return;
+      }
+
+      // Ctrl+Tab / Ctrl+Shift+Tab cycles open tabs.
+      if (event.ctrlKey && !event.metaKey && event.key === "Tab") {
+        const order = tabOrderRef.current;
+        if (order.length > 1 && activeTabPathRef.current) {
+          event.preventDefault();
+          const idx = order.indexOf(activeTabPathRef.current);
+          const delta = event.shiftKey ? -1 : 1;
+          const nextIdx = (idx + delta + order.length) % order.length;
+          void activateTab(order[nextIdx]);
+        }
+        return;
+      }
+
+      if (!mod) return;
+      const key = event.key.toLowerCase();
+
+      if (key === "enter" && event.shiftKey && activeTabPathRef.current) {
+        event.preventDefault();
+        toggleZenMode();
+      } else if (key === "k" && vaultRef.current) {
+        event.preventDefault();
+        setSearchOpen((open) => !open);
+      } else if (key === "e" && activeTabPathRef.current) {
+        event.preventDefault();
+        setViewMode((prev) => (prev === "read" ? "edit" : "read"));
+      } else if (key === "\\" && vaultRef.current && !zenModeRef.current) {
+        event.preventDefault();
+        setSidebarOpen((open) => !open);
+      } else if (
+        key === "o" &&
+        event.shiftKey &&
+        activeTabPathRef.current &&
+        !zenModeRef.current
+      ) {
+        event.preventDefault();
+        setOutlineOpen((open) => !open);
+      } else if (key === "n" && vaultRef.current) {
+        event.preventDefault();
+        if (zenModeRef.current) setZenMode(false);
+        setSidebarOpen(true);
+        setInlineCreate({ parentDir: "", kind: "file" });
+      } else if (key === "w" && activeTabPathRef.current) {
+        event.preventDefault();
+        void closeTab(activeTabPathRef.current);
+      } else if (key === "s" && activeTabPathRef.current) {
+        event.preventDefault();
+        void flushTabSave(activeTabPathRef.current);
+      } else if (/^[1-9]$/.test(key) && tabOrderRef.current.length > 0) {
+        event.preventDefault();
+        const order = tabOrderRef.current;
+        const idx = key === "9" ? order.length - 1 : Number(key) - 1;
+        if (order[idx]) {
+          void activateTab(order[idx]);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activateTab, closeTab, flushTabSave, toggleZenMode]);
+
+  const pickFolder = async () => {
+    setError(null);
+    try {
+      const selected = await openDialog({ directory: true });
+      if (typeof selected === "string") {
+        await openVault(selected);
+      }
     } catch (pickError) {
       setError(String(pickError));
     }
   };
 
-  const confirmCreateVault = async () => {
-    if (!pendingVaultPath) return;
-    if (encryptNewVault && newVaultPassword !== newVaultPasswordConfirm) {
-      setError("Passwords do not match.");
-      return;
+  const switchMode = (nextMode: ViewMode) => {
+    if (nextMode === viewMode) return;
+    const activePath = activeTabPathRef.current;
+    const current = activePath ? tabsRef.current[activePath] : null;
+
+    if (current && viewMode === "source" && nextMode !== "source") {
+      const parsed = parseMarkdownDocument(current.rawMarkdown);
+      setTabs((prev) => {
+        const tab = prev[current.path];
+        if (!tab) return prev;
+        return {
+          ...prev,
+          [current.path]: {
+            ...tab,
+            rawFrontmatter: parsed.rawFrontmatter,
+            frontmatterData: parsed.frontmatterData,
+            frontmatterError: parsed.frontmatterError,
+            frontmatterDirty: false,
+            lineEnding: parsed.lineEnding,
+            blockMap: parsed.blockMap,
+            doc: parsed.doc,
+            externalRevision: tab.externalRevision + 1,
+          },
+        };
+      });
+    } else if (current && viewMode !== "source" && nextMode === "source") {
+      if (current.dirty) {
+        const serialized = serializeMarkdownDocument({
+          doc: current.doc,
+          rawFrontmatter: current.rawFrontmatter,
+          frontmatterData: current.frontmatterData,
+          frontmatterDirty: current.frontmatterDirty,
+          lineEnding: current.lineEnding,
+          blockMap: preferencesRef.current.preserveUntouchedBlocks
+            ? current.blockMap
+            : null,
+        });
+        setTabs((prev) =>
+          prev[current.path]
+            ? {
+                ...prev,
+                [current.path]: {
+                  ...prev[current.path],
+                  rawMarkdown: serialized,
+                },
+              }
+            : prev,
+        );
+      }
     }
-    setError(null);
-    try {
-      const { info, recoveryCode } = await vaultApi.create(
-        pendingVaultPath,
-        encryptNewVault ? newVaultPassword : undefined,
+
+    setViewMode(nextMode);
+  };
+
+  const handleEditorChange = useCallback(
+    (nextDoc: JSONContent) => {
+      const path = activeTabPathRef.current;
+      const current = path ? tabsRef.current[path] : null;
+      if (!current) return;
+
+      const serialized = serializeMarkdownDocument({
+        doc: nextDoc,
+        rawFrontmatter: current.rawFrontmatter,
+        frontmatterData: current.frontmatterData,
+        frontmatterDirty: current.frontmatterDirty,
+        lineEnding: current.lineEnding,
+        blockMap: preferencesRef.current.preserveUntouchedBlocks
+          ? current.blockMap
+          : null,
+      });
+
+      setTabs((prev) =>
+        prev[current.path]
+          ? {
+              ...prev,
+              [current.path]: {
+                ...prev[current.path],
+                doc: nextDoc,
+                rawMarkdown: serialized,
+                dirty: true,
+              },
+            }
+          : prev,
       );
-      setPendingVaultPath(null);
-      setNewVaultPassword("");
-      setNewVaultPasswordConfirm("");
-      if (recoveryCode) {
-        setPendingRecovery({ info, code: recoveryCode });
+
+      scheduleSave(current.path, serialized, current.contentHash);
+    },
+    [scheduleSave],
+  );
+
+  const handleFrontmatterChange = useCallback(
+    (nextData: Record<string, unknown>) => {
+      const path = activeTabPathRef.current;
+      const current = path ? tabsRef.current[path] : null;
+      if (!current) return;
+
+      const serialized = serializeMarkdownDocument({
+        doc: current.doc,
+        rawFrontmatter: current.rawFrontmatter,
+        frontmatterData: nextData,
+        frontmatterDirty: true,
+        lineEnding: current.lineEnding,
+        blockMap: preferencesRef.current.preserveUntouchedBlocks
+          ? current.blockMap
+          : null,
+      });
+
+      setTabs((prev) =>
+        prev[current.path]
+          ? {
+              ...prev,
+              [current.path]: {
+                ...prev[current.path],
+                frontmatterData: nextData,
+                frontmatterDirty: true,
+                rawMarkdown: serialized,
+                dirty: true,
+              },
+            }
+          : prev,
+      );
+
+      scheduleSave(current.path, serialized, current.contentHash);
+    },
+    [scheduleSave],
+  );
+
+  const handleSourceChange = useCallback(
+    (nextRaw: string) => {
+      const path = activeTabPathRef.current;
+      const current = path ? tabsRef.current[path] : null;
+      if (!current) return;
+
+      setTabs((prev) =>
+        prev[current.path]
+          ? {
+              ...prev,
+              [current.path]: {
+                ...prev[current.path],
+                rawMarkdown: nextRaw,
+                dirty: true,
+              },
+            }
+          : prev,
+      );
+
+      scheduleSave(current.path, nextRaw, current.contentHash);
+    },
+    [scheduleSave],
+  );
+
+  const handleCopyRichText = useCallback(async () => {
+    const html = editorRef.current?.getHTML();
+    const path = activeTabPathRef.current;
+    const current = path ? tabsRef.current[path] : null;
+    if (!html || !current) return;
+
+    if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+      try {
+        const item = new ClipboardItem({
+          "text/html": new Blob([html], { type: "text/html" }),
+          "text/plain": new Blob([current.rawMarkdown], { type: "text/plain" }),
+        });
+        await navigator.clipboard.write([item]);
+        return;
+      } catch {
+        // Fallback to plain text if ClipboardItem HTML write is restricted.
+      }
+    }
+    await navigator.clipboard.writeText(current.rawMarkdown);
+  }, []);
+
+  const handleCopyMarkdown = useCallback(async () => {
+    const path = activeTabPathRef.current;
+    const current = path ? tabsRef.current[path] : null;
+    if (!current) return;
+    await navigator.clipboard.writeText(current.rawMarkdown);
+  }, []);
+
+  const handleFormatCjkSpacing = useCallback(() => {
+    const path = activeTabPathRef.current;
+    const current = path ? tabsRef.current[path] : null;
+    if (!current) return;
+
+    const sourceDoc =
+      viewModeRef.current === "source"
+        ? parseMarkdownDocument(current.rawMarkdown).doc
+        : current.doc;
+    const { doc: spacedDoc, changed } = applyCjkSpacingToDoc(sourceDoc);
+    if (!changed) return;
+
+    const serialized = serializeMarkdownDocument({
+      doc: spacedDoc,
+      rawFrontmatter: current.rawFrontmatter,
+      frontmatterData: current.frontmatterData,
+      frontmatterDirty: current.frontmatterDirty,
+      lineEnding: current.lineEnding,
+      blockMap: preferencesRef.current.preserveUntouchedBlocks
+        ? current.blockMap
+        : null,
+    });
+
+    setTabs((prev) =>
+      prev[current.path]
+        ? {
+            ...prev,
+            [current.path]: {
+              ...prev[current.path],
+              doc: spacedDoc,
+              rawMarkdown: serialized,
+              dirty: true,
+              externalRevision: prev[current.path].externalRevision + 1,
+            },
+          }
+        : prev,
+    );
+    scheduleSave(current.path, serialized, current.contentHash);
+  }, [scheduleSave]);
+
+  const handlePrintPdf = useCallback(() => {
+    if (viewModeRef.current === "source") {
+      setViewMode("read");
+      setTimeout(() => window.print(), 80);
+    } else {
+      window.print();
+    }
+  }, []);
+
+  const reloadActiveFromDisk = async () => {
+    const vault = vaultRef.current;
+    const path = activeTabPathRef.current;
+    const current = path ? tabsRef.current[path] : null;
+    if (!vault || !current) return;
+
+    cancelPendingSave(current.path);
+    try {
+      const diskDoc = await vaultApi.readDoc(vault, current.path);
+      const reloaded = buildTabState(
+        diskDoc.path,
+        diskDoc.content,
+        diskDoc.contentHash,
+        current.externalRevision + 1,
+      );
+      setTabs((prev) => ({ ...prev, [diskDoc.path]: reloaded }));
+    } catch (readError) {
+      setError(String(readError));
+    }
+  };
+
+  const overwriteDiskWithLocal = async () => {
+    const path = activeTabPathRef.current;
+    const current = path ? tabsRef.current[path] : null;
+    if (!current) return;
+
+    pendingSavesRef.current.set(current.path, {
+      path: current.path,
+      markdown: current.rawMarkdown,
+      expectedHash: current.contentHash,
+      timer: setTimeout(() => {}, 0),
+    });
+    await flushTabSave(current.path, true);
+  };
+
+  const remapOpenTabsPath = useCallback(
+    (oldPath: string, newPath: string, isFolder: boolean) => {
+      const vault = vaultRef.current;
+      const matches = (p: string) =>
+        p === oldPath || (isFolder && p.startsWith(`${oldPath}/`));
+      const rewrite = (p: string) =>
+        p === oldPath ? newPath : `${newPath}${p.slice(oldPath.length)}`;
+
+      setTabs((prev) => {
+        const next: Record<string, OpenTabState> = {};
+        for (const [key, tab] of Object.entries(prev)) {
+          if (matches(key)) {
+            const updated = rewrite(key);
+            next[updated] = { ...tab, path: updated };
+          } else {
+            next[key] = tab;
+          }
+        }
+        return next;
+      });
+      setTabOrder((prev) => prev.map((p) => (matches(p) ? rewrite(p) : p)));
+      if (activeTabPathRef.current && matches(activeTabPathRef.current)) {
+        const updatedActive = rewrite(activeTabPathRef.current);
+        setActiveTabPath(updatedActive);
+        if (vault) void vaultApi.setLastDoc(vault, updatedActive);
+      }
+    },
+    [],
+  );
+
+  const handleCommitCreate = async (
+    parentDir: string,
+    kind: "file" | "folder",
+    name: string,
+  ) => {
+    setInlineCreate(null);
+    const vault = vaultRef.current;
+    if (!vault) return;
+    setError(null);
+
+    const rel = parentDir ? `${parentDir}/${name}` : name;
+    try {
+      if (kind === "folder") {
+        await vaultApi.createFolder(vault, rel);
+        await refreshTree(vault);
       } else {
-        await loadVaultDocs(info);
+        const stem = name.replace(/\.(md|markdown)$/i, "");
+        const created = await vaultApi.createDoc(vault, rel, `# ${stem}\n\n`);
+        await refreshTree(vault);
+        await openDocument(vault, created.path);
+        setViewMode("edit");
       }
     } catch (createError) {
       setError(String(createError));
     }
   };
 
-  const confirmRecoverySaved = async () => {
-    if (!pendingRecovery) return;
-    await loadVaultDocs(pendingRecovery.info);
-    setPendingRecovery(null);
-  };
-
-  const handleUnlock = async () => {
-    if (!vaultInfo) return;
+  const handleRenameEntry = async (
+    oldPath: string,
+    newName: string,
+    isFolder: boolean,
+  ) => {
+    const vault = vaultRef.current;
+    if (!vault) return;
     setError(null);
+
+    const slash = oldPath.lastIndexOf("/");
+    const parent = slash === -1 ? "" : oldPath.slice(0, slash);
+    const finalName =
+      isFolder || /\.(md|markdown)$/i.test(newName) ? newName : `${newName}.md`;
+    const newPath = parent ? `${parent}/${finalName}` : finalName;
+    if (newPath === oldPath) return;
+
+    await flushAllPendingSaves();
     try {
-      const info = useRecoveryCode
-        ? await vaultApi.unlockWithRecoveryCode(vaultInfo.path, unlockSecret)
-        : await vaultApi.unlock(vaultInfo.path, unlockSecret);
-      setUnlockSecret("");
-      await loadVaultDocs(info);
-    } catch (unlockError) {
-      setError(String(unlockError));
+      const renamed = await vaultApi.renameEntry(vault, oldPath, newPath);
+      await refreshTree(vault);
+      remapOpenTabsPath(oldPath, renamed, isFolder);
+    } catch (renameError) {
+      setError(String(renameError));
     }
   };
 
-  const handleLock = async () => {
-    if (!vaultInfo) return;
-    await flushPendingWrite();
-    await vaultApi.lock(vaultInfo.path);
-    setDocs([]);
-    setActiveDoc(null);
-    setLocked(true);
-  };
-
-  // Switching just shows the picker screen — it does not lock the vault or
-  // discard its state, so "Cancel" can return to it instantly.
-  const switchVault = async () => {
-    await flushPendingWrite();
-    if (vaultInfo) {
-      setPreviousView({ info: vaultInfo, docs, locked });
-    }
-    setVaultInfo(null);
-    setLocked(false);
-    setDocs([]);
-    setActiveDoc(null);
+  const handleMoveEntry = async (oldPath: string, targetFolder: string) => {
+    const vault = vaultRef.current;
+    if (!vault) return;
     setError(null);
-  };
 
-  const cancelSwitch = () => {
-    if (!previousView) return;
-    setVaultInfo(previousView.info);
-    setDocs(previousView.docs);
-    setLocked(previousView.locked);
-    setPreviousView(null);
-  };
+    const name = oldPath.split("/").pop() ?? oldPath;
+    const newPath = targetFolder ? `${targetFolder}/${name}` : name;
+    if (newPath === oldPath) return;
 
-  const selectDoc = async (id: string) => {
-    if (activeDoc?.id === id) return;
-    await flushPendingWrite();
-    if (!vault) return;
+    await flushAllPendingSaves();
     try {
-      const doc = await vaultApi.readDoc(vault, id);
-      setActiveDoc({ id: doc.id, content: doc.content });
-    } catch (readError) {
-      setError(String(readError));
+      const moved = await vaultApi.renameEntry(vault, oldPath, newPath);
+      await refreshTree(vault);
+      const isFolder = !/\.(md|markdown)$/i.test(oldPath);
+      remapOpenTabsPath(oldPath, moved, isFolder);
+    } catch (moveError) {
+      setError(String(moveError));
     }
   };
 
-  const createDoc = async () => {
-    await flushPendingWrite();
+  const handleDeleteEntry = async (
+    path: string,
+    displayName: string,
+    isFolder: boolean,
+  ) => {
+    const vault = vaultRef.current;
     if (!vault) return;
-    try {
-      const doc = await vaultApi.createDoc(vault);
-      setDocs((prev) => [
-        {
-          id: doc.id,
-          title: "Untitled",
-          createdAt: doc.createdAt,
-          updatedAt: doc.updatedAt,
-        },
-        ...prev,
-      ]);
-      setActiveDoc({ id: doc.id, content: doc.content });
-    } catch (createError) {
-      setError(String(createError));
-    }
-  };
-
-  const trashDoc = async (id: string) => {
-    if (!vault) return;
-    const doc = docs.find((candidate) => candidate.id === id);
     const confirmed = window.confirm(
-      `Move "${doc?.title ?? "this document"}" to Trash? You can restore it later from the Trash panel.`,
+      `Move ${isFolder ? "folder" : "note"} "${displayName}" to Trash?`,
     );
     if (!confirmed) return;
-    if (pendingWrite.current?.id === id) {
-      clearTimeout(pendingWrite.current.timer);
-      pendingWrite.current = null;
+
+    const affected = tabOrderRef.current.filter(
+      (p) => p === path || (isFolder && p.startsWith(`${path}/`)),
+    );
+    for (const p of affected) {
+      cancelPendingSave(p);
     }
+
+    setError(null);
     try {
-      await vaultApi.trashDoc(vault, id);
-      setDocs((prev) => prev.filter((doc) => doc.id !== id));
-      if (activeDoc?.id === id) setActiveDoc(null);
-    } catch (trashError) {
-      setError(String(trashError));
+      await vaultApi.deleteEntry(vault, path);
+      await refreshTree(vault);
+      if (affected.length > 0) {
+        const affectedSet = new Set(affected);
+        const remaining = tabOrderRef.current.filter(
+          (p) => !affectedSet.has(p),
+        );
+        setTabOrder(remaining);
+        setTabs((prev) => {
+          const next = { ...prev };
+          for (const p of affected) delete next[p];
+          return next;
+        });
+        if (
+          activeTabPathRef.current &&
+          affectedSet.has(activeTabPathRef.current)
+        ) {
+          const nextActive = remaining[0] ?? null;
+          setActiveTabPath(nextActive);
+          void vaultApi.setLastDoc(vault, nextActive);
+        }
+      }
+    } catch (deleteError) {
+      setError(String(deleteError));
     }
   };
 
-  const uploadImage = useCallback(
-    async (file: File) => {
-      if (!vault) throw new Error("no vault open");
-      const ext = EXT_BY_MIME[file.type] ?? file.name.split(".").pop() ?? "bin";
-      const name = await vaultApi.saveAsset(
-        vault,
-        toBase64(await file.arrayBuffer()),
-        ext,
-      );
-      return `${ASSET_PREFIX}${name}`;
-    },
-    [vault],
-  );
+  const uploadImage = useCallback(async (file: File) => {
+    const vault = vaultRef.current;
+    const docPath = activeTabPathRef.current;
+    if (!vault || !docPath) throw new Error("No active document");
+    const ext = EXT_BY_MIME[file.type] ?? file.name.split(".").pop() ?? "png";
+    return vaultApi.saveAsset(
+      vault,
+      docPath,
+      toBase64(await file.arrayBuffer()),
+      ext,
+    );
+  }, []);
 
   const resolveAssetSrc = useCallback(
     (src: string) => {
-      if (!vault || !src.startsWith(ASSET_PREFIX)) return src;
-      return convertFileSrc(
-        `${vault}/assets/${src.slice(ASSET_PREFIX.length)}`,
-      );
+      const vault = vaultInfo?.path;
+      const docPath = activeDoc?.path;
+      if (!vault || !docPath) return src;
+      const absPath = resolveVaultImagePath(vault, docPath, src);
+      return absPath ? convertFileSrc(absPath) : src;
     },
-    [vault],
+    [vaultInfo?.path, activeDoc?.path],
   );
 
-  const handleChange = (id: string, content: JSONContent) => {
-    setDocs((prev) =>
-      prev.map((doc) =>
-        doc.id === id ? { ...doc, title: deriveTitle(content) } : doc,
-      ),
-    );
-    if (pendingWrite.current) clearTimeout(pendingWrite.current.timer);
-    pendingWrite.current = {
-      id,
-      content,
-      timer: setTimeout(() => {
-        void flushPendingWrite();
-      }, 500),
-    };
-  };
+  const handleOpenRelativeLink = useCallback(
+    (href: string) => {
+      const vault = vaultRef.current;
+      const docPath = activeTabPathRef.current;
+      if (!vault || !docPath) return;
 
-  if (pendingRecovery) {
-    return (
-      <div className="flex h-screen flex-col items-center justify-center gap-4 bg-background px-6 text-foreground">
-        <Lock className="size-8" />
-        <h1 className="text-lg font-semibold">Save your recovery code</h1>
-        <p className="max-w-md text-center text-sm text-muted-foreground">
-          If you forget your password, this is the only other way back into this
-          vault. Write it down or store it somewhere safe — it will not be shown
-          again.
-        </p>
-        <p className="rounded-md border bg-muted px-4 py-3 font-mono text-sm tracking-wide">
-          {pendingRecovery.code}
-        </p>
-        <Button onClick={() => void confirmRecoverySaved()}>
-          I've saved my recovery code
-        </Button>
-      </div>
-    );
-  }
+      const trimmed = href.trim();
+      if (trimmed.startsWith("#")) {
+        const slug = decodeURIComponent(trimmed.slice(1)).toLowerCase();
+        const current = tabsRef.current[docPath];
+        if (!current) return;
+        const match = extractOutline(current.doc).find(
+          (h) =>
+            h.text.toLowerCase().replace(/\s+/g, "-") === slug ||
+            h.text.toLowerCase() === slug,
+        );
+        if (match) {
+          editorRef.current?.scrollToHeading(match.index);
+        }
+        return;
+      }
 
-  if (pendingVaultPath) {
-    return (
-      <div className="flex h-screen flex-col items-center justify-center gap-4 bg-background px-6 text-foreground">
-        <FolderPlus className="size-8" />
-        <h1 className="text-lg font-semibold">New vault</h1>
-        <p className="max-w-sm text-center text-sm text-muted-foreground">
-          {vaultName(pendingVaultPath)}
-        </p>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={encryptNewVault}
-            onChange={(event) => setEncryptNewVault(event.target.checked)}
-          />
-          Encrypt this vault with a password
-        </label>
-        {encryptNewVault && (
-          <div className="flex flex-col gap-2">
-            <input
-              type="password"
-              autoFocus
-              value={newVaultPassword}
-              onChange={(event) => setNewVaultPassword(event.target.value)}
-              placeholder="Master password"
-              className="w-64 rounded-md border bg-transparent px-3 py-1.5 text-sm"
-            />
-            <input
-              type="password"
-              value={newVaultPasswordConfirm}
-              onChange={(event) =>
-                setNewVaultPasswordConfirm(event.target.value)
-              }
-              placeholder="Confirm master password"
-              className="w-64 rounded-md border bg-transparent px-3 py-1.5 text-sm"
-            />
-          </div>
-        )}
-        <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => setPendingVaultPath(null)}>
-            Cancel
-          </Button>
-          <Button
-            onClick={() => void confirmCreateVault()}
-            disabled={
-              encryptNewVault &&
-              (newVaultPassword.length === 0 ||
-                newVaultPassword !== newVaultPasswordConfirm)
-            }
-          >
-            Create vault
-          </Button>
-        </div>
-        {error && (
-          <p className="max-w-md text-center text-sm text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
-    );
-  }
+      const resolved = resolveVaultMarkdownLink(docPath, trimmed);
+      if (resolved) {
+        void openDocument(vault, resolved.path);
+      }
+    },
+    [openDocument],
+  );
 
+  const headings = useMemo(() => {
+    if (!activeDoc) return [];
+    if (viewMode === "source") {
+      return extractOutline(parseMarkdownDocument(activeDoc.rawMarkdown).doc);
+    }
+    return extractOutline(activeDoc.doc);
+  }, [activeDoc, viewMode]);
+
+  const readingStats = useMemo(
+    () => (activeDoc ? computeReadingStats(activeDoc.rawMarkdown) : undefined),
+    [activeDoc],
+  );
+
+  const tabBarItems: TabBarItem[] = useMemo(
+    () =>
+      tabOrder
+        .map((path) => tabs[path])
+        .filter((tab): tab is OpenTabState => Boolean(tab))
+        .map((tab) => ({
+          path: tab.path,
+          displayName: noteDisplayName(tab.path),
+          dirty: tab.dirty,
+          conflict: tab.conflict,
+        })),
+    [tabOrder, tabs],
+  );
+
+  // Welcome screen when no folder is open.
   if (!vaultInfo) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-4 bg-background text-foreground">
-        <img src="/logo.svg" alt="Inkstone" className="size-20 rounded-2xl" />
-        <h1 className="text-lg font-semibold">Inkstone</h1>
-        <p className="max-w-sm text-center text-sm text-muted-foreground">
-          A vault is a folder on your disk that holds your documents. Open an
-          existing one or create a new one.
-        </p>
-        <div className="flex gap-2">
-          <Button onClick={() => pickVault("open")}>
-            <FolderOpen /> Open vault
-          </Button>
-          <Button variant="secondary" onClick={() => pickVault("create")}>
-            <FolderPlus /> New vault
+      <div className="relative flex h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-foreground">
+        {settingsOpen && (
+          <SettingsModal
+            preferences={preferences}
+            onUpdate={updatePreferences}
+            onReset={resetPreferences}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+        <div className="absolute top-3 right-3 flex items-center gap-1">
+          <ThemePicker
+            preference={themePref}
+            activePreset={activeTheme}
+            onSelectTheme={handleSelectTheme}
+            onToggleFollowSystem={handleToggleFollowSystem}
+          />
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label="Preferences"
+            title="Preferences (Cmd/Ctrl+,)"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings className="size-4" />
           </Button>
         </div>
-        {previousView && (
-          <Button variant="ghost" onClick={cancelSwitch}>
-            Cancel — back to {vaultName(previousView.info.path)}
-          </Button>
+        <div className="flex flex-col items-center gap-3 text-center">
+          <img
+            src="/logo.svg"
+            alt="Inkstone"
+            className="size-16 rounded-2xl shadow-sm"
+          />
+          <h1 className="text-xl font-semibold tracking-tight">Inkstone</h1>
+          <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+            Open any folder of Markdown files. Zero hidden metadata, clean
+            reading &amp; writing, ready for Git and AI tools.
+          </p>
+        </div>
+
+        <Button onClick={() => void pickFolder()} className="gap-2">
+          <FolderOpen className="size-4" />
+          Open folder
+        </Button>
+
+        {recentVaults.length > 0 && (
+          <div className="w-full max-w-sm space-y-1.5">
+            <p className="px-2 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+              Recent folders
+            </p>
+            <div className="rounded-lg border bg-card/50 p-1">
+              {recentVaults.map((path) => (
+                <button
+                  key={path}
+                  type="button"
+                  onClick={() => void openVault(path)}
+                  className="flex w-full flex-col rounded-md px-2.5 py-2 text-left hover:bg-accent"
+                >
+                  <span className="truncate text-sm font-medium">
+                    {folderDisplayName(path)}
+                  </span>
+                  <span className="truncate text-[11px] text-muted-foreground">
+                    {path}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
         )}
+
         {error && (
-          <p className="max-w-md text-center text-sm text-destructive">
+          <p className="max-w-md text-center text-xs text-destructive">
             {error}
           </p>
         )}
@@ -490,194 +1505,447 @@ function App() {
     );
   }
 
-  if (locked) {
-    return (
-      <div className="relative flex h-screen flex-col items-center justify-center gap-4 bg-background px-6 text-foreground">
-        <Button
-          variant="ghost"
-          className="absolute top-4 left-4"
-          onClick={() => void switchVault()}
-        >
-          <FolderOpen /> Choose a different vault
-        </Button>
-        <Lock className="size-8" />
-        <h1 className="text-lg font-semibold">{vaultName(vaultInfo.path)}</h1>
-        <p className="text-sm text-muted-foreground">This vault is locked.</p>
-        <input
-          type={useRecoveryCode ? "text" : "password"}
-          autoFocus
-          value={unlockSecret}
-          onChange={(event) => setUnlockSecret(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") void handleUnlock();
-          }}
-          placeholder={useRecoveryCode ? "Recovery code" : "Master password"}
-          className="w-64 rounded-md border bg-transparent px-3 py-1.5 text-sm"
-        />
-        <Button onClick={() => void handleUnlock()}>
-          <Unlock /> Unlock
-        </Button>
-        <button
-          type="button"
-          onClick={() => {
-            setUseRecoveryCode((value) => !value);
-            setUnlockSecret("");
-            setError(null);
-          }}
-          className="text-xs text-muted-foreground underline"
-        >
-          {useRecoveryCode
-            ? "Use password instead"
-            : "Use recovery code instead"}
-        </button>
-        {error && (
-          <p className="max-w-md text-center text-sm text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
-    );
-  }
+  const breadcrumbs = activeDoc ? activeDoc.path.split("/") : [];
 
   return (
-    <div className="flex h-screen bg-background text-foreground">
-      {searchOpen && vault && (
+    <div className="relative flex h-screen overflow-hidden bg-background text-foreground">
+      {searchOpen && (
         <SearchPalette
-          vault={vault}
-          onOpen={(id) => void selectDoc(id)}
+          onOpen={(path) => void openDocument(vaultInfo.path, path)}
           onClose={() => setSearchOpen(false)}
         />
       )}
-      {trashOpen && vault && (
-        <TrashPanel
-          vault={vault}
-          onRestored={() => {
-            vaultApi
-              .listDocs(vault)
-              .then((list) => setDocs(list.docs))
-              .catch(() => {});
-          }}
-          onClose={() => setTrashOpen(false)}
+
+      {settingsOpen && (
+        <SettingsModal
+          preferences={preferences}
+          onUpdate={updatePreferences}
+          onReset={resetPreferences}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
-      {changePasswordOpen && vault && (
-        <ChangePasswordPanel
-          vault={vault}
-          onClose={() => setChangePasswordOpen(false)}
-        />
-      )}
-      <aside className="flex w-60 shrink-0 flex-col border-r bg-sidebar">
-        <div className="flex items-center gap-2 px-4 py-3">
-          <img src="/logo.svg" alt="" className="size-6 rounded" />
-          <span className="flex-1 truncate text-sm font-semibold">
-            {vaultName(vaultInfo.path)}
-          </span>
-          {vaultInfo.encryption !== "none" && (
-            <>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Change master password"
-                onClick={() => setChangePasswordOpen(true)}
-              >
-                <KeyRound />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Lock vault"
-                onClick={() => void handleLock()}
-              >
-                <Lock />
-              </Button>
-            </>
-          )}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Switch vault"
-            onClick={() => void switchVault()}
-          >
-            <FolderOpen />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Open trash"
-            onClick={() => setTrashOpen(true)}
-          >
-            <Trash2 />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="New document"
-            onClick={createDoc}
-          >
-            <Plus />
-          </Button>
-        </div>
-        <nav className="flex-1 overflow-y-auto px-2 py-1">
-          {docs.length === 0 ? (
-            <p className="px-2 py-8 text-center text-xs text-muted-foreground">
-              No documents yet
-            </p>
-          ) : (
-            docs.map((doc) => (
-              <div
-                key={doc.id}
-                className={cn(
-                  "group flex items-center rounded-md",
-                  doc.id === activeDoc?.id
-                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                    : "text-sidebar-foreground hover:bg-sidebar-accent/50",
-                )}
-              >
-                <button
-                  onClick={() => void selectDoc(doc.id)}
-                  className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-sm"
-                >
-                  {doc.title}
-                </button>
-                <button
-                  aria-label="Delete document"
-                  onClick={() => void trashDoc(doc.id)}
-                  className="mr-1 hidden rounded p-1 text-muted-foreground hover:text-destructive group-hover:block"
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
-              </div>
-            ))
-          )}
-        </nav>
-        {error && (
-          <p className="border-t px-3 py-2 text-xs text-destructive">{error}</p>
-        )}
-      </aside>
-      <main className="min-w-0 flex-1">
-        {activeDoc ? (
-          <RicherEditor
-            key={activeDoc.id}
-            defaultValue={activeDoc.content}
-            autofocus
-            onChange={(content) => handleChange(activeDoc.id, content)}
-            uploadImage={uploadImage}
-            resolveAssetSrc={resolveAssetSrc}
-          />
-        ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-4">
-            <img
-              src="/logo.svg"
-              alt="Inkstone"
-              className="size-16 rounded-2xl"
+
+      {!zenMode && sidebarOpen && (
+        <aside
+          style={{ width: sidebarWidth }}
+          className="relative z-40 flex shrink-0 flex-col border-r bg-sidebar select-none"
+        >
+          <div className="flex h-11 items-center gap-1 border-b px-2">
+            <VaultSwitcher
+              current={vaultInfo}
+              recentVaults={recentVaults}
+              onSwitchVault={(targetPath) => void openVault(targetPath)}
+              onPickFolder={() => void pickFolder()}
+              onRevealCurrent={() => {
+                void vaultApi
+                  .revealEntry(vaultInfo.path)
+                  .catch((err) => setError(String(err)));
+              }}
             />
-            <p className="text-sm text-muted-foreground">
-              Select a document from the sidebar, or start here
-            </p>
-            <Button onClick={createDoc}>New document</Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 shrink-0"
+              aria-label="New note"
+              title="New note (Cmd/Ctrl+N)"
+              onClick={() => setInlineCreate({ parentDir: "", kind: "file" })}
+            >
+              <FilePlus className="size-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 shrink-0"
+              aria-label="New folder"
+              title="New folder"
+              onClick={() => setInlineCreate({ parentDir: "", kind: "folder" })}
+            >
+              <FolderPlus className="size-3.5" />
+            </Button>
+          </div>
+
+          <div className="px-2 pt-2 pb-1">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="flex w-full items-center gap-2 rounded-md border bg-background/70 px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+            >
+              <Search className="size-3.5" />
+              <span className="flex-1 text-left">Search notes…</span>
+              <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">⌘K</kbd>
+            </button>
+          </div>
+
+          <FileTree
+            nodes={tree}
+            activePath={activeDoc?.path ?? null}
+            inlineCreate={inlineCreate}
+            onCancelCreate={() => setInlineCreate(null)}
+            onCommitCreate={(parentDir, kind, name) =>
+              void handleCommitCreate(parentDir, kind, name)
+            }
+            onSelectFile={(path) => void openDocument(vaultInfo.path, path)}
+            onStartCreateInFolder={(parentDir, kind) =>
+              setInlineCreate({ parentDir, kind })
+            }
+            onRename={(oldPath, newName, isFolder) =>
+              void handleRenameEntry(oldPath, newName, isFolder)
+            }
+            onMove={(oldPath, targetFolder) =>
+              void handleMoveEntry(oldPath, targetFolder)
+            }
+            onDelete={(path, name, isFolder) =>
+              void handleDeleteEntry(path, name, isFolder)
+            }
+            onReveal={(path) => {
+              void vaultApi
+                .revealEntry(vaultInfo.path, path)
+                .catch((err) => setError(String(err)));
+            }}
+          />
+
+          {error && (
+            <div className="flex items-start justify-between gap-2 border-t bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <span className="min-w-0 flex-1 break-words">{error}</span>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                className="shrink-0 underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            title="Drag to resize sidebar (double-click to reset)"
+            onMouseDown={(event) => {
+              event.preventDefault();
+              setResizingSidebar(true);
+            }}
+            onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
+            className={cn(
+              "print-hide absolute top-0 right-[-2px] bottom-0 z-30 w-1 cursor-col-resize transition-colors hover:bg-primary/45",
+              resizingSidebar && "bg-primary/60",
+            )}
+          />
+        </aside>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {!zenMode && (
+          <header className="relative z-30 flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background px-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7 shrink-0"
+                aria-label="Toggle sidebar"
+                title="Toggle sidebar (Cmd/Ctrl+\)"
+                onClick={() => setSidebarOpen((open) => !open)}
+              >
+                <PanelLeft className="size-4" />
+              </Button>
+              {activeDoc ? (
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  {breadcrumbs.map((segment, index) => (
+                    <span
+                      key={`${segment}-${index}`}
+                      className="flex min-w-0 items-center gap-1.5"
+                    >
+                      {index > 0 && <span className="opacity-40">/</span>}
+                      <span
+                        className={cn(
+                          "truncate",
+                          index === breadcrumbs.length - 1 &&
+                            "font-medium text-foreground",
+                        )}
+                      >
+                        {segment}
+                      </span>
+                    </span>
+                  ))}
+                  {activeDoc.dirty && (
+                    <span
+                      className="ml-1 size-1.5 shrink-0 rounded-full bg-amber-500"
+                      title="Unsaved changes"
+                    />
+                  )}
+                </div>
+              ) : (
+                <span className="text-xs text-muted-foreground">
+                  {vaultInfo.name}
+                </span>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {activeDoc && (
+                <div
+                  role="tablist"
+                  aria-label="View mode"
+                  className="flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === "read"}
+                    onClick={() => switchMode("read")}
+                    title="Reading view (Cmd/Ctrl+E)"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                      viewMode === "read"
+                        ? "bg-background font-medium text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <BookOpen className="size-3.5" />
+                    <span>Read</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === "edit"}
+                    onClick={() => switchMode("edit")}
+                    title="Edit view (Cmd/Ctrl+E)"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                      viewMode === "edit"
+                        ? "bg-background font-medium text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Pencil className="size-3.5" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === "source"}
+                    onClick={() => switchMode("source")}
+                    title="Raw Markdown source"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                      viewMode === "source"
+                        ? "bg-background font-medium text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Code2 className="size-3.5" />
+                    <span>Source</span>
+                  </button>
+                </div>
+              )}
+
+              {activeDoc && (
+                <>
+                  <Button
+                    variant={outlineOpen ? "secondary" : "ghost"}
+                    size="icon"
+                    className="size-7"
+                    aria-label="Toggle outline"
+                    title="Toggle outline (Cmd/Ctrl+Shift+O)"
+                    onClick={() => setOutlineOpen((open) => !open)}
+                  >
+                    <ListTree className="size-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    aria-label="Enter Zen mode"
+                    title="Zen mode (Cmd/Ctrl+Shift+Enter)"
+                    onClick={toggleZenMode}
+                  >
+                    <Maximize2 className="size-3.5" />
+                  </Button>
+                  <NoteActionsMenu
+                    canCopyRichText={viewMode !== "source"}
+                    onCopyRichText={handleCopyRichText}
+                    onCopyMarkdown={handleCopyMarkdown}
+                    onFormatCjkSpacing={handleFormatCjkSpacing}
+                    onPrintPdf={handlePrintPdf}
+                  />
+                </>
+              )}
+
+              <ThemePicker
+                preference={themePref}
+                activePreset={activeTheme}
+                onSelectTheme={handleSelectTheme}
+                onToggleFollowSystem={handleToggleFollowSystem}
+              />
+
+              <Button
+                variant={settingsOpen ? "secondary" : "ghost"}
+                size="icon"
+                className="size-7"
+                aria-label="Preferences"
+                title="Preferences (Cmd/Ctrl+,)"
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Settings className="size-4" />
+              </Button>
+            </div>
+          </header>
+        )}
+
+        {!zenMode && (
+          <TabBar
+            tabs={tabBarItems}
+            activePath={activeTabPath}
+            onSelect={(path) => void activateTab(path)}
+            onClose={(path) => void closeTab(path)}
+          />
+        )}
+
+        {zenMode && activeDoc && (
+          <div className="print-hide fixed top-3 right-4 z-40 flex items-center gap-1.5 rounded-lg border bg-popover/90 px-2 py-1 text-xs opacity-25 shadow-sm backdrop-blur-xs transition-opacity hover:opacity-100 focus-within:opacity-100">
+            <button
+              type="button"
+              onClick={() => switchMode(viewMode === "read" ? "edit" : "read")}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              {viewMode === "read" ? (
+                <>
+                  <Pencil className="size-3" />
+                  <span>Edit</span>
+                </>
+              ) : (
+                <>
+                  <BookOpen className="size-3" />
+                  <span>Read</span>
+                </>
+              )}
+            </button>
+            <div className="h-3.5 w-px bg-border" />
+            <button
+              type="button"
+              onClick={toggleZenMode}
+              title="Exit Zen mode (Esc)"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <Minimize2 className="size-3" />
+              <span>Exit Zen</span>
+            </button>
           </div>
         )}
-      </main>
+
+        {activeDoc?.conflict && (
+          <div className="flex items-center justify-between gap-3 border-b bg-amber-500/15 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="size-4 shrink-0" />
+              <span>
+                This file changed on disk outside Inkstone while you had unsaved
+                edits.
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => void reloadActiveFromDisk()}
+              >
+                Reload from disk
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => void overwriteDiskWithLocal()}
+              >
+                Keep my edits
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex min-h-0 flex-1">
+          <main className="min-w-0 flex-1">
+            {activeDoc ? (
+              viewMode === "source" ? (
+                <SourceEditor
+                  value={activeDoc.rawMarkdown}
+                  onChange={handleSourceChange}
+                />
+              ) : (
+                <RicherEditor
+                  key={activeDoc.path}
+                  ref={editorRef}
+                  defaultValue={activeDoc.doc}
+                  externalRevision={activeDoc.externalRevision}
+                  externalValue={activeDoc.doc}
+                  editable={viewMode === "edit"}
+                  autofocus={viewMode === "edit"}
+                  showStats={preferences.showStats}
+                  smartTypography={preferences.smartTypography}
+                  autoCjkSpacing={preferences.autoCjkSpacing}
+                  enableSlashMenu={preferences.enableSlashMenu}
+                  readingMinutes={readingStats?.readingMinutes}
+                  onChange={handleEditorChange}
+                  onActiveHeadingChange={setActiveHeadingIdx}
+                  uploadImage={uploadImage}
+                  resolveAssetSrc={resolveAssetSrc}
+                  onOpenLink={handleOpenRelativeLink}
+                  topSlot={
+                    <FrontmatterBar
+                      data={activeDoc.frontmatterData}
+                      hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
+                      parseError={activeDoc.frontmatterError}
+                      editable={viewMode === "edit"}
+                      onChange={handleFrontmatterChange}
+                    />
+                  }
+                />
+              )
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+                <img
+                  src="/logo.svg"
+                  alt="Inkstone"
+                  className="size-14 rounded-2xl opacity-85"
+                />
+                <div className="space-y-1">
+                  <p className="text-sm font-medium text-foreground">
+                    Select a note or create a new one
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Press ⌘K to search across all Markdown files
+                  </p>
+                </div>
+                <Button
+                  onClick={() => {
+                    setSidebarOpen(true);
+                    setInlineCreate({ parentDir: "", kind: "file" });
+                  }}
+                >
+                  <FilePlus className="size-4" />
+                  New note
+                </Button>
+              </div>
+            )}
+          </main>
+
+          {!zenMode && activeDoc && outlineOpen && (
+            <OutlinePanel
+              headings={headings}
+              activeIndex={activeHeadingIdx}
+              onSelect={(idx) => {
+                if (viewMode === "source") {
+                  switchMode("read");
+                  setTimeout(() => editorRef.current?.scrollToHeading(idx), 50);
+                } else {
+                  editorRef.current?.scrollToHeading(idx);
+                }
+              }}
+            />
+          )}
+        </div>
+      </div>
     </div>
   );
 }

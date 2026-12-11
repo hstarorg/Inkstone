@@ -1,317 +1,367 @@
-use crate::crypto::{self, MK_LEN};
-use crate::docs;
-use rusqlite::Connection;
+use crate::paths::{display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms};
 use serde::Serialize;
-use serde_json::Value;
+use std::collections::HashMap;
+use std::fs;
 use std::path::Path;
+use std::sync::{Arc, RwLock};
 
-const HIGHLIGHT_OPEN: char = '\u{1}';
-const HIGHLIGHT_CLOSE: char = '\u{2}';
-const SNIPPET_CONTEXT_CHARS: usize = 30;
-const MAX_HITS: usize = 20;
+#[derive(Debug, Clone)]
+struct IndexedDoc {
+    rel_path: String,
+    display_name: String,
+    display_name_lower: String,
+    rel_path_lower: String,
+    content: String,
+    content_lower: String,
+    mtime_ms: u64,
+}
 
-#[derive(Serialize)]
+#[derive(Debug, Default)]
+struct IndexInner {
+    docs: HashMap<String, IndexedDoc>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SearchIndex {
+    inner: Arc<RwLock<IndexInner>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchHit {
-    pub id: String,
-    pub title: String,
-    pub snippet: String,
+    pub path: String,
+    pub display_name: String,
+    pub folder: String,
+    pub match_kind: String,
+    pub snippet_prefix: String,
+    pub snippet_match: String,
+    pub snippet_suffix: String,
+    pub mtime_ms: u64,
 }
 
-fn open(vault: &str, key: Option<&[u8; MK_LEN]>, vault_id: &str) -> Result<Connection, String> {
-    let dir = Path::new(vault).join(".inkstone");
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    let conn = Connection::open(dir.join("index.db"))
-        .map_err(|error| format!("failed to open index: {error}"))?;
-    if let Some(mk) = key {
-        let index_key = crypto::derive_index_key(mk, vault_id);
-        let hex: String = index_key.iter().map(|b| format!("{b:02x}")).collect();
-        // SQLCipher's raw-key syntax (`x'...'`) must not be escaped like a
-        // regular string literal, so this is issued directly rather than via
-        // a bound parameter. `hex` is our own hex encoding, not user input.
-        conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
-            .map_err(|error| format!("failed to unlock index: {error}"))?;
+impl SearchIndex {
+    pub fn rebuild(&self, vault: &str) -> Result<(), String> {
+        let root = fs::canonicalize(vault).map_err(|err| err.to_string())?;
+        let mut docs = HashMap::new();
+        collect_docs(&root, "", &mut docs);
+
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| "search index lock poisoned".to_string())?;
+        guard.docs = docs;
+        Ok(())
     }
-    conn.execute_batch(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts
-         USING fts5(id UNINDEXED, title, body, tokenize='trigram');",
-    )
-    .map_err(|error| format!("failed to init index schema: {error}"))?;
-    Ok(conn)
-}
 
-fn body_text(content: &Value) -> String {
-    let mut body = String::new();
-    if let Some(blocks) = content.get("content").and_then(Value::as_array) {
-        for block in blocks {
-            let mut text = String::new();
-            docs::collect_text(block, &mut text);
-            if !text.is_empty() {
-                body.push_str(&text);
-                body.push('\n');
+    pub fn upsert_doc(&self, rel_path: String, content: String, mtime_ms: u64) {
+        if let Ok(mut guard) = self.inner.write() {
+            let doc = build_indexed_doc(rel_path.clone(), content, mtime_ms);
+            guard.docs.insert(rel_path, doc);
+        }
+    }
+
+    pub fn remove_path(&self, rel_path: &str) {
+        if let Ok(mut guard) = self.inner.write() {
+            let folder_prefix = format!("{rel_path}/");
+            guard
+                .docs
+                .retain(|k, _| k != rel_path && !k.starts_with(&folder_prefix));
+        }
+    }
+
+    pub fn rename_path(&self, old_rel: &str, new_rel: &str) {
+        if let Ok(mut guard) = self.inner.write() {
+            let folder_prefix = format!("{old_rel}/");
+            let affected: Vec<String> = guard
+                .docs
+                .keys()
+                .filter(|k| *k == old_rel || k.starts_with(&folder_prefix))
+                .cloned()
+                .collect();
+
+            for key in affected {
+                if let Some(old_doc) = guard.docs.remove(&key) {
+                    let updated_rel = if key == old_rel {
+                        new_rel.to_string()
+                    } else {
+                        format!("{new_rel}{}", &key[old_rel.len()..])
+                    };
+                    let doc =
+                        build_indexed_doc(updated_rel.clone(), old_doc.content, old_doc.mtime_ms);
+                    guard.docs.insert(updated_rel, doc);
+                }
             }
         }
     }
-    body
-}
 
-pub fn index_doc(
-    vault: &str,
-    id: &str,
-    title: &str,
-    content: &Value,
-    key: Option<&[u8; MK_LEN]>,
-    vault_id: &str,
-) -> Result<(), String> {
-    let conn = open(vault, key, vault_id)?;
-    upsert(&conn, id, title, &body_text(content))
-}
+    pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
+        let Ok(guard) = self.inner.read() else {
+            return Vec::new();
+        };
 
-fn upsert(conn: &Connection, id: &str, title: &str, body: &str) -> Result<(), String> {
-    conn.execute("DELETE FROM docs_fts WHERE id = ?1", [id])
-        .map_err(|error| error.to_string())?;
-    conn.execute(
-        "INSERT INTO docs_fts (id, title, body) VALUES (?1, ?2, ?3)",
-        [id, title, body],
-    )
-    .map_err(|error| error.to_string())?;
-    Ok(())
-}
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            let mut recent: Vec<&IndexedDoc> = guard.docs.values().collect();
+            recent.sort_by(|a, b| {
+                b.mtime_ms
+                    .cmp(&a.mtime_ms)
+                    .then_with(|| a.rel_path_lower.cmp(&b.rel_path_lower))
+            });
+            return recent
+                .into_iter()
+                .take(limit)
+                .map(|doc| make_hit(doc, "recent", "", "", ""))
+                .collect();
+        }
 
-pub fn remove_doc(
-    vault: &str,
-    id: &str,
-    key: Option<&[u8; MK_LEN]>,
-    vault_id: &str,
-) -> Result<(), String> {
-    let conn = open(vault, key, vault_id)?;
-    conn.execute("DELETE FROM docs_fts WHERE id = ?1", [id])
-        .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-pub fn rebuild(vault: &str, key: Option<&[u8; MK_LEN]>, vault_id: &str) -> Result<(), String> {
-    let conn = open(vault, key, vault_id)?;
-    conn.execute("DELETE FROM docs_fts", [])
-        .map_err(|error| error.to_string())?;
-    for meta in docs::list(vault, key)?.docs {
-        let doc = docs::read(vault, &meta.id, key)?;
-        let body = doc.get("content").map(body_text).unwrap_or_default();
-        upsert(&conn, &meta.id, &meta.title, &body)?;
-    }
-    Ok(())
-}
-
-fn escape_like(query: &str) -> String {
-    query
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
-}
-
-fn like_snippet(body: &str, query: &str) -> String {
-    let lower_body = body.to_lowercase();
-    let lower_query = query.to_lowercase();
-    let Some(byte_start) = lower_body.find(&lower_query) else {
-        return body.chars().take(SNIPPET_CONTEXT_CHARS * 2).collect();
-    };
-    let prefix: String = body[..byte_start]
-        .chars()
-        .rev()
-        .take(SNIPPET_CONTEXT_CHARS)
-        .collect::<String>()
-        .chars()
-        .rev()
-        .collect();
-    let matched: String = body[byte_start..]
-        .chars()
-        .take(lower_query.chars().count())
-        .collect();
-    let suffix: String = body[byte_start + matched.len()..]
-        .chars()
-        .take(SNIPPET_CONTEXT_CHARS)
-        .collect();
-    format!("{prefix}{HIGHLIGHT_OPEN}{matched}{HIGHLIGHT_CLOSE}{suffix}")
-}
-
-pub fn search(
-    vault: &str,
-    query: &str,
-    key: Option<&[u8; MK_LEN]>,
-    vault_id: &str,
-) -> Result<Vec<SearchHit>, String> {
-    let query = query.trim();
-    if query.is_empty() {
-        return Ok(Vec::new());
-    }
-    let conn = open(vault, key, vault_id)?;
-
-    if query.chars().count() >= 3 {
-        let fts_query = format!("\"{}\"", query.replace('"', "\"\""));
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, title, snippet(docs_fts, 2, char(1), char(2), '…', 12)
-                 FROM docs_fts WHERE docs_fts MATCH ?1 ORDER BY rank LIMIT ?2",
-            )
-            .map_err(|error| error.to_string())?;
-        let hits = stmt
-            .query_map((&fts_query, MAX_HITS), |row| {
-                Ok(SearchHit {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    snippet: row.get(2)?,
-                })
-            })
-            .map_err(|error| error.to_string())?
-            .filter_map(Result::ok)
+        let terms: Vec<String> = trimmed
+            .split_whitespace()
+            .map(|t| t.to_lowercase())
+            .filter(|t| !t.is_empty())
             .collect();
-        return Ok(hits);
+        if terms.is_empty() {
+            return Vec::new();
+        }
+
+        let mut scored: Vec<(i32, &IndexedDoc, SearchHit)> = Vec::new();
+        let full_query_lower = trimmed.to_lowercase();
+
+        for doc in guard.docs.values() {
+            let all_match = terms.iter().all(|term| {
+                doc.rel_path_lower.contains(term) || doc.content_lower.contains(term)
+            });
+            if !all_match {
+                continue;
+            }
+
+            let mut score = 0;
+            let match_kind;
+            if doc.display_name_lower == full_query_lower {
+                score += 1000;
+                match_kind = "title";
+            } else if doc.display_name_lower.starts_with(&full_query_lower) {
+                score += 600;
+                match_kind = "title";
+            } else if terms.iter().all(|t| doc.display_name_lower.contains(t)) {
+                score += 400;
+                match_kind = "title";
+            } else if terms.iter().all(|t| doc.rel_path_lower.contains(t)) {
+                score += 200;
+                match_kind = "path";
+            } else {
+                score += 100;
+                match_kind = "content";
+            }
+
+            let (prefix, matched, suffix) =
+                extract_snippet(&doc.content, &doc.content_lower, &terms);
+            let hit = make_hit(doc, match_kind, &prefix, &matched, &suffix);
+            scored.push((score, doc, hit));
+        }
+
+        scored.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| b.1.mtime_ms.cmp(&a.1.mtime_ms))
+                .then_with(|| a.1.rel_path_lower.cmp(&b.1.rel_path_lower))
+        });
+
+        scored.into_iter().take(limit).map(|(_, _, h)| h).collect()
+    }
+}
+
+fn build_indexed_doc(rel_path: String, content: String, mtime_ms: u64) -> IndexedDoc {
+    let display_name = display_name_from_rel(&rel_path);
+    IndexedDoc {
+        display_name_lower: display_name.to_lowercase(),
+        rel_path_lower: rel_path.to_lowercase(),
+        content_lower: content.to_lowercase(),
+        rel_path,
+        display_name,
+        content,
+        mtime_ms,
+    }
+}
+
+fn collect_docs(dir: &Path, prefix: &str, out: &mut HashMap<String, IndexedDoc>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let os_name = entry.file_name();
+        let Some(name) = os_name.to_str() else {
+            continue;
+        };
+        if is_ignored_name(name) {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let abs = entry.path();
+        let rel = if prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if file_type.is_dir() {
+            collect_docs(&abs, &rel, out);
+        } else if file_type.is_file() && is_markdown_file(&abs) {
+            if let Ok(content) = fs::read_to_string(&abs) {
+                let clean = content.strip_prefix('\u{feff}').unwrap_or(&content);
+                out.insert(
+                    rel.clone(),
+                    build_indexed_doc(rel, clean.to_string(), mtime_ms(&abs)),
+                );
+            }
+        }
+    }
+}
+
+fn make_hit(
+    doc: &IndexedDoc,
+    match_kind: &str,
+    snippet_prefix: &str,
+    snippet_match: &str,
+    snippet_suffix: &str,
+) -> SearchHit {
+    let folder = match doc.rel_path.rsplit_once('/') {
+        Some((dir, _)) => dir.to_string(),
+        None => String::new(),
+    };
+    SearchHit {
+        path: doc.rel_path.clone(),
+        display_name: doc.display_name.clone(),
+        folder,
+        match_kind: match_kind.to_string(),
+        snippet_prefix: snippet_prefix.to_string(),
+        snippet_match: snippet_match.to_string(),
+        snippet_suffix: snippet_suffix.to_string(),
+        mtime_ms: doc.mtime_ms,
+    }
+}
+
+fn extract_snippet(content: &str, content_lower: &str, terms: &[String]) -> (String, String, String) {
+    // Find earliest match among search terms in the lowercased body.
+    let mut best: Option<(usize, usize)> = None;
+    for term in terms {
+        if let Some(pos) = content_lower.find(term.as_str()) {
+            match best {
+                Some((best_pos, _)) if pos >= best_pos => {}
+                _ => best = Some((pos, term.len())),
+            }
+        }
     }
 
-    let pattern = format!("%{}%", escape_like(query));
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, title, body FROM docs_fts
-             WHERE title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\' LIMIT ?2",
-        )
-        .map_err(|error| error.to_string())?;
-    let hits = stmt
-        .query_map((&pattern, MAX_HITS), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(|error| error.to_string())?
-        .filter_map(Result::ok)
-        .map(|(id, title, body)| SearchHit {
-            snippet: like_snippet(&body, query),
-            id,
-            title,
-        })
-        .collect();
-    Ok(hits)
+    let Some((match_start, match_len)) = best else {
+        let preview: String = content
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && *line != "---")
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let truncated: String = preview.chars().take(110).collect();
+        return (truncated, String::new(), String::new());
+    };
+
+    // Map byte offsets safely using char indices on `content_lower`, then slice `content` by char counts
+    // so Unicode case-folding length differences can never panic.
+    let chars_before = content_lower[..match_start].chars().count();
+    let chars_match = content_lower[match_start..match_start + match_len]
+        .chars()
+        .count();
+    let all_chars: Vec<char> = content.chars().collect();
+
+    let window_start = chars_before.saturating_sub(36);
+    let match_end = (chars_before + chars_match).min(all_chars.len());
+    let window_end = (match_end + 64).min(all_chars.len());
+
+    let clean_ws = |slice: &[char]| -> String {
+        let mut s = String::with_capacity(slice.len());
+        let mut prev_space = false;
+        for &ch in slice {
+            if ch.is_whitespace() {
+                if !prev_space {
+                    s.push(' ');
+                    prev_space = true;
+                }
+            } else {
+                s.push(ch);
+                prev_space = false;
+            }
+        }
+        s
+    };
+
+    let mut prefix = clean_ws(&all_chars[window_start..chars_before.min(all_chars.len())]);
+    if window_start > 0 {
+        prefix = format!("…{}", prefix.trim_start());
+    }
+    let matched = clean_ws(&all_chars[chars_before.min(all_chars.len())..match_end]);
+    let mut suffix = clean_ws(&all_chars[match_end..window_end]);
+    if window_end < all_chars.len() {
+        suffix = format!("{}…", suffix.trim_end());
+    }
+
+    (prefix, matched, suffix)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault;
-    use serde_json::json;
 
-    fn heading_doc(text: &str) -> Value {
-        json!({
-            "type": "doc",
-            "content": [
-                { "type": "heading", "attrs": { "level": 1 },
-                  "content": [{ "type": "text", "text": text }] },
-                { "type": "paragraph",
-                  "content": [{ "type": "text", "text": "shared body words 中文正文内容" }] },
-            ],
-        })
-    }
-
-    fn test_vault_with_doc(title: &str) -> (tempfile::TempDir, String, String) {
+    #[test]
+    fn searches_english_and_short_cjk_terms() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        vault::create(&path).unwrap();
-        let doc = docs::create(&path, None).unwrap();
-        let id = doc["id"].as_str().unwrap().to_string();
-        docs::write_content(&path, &id, heading_doc(title), None).unwrap();
-        (dir, path, id)
-    }
+        fs::write(
+            dir.path().join("architecture.md"),
+            "# Inkstone 架构\n\n纯 Markdown 与 砚台 知识库设计。\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("daily.md"),
+            "# Daily Note\n\nRust in-memory search is fast.\n",
+        )
+        .unwrap();
 
-    fn test_encrypted_vault_with_doc(
-        title: &str,
-    ) -> (tempfile::TempDir, String, String, [u8; MK_LEN], String) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_string();
-        let (info, _recovery) = vault::create_encrypted(&path, "correct horse").unwrap();
-        let mk = vault::unlock_with_password(&path, "correct horse").unwrap();
-        let doc = docs::create(&path, Some(&mk)).unwrap();
-        let id = doc["id"].as_str().unwrap().to_string();
-        docs::write_content(&path, &id, heading_doc(title), Some(&mk)).unwrap();
-        (dir, path, id, mk, info.vault_id)
+        let index = SearchIndex::default();
+        index.rebuild(dir.path().to_str().unwrap()).unwrap();
+
+        // 2-char CJK term
+        let cjk_hits = index.search("砚台", 10);
+        assert_eq!(cjk_hits.len(), 1);
+        assert_eq!(cjk_hits[0].path, "architecture.md");
+        assert_eq!(cjk_hits[0].snippet_match, "砚台");
+
+        // 1-char CJK term
+        let single_cjk = index.search("架", 10);
+        assert_eq!(single_cjk.len(), 1);
+
+        // Multi-term English search
+        let eng_hits = index.search("rust fast", 10);
+        assert_eq!(eng_hits.len(), 1);
+        assert_eq!(eng_hits[0].path, "daily.md");
+
+        // Empty query returns recent files
+        let recent = index.search("", 10);
+        assert_eq!(recent.len(), 2);
     }
 
     #[test]
-    fn rebuild_and_fts_search() {
-        let (_dir, vault, id) = test_vault_with_doc("Cloudflare deployment notes");
-        rebuild(&vault, None, "").unwrap();
+    fn updates_on_rename_and_remove() {
+        let index = SearchIndex::default();
+        index.upsert_doc("a/note.md".to_string(), "unique keyword".to_string(), 100);
+        assert_eq!(index.search("unique", 10).len(), 1);
 
-        let hits = search(&vault, "deployment", None, "").unwrap();
+        index.rename_path("a", "b");
+        let hits = index.search("unique", 10);
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].id, id);
-        assert!(hits[0].snippet.contains('\u{1}'));
-    }
+        assert_eq!(hits[0].path, "b/note.md");
 
-    #[test]
-    fn chinese_trigram_and_short_query() {
-        let (_dir, vault, id) = test_vault_with_doc("数据库高可用研究");
-        rebuild(&vault, None, "").unwrap();
-
-        let long = search(&vault, "高可用研究", None, "").unwrap();
-        assert_eq!(long.len(), 1);
-        assert_eq!(long[0].id, id);
-
-        let short = search(&vault, "正文", None, "").unwrap();
-        assert_eq!(short.len(), 1);
-        assert!(short[0].snippet.contains('\u{1}'));
-    }
-
-    #[test]
-    fn incremental_index_and_remove() {
-        let (_dir, vault, id) = test_vault_with_doc("first version");
-        rebuild(&vault, None, "").unwrap();
-
-        let updated = heading_doc("second edition");
-        docs::write_content(&vault, &id, updated.clone(), None).unwrap();
-        index_doc(&vault, &id, "second edition", &updated, None, "").unwrap();
-
-        assert!(search(&vault, "first version", None, "")
-            .unwrap()
-            .is_empty());
-        assert_eq!(search(&vault, "second edition", None, "").unwrap().len(), 1);
-
-        remove_doc(&vault, &id, None, "").unwrap();
-        assert!(search(&vault, "second edition", None, "")
-            .unwrap()
-            .is_empty());
-    }
-
-    #[test]
-    fn empty_query_returns_nothing() {
-        let (_dir, vault, _id) = test_vault_with_doc("anything");
-        rebuild(&vault, None, "").unwrap();
-        assert!(search(&vault, "  ", None, "").unwrap().is_empty());
-    }
-
-    #[test]
-    fn encrypted_rebuild_and_search() {
-        let (_dir, vault, id, mk, vault_id) =
-            test_encrypted_vault_with_doc("Cloudflare deployment notes");
-        rebuild(&vault, Some(&mk), &vault_id).unwrap();
-
-        let hits = search(&vault, "deployment", Some(&mk), &vault_id).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].id, id);
-    }
-
-    #[test]
-    fn encrypted_index_has_no_plaintext_leakage_on_disk() {
-        let (_dir, vault, _id, mk, vault_id) =
-            test_encrypted_vault_with_doc("a very secret unique title");
-        rebuild(&vault, Some(&mk), &vault_id).unwrap();
-
-        let raw = std::fs::read(Path::new(&vault).join(".inkstone").join("index.db")).unwrap();
-        assert!(!raw.windows(6).any(|w| w == b"secret"));
-    }
-
-    #[test]
-    fn encrypted_search_fails_without_key() {
-        let (_dir, vault, _id, mk, vault_id) = test_encrypted_vault_with_doc("secret");
-        rebuild(&vault, Some(&mk), &vault_id).unwrap();
-        assert!(search(&vault, "secret", None, &vault_id).is_err());
+        index.remove_path("b");
+        assert!(index.search("unique", 10).is_empty());
     }
 }
