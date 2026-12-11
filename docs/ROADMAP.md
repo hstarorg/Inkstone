@@ -100,17 +100,6 @@
 
 **验收**：把 10 篇真实长篇技术/个人笔记目录直接打开，在阅读模式、编辑模式、源码模式间自由切换，排版清晰、无格式抖动、外部 AI 改写文件后无缝刷新。
 
-### R5 · 知识网络与技术写作扩展
-
-> 目标：补齐轻量知识库连接能力与技术笔记刚需块（全部保持纯文本 Markdown）。
-
-- [ ] **双链 `[[wikilink]]`**：输入 `[[` 自动补全 Vault 内笔记、点击跳转（阅读/编辑模式均支持）、反向链接面板（基于 Rust 内存索引实时维护）
-- [ ] **标签系统**：解析 YAML Frontmatter `tags` 与正文 `#tag`，提供轻量标签筛选视图
-- [ ] **Mermaid 图表块**：` ```mermaid ` 代码块支持源码编辑与实时渲染预览（阅读模式直接渲染图表）
-- [ ] **数学公式（KaTeX）**：行内 `$x$` 与块级 `$$...$$` 渲染与编辑，纳入 Round-trip 黄金测试
-
-**验收**：双链跳转与反链实时准确；含公式、Mermaid 与双链的技术笔记在编辑/阅读/外部工具间无损往返。
-
 ### R6 · Git 版本控制与备份机制
 
 > 目标：让知识库拥有可靠的历史回溯与跨设备备份能力，同时完全基于标准 Git（零私有锁定）。
@@ -124,17 +113,38 @@
 
 ### R7 · 打磨与发布
 
-- [ ] 三平台打包进 CI：macOS dmg（签名 + 公证）、Windows msi/nsis、Linux AppImage + deb
-- [ ] 自动更新（Tauri updater + minisign 签名，`latest.json` manifest 托管在 GitHub Release）——**范围仅 Windows / Linux AppImage**：无 Apple Developer 账号，macOS 暂不接入自动更新，继续手动下载 dmg 安装，后续办好账号再补；Windows 暂不买代码签名证书，接受 SmartScreen"未知发布者"警告先上线。检查策略：启动后静默请求一次 `latest.json`，发现新版本以非侵入提示条展示（不打断当前编辑），用户手动点击"更新并重启"才继续；重启前必须先跑与关闭窗口相同的 flush 未保存编辑 + 恢复码未确认则拦截的保护逻辑，不能让更新流程绕开数据保护。落地步骤：① 生成 minisign 密钥对，私钥进 GitHub Actions Secret、绝不进仓库，公钥写入 `tauri.conf.json` 的 `plugins.updater.pubkey` ② 接入 `tauri-plugin-updater` + `tauri-plugin-process`，配置 `plugins.updater.endpoints` ③ 前端加启动检查 + 提示条 + 重启前保护逻辑 ④ 新增 `release.yml`：push tag 触发 Windows/Linux 矩阵构建、签名、生成/合并 `latest.json`、发布到 GitHub Release ⑤ 端到端联调一次真实版本跳变（旧版本 build 指向真实 Release 地址，验证检测→下载→重启全流程）
-- [ ] 手工冒烟：macOS 全量清单（编辑、画布、搜索、加密解锁、中文输入法）；Windows / Linux 基础清单（安装启动、基本编辑、画布可用、中文输入法可输入）
-- [ ] 首次启动引导：建 vault → 是否加密 → 示例文档
-- [ ] README 补齐截图与下载链接，打 v0.1.0 tag
-- [ ] 自动更新（Tauri updater）
-- [ ] 首次启动引导：打开已有文件夹或创建含示例笔记的新目录
-- [ ] 三平台手工冒烟清单（目录树、读写/源码模式、外部变更重载、搜索、双链、Git 历史、中文输入法）
-- [ ] 更新 README 截图与下载链接，打 v0.1.0 tag
+**R7.1 · 三平台打包与 Release 流水线**
 
-**验收**：macOS 干净机器从下载 dmg 到打开已有 Markdown 文件夹开始阅读/写作 ≤ 1 分钟、无终端操作；Windows / Linux 安装包可用。
+- [ ] 新增 `.github/workflows/release.yml`：push `v*` tag 触发三平台矩阵构建并发布至 GitHub Release
+- [ ] 产物范围：macOS dmg（无 Apple Developer 账号前暂未签名/公证，后续补齐）、Windows NSIS（暂不买代码签名证书，接受 SmartScreen "未知发布者" 提示先上线）、Linux AppImage + deb
+- [ ] 开启 `bundle.createUpdaterArtifacts: true`，使用官方 `tauri-apps/tauri-action` 自动执行 minisign 签名并汇总生成 `latest.json` 上传至 GitHub Release
+
+**R7.2 · 自动更新（Windows / Linux AppImage 自更新，macOS / `.deb` 新版本提醒）**
+
+- [ ] **密钥与配置**：生成 minisign 密钥对（私钥仅存 GitHub Actions Secret 绝不入库，公钥写入 `tauri.conf.json` 的 `plugins.updater.pubkey`）；接入 `tauri-plugin-updater` + `tauri-plugin-process`，配置 `plugins.updater.endpoints` 与 `capabilities/default.json` 权限（`updater:default`、`process:default`）
+- [ ] **检查与交互策略**：启动后静默请求一次更新清单（离线/网络失败静默忽略，不弹报错），并在应用内提供手动 "Check for updates" 入口；发现新版本以非侵入提示条展示（不打断阅读或编辑），由用户主动点击触发
+- [ ] **分平台兜底**：Windows 与 Linux AppImage 支持应用内下载、校验并重启安装；macOS 与非 AppImage 的 Linux 安装包（如 `.deb`，通过运行环境识别）降级为提示新版本并一键跳转 GitHub Release 下载页
+- [ ] **重启前数据保护**：点击"更新并重启"后不得绕开数据保护——若当前文档处于外部修改冲突态（`conflict`）则阻止重启并提示先处理冲突；否则必须先执行 `flushPendingSave()` 将防抖中的脏编辑落盘且确认成功后才调用 `relaunch()`
+- [ ] **端到端验证**：跑通一次真实版本跳变（旧版 build 指向真实 GitHub Release，验证检测 → 下载 → 签名校验 → 落盘保护 → 重启全流程）
+
+**R7.3 · 首次启动引导、冒烟与 v0.1.0 发布**
+
+- [ ] 首次启动引导：打开已有 Markdown 文件夹，或一键创建含示例笔记的新目录
+- [ ] 三平台手工冒烟清单：目录树 CRUD、读/写/源码三模式切换、外部/AI 变更重载与冲突保护、搜索、Git 历史与备份、中文输入法
+- [ ] 更新 README 截图、下载链接及 macOS 未签名首次打开说明，打 `v0.1.0` tag
+
+**验收**：macOS 干净机器从下载 dmg 到打开已有 Markdown 文件夹开始阅读/写作 ≤ 1 分钟、无终端操作；Windows / Linux 安装包可用，且自动更新完成一次真实版本跳变验证。
+
+### 可选扩展（低优先级，原 R5）· 知识网络与技术写作
+
+> 定位：非核心发布阻塞项，待主线稳定与发布后按需排期（全部保持纯文本 Markdown，不引入私有格式）。
+
+- [ ] **双链 `[[wikilink]]`**：输入 `[[` 自动补全 Vault 内笔记、点击跳转（阅读/编辑模式均支持）、反向链接面板（基于 Rust 内存索引实时维护）
+- [ ] **标签系统**：解析 YAML Frontmatter `tags` 与正文 `#tag`，提供轻量标签筛选视图
+- [ ] **Mermaid 图表块**：` ```mermaid ` 代码块支持源码编辑与实时渲染预览（阅读模式直接渲染图表）
+- [ ] **数学公式（KaTeX）**：行内 `$x$` 与块级 `$$...$$` 渲染与编辑，纳入 Round-trip 黄金测试
+
+**验收**：双链跳转与反链实时准确；含公式、Mermaid 与双链的技术笔记在编辑/阅读/外部工具间无损往返。
 
 ---
 
@@ -156,6 +166,8 @@
 4. 裁剪范围：彻底移除静态加密（M5）与 Plait 画布（M3）
 5. 版本控制与备份：基于标准 Git（历史、Diff、自动快照、远端仓库备份）
 6. 技术底座：Tauri 2 + React 19 + TS + Vite + Tailwind v4 + shadcn/ui，MIT License，macOS 一等公民
+7. 自动更新与签名策略：基于 GitHub Release + Tauri updater（minisign）；当前仅 Windows / Linux AppImage 启用就地自更新，macOS（无 Apple 账号前）与 `.deb` 降级为新版本提醒 + 跳转下载；Windows 暂不采购代码签名证书
+8. 优先级收敛：双链/标签/Mermaid/KaTeX（原 R5）后移至低优先级可选扩展，主线优先推进 Git 版本控制与发布打磨
 
 ## 待决策
 
