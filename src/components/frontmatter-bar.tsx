@@ -1,35 +1,12 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Tag, X } from "lucide-react";
+import { parsePropertyValue } from "@/lib/markdown";
 
 function formatPropertyValue(value: unknown): string {
   if (value === null || value === undefined) return "";
   if (Array.isArray(value)) return value.map(String).join(", ");
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
-}
-
-function parsePropertyValue(raw: string, previous: unknown): unknown {
-  const trimmed = raw.trim();
-  if (Array.isArray(previous)) {
-    return trimmed
-      ? trimmed
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean)
-      : [];
-  }
-  if (typeof previous === "boolean") {
-    if (trimmed.toLowerCase() === "true") return true;
-    if (trimmed.toLowerCase() === "false") return false;
-  }
-  if (
-    typeof previous === "number" &&
-    trimmed !== "" &&
-    !Number.isNaN(Number(trimmed))
-  ) {
-    return Number(trimmed);
-  }
-  return trimmed;
 }
 
 export function FrontmatterBar({
@@ -49,6 +26,36 @@ export function FrontmatterBar({
   const [addingKey, setAddingKey] = useState(false);
   const [newKey, setNewKey] = useState("");
   const [newValue, setNewValue] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  const commitFieldDraft = (key: string, previous: unknown) => {
+    const draft = drafts[key];
+    if (draft === undefined) return;
+    setDrafts((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    const parsed = parsePropertyValue(draft, previous);
+    if (formatPropertyValue(parsed) === formatPropertyValue(previous)) return;
+    onChange({ ...data, [key]: parsed });
+  };
+
+  const commitNewProperty = () => {
+    const key = newKey.trim();
+    if (!key) return;
+    const val =
+      key === "tags"
+        ? newValue
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : parsePropertyValue(newValue, undefined);
+    onChange({ ...data, [key]: val });
+    setNewKey("");
+    setNewValue("");
+    setAddingKey(false);
+  };
 
   const entries = Object.entries(data);
 
@@ -82,19 +89,10 @@ export function FrontmatterBar({
                 value={newValue}
                 onChange={(event) => setNewValue(event.target.value)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
                   if (event.key === "Enter" && newKey.trim()) {
-                    const key = newKey.trim();
-                    const val =
-                      key === "tags"
-                        ? newValue
-                            .split(",")
-                            .map((s) => s.trim())
-                            .filter(Boolean)
-                        : newValue.trim();
-                    onChange({ ...data, [key]: val });
-                    setNewKey("");
-                    setNewValue("");
-                    setAddingKey(false);
+                    event.preventDefault();
+                    commitNewProperty();
                   }
                   if (event.key === "Escape") {
                     setAddingKey(false);
@@ -105,21 +103,7 @@ export function FrontmatterBar({
               />
               <button
                 type="button"
-                onClick={() => {
-                  if (!newKey.trim()) return;
-                  const key = newKey.trim();
-                  const val =
-                    key === "tags"
-                      ? newValue
-                          .split(",")
-                          .map((s) => s.trim())
-                          .filter(Boolean)
-                      : newValue.trim();
-                  onChange({ ...data, [key]: val });
-                  setNewKey("");
-                  setNewValue("");
-                  setAddingKey(false);
-                }}
+                onClick={commitNewProperty}
                 className="rounded bg-primary px-2 py-1 text-primary-foreground"
               >
                 Add
@@ -179,16 +163,28 @@ export function FrontmatterBar({
                     {editable ? (
                       <>
                         <input
-                          value={formatPropertyValue(value)}
+                          value={drafts[key] ?? formatPropertyValue(value)}
                           onChange={(event) => {
-                            const next = {
-                              ...data,
-                              [key]: parsePropertyValue(
-                                event.target.value,
-                                value,
-                              ),
-                            };
-                            onChange(next);
+                            const nextRaw = event.target.value;
+                            setDrafts((prev) => ({ ...prev, [key]: nextRaw }));
+                          }}
+                          onBlur={() => commitFieldDraft(key, value)}
+                          onKeyDown={(event) => {
+                            if (event.nativeEvent.isComposing) return;
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              commitFieldDraft(key, value);
+                              event.currentTarget.blur();
+                            }
+                            if (event.key === "Escape") {
+                              event.preventDefault();
+                              setDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[key];
+                                return next;
+                              });
+                              event.currentTarget.blur();
+                            }
                           }}
                           className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs text-foreground hover:border-border focus:border-border focus:bg-background focus:outline-none"
                         />
@@ -241,21 +237,10 @@ export function FrontmatterBar({
                           value={newValue}
                           onChange={(event) => setNewValue(event.target.value)}
                           onKeyDown={(event) => {
+                            if (event.nativeEvent.isComposing) return;
                             if (event.key === "Enter" && newKey.trim()) {
-                              const k = newKey.trim();
-                              onChange({
-                                ...data,
-                                [k]:
-                                  k === "tags"
-                                    ? newValue
-                                        .split(",")
-                                        .map((s) => s.trim())
-                                        .filter(Boolean)
-                                    : newValue.trim(),
-                              });
-                              setNewKey("");
-                              setNewValue("");
-                              setAddingKey(false);
+                              event.preventDefault();
+                              commitNewProperty();
                             }
                             if (event.key === "Escape") setAddingKey(false);
                           }}

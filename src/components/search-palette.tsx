@@ -14,20 +14,33 @@ export function SearchPalette({
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [selected, setSelected] = useState(0);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestSeqRef = useRef(0);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useEffect(() => {
+    itemRefs.current[selected]?.scrollIntoView({ block: "nearest" });
+  }, [selected, hits]);
 
   useEffect(() => {
     if (debounce.current) clearTimeout(debounce.current);
+    const seq = ++requestSeqRef.current;
+    let cancelled = false;
     const delay = query.trim() ? 80 : 0;
     debounce.current = setTimeout(() => {
       vaultApi
         .searchDocs(query, 30)
         .then((results) => {
+          if (cancelled || seq !== requestSeqRef.current) return;
           setHits(results);
           setSelected(0);
         })
-        .catch(() => setHits([]));
+        .catch(() => {
+          if (cancelled || seq !== requestSeqRef.current) return;
+          setHits([]);
+        });
     }, delay);
     return () => {
+      cancelled = true;
       if (debounce.current) clearTimeout(debounce.current);
     };
   }, [query]);
@@ -39,6 +52,7 @@ export function SearchPalette({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
@@ -61,7 +75,7 @@ export function SearchPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 pt-[14vh] backdrop-blur-[1px]"
+      className="print-hide fixed inset-0 z-[60] flex items-start justify-center bg-black/30 pt-[14vh] backdrop-blur-[1px]"
       onMouseDown={onClose}
     >
       <div
@@ -93,6 +107,9 @@ export function SearchPalette({
             hits.map((hit, index) => (
               <button
                 key={hit.path}
+                ref={(el) => {
+                  itemRefs.current[index] = el;
+                }}
                 type="button"
                 onClick={() => openHit(hit)}
                 onMouseEnter={() => setSelected(index)}

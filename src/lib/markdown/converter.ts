@@ -25,7 +25,7 @@ import { unified } from "unified";
 import {
   isCalloutVariant,
   type CalloutVariant,
-} from "@/components/richer-editor/callout-variants";
+} from "@/components/md-editor/callout-variants";
 
 type MarkSpec = NonNullable<JSONContent["marks"]>[number];
 
@@ -43,26 +43,42 @@ const serializer = unified().use(remarkGfm).use(remarkStringify, {
   listItemIndent: "one",
   tightDefinitions: true,
 });
+const altBulletSerializer = unified().use(remarkGfm).use(remarkStringify, {
+  bullet: "*",
+  emphasis: "*",
+  strong: "*",
+  rule: "-",
+  fence: "`",
+  fences: true,
+  listItemIndent: "one",
+  tightDefinitions: true,
+});
+const altOrderedSerializer = unified().use(remarkGfm).use(remarkStringify, {
+  bullet: "-",
+  bulletOrdered: ")",
+  emphasis: "*",
+  strong: "*",
+  rule: "-",
+  fence: "`",
+  fences: true,
+  listItemIndent: "one",
+  tightDefinitions: true,
+});
 
-function sliceRaw(
-  source: string,
-  node: {
-    position?: { start?: { offset?: number }; end?: { offset?: number } };
-  },
-  fallback = "",
-): string {
-  const start = node.position?.start?.offset;
-  const end = node.position?.end?.offset;
-  if (typeof start === "number" && typeof end === "number" && end >= start) {
-    return source.slice(start, end);
-  }
-  return fallback;
+function stringifyMdastBlock(node: RootContent): string {
+  const root: Root = { type: "root", children: [node] };
+  return serializer.stringify(root).replace(/\n+$/, "");
 }
 
-function parseAlertFromBlockquote(
-  node: Blockquote,
-  source: string,
-): JSONContent | null {
+function stringifyMdastInline(node: PhrasingContent): string {
+  const root: Root = {
+    type: "root",
+    children: [{ type: "paragraph", children: [node] }],
+  };
+  return serializer.stringify(root).replace(/\n+$/, "");
+}
+
+function parseAlertFromBlockquote(node: Blockquote): JSONContent | null {
   const first = node.children[0];
   if (!first || first.type !== "paragraph" || first.children.length === 0) {
     return null;
@@ -88,7 +104,7 @@ function parseAlertFromBlockquote(
 
   const blocks: JSONContent[] = [];
   if (nextFirstInlines.length > 0) {
-    const content = convertPhrasingList(nextFirstInlines, source, []);
+    const content = convertPhrasingList(nextFirstInlines, []);
     blocks.push(
       content.length > 0
         ? { type: "paragraph", content }
@@ -97,8 +113,7 @@ function parseAlertFromBlockquote(
   }
 
   for (const child of node.children.slice(1)) {
-    const converted = convertBlockNode(child, source);
-    if (converted) blocks.push(converted);
+    blocks.push(...convertBlockNode(child));
   }
 
   if (blocks.length === 0) {
@@ -112,14 +127,10 @@ function parseAlertFromBlockquote(
   };
 }
 
-function convertListItemChildren(
-  item: ListItem,
-  source: string,
-): JSONContent[] {
+function convertListItemChildren(item: ListItem): JSONContent[] {
   const blocks: JSONContent[] = [];
   for (const child of item.children) {
-    const converted = convertBlockNode(child, source);
-    if (converted) blocks.push(converted);
+    blocks.push(...convertBlockNode(child));
   }
   if (blocks.length === 0) {
     return [{ type: "paragraph" }];
@@ -131,12 +142,12 @@ function convertListItemChildren(
   return blocks;
 }
 
-function convertTable(node: Table, source: string): JSONContent {
+function convertTable(node: Table): JSONContent {
   const aligns = node.align ?? [];
   const rows: JSONContent[] = node.children.map((row, rowIndex) => {
     const isHeader = rowIndex === 0;
     const cells: JSONContent[] = row.children.map((cell, colIndex) => {
-      const content = convertPhrasingList(cell.children, source, []);
+      const content = convertPhrasingList(cell.children, [], true);
       const align = aligns[colIndex] ?? null;
       const cellNode: JSONContent = {
         type: isHeader ? "tableHeader" : "tableCell",
@@ -161,18 +172,19 @@ function convertTable(node: Table, source: string): JSONContent {
 
 function convertBlockNode(
   node: RootContent | BlockContent | DefinitionContent,
-  source: string,
-): JSONContent | null {
+): JSONContent[] {
   switch (node.type) {
     case "paragraph": {
-      const content = convertPhrasingList(node.children, source, []);
-      return content.length > 0
-        ? { type: "paragraph", content }
-        : { type: "paragraph" };
+      const content = convertPhrasingList(node.children, []);
+      return [
+        content.length > 0
+          ? { type: "paragraph", content }
+          : { type: "paragraph" },
+      ];
     }
 
     case "heading": {
-      const content = convertPhrasingList(node.children, source, []);
+      const content = convertPhrasingList(node.children, []);
       const heading: JSONContent = {
         type: "heading",
         attrs: { level: node.depth },
@@ -180,93 +192,155 @@ function convertBlockNode(
       if (content.length > 0) {
         heading.content = content;
       }
-      return heading;
+      return [heading];
     }
 
     case "blockquote": {
-      const alert = parseAlertFromBlockquote(node, source);
-      if (alert) return alert;
+      const alert = parseAlertFromBlockquote(node);
+      if (alert) return [alert];
 
-      const content = node.children
-        .map((child) => convertBlockNode(child, source))
-        .filter((item): item is JSONContent => item !== null);
-      return {
-        type: "blockquote",
-        content: content.length > 0 ? content : [{ type: "paragraph" }],
-      };
+      const content = node.children.flatMap((child) => convertBlockNode(child));
+      return [
+        {
+          type: "blockquote",
+          content: content.length > 0 ? content : [{ type: "paragraph" }],
+        },
+      ];
     }
 
     case "list": {
-      const isTaskList =
-        !node.ordered &&
+      const hasTask = node.children.some(
+        (item) => typeof item.checked === "boolean",
+      );
+      const allTask =
         node.children.length > 0 &&
         node.children.every((item) => typeof item.checked === "boolean");
 
-      if (isTaskList) {
-        return {
-          type: "taskList",
-          content: node.children.map((item) => ({
-            type: "taskItem",
-            attrs: { checked: Boolean(item.checked) },
-            content: convertListItemChildren(item, source),
-          })),
-        };
-      }
-
       if (node.ordered) {
-        return {
-          type: "orderedList",
-          attrs: { start: node.start ?? 1 },
-          content: node.children.map((item) => ({
-            type: "listItem",
-            content: convertListItemChildren(item, source),
-          })),
-        };
+        if (hasTask) {
+          // ProseMirror orderedList cannot carry per-item task checkboxes; keep raw.
+          return [
+            {
+              type: "rawBlock",
+              attrs: { markdown: stringifyMdastBlock(node) },
+            },
+          ];
+        }
+        return [
+          {
+            type: "orderedList",
+            attrs: { start: node.start ?? 1 },
+            content: node.children.map((item) => ({
+              type: "listItem",
+              content: convertListItemChildren(item),
+            })),
+          },
+        ];
       }
 
-      return {
-        type: "bulletList",
-        content: node.children.map((item) => ({
-          type: "listItem",
-          content: convertListItemChildren(item, source),
-        })),
+      if (allTask) {
+        return [
+          {
+            type: "taskList",
+            content: node.children.map((item) => ({
+              type: "taskItem",
+              attrs: { checked: Boolean(item.checked) },
+              content: convertListItemChildren(item),
+            })),
+          },
+        ];
+      }
+
+      if (!hasTask) {
+        return [
+          {
+            type: "bulletList",
+            content: node.children.map((item) => ({
+              type: "listItem",
+              content: convertListItemChildren(item),
+            })),
+          },
+        ];
+      }
+
+      // Mixed unordered list: split into consecutive taskList / bulletList runs
+      // so no task checkbox is silently stripped.
+      const runs: JSONContent[] = [];
+      let currentIsTask: boolean | null = null;
+      let currentItems: ListItem[] = [];
+
+      const flushRun = () => {
+        if (currentItems.length === 0 || currentIsTask === null) return;
+        if (currentIsTask) {
+          runs.push({
+            type: "taskList",
+            content: currentItems.map((item) => ({
+              type: "taskItem",
+              attrs: { checked: Boolean(item.checked) },
+              content: convertListItemChildren(item),
+            })),
+          });
+        } else {
+          runs.push({
+            type: "bulletList",
+            content: currentItems.map((item) => ({
+              type: "listItem",
+              content: convertListItemChildren(item),
+            })),
+          });
+        }
+        currentItems = [];
       };
+
+      for (const item of node.children) {
+        const itemIsTask = typeof item.checked === "boolean";
+        if (currentIsTask !== null && itemIsTask !== currentIsTask) {
+          flushRun();
+        }
+        currentIsTask = itemIsTask;
+        currentItems.push(item);
+      }
+      flushRun();
+      return runs;
     }
 
     case "code": {
       const codeNode: JSONContent = {
         type: "codeBlock",
-        attrs: { language: node.lang ?? null },
+        attrs: {
+          language: node.lang ?? null,
+          meta: node.meta ?? null,
+        },
       };
       if (node.value.length > 0) {
         codeNode.content = [{ type: "text", text: node.value }];
       }
-      return codeNode;
+      return [codeNode];
     }
 
     case "thematicBreak":
-      return { type: "horizontalRule" };
+      return [{ type: "horizontalRule" }];
 
     case "table":
-      return convertTable(node, source);
+      return [convertTable(node)];
 
     case "html": {
       const markdown = node.value.trimEnd();
-      return { type: "rawBlock", attrs: { markdown } };
+      return [{ type: "rawBlock", attrs: { markdown } }];
     }
 
     default: {
-      const markdown = sliceRaw(source, node).trimEnd();
-      if (!markdown) return null;
-      return { type: "rawBlock", attrs: { markdown } };
+      const markdown = stringifyMdastBlock(node);
+      if (!markdown) return [];
+      return [{ type: "rawBlock", attrs: { markdown } }];
     }
   }
 }
 
 function convertPhrasingList(
   nodes: PhrasingContent[],
-  source: string,
   marks: MarkSpec[],
+  inTableCell = false,
 ): JSONContent[] {
   const out: JSONContent[] = [];
 
@@ -285,28 +359,31 @@ function convertPhrasingList(
 
       case "strong":
         out.push(
-          ...convertPhrasingList(node.children, source, [
-            ...marks,
-            { type: "bold" },
-          ]),
+          ...convertPhrasingList(
+            node.children,
+            [...marks, { type: "bold" }],
+            inTableCell,
+          ),
         );
         break;
 
       case "emphasis":
         out.push(
-          ...convertPhrasingList(node.children, source, [
-            ...marks,
-            { type: "italic" },
-          ]),
+          ...convertPhrasingList(
+            node.children,
+            [...marks, { type: "italic" }],
+            inTableCell,
+          ),
         );
         break;
 
       case "delete":
         out.push(
-          ...convertPhrasingList(node.children, source, [
-            ...marks,
-            { type: "strike" },
-          ]),
+          ...convertPhrasingList(
+            node.children,
+            [...marks, { type: "strike" }],
+            inTableCell,
+          ),
         );
         break;
 
@@ -321,6 +398,18 @@ function convertPhrasingList(
         break;
 
       case "link": {
+        if (node.children.length === 0) {
+          const markdown = stringifyMdastInline(node);
+          if (markdown) {
+            const rawNode: JSONContent = {
+              type: "rawInline",
+              attrs: { markdown },
+            };
+            if (marks.length > 0) rawNode.marks = [...marks];
+            out.push(rawNode);
+          }
+          break;
+        }
         const linkMark: MarkSpec = {
           type: "link",
           attrs: {
@@ -329,7 +418,11 @@ function convertPhrasingList(
           },
         };
         out.push(
-          ...convertPhrasingList(node.children, source, [...marks, linkMark]),
+          ...convertPhrasingList(
+            node.children,
+            [...marks, linkMark],
+            inTableCell,
+          ),
         );
         break;
       }
@@ -350,18 +443,38 @@ function convertPhrasingList(
         break;
       }
 
-      case "break":
-        out.push({ type: "hardBreak" });
+      case "break": {
+        const breakNode: JSONContent = { type: "hardBreak" };
+        if (marks.length > 0) breakNode.marks = [...marks];
+        out.push(breakNode);
         break;
+      }
 
-      case "html":
-        out.push({ type: "rawInline", attrs: { markdown: node.value } });
+      case "html": {
+        if (inTableCell && /^<br\s*\/?>$/i.test(node.value.trim())) {
+          const breakNode: JSONContent = { type: "hardBreak" };
+          if (marks.length > 0) breakNode.marks = [...marks];
+          out.push(breakNode);
+        } else {
+          const rawNode: JSONContent = {
+            type: "rawInline",
+            attrs: { markdown: node.value },
+          };
+          if (marks.length > 0) rawNode.marks = [...marks];
+          out.push(rawNode);
+        }
         break;
+      }
 
       default: {
-        const markdown = sliceRaw(source, node);
+        const markdown = stringifyMdastInline(node);
         if (markdown) {
-          out.push({ type: "rawInline", attrs: { markdown } });
+          const rawNode: JSONContent = {
+            type: "rawInline",
+            attrs: { markdown },
+          };
+          if (marks.length > 0) rawNode.marks = [...marks];
+          out.push(rawNode);
         }
         break;
       }
@@ -410,42 +523,65 @@ export function parseMarkdownBodyWithBlocks(
   let prevEnd = 0;
 
   for (const child of root.children) {
-    const converted = convertBlockNode(child, normalized);
-    if (!converted) continue;
-    content.push(converted);
+    const convertedList = convertBlockNode(child);
+    if (convertedList.length === 0) continue;
 
-    const canonical = serializeSingleBlock(converted);
     const start = child.position?.start?.offset;
     const end = child.position?.end?.offset;
-
-    if (
+    const hasValidSpan =
       typeof start === "number" &&
       typeof end === "number" &&
       end >= start &&
-      start >= prevEnd
-    ) {
-      const gap = normalized.slice(prevEnd, start);
-      if (blocks.length === 0) {
-        leadingWhitespace = gap;
-        blocks.push({
-          canonical,
-          raw: normalized.slice(start, end),
-          separatorBefore: "",
-        });
+      start >= prevEnd;
+
+    if (convertedList.length === 1) {
+      const converted = convertedList[0];
+      content.push(converted);
+      const canonical = serializeSingleBlock(converted);
+      if (hasValidSpan) {
+        const gap = normalized.slice(prevEnd, start);
+        if (blocks.length === 0) {
+          leadingWhitespace = gap;
+          blocks.push({
+            canonical,
+            raw: normalized.slice(start, end),
+            separatorBefore: "",
+          });
+        } else {
+          blocks.push({
+            canonical,
+            raw: normalized.slice(start, end),
+            separatorBefore: gap,
+          });
+        }
+        prevEnd = end;
       } else {
         blocks.push({
           canonical,
-          raw: normalized.slice(start, end),
-          separatorBefore: gap,
+          raw: canonical,
+          separatorBefore: blocks.length === 0 ? "" : "\n\n",
         });
       }
-      prevEnd = end;
     } else {
-      blocks.push({
-        canonical,
-        raw: canonical,
-        separatorBefore: blocks.length === 0 ? "" : "\n\n",
+      // One mdast node expanded into multiple PM blocks (e.g. a mixed bullet/task list).
+      const gap = hasValidSpan ? normalized.slice(prevEnd, start) : "\n\n";
+      convertedList.forEach((converted, idx) => {
+        content.push(converted);
+        const canonical = serializeSingleBlock(converted);
+        if (blocks.length === 0 && idx === 0) {
+          if (hasValidSpan) leadingWhitespace = gap;
+          blocks.push({ canonical, raw: canonical, separatorBefore: "" });
+        } else {
+          blocks.push({
+            canonical,
+            raw: canonical,
+            separatorBefore: idx === 0 ? gap : "\n\n",
+          });
+        }
       });
+      if (hasValidSpan) {
+        prevEnd = end;
+      }
     }
   }
 
@@ -536,14 +672,20 @@ function wrapWithBoundarySpaces(
   return result;
 }
 
-function serializeLeafInline(node: JSONContent): PhrasingContent[] {
+function serializeLeafInline(
+  node: JSONContent,
+  inTableCell = false,
+): PhrasingContent[] {
   if (node.type === "text") {
     const text = node.text ?? "";
     if (!text) return [];
     return [{ type: "text", value: text }];
   }
   if (node.type === "hardBreak") {
-    return [{ type: "break" }];
+    // GFM tables disallow raw newlines inside cells; serialize Shift-Enter as <br>.
+    return inTableCell
+      ? [{ type: "html", value: "<br>" }]
+      : [{ type: "break" }];
   }
   if (node.type === "image") {
     const img: Image = {
@@ -563,7 +705,10 @@ function serializeLeafInline(node: JSONContent): PhrasingContent[] {
   return [];
 }
 
-function serializeInlineNodes(nodes?: JSONContent[]): PhrasingContent[] {
+function serializeInlineNodes(
+  nodes?: JSONContent[],
+  inTableCell = false,
+): PhrasingContent[] {
   if (!nodes || nodes.length === 0) return [];
 
   interface AnnotatedNode {
@@ -585,7 +730,7 @@ function serializeInlineNodes(nodes?: JSONContent[]): PhrasingContent[] {
       const activeMark = current.marks[depth];
 
       if (!activeMark) {
-        out.push(...serializeLeafInline(current.node));
+        out.push(...serializeLeafInline(current.node, inTableCell));
         i += 1;
         continue;
       }
@@ -701,7 +846,7 @@ function serializeTable(node: JSONContent): Table {
           : (pmCell.content ?? []);
       return {
         type: "tableCell",
-        children: serializeInlineNodes(inlineSource),
+        children: serializeInlineNodes(inlineSource, true),
       };
     });
     return { type: "tableRow", children: cells };
@@ -825,7 +970,17 @@ function serializeBlockNode(node: JSONContent): RootContent | null {
         node.attrs.language.trim().length > 0
           ? node.attrs.language.trim()
           : null;
-      const code: Code = { type: "code", lang, value: text };
+      const meta =
+        typeof node.attrs?.meta === "string" &&
+        node.attrs.meta.trim().length > 0
+          ? node.attrs.meta.trim()
+          : null;
+      const code: Code = {
+        type: "code",
+        lang,
+        ...(meta ? { meta } : {}),
+        value: text,
+      };
       return code;
     }
 
@@ -846,11 +1001,30 @@ function serializeBlockNode(node: JSONContent): RootContent | null {
   }
 }
 
-function serializeSingleBlock(block: JSONContent): string {
+function serializeSingleBlock(
+  block: JSONContent,
+  activeSerializer = serializer,
+): string {
   const converted = serializeBlockNode(block);
   if (!converted) return "";
   const root: Root = { type: "root", children: [converted] };
-  return serializer.stringify(root).replace(/\n+$/, "");
+  return activeSerializer.stringify(root).replace(/\n+$/, "");
+}
+
+function isUnorderedListType(type?: string): boolean {
+  return type === "bulletList" || type === "taskList";
+}
+
+function detectUnorderedListMarker(markdown: string): "-" | "*" | "+" | null {
+  const match = /^[ \t]*([-*+])[ \t]/.exec(markdown);
+  if (!match) return null;
+  return match[1] as "-" | "*" | "+";
+}
+
+function detectOrderedListMarker(markdown: string): "." | ")" | null {
+  const match = /^[ \t]*\d+([.)])[ \t]/.exec(markdown);
+  if (!match) return null;
+  return match[1] as "." | ")";
 }
 
 function matchBlocksWithLcs(
@@ -956,11 +1130,11 @@ export function serializeMarkdownBodyWithPreservation(
     return "";
   }
 
-  const activeEntries: { canonical: string }[] = [];
+  const activeEntries: { block: JSONContent; canonical: string }[] = [];
   for (const block of pmBlocks) {
     const canonical = serializeSingleBlock(block);
     if (canonical.length > 0) {
-      activeEntries.push({ canonical });
+      activeEntries.push({ block, canonical });
     }
   }
   if (activeEntries.length === 0) {
@@ -972,20 +1146,48 @@ export function serializeMarkdownBodyWithPreservation(
   const matched = matchBlocksWithLcs(origKeys, currKeys);
 
   let out = matched[0] === 0 ? blockMap.leadingWhitespace : "";
+  let prevEmitted = "";
   for (let j = 0; j < activeEntries.length; j += 1) {
     const currOrig = matched[j];
+    let text =
+      currOrig !== null
+        ? blockMap.blocks[currOrig].raw
+        : activeEntries[j].canonical;
+
     if (j > 0) {
       const prevOrig = matched[j - 1];
+      const prevType = activeEntries[j - 1].block.type;
+      const currType = activeEntries[j].block.type;
+
+      // Prevent CommonMark from merging two adjacent lists that share a marker.
+      if (isUnorderedListType(prevType) && isUnorderedListType(currType)) {
+        const prevMarker = detectUnorderedListMarker(prevEmitted);
+        const currMarker = detectUnorderedListMarker(text);
+        if (prevMarker && currMarker && prevMarker === currMarker) {
+          text = serializeSingleBlock(
+            activeEntries[j].block,
+            prevMarker === "-" ? altBulletSerializer : serializer,
+          );
+        }
+      } else if (prevType === "orderedList" && currType === "orderedList") {
+        const prevMarker = detectOrderedListMarker(prevEmitted);
+        const currMarker = detectOrderedListMarker(text);
+        if (prevMarker && currMarker && prevMarker === currMarker) {
+          text = serializeSingleBlock(
+            activeEntries[j].block,
+            prevMarker === "." ? altOrderedSerializer : serializer,
+          );
+        }
+      }
+
       if (prevOrig !== null && currOrig !== null && currOrig === prevOrig + 1) {
         out += blockMap.blocks[currOrig].separatorBefore || "\n\n";
       } else {
         out += "\n\n";
       }
     }
-    out +=
-      currOrig !== null
-        ? blockMap.blocks[currOrig].raw
-        : activeEntries[j].canonical;
+    out += text;
+    prevEmitted = text;
   }
 
   const lastOrig = matched[activeEntries.length - 1];

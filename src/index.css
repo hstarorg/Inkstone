@@ -17,11 +17,6 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -81,11 +76,6 @@
   --sidebar-accent-foreground: #1e1b18;
   --sidebar-border: #e2ddd0;
   --sidebar-ring: #2f5577;
-  --chart-1: #2f5577;
-  --chart-2: #5b7862;
-  --chart-3: #8c6d46;
-  --chart-4: #7b5f70;
-  --chart-5: #5a554c;
 
   --ink-accent: #2f5577;
   --code-bg: #252320;
@@ -163,11 +153,6 @@
   --sidebar-accent-foreground: #f0f2f5;
   --sidebar-border: #24282e;
   --sidebar-ring: #6ba3be;
-  --chart-1: #6ba3be;
-  --chart-2: #76ab88;
-  --chart-3: #c49b63;
-  --chart-4: #a88ab5;
-  --chart-5: #8e959e;
 
   --ink-accent: #6ba3be;
   --code-bg: #111316;
@@ -270,6 +255,25 @@
     margin: 18mm 16mm;
   }
 
+  :root,
+  .dark,
+  :root[data-theme="xuan"],
+  :root[data-theme="porcelain"],
+  :root[data-theme="slate"],
+  :root[data-theme="sumi"] {
+    --background: #ffffff;
+    --foreground: #111111;
+    --card: #ffffff;
+    --card-foreground: #111111;
+    --muted: #f5f5f4;
+    --muted-foreground: #525252;
+    --border: #d4d4d4;
+    --ink-accent: #1d4ed8;
+    --code-bg: #f5f5f4;
+    --code-fg: #1c1917;
+    --inline-code-bg: #f3f4f6;
+  }
+
   .print-hide,
   aside,
   header,
@@ -280,7 +284,9 @@
 
   html,
   body,
-  #root {
+  #root,
+  main {
+    display: block !important;
     height: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
@@ -288,8 +294,10 @@
   }
 
   .h-screen,
+  .flex-1,
   .overflow-hidden,
   .overflow-y-auto {
+    display: block !important;
     height: auto !important;
     overflow: visible !important;
   }

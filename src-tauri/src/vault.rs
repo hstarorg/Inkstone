@@ -1,6 +1,6 @@
 use crate::paths::{
-    atomic_write, display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms,
-    normalize_rel_posix, resolve_vault_path, sha256_hex, sweep_temp_files,
+    atomic_write, canonicalize_clean, display_name_from_rel, is_ignored_name, is_markdown_file,
+    mtime_ms, normalize_rel_posix, resolve_vault_path, sha256_hex, sweep_temp_files,
 };
 use serde::Serialize;
 use std::fs;
@@ -56,7 +56,7 @@ pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
     if !root.is_dir() {
         return Err(format!("path is not a directory: {path}"));
     }
-    let canonical = fs::canonicalize(root).map_err(|err| err.to_string())?;
+    let canonical = canonicalize_clean(root)?;
     sweep_temp_files(&canonical);
     let name = canonical
         .file_name()
@@ -74,12 +74,17 @@ pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
 }
 
 pub fn list_tree(vault: &str) -> Result<Vec<TreeNode>, String> {
-    let root = fs::canonicalize(vault).map_err(|err| err.to_string())?;
+    let root = canonicalize_clean(Path::new(vault))?;
     scan_dir(&root, "")
 }
 
 fn scan_dir(dir: &Path, prefix: &str) -> Result<Vec<TreeNode>, String> {
-    let entries = fs::read_dir(dir).map_err(|err| err.to_string())?;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        // Skip unreadable nested folders instead of aborting the whole vault tree scan.
+        Err(_) if !prefix.is_empty() => return Ok(Vec::new()),
+        Err(err) => return Err(err.to_string()),
+    };
     let mut folders = Vec::new();
     let mut files = Vec::new();
 
@@ -140,10 +145,13 @@ fn scan_dir(dir: &Path, prefix: &str) -> Result<Vec<TreeNode>, String> {
 pub fn read_doc(vault: &str, rel_path: &str) -> Result<DocPayload, String> {
     let normalized = normalize_rel_posix(rel_path)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
+    if !is_markdown_file(&abs) {
+        return Err(format!("not a Markdown file: {normalized}"));
+    }
     let bytes = fs::read(&abs).map_err(|err| format!("failed to read '{normalized}': {err}"))?;
     let content_hash = sha256_hex(&bytes);
-    let raw_str = String::from_utf8(bytes)
-        .map_err(|_| format!("file '{normalized}' is not valid UTF-8"))?;
+    let raw_str =
+        String::from_utf8(bytes).map_err(|_| format!("file '{normalized}' is not valid UTF-8"))?;
     let content = raw_str
         .strip_prefix('\u{feff}')
         .unwrap_or(&raw_str)
@@ -157,7 +165,18 @@ pub fn read_doc(vault: &str, rel_path: &str) -> Result<DocPayload, String> {
 }
 
 fn detect_crlf(existing_bytes: &[u8]) -> bool {
-    existing_bytes.windows(2).any(|w| w == b"\r\n")
+    let mut crlf = 0usize;
+    let mut lf = 0usize;
+    for (idx, &byte) in existing_bytes.iter().enumerate() {
+        if byte == b'\n' {
+            if idx > 0 && existing_bytes[idx - 1] == b'\r' {
+                crlf += 1;
+            } else {
+                lf += 1;
+            }
+        }
+    }
+    crlf > lf
 }
 
 fn apply_line_ending(content: &str, use_crlf: bool) -> String {
@@ -177,6 +196,9 @@ pub fn write_doc(
 ) -> Result<(WriteResult, PathBuf), String> {
     let normalized = normalize_rel_posix(rel_path)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
+    if !is_markdown_file(&abs) {
+        return Err(format!("not a Markdown file: {normalized}"));
+    }
 
     let use_crlf = if abs.exists() {
         let existing_bytes =
@@ -188,6 +210,8 @@ pub fn write_doc(
             }
         }
         detect_crlf(&existing_bytes)
+    } else if expected_hash.is_some() {
+        return Err("CONFLICT: file was deleted or moved externally on disk".to_string());
     } else {
         false
     };
@@ -281,6 +305,24 @@ pub fn create_folder(vault: &str, rel_path: &str) -> Result<(String, PathBuf), S
     Ok((normalized, abs))
 }
 
+fn is_same_entry(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b)) {
+            return ma.dev() == mb.dev() && ma.ino() == mb.ino();
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        if let (Ok(ca), Ok(cb)) = (fs::canonicalize(a), fs::canonicalize(b)) {
+            return ca == cb;
+        }
+        false
+    }
+}
+
 pub fn rename_entry(
     vault: &str,
     old_rel: &str,
@@ -299,18 +341,27 @@ pub fn rename_entry(
         return Err(format!("source path does not exist: {old_norm}"));
     }
 
-    if old_abs.is_dir() && new_abs.starts_with(&old_abs) {
+    let old_lower = old_norm.to_ascii_lowercase();
+    let new_lower = new_norm.to_ascii_lowercase();
+    let nested_prefix = format!("{old_lower}/");
+    if old_abs.is_dir() && new_lower.starts_with(&nested_prefix) {
         return Err("cannot move a folder inside itself".to_string());
     }
 
     let is_case_only_rename = old_norm.eq_ignore_ascii_case(&new_norm);
-    if !is_case_only_rename {
+    if is_case_only_rename {
+        // On case-sensitive filesystems, a differently-cased sibling is a distinct file.
+        if new_abs.exists() && !is_same_entry(&old_abs, &new_abs) {
+            return Err(format!("destination already exists: {new_norm}"));
+        }
+    } else {
         if new_abs.exists() {
             return Err(format!("destination already exists: {new_norm}"));
         }
-        if let (Some(parent), Some(name)) =
-            (new_abs.parent(), new_abs.file_name().and_then(|s| s.to_str()))
-        {
+        if let (Some(parent), Some(name)) = (
+            new_abs.parent(),
+            new_abs.file_name().and_then(|s| s.to_str()),
+        ) {
             if sibling_exists_case_insensitive(parent, name) {
                 return Err(format!("destination name conflict: {new_norm}"));
             }
@@ -324,14 +375,8 @@ pub fn rename_entry(
     if is_case_only_rename {
         // Case-insensitive filesystems (macOS/Windows) require a two-step rename
         // so changing only letter casing reliably updates the directory entry.
-        let intermediate = old_abs.with_file_name(format!(
-            "{}.inkstone-tmp-rename-{}",
-            old_abs
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("entry"),
-            std::process::id()
-        ));
+        let pid = std::process::id();
+        let intermediate = old_abs.with_file_name(format!(".inkstone-tmp-rename-{pid}"));
         fs::rename(&old_abs, &intermediate).map_err(|err| err.to_string())?;
         if let Err(err) = fs::rename(&intermediate, &new_abs) {
             let _ = fs::rename(&intermediate, &old_abs);
@@ -345,107 +390,20 @@ pub fn rename_entry(
 }
 
 pub fn delete_entry(vault: &str, rel_path: &str) -> Result<PathBuf, String> {
+    delete_entry_with(vault, rel_path, |abs| {
+        trash::delete(abs).map_err(|err| err.to_string())
+    })
+}
+
+pub fn delete_entry_with<F>(vault: &str, rel_path: &str, remover: F) -> Result<PathBuf, String>
+where
+    F: FnOnce(&Path) -> Result<(), String>,
+{
     let normalized = normalize_rel_posix(rel_path)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
     if !abs.exists() {
         return Err(format!("path does not exist: {normalized}"));
     }
-    trash::delete(&abs).map_err(|err| format!("failed to move '{normalized}' to Trash: {err}"))?;
+    remover(&abs).map_err(|err| format!("failed to move '{normalized}' to Trash: {err}"))?;
     Ok(abs)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn opens_arbitrary_directory_without_creating_hidden_files() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("README.md"), "# Welcome\n").unwrap();
-        let info = open_vault(dir.path().to_str().unwrap()).unwrap();
-        assert!(!info.path.is_empty());
-
-        let entries: Vec<String> = fs::read_dir(dir.path())
-            .unwrap()
-            .flatten()
-            .filter_map(|e| e.file_name().to_str().map(str::to_string))
-            .collect();
-        assert_eq!(entries, vec!["README.md".to_string()]);
-    }
-
-    #[test]
-    fn lists_tree_skipping_ignored_directories() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join(".git")).unwrap();
-        fs::write(dir.path().join(".git/config.md"), "ignored").unwrap();
-        fs::create_dir_all(dir.path().join("node_modules")).unwrap();
-        fs::write(dir.path().join("node_modules/pkg.md"), "ignored").unwrap();
-        fs::create_dir_all(dir.path().join("notes")).unwrap();
-        fs::write(dir.path().join("notes/alpha.md"), "# Alpha").unwrap();
-        fs::write(dir.path().join("README.md"), "# Root").unwrap();
-        fs::write(dir.path().join("image.png"), b"png").unwrap();
-
-        let tree = list_tree(dir.path().to_str().unwrap()).unwrap();
-        assert_eq!(tree.len(), 2);
-        match &tree[0] {
-            TreeNode::Folder {
-                name,
-                path,
-                children,
-            } => {
-                assert_eq!(name, "notes");
-                assert_eq!(path, "notes");
-                assert_eq!(children.len(), 1);
-            }
-            _ => panic!("expected folder first"),
-        }
-        match &tree[1] {
-            TreeNode::File {
-                display_name, path, ..
-            } => {
-                assert_eq!(display_name, "README");
-                assert_eq!(path, "README.md");
-            }
-            _ => panic!("expected file second"),
-        }
-    }
-
-    #[test]
-    fn preserves_crlf_and_detects_external_conflict() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = dir.path().to_str().unwrap();
-        fs::write(dir.path().join("crlf.md"), "line 1\r\nline 2\r\n").unwrap();
-
-        let doc = read_doc(vault, "crlf.md").unwrap();
-        let (written, _) =
-            write_doc(vault, "crlf.md", "line 1\nline 2\nline 3\n", Some(&doc.content_hash))
-                .unwrap();
-
-        let raw_bytes = fs::read(dir.path().join("crlf.md")).unwrap();
-        assert_eq!(raw_bytes, b"line 1\r\nline 2\r\nline 3\r\n");
-
-        // Simulate external edit changing disk contents.
-        fs::write(dir.path().join("crlf.md"), "external edit\r\n").unwrap();
-        let err = write_doc(vault, "crlf.md", "stale edit\n", Some(&written.content_hash))
-            .unwrap_err();
-        assert!(err.starts_with("CONFLICT:"));
-    }
-
-    #[test]
-    fn creates_and_renames_files_and_folders() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = dir.path().to_str().unwrap();
-
-        let (created, _) = create_file(vault, "notes/hello", "# Hello\n").unwrap();
-        assert_eq!(created.path, "notes/hello.md");
-
-        let (renamed, _, _) = rename_entry(vault, "notes/hello.md", "notes/world.md").unwrap();
-        assert_eq!(renamed, "notes/world.md");
-        assert!(!dir.path().join("notes/hello.md").exists());
-        assert!(dir.path().join("notes/world.md").exists());
-
-        // Case-only rename must succeed even on case-insensitive filesystems.
-        let (cased, _, _) = rename_entry(vault, "notes/world.md", "notes/World.md").unwrap();
-        assert_eq!(cased, "notes/World.md");
-    }
 }

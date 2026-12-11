@@ -3,6 +3,8 @@ import { RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DEFAULT_PREFERENCES,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
   type EditorPreferences,
   type LineHeightPreset,
   type PageWidthPreset,
@@ -38,8 +40,10 @@ function ToggleRow({
       </span>
       <span
         className={cn(
-          "flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors",
-          checked ? "bg-primary" : "bg-muted",
+          "flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 transition-colors",
+          checked
+            ? "border-primary bg-primary"
+            : "border-border bg-muted-foreground/25",
         )}
       >
         <span
@@ -128,7 +132,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="print-hide fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
+      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
       onMouseDown={onClose}
     >
       <div
@@ -162,8 +166,8 @@ export function SettingsModal({
               <div className="flex items-center gap-2">
                 <input
                   type="range"
-                  min={13}
-                  max={22}
+                  min={MIN_FONT_SIZE}
+                  max={MAX_FONT_SIZE}
                   step={1}
                   value={preferences.fontSize}
                   onChange={(event) =>

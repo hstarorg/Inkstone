@@ -110,8 +110,9 @@ export function FileTree({
   ) => {
     event.preventDefault();
     event.stopPropagation();
-    const menuWidth = 204;
-    const menuHeight = target.kind === "folder" ? 210 : 155;
+    const menuWidth = 208;
+    const menuHeight =
+      target.kind === "folder" ? 260 : target.kind === "file" ? 196 : 140;
     const x = Math.min(event.clientX, window.innerWidth - menuWidth - 8);
     const y = Math.min(event.clientY, window.innerHeight - menuHeight - 8);
     setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), target });
@@ -197,6 +198,7 @@ export function FileTree({
           onChange={(event) => setCreateValue(event.target.value)}
           onBlur={submitCreate}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === "Enter") {
               event.preventDefault();
               submitCreate();
@@ -241,6 +243,7 @@ export function FileTree({
               onDragOver={(event) => {
                 if (event.dataTransfer.types.includes("text/inkstone-path")) {
                   event.preventDefault();
+                  event.stopPropagation();
                   setDragOverFolder(node.path);
                 }
               }}
@@ -268,22 +271,18 @@ export function FileTree({
                 isDropTarget && "bg-sidebar-accent ring-1 ring-ring",
               )}
             >
-              <button
-                type="button"
-                onClick={() => toggleFolder(node.path)}
-                className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-              >
-                {isOpen ? (
-                  <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-                ) : (
-                  <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-                )}
-                {isOpen ? (
-                  <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-                ) : (
-                  <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                )}
-                {isRenaming ? (
+              {isRenaming ? (
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+                  {isOpen ? (
+                    <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                  )}
+                  {isOpen ? (
+                    <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                  )}
                   <input
                     autoFocus
                     value={renameValue}
@@ -291,6 +290,7 @@ export function FileTree({
                     onChange={(event) => setRenameValue(event.target.value)}
                     onBlur={() => commitRename(node.path, true)}
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return;
                       if (event.key === "Enter") {
                         event.preventDefault();
                         commitRename(node.path, true);
@@ -302,14 +302,30 @@ export function FileTree({
                     }}
                     className="h-5 min-w-0 flex-1 rounded border bg-background px-1 text-xs focus:outline-none"
                   />
-                ) : (
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => toggleFolder(node.path)}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                >
+                  {isOpen ? (
+                    <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                  )}
+                  {isOpen ? (
+                    <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                  )}
                   <span className="truncate text-[13px] font-medium">
                     {node.name}
                   </span>
-                )}
-              </button>
+                </button>
+              )}
               {!isRenaming && (
-                <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                <div className="hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex">
                   <button
                     type="button"
                     aria-label="New note in folder"
@@ -400,14 +416,9 @@ export function FileTree({
               : "text-sidebar-foreground/90 hover:bg-sidebar-accent/50",
           )}
         >
-          <button
-            type="button"
-            onClick={() => onSelectFile(node.path)}
-            onDoubleClick={() => startRename(node.path, node.displayName)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-          >
-            <FileText className="size-3.5 shrink-0 text-muted-foreground/80" />
-            {isRenaming ? (
+          {isRenaming ? (
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+              <FileText className="size-3.5 shrink-0 text-muted-foreground/80" />
               <input
                 autoFocus
                 value={renameValue}
@@ -415,6 +426,7 @@ export function FileTree({
                 onChange={(event) => setRenameValue(event.target.value)}
                 onBlur={() => commitRename(node.path, false)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
                   if (event.key === "Enter") {
                     event.preventDefault();
                     commitRename(node.path, false);
@@ -426,12 +438,20 @@ export function FileTree({
                 }}
                 className="h-5 min-w-0 flex-1 rounded border bg-background px-1 text-xs font-normal focus:outline-none"
               />
-            ) : (
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onSelectFile(node.path)}
+              onDoubleClick={() => startRename(node.path, node.displayName)}
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            >
+              <FileText className="size-3.5 shrink-0 text-muted-foreground/80" />
               <span className="truncate text-[13px]">{node.displayName}</span>
-            )}
-          </button>
+            </button>
+          )}
           {!isRenaming && (
-            <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+            <div className="hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex">
               <button
                 type="button"
                 aria-label="Rename note"
@@ -501,7 +521,7 @@ export function FileTree({
           ref={menuRef}
           role="menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
-          className="fixed z-50 w-52 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
+          className="fixed z-[60] w-52 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
         >
           {(contextMenu.target.kind === "root" ||
             contextMenu.target.kind === "folder") && (

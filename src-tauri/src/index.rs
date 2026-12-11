@@ -1,4 +1,6 @@
-use crate::paths::{display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms};
+use crate::paths::{
+    canonicalize_clean, display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms,
+};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -41,7 +43,7 @@ pub struct SearchHit {
 
 impl SearchIndex {
     pub fn rebuild(&self, vault: &str) -> Result<(), String> {
-        let root = fs::canonicalize(vault).map_err(|err| err.to_string())?;
+        let root = canonicalize_clean(Path::new(vault))?;
         let mut docs = HashMap::new();
         collect_docs(&root, "", &mut docs);
 
@@ -53,11 +55,22 @@ impl SearchIndex {
         Ok(())
     }
 
-    pub fn upsert_doc(&self, rel_path: String, content: String, mtime_ms: u64) {
+    pub fn index_dir(&self, abs_dir: &Path, rel_prefix: &str) {
+        let mut found = HashMap::new();
+        collect_docs(abs_dir, rel_prefix, &mut found);
+        if let Ok(mut guard) = self.inner.write() {
+            for (k, v) in found {
+                guard.docs.insert(k, v);
+            }
+        }
+    }
+
+    pub fn upsert_doc(&self, rel_path: String, content: String, mtime_ms: u64) -> bool {
         if let Ok(mut guard) = self.inner.write() {
             let doc = build_indexed_doc(rel_path.clone(), content, mtime_ms);
-            guard.docs.insert(rel_path, doc);
+            return guard.docs.insert(rel_path, doc).is_none();
         }
+        false
     }
 
     pub fn remove_path(&self, rel_path: &str) {
@@ -123,40 +136,36 @@ impl SearchIndex {
             return Vec::new();
         }
 
-        let mut scored: Vec<(i32, &IndexedDoc, SearchHit)> = Vec::new();
+        let mut scored: Vec<(i32, &IndexedDoc, &'static str)> = Vec::new();
         let full_query_lower = trimmed.to_lowercase();
 
         for doc in guard.docs.values() {
-            let all_match = terms.iter().all(|term| {
-                doc.rel_path_lower.contains(term) || doc.content_lower.contains(term)
-            });
+            let all_match = terms
+                .iter()
+                .all(|term| doc.rel_path_lower.contains(term) || doc.content_lower.contains(term));
             if !all_match {
                 continue;
             }
 
             let mut score = 0;
-            let match_kind;
-            if doc.display_name_lower == full_query_lower {
+            let match_kind = if doc.display_name_lower == full_query_lower {
                 score += 1000;
-                match_kind = "title";
+                "title"
             } else if doc.display_name_lower.starts_with(&full_query_lower) {
                 score += 600;
-                match_kind = "title";
+                "title"
             } else if terms.iter().all(|t| doc.display_name_lower.contains(t)) {
                 score += 400;
-                match_kind = "title";
+                "title"
             } else if terms.iter().all(|t| doc.rel_path_lower.contains(t)) {
                 score += 200;
-                match_kind = "path";
+                "path"
             } else {
                 score += 100;
-                match_kind = "content";
-            }
+                "content"
+            };
 
-            let (prefix, matched, suffix) =
-                extract_snippet(&doc.content, &doc.content_lower, &terms);
-            let hit = make_hit(doc, match_kind, &prefix, &matched, &suffix);
-            scored.push((score, doc, hit));
+            scored.push((score, doc, match_kind));
         }
 
         scored.sort_by(|a, b| {
@@ -165,7 +174,16 @@ impl SearchIndex {
                 .then_with(|| a.1.rel_path_lower.cmp(&b.1.rel_path_lower))
         });
 
-        scored.into_iter().take(limit).map(|(_, _, h)| h).collect()
+        // Only build snippets for the top-K hits instead of allocating Vec<char> for every match.
+        scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, doc, match_kind)| {
+                let (prefix, matched, suffix) =
+                    extract_snippet(&doc.content, &doc.content_lower, &terms);
+                make_hit(doc, match_kind, &prefix, &matched, &suffix)
+            })
+            .collect()
     }
 }
 
@@ -243,7 +261,11 @@ fn make_hit(
     }
 }
 
-fn extract_snippet(content: &str, content_lower: &str, terms: &[String]) -> (String, String, String) {
+fn extract_snippet(
+    content: &str,
+    content_lower: &str,
+    terms: &[String],
+) -> (String, String, String) {
     // Find earliest match among search terms in the lowercased body.
     let mut best: Option<(usize, usize)> = None;
     for term in terms {
@@ -267,16 +289,31 @@ fn extract_snippet(content: &str, content_lower: &str, terms: &[String]) -> (Str
         return (truncated, String::new(), String::new());
     };
 
-    // Map byte offsets safely using char indices on `content_lower`, then slice `content` by char counts
-    // so Unicode case-folding length differences can never panic.
-    let chars_before = content_lower[..match_start].chars().count();
-    let chars_match = content_lower[match_start..match_start + match_len]
-        .chars()
-        .count();
-    let all_chars: Vec<char> = content.chars().collect();
+    // Map byte offsets in `content_lower` back to exact char indices in `content`
+    // so multi-char Unicode case-folding (e.g. `İ` -> `i\u{307}`) highlights the exact match.
+    let match_end_bytes = match_start + match_len;
+    let mut all_chars = Vec::new();
+    let mut lower_byte_cursor = 0usize;
+    let mut start_char_idx = None;
+    let mut end_char_idx = None;
 
-    let window_start = chars_before.saturating_sub(36);
-    let match_end = (chars_before + chars_match).min(all_chars.len());
+    for (char_idx, ch) in content.chars().enumerate() {
+        all_chars.push(ch);
+        let folded_bytes: usize = ch.to_lowercase().map(char::len_utf8).sum();
+        let next_cursor = lower_byte_cursor + folded_bytes;
+
+        if start_char_idx.is_none() && next_cursor > match_start {
+            start_char_idx = Some(char_idx);
+        }
+        if end_char_idx.is_none() && next_cursor >= match_end_bytes {
+            end_char_idx = Some(char_idx + 1);
+        }
+        lower_byte_cursor = next_cursor;
+    }
+
+    let safe_start = start_char_idx.unwrap_or(all_chars.len());
+    let window_start = safe_start.saturating_sub(36);
+    let match_end = end_char_idx.unwrap_or(all_chars.len()).max(safe_start);
     let window_end = (match_end + 64).min(all_chars.len());
 
     let clean_ws = |slice: &[char]| -> String {
@@ -296,72 +333,15 @@ fn extract_snippet(content: &str, content_lower: &str, terms: &[String]) -> (Str
         s
     };
 
-    let mut prefix = clean_ws(&all_chars[window_start..chars_before.min(all_chars.len())]);
+    let mut prefix = clean_ws(&all_chars[window_start..safe_start]);
     if window_start > 0 {
         prefix = format!("…{}", prefix.trim_start());
     }
-    let matched = clean_ws(&all_chars[chars_before.min(all_chars.len())..match_end]);
+    let matched = clean_ws(&all_chars[safe_start..match_end]);
     let mut suffix = clean_ws(&all_chars[match_end..window_end]);
     if window_end < all_chars.len() {
         suffix = format!("{}…", suffix.trim_end());
     }
 
     (prefix, matched, suffix)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn searches_english_and_short_cjk_terms() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("architecture.md"),
-            "# Inkstone 架构\n\n纯 Markdown 与 砚台 知识库设计。\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("daily.md"),
-            "# Daily Note\n\nRust in-memory search is fast.\n",
-        )
-        .unwrap();
-
-        let index = SearchIndex::default();
-        index.rebuild(dir.path().to_str().unwrap()).unwrap();
-
-        // 2-char CJK term
-        let cjk_hits = index.search("砚台", 10);
-        assert_eq!(cjk_hits.len(), 1);
-        assert_eq!(cjk_hits[0].path, "architecture.md");
-        assert_eq!(cjk_hits[0].snippet_match, "砚台");
-
-        // 1-char CJK term
-        let single_cjk = index.search("架", 10);
-        assert_eq!(single_cjk.len(), 1);
-
-        // Multi-term English search
-        let eng_hits = index.search("rust fast", 10);
-        assert_eq!(eng_hits.len(), 1);
-        assert_eq!(eng_hits[0].path, "daily.md");
-
-        // Empty query returns recent files
-        let recent = index.search("", 10);
-        assert_eq!(recent.len(), 2);
-    }
-
-    #[test]
-    fn updates_on_rename_and_remove() {
-        let index = SearchIndex::default();
-        index.upsert_doc("a/note.md".to_string(), "unique keyword".to_string(), 100);
-        assert_eq!(index.search("unique", 10).len(), 1);
-
-        index.rename_path("a", "b");
-        let hits = index.search("unique", 10);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].path, "b/note.md");
-
-        index.remove_path("b");
-        assert!(index.search("unique", 10).is_empty());
-    }
 }

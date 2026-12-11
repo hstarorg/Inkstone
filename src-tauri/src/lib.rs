@@ -1,13 +1,181 @@
-mod assets;
-mod config;
-mod index;
-mod paths;
-mod vault;
-mod watcher;
+pub mod assets;
+pub mod config;
+pub mod index;
+pub mod paths;
+pub mod vault;
+pub mod watcher;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
+
+#[derive(Default, Clone)]
+pub struct ActiveVault(Arc<Mutex<Option<String>>>);
+
+impl ActiveVault {
+    pub fn set(&self, canonical_path: Option<String>) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = canonical_path;
+        }
+    }
+
+    pub fn verify(&self, requested: &str) -> Result<String, String> {
+        verify_active_vault(self, requested)
+    }
+}
+
+#[derive(Default, Clone)]
+pub struct WorkspaceSession {
+    pub active_vault: ActiveVault,
+    pub search_index: index::SearchIndex,
+    pub watcher: watcher::VaultWatcher,
+}
+
+impl WorkspaceSession {
+    pub fn open_vault(&self, path: &str) -> Result<vault::VaultInfo, String> {
+        let info = vault::open_vault(path)?;
+        self.active_vault.set(Some(info.path.clone()));
+        let _ = self.search_index.rebuild(&info.path);
+        Ok(info)
+    }
+
+    pub fn list_tree(&self, vault: &str) -> Result<Vec<vault::TreeNode>, String> {
+        let active = self.active_vault.verify(vault)?;
+        vault::list_tree(&active)
+    }
+
+    pub fn read_doc(&self, vault: &str, path: &str) -> Result<vault::DocPayload, String> {
+        let active = self.active_vault.verify(vault)?;
+        vault::read_doc(&active, path)
+    }
+
+    pub fn write_doc(
+        &self,
+        vault: &str,
+        path: &str,
+        content: &str,
+        expected_hash: Option<&str>,
+    ) -> Result<vault::WriteResult, String> {
+        let active = self.active_vault.verify(vault)?;
+        if let Ok(target) = paths::resolve_vault_path(Path::new(&active), path) {
+            self.watcher.expect_self_write(&target, None);
+        }
+        let (result, abs) = vault::write_doc(&active, path, content, expected_hash)?;
+        self.watcher
+            .expect_self_write(&abs, Some(result.content_hash.clone()));
+        self.search_index
+            .upsert_doc(result.path.clone(), content.to_string(), result.mtime_ms);
+        Ok(result)
+    }
+
+    pub fn create_doc(
+        &self,
+        vault: &str,
+        path: &str,
+        initial_content: Option<&str>,
+    ) -> Result<vault::DocPayload, String> {
+        let active = self.active_vault.verify(vault)?;
+        let content = initial_content.unwrap_or_default();
+        let (payload, abs) = vault::create_file(&active, path, content)?;
+        self.watcher
+            .expect_self_write(&abs, Some(payload.content_hash.clone()));
+        self.search_index.upsert_doc(
+            payload.path.clone(),
+            payload.content.clone(),
+            payload.mtime_ms,
+        );
+        Ok(payload)
+    }
+
+    pub fn create_folder(&self, vault: &str, path: &str) -> Result<String, String> {
+        let active = self.active_vault.verify(vault)?;
+        if let Ok(target) = paths::resolve_vault_path(Path::new(&active), path) {
+            self.watcher.expect_self_write(&target, None);
+        }
+        let (created, abs) = vault::create_folder(&active, path)?;
+        self.watcher.expect_self_write(&abs, None);
+        Ok(created)
+    }
+
+    pub fn rename_entry(
+        &self,
+        vault: &str,
+        old_path: &str,
+        new_path: &str,
+    ) -> Result<String, String> {
+        let active = self.active_vault.verify(vault)?;
+        if let Ok(old_target) = paths::resolve_vault_path(Path::new(&active), old_path) {
+            self.watcher.expect_self_write(&old_target, None);
+        }
+        if let Ok(new_target) = paths::resolve_vault_path(Path::new(&active), new_path) {
+            self.watcher.expect_self_write(&new_target, None);
+        }
+        let (renamed, old_abs, new_abs) = vault::rename_entry(&active, old_path, new_path)?;
+        let old_norm = paths::normalize_rel_posix(old_path)?;
+        self.watcher.expect_self_write(&old_abs, None);
+        self.watcher.expect_self_write(&new_abs, None);
+        self.search_index.rename_path(&old_norm, &renamed);
+        Ok(renamed)
+    }
+
+    pub fn delete_entry(&self, vault: &str, path: &str) -> Result<(), String> {
+        self.delete_entry_with(vault, path, |abs| {
+            trash::delete(abs).map_err(|err| err.to_string())
+        })
+    }
+
+    pub fn delete_entry_with<F>(&self, vault: &str, path: &str, remover: F) -> Result<(), String>
+    where
+        F: FnOnce(&Path) -> Result<(), String>,
+    {
+        let active = self.active_vault.verify(vault)?;
+        let norm = paths::normalize_rel_posix(path)?;
+        if let Ok(target) = paths::resolve_vault_path(Path::new(&active), &norm) {
+            self.watcher.expect_self_write(&target, None);
+        }
+        let abs = vault::delete_entry_with(&active, &norm, remover)?;
+        self.watcher.expect_self_write(&abs, None);
+        self.search_index.remove_path(&norm);
+        Ok(())
+    }
+
+    pub fn save_asset(
+        &self,
+        vault: &str,
+        doc_path: &str,
+        base64_data: &str,
+        ext: &str,
+    ) -> Result<String, String> {
+        let active = self.active_vault.verify(vault)?;
+        let (markdown_rel, abs) = assets::save_asset(&active, doc_path, base64_data, ext)?;
+        self.watcher.expect_self_write(&abs, None);
+        Ok(markdown_rel)
+    }
+
+    pub fn search_docs(&self, query: &str, limit: usize) -> Vec<index::SearchHit> {
+        self.search_index.search(query, limit)
+    }
+}
+
+fn verify_active_vault(active: &ActiveVault, requested: &str) -> Result<String, String> {
+    let guard = active
+        .0
+        .lock()
+        .map_err(|_| "active vault state lock poisoned".to_string())?;
+    let current = guard
+        .as_deref()
+        .ok_or_else(|| "no active vault is open".to_string())?;
+    let canonical_req = paths::canonicalize_clean(Path::new(requested))
+        .map_err(|err| format!("failed to resolve vault path: {err}"))?;
+    let canonical_str = canonical_req
+        .to_str()
+        .ok_or_else(|| "vault path contains invalid UTF-8".to_string())?;
+    if canonical_str != current {
+        return Err("requested path does not match active vault".to_string());
+    }
+    Ok(current.to_string())
+}
 
 fn allow_vault_assets(app: &tauri::AppHandle, vault_path: &str) {
     let _ = app
@@ -16,174 +184,258 @@ fn allow_vault_assets(app: &tauri::AppHandle, vault_path: &str) {
 }
 
 #[tauri::command]
-fn vault_open(
+async fn vault_open(
     app: tauri::AppHandle,
-    search_index: tauri::State<index::SearchIndex>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+    session: tauri::State<'_, WorkspaceSession>,
     path: String,
 ) -> Result<vault::VaultInfo, String> {
-    let info = vault::open_vault(&path)?;
-    config::record_recent_vault(&app, &info.path);
-    allow_vault_assets(&app, &info.path);
-    let _ = search_index.rebuild(&info.path);
-    vault_watcher.watch(
-        app.clone(),
-        search_index.inner().clone(),
-        PathBuf::from(&info.path),
-    );
-    Ok(info)
+    let session = session.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let info = session.open_vault(&path)?;
+        config::record_recent_vault(&app, &info.path);
+        allow_vault_assets(&app, &info.path);
+        session.watcher.watch(
+            app.clone(),
+            session.search_index.clone(),
+            PathBuf::from(&info.path),
+        );
+        Ok(info)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn vault_recent(app: tauri::AppHandle) -> Vec<String> {
-    config::load(&app)
-        .recent_vaults
-        .into_iter()
-        .filter(|path| std::path::Path::new(path).is_dir())
-        .collect()
+async fn vault_recent(app: tauri::AppHandle) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        config::load(&app)
+            .recent_vaults
+            .into_iter()
+            .filter(|path| Path::new(path).is_dir())
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-fn vault_get_last_doc(app: tauri::AppHandle, vault: String) -> Option<String> {
-    config::get_last_doc(&app, &vault)
+async fn vault_get_last_doc(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+) -> Result<Option<String>, String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = active_vault.verify(&vault).ok()?;
+        config::get_last_doc(&app, &active)
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
-fn vault_set_last_doc(app: tauri::AppHandle, vault: String, path: Option<String>) {
-    config::set_last_doc(&app, &vault, path);
+async fn vault_set_last_doc(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    path: Option<String>,
+) -> Result<(), String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(active) = active_vault.verify(&vault) {
+            config::set_last_doc(&app, &active, path);
+        }
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
-fn vault_get_open_tabs(app: tauri::AppHandle, vault: String) -> Vec<String> {
-    config::get_open_tabs(&app, &vault)
+async fn vault_get_open_tabs(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+) -> Result<Vec<String>, String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        active_vault
+            .verify(&vault)
+            .map(|active| config::get_open_tabs(&app, &active))
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
-fn vault_set_open_tabs(app: tauri::AppHandle, vault: String, paths: Vec<String>) {
-    config::set_open_tabs(&app, &vault, paths);
+async fn vault_set_open_tabs(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(active) = active_vault.verify(&vault) {
+            config::set_open_tabs(&app, &active, paths);
+        }
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
-fn vault_list_tree(vault: String) -> Result<Vec<vault::TreeNode>, String> {
-    vault::list_tree(&vault)
+async fn vault_list_tree(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+) -> Result<Vec<vault::TreeNode>, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.list_tree(&vault))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn doc_read(vault: String, path: String) -> Result<vault::DocPayload, String> {
-    vault::read_doc(&vault, &path)
+async fn doc_read(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    path: String,
+) -> Result<vault::DocPayload, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.read_doc(&vault, &path))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn doc_write(
-    search_index: tauri::State<index::SearchIndex>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn doc_write(
+    session: tauri::State<'_, WorkspaceSession>,
     vault: String,
     path: String,
     content: String,
     expected_hash: Option<String>,
 ) -> Result<vault::WriteResult, String> {
-    let (result, abs) = vault::write_doc(&vault, &path, &content, expected_hash.as_deref())?;
-    vault_watcher.mark_self_write(&abs);
-    search_index.upsert_doc(result.path.clone(), content, result.mtime_ms);
-    Ok(result)
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        session.write_doc(&vault, &path, &content, expected_hash.as_deref())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn doc_create(
-    search_index: tauri::State<index::SearchIndex>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn doc_create(
+    session: tauri::State<'_, WorkspaceSession>,
     vault: String,
     path: String,
     initial_content: Option<String>,
 ) -> Result<vault::DocPayload, String> {
-    let content = initial_content.unwrap_or_default();
-    let (payload, abs) = vault::create_file(&vault, &path, &content)?;
-    vault_watcher.mark_self_write(&abs);
-    search_index.upsert_doc(payload.path.clone(), payload.content.clone(), payload.mtime_ms);
-    Ok(payload)
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        session.create_doc(&vault, &path, initial_content.as_deref())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn folder_create(
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn folder_create(
+    session: tauri::State<'_, WorkspaceSession>,
     vault: String,
     path: String,
 ) -> Result<String, String> {
-    let (created, abs) = vault::create_folder(&vault, &path)?;
-    vault_watcher.mark_self_write(&abs);
-    Ok(created)
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.create_folder(&vault, &path))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn entry_rename(
-    search_index: tauri::State<index::SearchIndex>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn entry_rename(
+    session: tauri::State<'_, WorkspaceSession>,
     vault: String,
     old_path: String,
     new_path: String,
 ) -> Result<String, String> {
-    let (renamed, old_abs, new_abs) = vault::rename_entry(&vault, &old_path, &new_path)?;
-    vault_watcher.mark_self_write(&old_abs);
-    vault_watcher.mark_self_write(&new_abs);
-    search_index.rename_path(&old_path, &renamed);
-    Ok(renamed)
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.rename_entry(&vault, &old_path, &new_path))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn entry_delete(
-    search_index: tauri::State<index::SearchIndex>,
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn entry_delete(
+    session: tauri::State<'_, WorkspaceSession>,
     vault: String,
     path: String,
 ) -> Result<(), String> {
-    let abs = vault::delete_entry(&vault, &path)?;
-    vault_watcher.mark_self_write(&abs);
-    search_index.remove_path(&path);
-    Ok(())
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.delete_entry(&vault, &path))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn entry_reveal(app: tauri::AppHandle, vault: String, path: Option<String>) -> Result<(), String> {
-    let target = match path.as_deref() {
-        Some(rel) if !rel.is_empty() => {
-            paths::resolve_vault_path(std::path::Path::new(&vault), rel)?
-        }
-        _ => std::fs::canonicalize(&vault).map_err(|err| err.to_string())?,
-    };
-    app.opener()
-        .reveal_item_in_dir(&target)
-        .map_err(|err| err.to_string())
+async fn entry_reveal(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    path: Option<String>,
+) -> Result<(), String> {
+    let active_vault = session.active_vault.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = active_vault.verify(&vault)?;
+        let target = match path.as_deref() {
+            Some(rel) if !rel.is_empty() => paths::resolve_vault_path(Path::new(&active), rel)?,
+            _ => paths::canonicalize_clean(Path::new(&active))?,
+        };
+        app.opener()
+            .reveal_item_in_dir(&target)
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn asset_save(
-    vault_watcher: tauri::State<watcher::VaultWatcher>,
+async fn asset_save(
+    session: tauri::State<'_, WorkspaceSession>,
     vault: String,
     doc_path: String,
     data: String,
     ext: String,
 ) -> Result<String, String> {
-    let (markdown_rel, abs) = assets::save_asset(&vault, &doc_path, &data, &ext)?;
-    vault_watcher.mark_self_write(&abs);
-    Ok(markdown_rel)
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.save_asset(&vault, &doc_path, &data, &ext))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn search_docs(
-    search_index: tauri::State<index::SearchIndex>,
+async fn search_docs(
+    session: tauri::State<'_, WorkspaceSession>,
     query: String,
     limit: Option<usize>,
-) -> Vec<index::SearchHit> {
-    search_index.search(&query, limit.unwrap_or(30))
+) -> Result<Vec<index::SearchHit>, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.search_docs(&query, limit.unwrap_or(30)))
+        .await
+        .map_err(|err| err.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
-        .manage(index::SearchIndex::default())
-        .manage(watcher::VaultWatcher::default())
+        .plugin(tauri_plugin_dialog::init());
+
+    #[cfg(feature = "e2e-webdriver")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+
+    builder
+        .manage(WorkspaceSession::default())
         .invoke_handler(tauri::generate_handler![
             vault_open,
             vault_recent,

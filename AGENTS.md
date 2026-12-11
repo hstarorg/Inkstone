@@ -28,7 +28,11 @@ Inkstone（砚台）：面向 AI 时代的极简本地优先跨平台桌面 Mark
 - **文案一律英文**：UI 界面、日志、错误信息、代码注释全部使用英文。
 - **注释只写必要知识**：仅记录代码本身无法表达的信息（特殊业务规则、约束、已知坑）；禁止解释代码在做什么——代码必须自解释，解释性注释一律不写。
 - **项目/工具初始化必须用官方 CLI**（如 `pnpm create tauri-app`、`pnpm dlx shadcn@latest init`、`pnpm create vite`），禁止手写脚手架配置文件冒充初始化产物；**执行任何初始化命令前，先向用户列出具体命令并确认**。
-- 包管理用 pnpm；提交前 `pnpm check`（lint + format + typecheck + Rust fmt/clippy）与前后端单元测试必须全绿。
+- **测试分层与位置**：禁止在 `src/` 或 `src-tauri/src/` 业务源码内编写内联测试；测试统一收口至集成测试与 E2E 测试两类，业务验证优先采用这两种测试：
+  - 前端集成测试：`tests/integration/**/*.test.{ts,tsx}`（Vitest）
+  - Rust 集成测试：`src-tauri/tests/*.rs`（Cargo 原生集成测试目录）
+  - E2E 测试：`tests/e2e/**/*.e2e.ts`（WebdriverIO + `@wdio/tauri-service` 内嵌 WebDriver 模式，编译期 `e2e-webdriver` feature 隔离，直接驱动真实 Tauri 原生桌面进程与真实磁盘 Vault）
+- 包管理用 pnpm；提交前 `pnpm check`（lint + format + typecheck + Rust fmt/clippy + 前后端集成测试）必须全绿。
 - TypeScript strict 模式；Rust 零 clippy 警告。
 - 每个里程碑以 `docs/ROADMAP.md` 中的验收标准为完成定义，实现时先写能验证该标准的测试。
 
@@ -37,6 +41,8 @@ Inkstone（砚台）：面向 AI 时代的极简本地优先跨平台桌面 Mark
 - `pnpm tauri dev` — 启动桌面应用开发模式
 - `pnpm dev` — 仅启动前端 Vite 开发服务
 - `pnpm build` — TypeScript 编译检查 + 前端生产构建
-- `pnpm check` — 全量静态检查（ESLint + Prettier + `tsc --noEmit` + `cargo fmt --check` + `cargo clippy -D warnings`）
-- `cargo test --manifest-path src-tauri/Cargo.toml` — 运行 Rust 单元测试
+- `pnpm test` / `pnpm test:integration` — 运行前端与 Rust 全部集成测试
+- `pnpm test:e2e` — 构建带 `e2e-webdriver` feature 的原生桌面二进制并运行真实桌面 E2E 测试
+- `pnpm check` — 全量静态检查与集成测试（ESLint + Prettier + `tsc --noEmit` + Vitest + `cargo fmt --check` + `cargo clippy --all-features -D warnings` + `cargo test`）
+- `cargo test --manifest-path src-tauri/Cargo.toml` — 仅运行 Rust 集成测试
 - `pnpm format` — Prettier 格式化前端代码

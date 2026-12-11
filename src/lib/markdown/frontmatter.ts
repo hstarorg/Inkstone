@@ -10,10 +10,14 @@ export interface FrontmatterSplit {
   parseError: string | null;
 }
 
-const FRONTMATTER_REGEX = /^---(\r?\n)([\s\S]*?)(\r?\n)---(?:\r?\n|$)(\r?\n)*/;
+// Line 2 must not be blank so a leading horizontal rule (`---\n\n...`) is not hijacked as frontmatter.
+const FRONTMATTER_REGEX =
+  /^---(\r?\n)(?![ \t]*\r?\n)([\s\S]*?)(\r?\n)---(?:\r?\n|$)(\r?\n)*/;
 const EMPTY_FRONTMATTER_REGEX = /^---(\r?\n)---(?:\r?\n|$)(\r?\n)*/;
+const LOOKS_LIKE_YAML_MAPPING_RE =
+  /(?:^|\r?\n)[ \t]*[^#\s][^:\r\n]*:(?:[ \t]|$|\r?\n)/;
 
-export function detectLineEnding(text: string): LineEnding {
+function detectLineEnding(text: string): LineEnding {
   return text.includes("\r\n") ? "\r\n" : "\n";
 }
 
@@ -53,6 +57,15 @@ export function splitFrontmatter(raw: string): FrontmatterSplit {
       return { rawFrontmatter, data: {}, body, lineEnding, parseError: null };
     }
     if (typeof parsed !== "object" || Array.isArray(parsed)) {
+      if (!LOOKS_LIKE_YAML_MAPPING_RE.test(yamlSource)) {
+        return {
+          rawFrontmatter: null,
+          data: {},
+          body: raw,
+          lineEnding,
+          parseError: null,
+        };
+      }
       return {
         rawFrontmatter,
         data: {},
@@ -69,6 +82,15 @@ export function splitFrontmatter(raw: string): FrontmatterSplit {
       parseError: null,
     };
   } catch (error) {
+    if (!LOOKS_LIKE_YAML_MAPPING_RE.test(yamlSource)) {
+      return {
+        rawFrontmatter: null,
+        data: {},
+        body: raw,
+        lineEnding,
+        parseError: null,
+      };
+    }
     return {
       rawFrontmatter,
       data: {},
@@ -88,6 +110,29 @@ export function serializeFrontmatter(
   const dumped = YAML.stringify(data).trimEnd();
   const block = `---\n${dumped}\n---\n\n`;
   return lineEnding === "\r\n" ? block.replace(/\n/g, "\r\n") : block;
+}
+
+export function parsePropertyValue(raw: string, previous?: unknown): unknown {
+  const trimmed = raw.trim();
+  if (Array.isArray(previous)) {
+    return trimmed
+      ? trimmed
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+  }
+  if (typeof previous === "boolean" || previous === undefined) {
+    if (trimmed.toLowerCase() === "true") return true;
+    if (trimmed.toLowerCase() === "false") return false;
+  }
+  if (
+    (typeof previous === "number" || previous === undefined) &&
+    /^-?\d+(?:\.\d+)?$/.test(trimmed)
+  ) {
+    return Number(trimmed);
+  }
+  return trimmed;
 }
 
 export function joinFrontmatter(

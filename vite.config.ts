@@ -12,6 +12,38 @@ export default defineConfig(async () => ({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules")) {
+            if (id.includes("highlight.js") || id.includes("lowlight")) {
+              return "vendor-highlight";
+            }
+            if (id.includes("@tiptap") || id.includes("prosemirror")) {
+              return "vendor-editor";
+            }
+            if (
+              id.includes("remark") ||
+              id.includes("mdast") ||
+              id.includes("micromark") ||
+              id.includes("unified") ||
+              id.includes("yaml")
+            ) {
+              return "vendor-markdown";
+            }
+            if (id.includes("@codemirror") || id.includes("@lezer")) {
+              return "vendor-codemirror";
+            }
+            if (id.includes("lucide-react")) {
+              return "vendor-icons";
+            }
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   clearScreen: false,
   server: {
     port: 1420,

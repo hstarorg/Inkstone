@@ -1,0 +1,506 @@
+/* Base editor typography tuned for Markdown writing + user preferences */
+.inkstone-prose-measure {
+  max-width: var(--editor-max-width, 70ch);
+}
+
+.tiptap {
+  font-size: var(--editor-font-size, 16px);
+  line-height: var(--editor-line-height, 1.75);
+}
+
+.tiptap p {
+  margin-block: 0.55em;
+}
+
+.tiptap h1 {
+  font-size: 1.875rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  margin-top: 1.4em;
+  margin-bottom: 0.5em;
+}
+
+.tiptap h2 {
+  font-size: 1.4rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  margin-top: 1.3em;
+  margin-bottom: 0.45em;
+}
+
+.tiptap h3 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 1.1em;
+  margin-bottom: 0.35em;
+}
+
+.tiptap h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 0.95em;
+  margin-bottom: 0.3em;
+}
+
+.tiptap > :first-child {
+  margin-top: 0;
+}
+
+.tiptap :is(h1, h2, h3, h4) + :is(h1, h2, h3, h4) {
+  margin-top: 0.35em;
+}
+
+/* Dedicated Reading Mode: calm, book-like rhythm & cleaner prose */
+.inkstone-reading-view .tiptap {
+  font-size: calc(var(--editor-font-size, 16px) + 0.5px);
+  line-height: calc(var(--editor-line-height, 1.75) + 0.08);
+  padding-top: 2.5rem;
+  padding-bottom: 5rem;
+}
+
+.inkstone-reading-view .tiptap p {
+  margin-block: 0.85em;
+}
+
+.inkstone-reading-view .tiptap h2 {
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.inkstone-reading-view .tiptap img {
+  cursor: zoom-in;
+}
+
+.inkstone-reading-view .tiptap a {
+  cursor: pointer;
+  color: var(--ink-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--ink-accent) 42%, transparent);
+}
+
+.inkstone-reading-view .tiptap a:hover {
+  text-decoration-color: var(--ink-accent);
+}
+
+.tiptap a {
+  color: var(--ink-accent);
+}
+
+.tiptap :not(pre) > code {
+  background: var(--inline-code-bg);
+  padding: 0.14em 0.38em;
+  border-radius: 0.3em;
+  font-weight: 450;
+  font-size: 0.875em;
+}
+
+.tiptap :not(pre) > code::before,
+.tiptap :not(pre) > code::after {
+  content: none;
+}
+
+.tiptap ul,
+.tiptap ol {
+  margin-block: 0.45em;
+}
+
+.tiptap li {
+  margin-block: 0.18em;
+}
+
+.tiptap li p {
+  margin-block: 0.15em;
+}
+
+.tiptap li > ul,
+.tiptap li > ol {
+  margin-block: 0.15em;
+}
+
+.tiptap blockquote {
+  margin-block: 0.75em;
+  border-left: 3px solid color-mix(in srgb, currentColor 22%, transparent);
+  padding-left: 1rem;
+  color: color-mix(in srgb, currentColor 76%, transparent);
+}
+
+.tiptap blockquote > :first-child {
+  margin-top: 0;
+}
+
+.tiptap blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.tiptap hr {
+  margin-block: 1.6em;
+  border-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.tiptap .search-match {
+  background: color-mix(in srgb, #facc15 40%, transparent);
+  border-radius: 0.15em;
+}
+
+.tiptap .search-match-active {
+  background: color-mix(in srgb, #f97316 55%, transparent);
+}
+
+/* Task lists */
+.tiptap ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+}
+
+.tiptap ul[data-type="taskList"] li {
+  display: flex;
+  gap: 0.55rem;
+}
+
+.tiptap ul[data-type="taskList"] li > label {
+  flex: 0 0 auto;
+  user-select: none;
+  padding-top: 0.25em;
+}
+
+.tiptap ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+}
+
+.tiptap ul[data-type="taskList"] li > div > p {
+  margin: 0.15em 0;
+}
+
+.tiptap ul[data-type="taskList"] li > div > ul,
+.tiptap ul[data-type="taskList"] li > div > ol {
+  margin-block: 0.15em;
+}
+
+.tiptap ul[data-type="taskList"] li[data-checked="true"] > div {
+  text-decoration: line-through;
+  color: color-mix(in srgb, currentColor 48%, transparent);
+}
+
+/* GFM Tables (single-line inline* cells) */
+.tiptap table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.85em 0;
+  font-size: 0.92em;
+}
+
+.tiptap table td,
+.tiptap table th {
+  position: relative;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  padding: 0.45rem 0.7rem;
+  vertical-align: top;
+}
+
+.tiptap table th {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font-weight: 600;
+  text-align: left;
+}
+
+.tiptap table .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  pointer-events: none;
+}
+
+/* Focus / typewriter mode */
+.tiptap .focus-dim {
+  opacity: 0.28;
+  transition: opacity 0.25s ease;
+}
+
+.tiptap.focus-typewriter {
+  padding-top: 40vh;
+  padding-bottom: 40vh;
+}
+
+/* GitHub Alerts (Callout) */
+.tiptap [data-type="callout"] {
+  margin: 0.85em 0;
+  padding: 0.75rem 0.95rem;
+  border-left: 3px solid var(--callout-hue);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--callout-hue) 8%, transparent);
+}
+
+.tiptap [data-type="callout"][data-variant="note"] {
+  --callout-hue: #3b82f6;
+}
+
+.tiptap [data-type="callout"][data-variant="tip"] {
+  --callout-hue: #16a34a;
+}
+
+.tiptap [data-type="callout"][data-variant="important"] {
+  --callout-hue: #8b5cf6;
+}
+
+.tiptap [data-type="callout"][data-variant="warning"] {
+  --callout-hue: #d97706;
+}
+
+.tiptap [data-type="callout"][data-variant="caution"] {
+  --callout-hue: #dc2626;
+}
+
+.tiptap [data-type="callout"] .callout-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.35rem;
+  color: var(--callout-hue);
+  user-select: none;
+}
+
+.tiptap [data-type="callout"] .callout-header:not(:disabled) {
+  cursor: pointer;
+}
+
+.tiptap [data-type="callout"] .callout-content > :first-child {
+  margin-top: 0;
+}
+
+.tiptap [data-type="callout"] .callout-content > :last-child {
+  margin-bottom: 0;
+}
+
+/* Inline raw HTML preservation token */
+.tiptap .raw-inline-token {
+  display: inline-block;
+  padding: 0.05em 0.35em;
+  border-radius: 0.25rem;
+  border: 1px dashed color-mix(in srgb, currentColor 25%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+}
+
+/* Images — override Tailwind preflight `display: block` so ProseMirror's trailing <br> does not create a blank line below inline images */
+.tiptap img:not(.ProseMirror-separator) {
+  display: inline;
+  vertical-align: middle;
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  margin-block: 0;
+}
+
+.tiptap img.ProseMirror-selectednode {
+  outline: 2px solid color-mix(in srgb, currentColor 45%, transparent);
+  outline-offset: 2px;
+}
+
+/* Code blocks with header, collapsible body, optional line numbers & copy button */
+.tiptap .code-block {
+  position: relative;
+  margin-block: 0.9em;
+  border-radius: 0.55rem;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.tiptap .code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+  user-select: none;
+}
+
+.tiptap .code-block[data-collapsed="true"] .code-block-header {
+  border-bottom: none;
+}
+
+.tiptap .code-block-header-left {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.tiptap .code-block-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.15rem;
+  border-radius: 0.25rem;
+  color: #9ca3af;
+  cursor: pointer;
+}
+
+.tiptap .code-block-fold:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e5e7eb;
+}
+
+:root[data-code-collapsible="false"] .tiptap .code-block-fold {
+  display: none;
+}
+
+.tiptap .code-block-header select,
+.tiptap .code-block-copy {
+  font-size: 0.72rem;
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.3rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+}
+
+.tiptap .code-block-header select:hover,
+.tiptap .code-block-header select:focus,
+.tiptap .code-block-copy:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e5e7eb;
+}
+
+.tiptap .code-block-copy {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem;
+}
+
+.tiptap .code-block-lang,
+.tiptap .code-block-line-count {
+  font-size: 0.72rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #9ca3af;
+}
+
+.tiptap .code-block-line-count {
+  opacity: 0.75;
+}
+
+.tiptap .code-block-body {
+  display: flex;
+  align-items: flex-start;
+  overflow-x: auto;
+}
+
+.tiptap .code-block[data-collapsed="true"] .code-block-body {
+  display: none;
+}
+
+.tiptap .code-block-gutter {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  padding: 0.85rem 0.65rem 0.85rem 0.8rem;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8125em;
+  line-height: 1.65;
+  text-align: right;
+  color: rgba(255, 255, 255, 0.3);
+  user-select: none;
+  min-width: 2.5rem;
+}
+
+:root[data-code-line-numbers="false"] .tiptap .code-block-gutter {
+  display: none;
+}
+
+.tiptap .code-block pre {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border-radius: 0;
+  background: transparent;
+  color: var(--code-fg);
+  font-size: 0.8125em;
+  line-height: 1.65;
+}
+
+.tiptap .code-block pre code {
+  display: block;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* Syntax highlight tokens tuned for dark code-block surface */
+.tiptap .hljs-comment,
+.tiptap .hljs-quote {
+  color: #7f848e;
+  font-style: italic;
+}
+
+.tiptap .hljs-keyword,
+.tiptap .hljs-selector-tag,
+.tiptap .hljs-subst {
+  color: #c678dd;
+}
+
+.tiptap .hljs-number,
+.tiptap .hljs-literal,
+.tiptap .hljs-variable,
+.tiptap .hljs-template-variable,
+.tiptap .hljs-attr,
+.tiptap .hljs-attribute {
+  color: #d19a66;
+}
+
+.tiptap .hljs-string,
+.tiptap .hljs-doctag,
+.tiptap .hljs-regexp,
+.tiptap .hljs-addition {
+  color: #98c379;
+}
+
+.tiptap .hljs-title,
+.tiptap .hljs-section,
+.tiptap .hljs-name,
+.tiptap .hljs-function {
+  color: #61afef;
+}
+
+.tiptap .hljs-type,
+.tiptap .hljs-class,
+.tiptap .hljs-title.class_,
+.tiptap .hljs-built_in,
+.tiptap .hljs-builtin-name {
+  color: #e5c07b;
+}
+
+.tiptap .hljs-symbol,
+.tiptap .hljs-bullet,
+.tiptap .hljs-link,
+.tiptap .hljs-meta,
+.tiptap .hljs-selector-id,
+.tiptap .hljs-deletion {
+  color: #e06c75;
+}
+
+.tiptap .hljs-emphasis {
+  font-style: italic;
+}
+
+.tiptap .hljs-strong {
+  font-weight: 600;
+}
