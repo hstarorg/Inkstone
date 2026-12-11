@@ -27,13 +27,13 @@ export const DEFAULT_PREFERENCES: EditorPreferences = {
   preserveUntouchedBlocks: true,
 };
 
-export const LINE_HEIGHT_VALUES: Record<LineHeightPreset, number> = {
+const LINE_HEIGHT_VALUES: Record<LineHeightPreset, number> = {
   compact: 1.55,
   comfortable: 1.75,
   relaxed: 1.95,
 };
 
-export const PAGE_WIDTH_VALUES: Record<PageWidthPreset, string> = {
+const PAGE_WIDTH_VALUES: Record<PageWidthPreset, string> = {
   narrow: "60ch",
   standard: "70ch",
   wide: "84ch",

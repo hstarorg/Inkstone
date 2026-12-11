@@ -92,11 +92,11 @@ function isDarkTheme(id: unknown): id is DarkThemeId {
   return id === "slate" || id === "sumi";
 }
 
-export function isThemeId(id: unknown): id is ThemeId {
+function isThemeId(id: unknown): id is ThemeId {
   return isLightTheme(id) || isDarkTheme(id);
 }
 
-export function getThemePreset(id: ThemeId): ThemePreset {
+function getThemePreset(id: ThemeId): ThemePreset {
   return THEME_PRESETS.find((t) => t.id === id) ?? THEME_PRESETS[0];
 }
 

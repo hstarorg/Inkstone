@@ -17,7 +17,7 @@ const EMPTY_FRONTMATTER_REGEX = /^---(\r?\n)---(?:\r?\n|$)(\r?\n)*/;
 const LOOKS_LIKE_YAML_MAPPING_RE =
   /(?:^|\r?\n)[ \t]*[^#\s][^:\r\n]*:(?:[ \t]|$|\r?\n)/;
 
-export function detectLineEnding(text: string): LineEnding {
+function detectLineEnding(text: string): LineEnding {
   return text.includes("\r\n") ? "\r\n" : "\n";
 }
 

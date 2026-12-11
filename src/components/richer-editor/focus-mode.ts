@@ -7,7 +7,7 @@ interface FocusModeState {
   decorations: DecorationSet;
 }
 
-export const focusModePluginKey = new PluginKey<FocusModeState>("focusMode");
+const focusModePluginKey = new PluginKey<FocusModeState>("focusMode");
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
