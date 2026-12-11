@@ -15,6 +15,11 @@ export function SearchPalette({
   const [selected, setSelected] = useState(0);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeqRef = useRef(0);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useEffect(() => {
+    itemRefs.current[selected]?.scrollIntoView({ block: "nearest" });
+  }, [selected, hits]);
 
   useEffect(() => {
     if (debounce.current) clearTimeout(debounce.current);
@@ -70,7 +75,7 @@ export function SearchPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 pt-[14vh] backdrop-blur-[1px]"
+      className="print-hide fixed inset-0 z-[60] flex items-start justify-center bg-black/30 pt-[14vh] backdrop-blur-[1px]"
       onMouseDown={onClose}
     >
       <div
@@ -102,6 +107,9 @@ export function SearchPalette({
             hits.map((hit, index) => (
               <button
                 key={hit.path}
+                ref={(el) => {
+                  itemRefs.current[index] = el;
+                }}
                 type="button"
                 onClick={() => openHit(hit)}
                 onMouseEnter={() => setSelected(index)}

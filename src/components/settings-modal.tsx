@@ -38,8 +38,10 @@ function ToggleRow({
       </span>
       <span
         className={cn(
-          "flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors",
-          checked ? "bg-primary" : "bg-muted",
+          "flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 transition-colors",
+          checked
+            ? "border-primary bg-primary"
+            : "border-border bg-muted-foreground/25",
         )}
       >
         <span
@@ -128,7 +130,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="print-hide fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
+      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
       onMouseDown={onClose}
     >
       <div

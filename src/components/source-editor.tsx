@@ -36,8 +36,12 @@ export function SourceEditor({
           }
         }}
         placeholder="Write raw Markdown…"
-        style={{ maxWidth: "var(--editor-max-width, 70ch)" }}
-        className="mx-auto h-full w-full flex-1 resize-none bg-transparent px-8 py-8 font-mono text-[13.5px] leading-7 text-foreground focus:outline-none"
+        style={{
+          maxWidth: "var(--editor-max-width, 70ch)",
+          fontSize: "calc(var(--editor-font-size, 16px) * 0.875)",
+          lineHeight: "var(--editor-line-height, 1.75)",
+        }}
+        className="mx-auto h-full w-full flex-1 resize-none bg-transparent px-8 py-8 font-mono text-foreground focus:outline-none"
       />
     </div>
   );

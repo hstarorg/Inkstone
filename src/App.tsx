@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -26,12 +34,21 @@ import {
   type JSONContent,
   type RicherEditorHandle,
 } from "@/components/richer-editor";
-import { SearchPalette } from "@/components/search-palette";
-import { SettingsModal } from "@/components/settings-modal";
 import { SourceEditor } from "@/components/source-editor";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
 import { ThemePicker } from "@/components/theme-picker";
 import { VaultSwitcher } from "@/components/vault-switcher";
+
+const SearchPalette = lazy(() =>
+  import("@/components/search-palette").then((mod) => ({
+    default: mod.SearchPalette,
+  })),
+);
+const SettingsModal = lazy(() =>
+  import("@/components/settings-modal").then((mod) => ({
+    default: mod.SettingsModal,
+  })),
+);
 import { Button } from "@/components/ui/button";
 import { applyCjkSpacingToDoc } from "@/lib/cjk-spacing";
 import {
@@ -1676,6 +1693,28 @@ function App() {
     [vaultInfo?.path, activeDoc?.path],
   );
 
+  const scrollToHeadingAnchor = useCallback(
+    (docPath: string, anchor: string) => {
+      let slug: string;
+      try {
+        slug = decodeURIComponent(anchor).toLowerCase();
+      } catch {
+        slug = anchor.toLowerCase();
+      }
+      const targetTab = tabsRef.current[docPath];
+      if (!targetTab) return;
+      const match = extractOutline(targetTab.doc).find(
+        (h) =>
+          h.text.toLowerCase().replace(/\s+/g, "-") === slug ||
+          h.text.toLowerCase() === slug,
+      );
+      if (match) {
+        editorRef.current?.scrollToHeading(match.index);
+      }
+    },
+    [],
+  );
+
   const handleOpenRelativeLink = useCallback(
     (href: string) => {
       const vault = vaultRef.current;
@@ -1684,39 +1723,38 @@ function App() {
 
       const trimmed = href.trim();
       if (trimmed.startsWith("#")) {
-        const slug = decodeURIComponent(trimmed.slice(1)).toLowerCase();
-        const current = tabsRef.current[docPath];
-        if (!current) return;
-        const match = extractOutline(current.doc).find(
-          (h) =>
-            h.text.toLowerCase().replace(/\s+/g, "-") === slug ||
-            h.text.toLowerCase() === slug,
-        );
-        if (match) {
-          editorRef.current?.scrollToHeading(match.index);
-        }
+        scrollToHeadingAnchor(docPath, trimmed.slice(1));
         return;
       }
 
       const resolved = resolveVaultMarkdownLink(docPath, trimmed);
       if (resolved) {
-        void openDocument(vault, resolved.path);
+        void openDocument(vault, resolved.path).then(() => {
+          if (resolved.anchor) {
+            requestAnimationFrame(() =>
+              scrollToHeadingAnchor(resolved.path, resolved.anchor!),
+            );
+          }
+        });
       }
     },
-    [openDocument],
+    [openDocument, scrollToHeadingAnchor],
   );
 
   const headings = useMemo(() => {
-    if (!activeDoc) return [];
+    if (!outlineOpen || !activeDoc) return [];
     if (viewMode === "source") {
       return extractOutline(parseMarkdownDocument(activeDoc.rawMarkdown).doc);
     }
     return extractOutline(activeDoc.doc);
-  }, [activeDoc, viewMode]);
+  }, [activeDoc, outlineOpen, viewMode]);
 
   const readingStats = useMemo(
-    () => (activeDoc ? computeReadingStats(activeDoc.rawMarkdown) : undefined),
-    [activeDoc],
+    () =>
+      preferences.showStats && activeDoc
+        ? computeReadingStats(activeDoc.rawMarkdown)
+        : undefined,
+    [activeDoc, preferences.showStats],
   );
 
   const tabBarItems: TabBarItem[] = useMemo(
@@ -1738,12 +1776,14 @@ function App() {
     return (
       <div className="relative flex h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-foreground">
         {settingsOpen && (
-          <SettingsModal
-            preferences={preferences}
-            onUpdate={updatePreferences}
-            onReset={resetPreferences}
-            onClose={() => setSettingsOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <SettingsModal
+              preferences={preferences}
+              onUpdate={updatePreferences}
+              onReset={resetPreferences}
+              onClose={() => setSettingsOpen(false)}
+            />
+          </Suspense>
         )}
         <div className="absolute top-3 right-3 flex items-center gap-1">
           <ThemePicker
@@ -1820,19 +1860,23 @@ function App() {
   return (
     <div className="relative flex h-screen overflow-hidden bg-background text-foreground">
       {searchOpen && (
-        <SearchPalette
-          onOpen={(path) => void openDocument(vaultInfo.path, path)}
-          onClose={() => setSearchOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <SearchPalette
+            onOpen={(path) => void openDocument(vaultInfo.path, path)}
+            onClose={() => setSearchOpen(false)}
+          />
+        </Suspense>
       )}
 
       {settingsOpen && (
-        <SettingsModal
-          preferences={preferences}
-          onUpdate={updatePreferences}
-          onReset={resetPreferences}
-          onClose={() => setSettingsOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <SettingsModal
+            preferences={preferences}
+            onUpdate={updatePreferences}
+            onReset={resetPreferences}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </Suspense>
       )}
 
       {!zenMode && sidebarOpen && (
@@ -1882,7 +1926,9 @@ function App() {
             >
               <Search className="size-3.5" />
               <span className="flex-1 text-left">Search notes…</span>
-              <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">⌘K</kbd>
+              <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">
+                {IS_MAC ? "⌘K" : "Ctrl+K"}
+              </kbd>
             </button>
           </div>
 
@@ -1935,7 +1981,7 @@ function App() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {!zenMode && (
-          <header className="relative z-30 flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background px-3">
+          <header className="relative z-50 flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background px-3">
             <div className="flex min-w-0 items-center gap-2">
               <Button
                 variant="ghost"
@@ -2146,7 +2192,7 @@ function App() {
         )}
 
         {activeDoc?.conflict && (
-          <div className="flex items-center justify-between gap-3 border-b bg-amber-500/15 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
+          <div className="print-hide flex items-center justify-between gap-3 border-b bg-amber-500/15 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
             <div className="flex items-center gap-2">
               <AlertTriangle className="size-4 shrink-0" />
               <span>
@@ -2226,7 +2272,8 @@ function App() {
                     Select a note or create a new one
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Press ⌘K to search across all Markdown files
+                    Press {IS_MAC ? "⌘K" : "Ctrl+K"} to search across all
+                    Markdown files
                   </p>
                 </div>
                 <Button
