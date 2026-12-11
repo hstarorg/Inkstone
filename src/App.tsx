@@ -350,6 +350,16 @@ function App() {
       } catch (writeError) {
         const message = String(writeError);
         if (message.includes("CONFLICT:")) {
+          if (tabsRef.current[pending.path]) {
+            tabsRef.current = {
+              ...tabsRef.current,
+              [pending.path]: {
+                ...tabsRef.current[pending.path],
+                conflict: true,
+                dirty: true,
+              },
+            };
+          }
           setTabs((prev) => {
             const current = prev[pending.path];
             if (!current) return prev;
@@ -398,10 +408,28 @@ function App() {
     void getCurrentWindow()
       .onCloseRequested(async (event) => {
         event.preventDefault();
+        let shouldDestroy = true;
         try {
           await flushAllRef.current();
+          const conflicted = Object.values(tabsRef.current).filter(
+            (tab) => tab.conflict,
+          );
+          if (conflicted.length > 0) {
+            const names = conflicted
+              .map((tab) => `"${noteDisplayName(tab.path)}"`)
+              .join(", ");
+            const confirmed = window.confirm(
+              `${names} ${conflicted.length === 1 ? "has" : "have"} unresolved external changes. Quit anyway and discard unsaved edits?`,
+            );
+            if (!confirmed) {
+              shouldDestroy = false;
+              setActiveTabPath(conflicted[0].path);
+            }
+          }
         } finally {
-          await getCurrentWindow().destroy();
+          if (shouldDestroy) {
+            await getCurrentWindow().destroy();
+          }
         }
       })
       .then((fn) => {
@@ -499,8 +527,20 @@ function App() {
   );
 
   const closeTab = useCallback(
-    async (path: string) => {
+    async (path: string, skipConflictPrompt = false) => {
       await flushTabSave(path);
+      const tab = tabsRef.current[path];
+      if (!skipConflictPrompt && tab?.conflict) {
+        const confirmed = window.confirm(
+          `"${noteDisplayName(path)}" has unresolved external changes. Close tab and discard your unsaved edits?`,
+        );
+        if (!confirmed) {
+          setActiveTabPath(path);
+          return;
+        }
+        cancelPendingSave(path);
+      }
+
       const order = tabOrderRef.current;
       const idx = order.indexOf(path);
       if (idx === -1) return;
@@ -526,12 +566,25 @@ function App() {
         }
       }
     },
-    [flushTabSave],
+    [cancelPendingSave, flushTabSave],
   );
 
   const openVault = useCallback(
     async (path: string) => {
       await flushAllPendingSaves();
+      const conflicted = Object.values(tabsRef.current).filter(
+        (tab) => tab.conflict,
+      );
+      if (conflicted.length > 0) {
+        const confirmed = window.confirm(
+          `You have ${conflicted.length} open ${conflicted.length === 1 ? "note" : "notes"} with unresolved external changes. Switch folder and discard unsaved edits?`,
+        );
+        if (!confirmed) {
+          setActiveTabPath(conflicted[0].path);
+          return;
+        }
+        cancelPendingSave();
+      }
       setError(null);
       try {
         const info = await vaultApi.open(path);
@@ -557,7 +610,7 @@ function App() {
         setError(`Could not open folder: ${String(openError)}`);
       }
     },
-    [flushAllPendingSaves, openDocument],
+    [cancelPendingSave, flushAllPendingSaves, openDocument],
   );
 
   // Restore last opened vault on startup.
