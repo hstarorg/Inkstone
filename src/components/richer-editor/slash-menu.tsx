@@ -198,7 +198,12 @@ export const SlashCommand = Extension.create<
       Suggestion<SlashCommandItem>({
         editor: this.editor,
         char: "/",
-        allow: ({ editor }) => editor.isEditable && this.storage.enabled,
+        allow: ({ editor }) =>
+          editor.isEditable &&
+          this.storage.enabled &&
+          !editor.isActive("codeBlock") &&
+          !editor.isActive("tableCell") &&
+          !editor.isActive("tableHeader"),
         command: ({ editor, range, props }) => props.run(editor, range),
         items: ({ query }) => filterCommands(query),
         render: () => {

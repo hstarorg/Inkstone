@@ -39,16 +39,39 @@ export function createImageDropPaste(upload: UploadImage | undefined) {
       if (!upload) return [];
       const editor = this.editor;
 
-      const insertImages = (files: FileList | null | undefined): boolean => {
+      const insertImages = (
+        files: FileList | null | undefined,
+        dropPos?: number,
+      ): boolean => {
         if (!editor.isEditable) return false;
         const images = Array.from(files ?? []).filter((file) =>
           file.type.startsWith("image/"),
         );
         if (images.length === 0) return false;
         for (const file of images) {
-          void upload(file).then((src) => {
-            editor.chain().focus().setImage({ src }).run();
-          });
+          void upload(file)
+            .then((src) => {
+              if (editor.isDestroyed || !editor.isEditable) return;
+              if (typeof dropPos === "number") {
+                const clampedPos = Math.min(
+                  dropPos,
+                  editor.state.doc.content.size,
+                );
+                editor
+                  .chain()
+                  .focus()
+                  .insertContentAt(clampedPos, {
+                    type: "image",
+                    attrs: { src },
+                  })
+                  .run();
+              } else {
+                editor.chain().focus().setImage({ src }).run();
+              }
+            })
+            .catch((err) => {
+              console.error("Failed to save pasted/dropped image:", err);
+            });
         }
         return true;
       };
@@ -57,10 +80,23 @@ export function createImageDropPaste(upload: UploadImage | undefined) {
         new Plugin({
           key: new PluginKey("imageDropPaste"),
           props: {
-            handlePaste: (_view, event) =>
-              insertImages(event.clipboardData?.files),
-            handleDrop: (_view, event) =>
-              insertImages(event.dataTransfer?.files),
+            handlePaste: (_view, event) => {
+              const handled = insertImages(event.clipboardData?.files);
+              if (handled) event.preventDefault();
+              return handled;
+            },
+            handleDrop: (view, event) => {
+              const coords = view.posAtCoords({
+                left: event.clientX,
+                top: event.clientY,
+              });
+              const handled = insertImages(
+                event.dataTransfer?.files,
+                coords?.pos,
+              );
+              if (handled) event.preventDefault();
+              return handled;
+            },
           },
         }),
       ];

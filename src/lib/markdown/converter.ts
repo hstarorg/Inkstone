@@ -147,7 +147,7 @@ function convertTable(node: Table): JSONContent {
   const rows: JSONContent[] = node.children.map((row, rowIndex) => {
     const isHeader = rowIndex === 0;
     const cells: JSONContent[] = row.children.map((cell, colIndex) => {
-      const content = convertPhrasingList(cell.children, []);
+      const content = convertPhrasingList(cell.children, [], true);
       const align = aligns[colIndex] ?? null;
       const cellNode: JSONContent = {
         type: isHeader ? "tableHeader" : "tableCell",
@@ -307,7 +307,10 @@ function convertBlockNode(
     case "code": {
       const codeNode: JSONContent = {
         type: "codeBlock",
-        attrs: { language: node.lang ?? null },
+        attrs: {
+          language: node.lang ?? null,
+          meta: node.meta ?? null,
+        },
       };
       if (node.value.length > 0) {
         codeNode.content = [{ type: "text", text: node.value }];
@@ -337,6 +340,7 @@ function convertBlockNode(
 function convertPhrasingList(
   nodes: PhrasingContent[],
   marks: MarkSpec[],
+  inTableCell = false,
 ): JSONContent[] {
   const out: JSONContent[] = [];
 
@@ -355,19 +359,31 @@ function convertPhrasingList(
 
       case "strong":
         out.push(
-          ...convertPhrasingList(node.children, [...marks, { type: "bold" }]),
+          ...convertPhrasingList(
+            node.children,
+            [...marks, { type: "bold" }],
+            inTableCell,
+          ),
         );
         break;
 
       case "emphasis":
         out.push(
-          ...convertPhrasingList(node.children, [...marks, { type: "italic" }]),
+          ...convertPhrasingList(
+            node.children,
+            [...marks, { type: "italic" }],
+            inTableCell,
+          ),
         );
         break;
 
       case "delete":
         out.push(
-          ...convertPhrasingList(node.children, [...marks, { type: "strike" }]),
+          ...convertPhrasingList(
+            node.children,
+            [...marks, { type: "strike" }],
+            inTableCell,
+          ),
         );
         break;
 
@@ -382,6 +398,18 @@ function convertPhrasingList(
         break;
 
       case "link": {
+        if (node.children.length === 0) {
+          const markdown = stringifyMdastInline(node);
+          if (markdown) {
+            const rawNode: JSONContent = {
+              type: "rawInline",
+              attrs: { markdown },
+            };
+            if (marks.length > 0) rawNode.marks = [...marks];
+            out.push(rawNode);
+          }
+          break;
+        }
         const linkMark: MarkSpec = {
           type: "link",
           attrs: {
@@ -389,7 +417,13 @@ function convertPhrasingList(
             title: node.title ?? null,
           },
         };
-        out.push(...convertPhrasingList(node.children, [...marks, linkMark]));
+        out.push(
+          ...convertPhrasingList(
+            node.children,
+            [...marks, linkMark],
+            inTableCell,
+          ),
+        );
         break;
       }
 
@@ -409,18 +443,38 @@ function convertPhrasingList(
         break;
       }
 
-      case "break":
-        out.push({ type: "hardBreak" });
+      case "break": {
+        const breakNode: JSONContent = { type: "hardBreak" };
+        if (marks.length > 0) breakNode.marks = [...marks];
+        out.push(breakNode);
         break;
+      }
 
-      case "html":
-        out.push({ type: "rawInline", attrs: { markdown: node.value } });
+      case "html": {
+        if (inTableCell && /^<br\s*\/?>$/i.test(node.value.trim())) {
+          const breakNode: JSONContent = { type: "hardBreak" };
+          if (marks.length > 0) breakNode.marks = [...marks];
+          out.push(breakNode);
+        } else {
+          const rawNode: JSONContent = {
+            type: "rawInline",
+            attrs: { markdown: node.value },
+          };
+          if (marks.length > 0) rawNode.marks = [...marks];
+          out.push(rawNode);
+        }
         break;
+      }
 
       default: {
         const markdown = stringifyMdastInline(node);
         if (markdown) {
-          out.push({ type: "rawInline", attrs: { markdown } });
+          const rawNode: JSONContent = {
+            type: "rawInline",
+            attrs: { markdown },
+          };
+          if (marks.length > 0) rawNode.marks = [...marks];
+          out.push(rawNode);
         }
         break;
       }
@@ -618,14 +672,20 @@ function wrapWithBoundarySpaces(
   return result;
 }
 
-function serializeLeafInline(node: JSONContent): PhrasingContent[] {
+function serializeLeafInline(
+  node: JSONContent,
+  inTableCell = false,
+): PhrasingContent[] {
   if (node.type === "text") {
     const text = node.text ?? "";
     if (!text) return [];
     return [{ type: "text", value: text }];
   }
   if (node.type === "hardBreak") {
-    return [{ type: "break" }];
+    // GFM tables disallow raw newlines inside cells; serialize Shift-Enter as <br>.
+    return inTableCell
+      ? [{ type: "html", value: "<br>" }]
+      : [{ type: "break" }];
   }
   if (node.type === "image") {
     const img: Image = {
@@ -645,7 +705,10 @@ function serializeLeafInline(node: JSONContent): PhrasingContent[] {
   return [];
 }
 
-function serializeInlineNodes(nodes?: JSONContent[]): PhrasingContent[] {
+function serializeInlineNodes(
+  nodes?: JSONContent[],
+  inTableCell = false,
+): PhrasingContent[] {
   if (!nodes || nodes.length === 0) return [];
 
   interface AnnotatedNode {
@@ -667,7 +730,7 @@ function serializeInlineNodes(nodes?: JSONContent[]): PhrasingContent[] {
       const activeMark = current.marks[depth];
 
       if (!activeMark) {
-        out.push(...serializeLeafInline(current.node));
+        out.push(...serializeLeafInline(current.node, inTableCell));
         i += 1;
         continue;
       }
@@ -783,7 +846,7 @@ function serializeTable(node: JSONContent): Table {
           : (pmCell.content ?? []);
       return {
         type: "tableCell",
-        children: serializeInlineNodes(inlineSource),
+        children: serializeInlineNodes(inlineSource, true),
       };
     });
     return { type: "tableRow", children: cells };
@@ -907,7 +970,17 @@ function serializeBlockNode(node: JSONContent): RootContent | null {
         node.attrs.language.trim().length > 0
           ? node.attrs.language.trim()
           : null;
-      const code: Code = { type: "code", lang, value: text };
+      const meta =
+        typeof node.attrs?.meta === "string" &&
+        node.attrs.meta.trim().length > 0
+          ? node.attrs.meta.trim()
+          : null;
+      const code: Code = {
+        type: "code",
+        lang,
+        ...(meta ? { meta } : {}),
+        value: text,
+      };
       return code;
     }
 

@@ -1,3 +1,4 @@
+import { Extension } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import StarterKit from "@tiptap/starter-kit";
@@ -11,6 +12,20 @@ import {
 } from "./markdown-table";
 import { RawBlockBase, RawInline } from "./raw-markdown";
 
+const CodeBlockMeta = Extension.create({
+  name: "codeBlockMeta",
+  addGlobalAttributes() {
+    return [
+      {
+        types: ["codeBlock"],
+        attributes: {
+          meta: { default: null },
+        },
+      },
+    ];
+  },
+});
+
 export function createHeadlessMarkdownExtensions() {
   return [
     StarterKit.configure({
@@ -18,6 +33,7 @@ export function createHeadlessMarkdownExtensions() {
       underline: false,
       link: { openOnClick: false },
     }),
+    CodeBlockMeta,
     MarkdownCode,
     MarkdownTable,
     MarkdownTableRow,

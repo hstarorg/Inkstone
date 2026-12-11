@@ -159,11 +159,6 @@ const TABLE_ACTIONS: {
     label: "−Col",
     run: (e) => e.chain().focus().deleteColumn().run(),
   },
-  {
-    key: "header",
-    label: "Header",
-    run: (e) => e.chain().focus().toggleHeaderRow().run(),
-  },
 ];
 
 export function RicherEditorBubbleMenu({ editor }: { editor: Editor }) {
@@ -174,6 +169,20 @@ export function RicherEditorBubbleMenu({ editor }: { editor: Editor }) {
   useEffect(() => {
     linkOpenRef.current = linkOpen;
   }, [linkOpen]);
+
+  // Reset link editor if selection collapses or moves outside while open.
+  useEffect(() => {
+    if (!linkOpen) return;
+    const handleSelectionUpdate = () => {
+      if (editor.state.selection.empty && !editor.isActive("link")) {
+        setLinkOpen(false);
+      }
+    };
+    editor.on("selectionUpdate", handleSelectionUpdate);
+    return () => {
+      editor.off("selectionUpdate", handleSelectionUpdate);
+    };
+  }, [editor, linkOpen]);
 
   const state = useEditorState({
     editor,
@@ -243,6 +252,7 @@ export function RicherEditorBubbleMenu({ editor }: { editor: Editor }) {
       editor={editor}
       shouldShow={({ editor }) =>
         editor.isEditable &&
+        !editor.isActive("codeBlock") &&
         (linkOpenRef.current ||
           !editor.state.selection.empty ||
           editor.isActive("table"))
@@ -252,7 +262,14 @@ export function RicherEditorBubbleMenu({ editor }: { editor: Editor }) {
       {state.table && state.selectionEmpty && !linkOpen ? (
         tableControls
       ) : linkOpen ? (
-        <div className="flex items-center gap-0.5">
+        <div
+          className="flex items-center gap-0.5"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+              setLinkOpen(false);
+            }
+          }}
+        >
           <input
             autoFocus
             value={url}

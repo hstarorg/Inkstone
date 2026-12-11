@@ -7,8 +7,17 @@ import {
 
 const alignAttribute = {
   default: null as "left" | "center" | "right" | null,
-  parseHTML: (element: HTMLElement) =>
-    element.getAttribute("data-align") ?? element.style.textAlign ?? null,
+  parseHTML: (element: HTMLElement) => {
+    const raw = (
+      element.getAttribute("data-align") ||
+      element.style.textAlign ||
+      element.getAttribute("align") ||
+      ""
+    )
+      .trim()
+      .toLowerCase();
+    return raw === "left" || raw === "center" || raw === "right" ? raw : null;
+  },
   renderHTML: (attributes: Record<string, unknown>) =>
     attributes.align
       ? {

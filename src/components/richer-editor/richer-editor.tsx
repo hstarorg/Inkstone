@@ -53,6 +53,12 @@ import "./richer-editor.css";
 const lowlight = createLowlight(common);
 
 const CodeBlock = CodeBlockLowlight.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      meta: { default: null },
+    };
+  },
   addNodeView() {
     return ReactNodeViewRenderer(CodeBlockView);
   },
@@ -294,7 +300,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
       editor.commands.setSlashCommandEnabled(enableSlashMenu);
     }, [editor, smartTypography, autoCjkSpacing, enableSlashMenu]);
 
-    // Apply external reloads without emitting dirty change callbacks.
+    // Apply external reloads without emitting dirty change callbacks or triggering CJK auto-spacing.
     useEffect(() => {
       if (!editor || externalRevision === lastExternalRevisionRef.current) {
         return;
@@ -303,11 +309,40 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
       if (!externalValue) return;
       suppressingUpdateRef.current = true;
       try {
-        editor.commands.setContent(externalValue, { emitUpdate: false });
+        editor.commands.command(({ tr, dispatch }) => {
+          if (!dispatch) return true;
+          const nextDoc = editor.schema.nodeFromJSON(externalValue);
+          tr.replaceWith(0, tr.doc.content.size, nextDoc.content);
+          tr.setMeta("externalReload", true);
+          tr.setMeta("addToHistory", false);
+          dispatch(tr);
+          return true;
+        });
       } finally {
         suppressingUpdateRef.current = false;
       }
     }, [editor, externalRevision, externalValue]);
+
+    // Global keyboard listeners so Cmd/Ctrl+F and lightbox Esc work even when focus is on body in Read mode.
+    useEffect(() => {
+      const onWindowKeyDown = (event: KeyboardEvent) => {
+        if (event.isComposing) return;
+        if (
+          (event.metaKey || event.ctrlKey) &&
+          !event.altKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === "f"
+        ) {
+          event.preventDefault();
+          setSearchOpen(true);
+        } else if (event.key === "Escape" && lightbox) {
+          event.preventDefault();
+          setLightbox(null);
+        }
+      };
+      window.addEventListener("keydown", onWindowKeyDown);
+      return () => window.removeEventListener("keydown", onWindowKeyDown);
+    }, [lightbox]);
 
     useEffect(() => {
       if (!editor) return;
@@ -392,18 +427,6 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
           !editable && "inkstone-reading-view",
           className,
         )}
-        onKeyDown={(event) => {
-          if (
-            (event.metaKey || event.ctrlKey) &&
-            event.key.toLowerCase() === "f"
-          ) {
-            event.preventDefault();
-            setSearchOpen(true);
-          }
-          if (event.key === "Escape" && lightbox) {
-            setLightbox(null);
-          }
-        }}
       >
         {editor && editable && <RicherEditorBubbleMenu editor={editor} />}
         {editor && editable && (
@@ -416,6 +439,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
         {editor && searchOpen && (
           <SearchPanel
             editor={editor}
+            editable={editable}
             onClose={() => {
               setSearchOpen(false);
               if (editable) editor.commands.focus();

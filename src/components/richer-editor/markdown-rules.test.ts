@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { parsePropertyValue } from "@/components/frontmatter-bar";
 import { parseMarkdownBody } from "@/lib/markdown";
+import { computeInsertedSpaceOffsets } from "./cjk-spacing-extension";
 import { flattenBlocksToInline } from "./markdown-clipboard";
 import { CODE_INPUT_REGEX, CODE_PASTE_REGEX } from "./markdown-code";
 
@@ -53,5 +55,24 @@ describe("flattenBlocksToInline for TableCell paste safety", () => {
     expect(combinedText).toContain("bold");
     expect(combinedText).toContain("item 1");
     expect(combinedText).toContain("const x = 1;");
+  });
+});
+
+describe("P1 CjkAutoSpacing & Frontmatter helpers", () => {
+  it("computes exact single-space insertion offsets to preserve cursor position", () => {
+    expect(
+      computeInsertedSpaceOffsets("使用Inkstone写作", "使用 Inkstone 写作"),
+    ).toEqual([2, 10]);
+    expect(computeInsertedSpaceOffsets("已空格 ok", "已空格 ok")).toEqual([]);
+  });
+
+  it("parses frontmatter property values while preserving spaces and primitive types", () => {
+    expect(parsePropertyValue("My Multi Word Title", "Old")).toBe(
+      "My Multi Word Title",
+    );
+    expect(parsePropertyValue("a, b, c", ["a"])).toEqual(["a", "b", "c"]);
+    expect(parsePropertyValue("42", undefined)).toBe(42);
+    expect(parsePropertyValue("true", undefined)).toBe(true);
+    expect(parsePropertyValue("false", true)).toBe(false);
   });
 });

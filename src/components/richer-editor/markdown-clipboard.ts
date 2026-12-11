@@ -144,12 +144,27 @@ export const MarkdownClipboard = Extension.create({
             }
           },
           clipboardTextSerializer: (slice) => {
-            const content = slice.content.toJSON();
-            if (!content) {
+            const rawContent = slice.content.toJSON() as
+              JSONContent[] | null | undefined;
+            if (!rawContent || rawContent.length === 0) {
               return slice.content.textBetween(0, slice.content.size, "\n\n");
             }
+            const inlineTypes = new Set([
+              "text",
+              "image",
+              "rawInline",
+              "hardBreak",
+            ]);
+            const normalizedContent: JSONContent[] = rawContent.every((node) =>
+              inlineTypes.has(node.type ?? ""),
+            )
+              ? [{ type: "paragraph", content: rawContent }]
+              : rawContent;
             try {
-              return serializeMarkdownBody({ type: "doc", content }).trimEnd();
+              return serializeMarkdownBody({
+                type: "doc",
+                content: normalizedContent,
+              }).trimEnd();
             } catch {
               return slice.content.textBetween(0, slice.content.size, "\n\n");
             }

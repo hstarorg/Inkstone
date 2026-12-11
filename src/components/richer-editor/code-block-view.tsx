@@ -14,10 +14,12 @@ export function CodeBlockView({
 }: ReactNodeViewProps) {
   const [copied, setCopied] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const languages = (
-    extension.options.lowlight.listLanguages() as string[]
-  ).sort();
+  const languages = useMemo(
+    () => (extension.options.lowlight.listLanguages() as string[]).sort(),
+    [extension],
+  );
   const language = (node.attrs.language as string | null) ?? "";
+  const isCustomLanguage = language.length > 0 && !languages.includes(language);
 
   const lineCount = useMemo(() => {
     const text = node.textContent;
@@ -64,6 +66,7 @@ export function CodeBlockView({
               }
             >
               <option value="auto">plain</option>
+              {isCustomLanguage && <option value={language}>{language}</option>}
               {languages.map((lang) => (
                 <option key={lang} value={lang}>
                   {lang}

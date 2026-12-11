@@ -131,6 +131,7 @@ export const Search = Extension.create({
       replaceActive:
         (replacement) =>
         ({ state, dispatch }) => {
+          if (!this.editor.isEditable) return false;
           const pluginState = searchPluginKey.getState(state);
           if (!pluginState || pluginState.matches.length === 0) return false;
           const match = pluginState.matches[pluginState.activeIndex];
@@ -142,6 +143,7 @@ export const Search = Extension.create({
       replaceAll:
         (replacement) =>
         ({ state, dispatch }) => {
+          if (!this.editor.isEditable) return false;
           const pluginState = searchPluginKey.getState(state);
           if (!pluginState || pluginState.matches.length === 0) return false;
           if (dispatch) {

@@ -735,3 +735,45 @@ describe("P0 Markdown converter & frontmatter regressions", () => {
     expect(splitBad.parseError).not.toBeNull();
   });
 });
+
+describe("P1 Markdown round-trip regressions", () => {
+  it("preserves outer marks on rawInline/hardBreak, code block meta, and empty links", () => {
+    const raw = [
+      "Read **[spec][s]** and empty link [](https://example.com).",
+      "",
+      '```ts title="main.ts" showLineNumbers',
+      "export const ok = true;",
+      "```",
+      "",
+      "[s]: https://example.com/spec",
+      "",
+    ].join("\n");
+
+    const md1 = roundTrip(raw);
+    const md2 = roundTrip(md1);
+    expect(md1).toContain("**[spec][s]**");
+    expect(md1).toContain("[](https://example.com)");
+    expect(md1).toContain('```ts title="main.ts" showLineNumbers');
+    expect(md2).toBe(md1);
+  });
+
+  it("preserves line breaks inside GFM table cells as <br> idempotently", () => {
+    const raw = [
+      "| Col A | Col B |",
+      "| --- | --- |",
+      "| line 1<br>line 2 | **bold**<br>next |",
+      "",
+    ].join("\n");
+
+    const parsed = parseMarkdownDocument(raw);
+    const firstBodyCell =
+      parsed.doc.content?.[0]?.content?.[1]?.content?.[0]?.content;
+    expect(firstBodyCell?.some((n) => n.type === "hardBreak")).toBe(true);
+
+    const md1 = roundTrip(raw);
+    const md2 = roundTrip(md1);
+    expect(md1).toContain("line 1<br>line 2");
+    expect(md1).toContain("**bold**<br>next");
+    expect(md2).toBe(md1);
+  });
+});

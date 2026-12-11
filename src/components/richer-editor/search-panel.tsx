@@ -5,9 +5,11 @@ import { searchPluginKey } from "./search";
 
 export function SearchPanel({
   editor,
+  editable = true,
   onClose,
 }: {
   editor: Editor;
+  editable?: boolean;
   onClose: () => void;
 }) {
   const [term, setTerm] = useState("");
@@ -35,6 +37,7 @@ export function SearchPanel({
   }, [editor]);
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter") {
       event.preventDefault();
       if (event.shiftKey) {
@@ -51,7 +54,7 @@ export function SearchPanel({
 
   return (
     <div
-      className="absolute top-2 right-4 z-40 flex items-center gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md"
+      className="print-hide absolute top-2 right-4 z-40 flex items-center gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md"
       onKeyDown={handleKeyDown}
     >
       <div className="flex flex-col gap-1">
@@ -62,12 +65,14 @@ export function SearchPanel({
           placeholder="Find"
           className="h-7 w-44 rounded-md border bg-transparent px-2 text-sm focus:outline-none"
         />
-        <input
-          value={replacement}
-          onChange={(event) => setReplacement(event.target.value)}
-          placeholder="Replace"
-          className="h-7 w-44 rounded-md border bg-transparent px-2 text-sm focus:outline-none"
-        />
+        {editable && (
+          <input
+            value={replacement}
+            onChange={(event) => setReplacement(event.target.value)}
+            placeholder="Replace"
+            className="h-7 w-44 rounded-md border bg-transparent px-2 text-sm focus:outline-none"
+          />
+        )}
       </div>
       <div className="flex flex-col gap-1">
         <div className="flex items-center gap-1">
@@ -99,22 +104,24 @@ export function SearchPanel({
             <X className="size-4" />
           </button>
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => editor.commands.replaceActive(replacement)}
-            className="rounded-md px-2 py-0.5 text-xs hover:bg-accent hover:text-accent-foreground"
-          >
-            Replace
-          </button>
-          <button
-            type="button"
-            onClick={() => editor.commands.replaceAll(replacement)}
-            className="rounded-md px-2 py-0.5 text-xs hover:bg-accent hover:text-accent-foreground"
-          >
-            Replace all
-          </button>
-        </div>
+        {editable && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => editor.commands.replaceActive(replacement)}
+              className="rounded-md px-2 py-0.5 text-xs hover:bg-accent hover:text-accent-foreground"
+            >
+              Replace
+            </button>
+            <button
+              type="button"
+              onClick={() => editor.commands.replaceAll(replacement)}
+              className="rounded-md px-2 py-0.5 text-xs hover:bg-accent hover:text-accent-foreground"
+            >
+              Replace all
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
