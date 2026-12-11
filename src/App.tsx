@@ -1472,6 +1472,11 @@ function App() {
             onDelete={(path, name, isFolder) =>
               void handleDeleteEntry(path, name, isFolder)
             }
+            onReveal={(path) => {
+              void vaultApi
+                .revealEntry(vaultInfo.path, path)
+                .catch((err) => setError(String(err)));
+            }}
           />
 
           {error && (

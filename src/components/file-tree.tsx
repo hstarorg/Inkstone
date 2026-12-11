@@ -1,12 +1,14 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  Copy,
   FilePlus,
   FileText,
   Folder,
   FolderOpen,
   FolderPlus,
+  FolderSearch,
   Pencil,
   Trash2,
 } from "lucide-react";
@@ -18,6 +20,15 @@ export interface InlineCreateState {
   kind: "file" | "folder";
 }
 
+interface ContextMenuState {
+  x: number;
+  y: number;
+  target:
+    | { kind: "root" }
+    | { kind: "folder"; path: string; name: string }
+    | { kind: "file"; path: string; displayName: string; name: string };
+}
+
 function parentDirectory(path: string): string {
   const idx = path.lastIndexOf("/");
   return idx === -1 ? "" : path.slice(0, idx);
@@ -26,6 +37,13 @@ function parentDirectory(path: string): string {
 function baseName(path: string): string {
   const idx = path.lastIndexOf("/");
   return idx === -1 ? path : path.slice(idx + 1);
+}
+
+function revealLabel(): string {
+  const platform = navigator.platform || "";
+  if (/Mac/i.test(platform)) return "Reveal in Finder";
+  if (/Win/i.test(platform)) return "Show in Explorer";
+  return "Show in file manager";
 }
 
 export function FileTree({
@@ -39,6 +57,7 @@ export function FileTree({
   onRename,
   onMove,
   onDelete,
+  onReveal,
 }: {
   nodes: TreeNode[];
   activePath: string | null;
@@ -54,6 +73,7 @@ export function FileTree({
   onRename: (oldPath: string, newName: string, isFolder: boolean) => void;
   onMove: (oldPath: string, targetFolder: string) => void;
   onDelete: (path: string, displayName: string, isFolder: boolean) => void;
+  onReveal: (path?: string) => void;
 }) {
   const [userExpanded, setUserExpanded] = useState<Map<string, boolean>>(
     () => new Map(),
@@ -62,6 +82,40 @@ export function FileTree({
   const [renameValue, setRenameValue] = useState("");
   const [createValue, setCreateValue] = useState("");
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onPointerDown = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", close);
+    };
+  }, [contextMenu]);
+
+  const openContextMenu = (
+    event: React.MouseEvent,
+    target: ContextMenuState["target"],
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const menuWidth = 204;
+    const menuHeight = target.kind === "folder" ? 210 : 155;
+    const x = Math.min(event.clientX, window.innerWidth - menuWidth - 8);
+    const y = Math.min(event.clientY, window.innerHeight - menuHeight - 8);
+    setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), target });
+  };
 
   const revealedAncestors = useMemo(() => {
     const pathsToReveal: string[] = [];
@@ -173,6 +227,13 @@ export function FileTree({
           <div key={node.path}>
             <div
               draggable={!isRenaming}
+              onContextMenu={(event) =>
+                openContextMenu(event, {
+                  kind: "folder",
+                  path: node.path,
+                  name: node.name,
+                })
+              }
               onDragStart={(event) => {
                 event.dataTransfer.setData("text/inkstone-path", node.path);
                 event.dataTransfer.effectAllowed = "move";
@@ -319,6 +380,14 @@ export function FileTree({
         <div
           key={node.path}
           draggable={!isRenaming}
+          onContextMenu={(event) =>
+            openContextMenu(event, {
+              kind: "file",
+              path: node.path,
+              displayName: node.displayName,
+              name: baseName(node.path),
+            })
+          }
           onDragStart={(event) => {
             event.dataTransfer.setData("text/inkstone-path", node.path);
             event.dataTransfer.effectAllowed = "move";
@@ -399,6 +468,7 @@ export function FileTree({
         "flex-1 overflow-y-auto px-2 py-1.5",
         dragOverFolder === "" && "bg-sidebar-accent/30",
       )}
+      onContextMenu={(event) => openContextMenu(event, { kind: "root" })}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("text/inkstone-path")) {
           event.preventDefault();
@@ -424,6 +494,134 @@ export function FileTree({
         </p>
       ) : (
         renderNodes(nodes, 0)
+      )}
+
+      {contextMenu && (
+        <div
+          ref={menuRef}
+          role="menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          className="fixed z-50 w-52 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
+        >
+          {(contextMenu.target.kind === "root" ||
+            contextMenu.target.kind === "folder") && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const dir =
+                    contextMenu.target.kind === "folder"
+                      ? contextMenu.target.path
+                      : "";
+                  setContextMenu(null);
+                  setCreateValue("");
+                  onStartCreateInFolder(dir, "file");
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
+              >
+                <FilePlus className="size-3.5 text-muted-foreground" />
+                <span>New note</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const dir =
+                    contextMenu.target.kind === "folder"
+                      ? contextMenu.target.path
+                      : "";
+                  setContextMenu(null);
+                  setCreateValue("");
+                  onStartCreateInFolder(dir, "folder");
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
+              >
+                <FolderPlus className="size-3.5 text-muted-foreground" />
+                <span>
+                  {contextMenu.target.kind === "folder"
+                    ? "New subfolder"
+                    : "New folder"}
+                </span>
+              </button>
+              <div className="my-1 h-px bg-border" />
+            </>
+          )}
+
+          {contextMenu.target.kind !== "root" && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.target;
+                  setContextMenu(null);
+                  if (target.kind === "folder") {
+                    startRename(target.path, target.name);
+                  } else if (target.kind === "file") {
+                    startRename(target.path, target.displayName);
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
+              >
+                <Pencil className="size-3.5 text-muted-foreground" />
+                <span>Rename</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.target;
+                  setContextMenu(null);
+                  if (target.kind !== "root") {
+                    void navigator.clipboard.writeText(target.path);
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
+              >
+                <Copy className="size-3.5 text-muted-foreground" />
+                <span>Copy relative path</span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.target;
+              setContextMenu(null);
+              onReveal(target.kind === "root" ? undefined : target.path);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
+          >
+            <FolderSearch className="size-3.5 text-muted-foreground" />
+            <span>{revealLabel()}</span>
+          </button>
+
+          {contextMenu.target.kind !== "root" && (
+            <>
+              <div className="my-1 h-px bg-border" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.target;
+                  setContextMenu(null);
+                  if (target.kind === "folder") {
+                    onDelete(target.path, target.name, true);
+                  } else if (target.kind === "file") {
+                    onDelete(target.path, target.name, false);
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-destructive hover:bg-destructive/10"
+              >
+                <Trash2 className="size-3.5" />
+                <span>Move to Trash</span>
+              </button>
+            </>
+          )}
+        </div>
       )}
     </div>
   );

@@ -7,6 +7,7 @@ mod watcher;
 
 use std::path::PathBuf;
 use tauri::Manager;
+use tauri_plugin_opener::OpenerExt;
 
 fn allow_vault_assets(app: &tauri::AppHandle, vault_path: &str) {
     let _ = app
@@ -132,6 +133,19 @@ fn entry_delete(
 }
 
 #[tauri::command]
+fn entry_reveal(app: tauri::AppHandle, vault: String, path: Option<String>) -> Result<(), String> {
+    let target = match path.as_deref() {
+        Some(rel) if !rel.is_empty() => {
+            paths::resolve_vault_path(std::path::Path::new(&vault), rel)?
+        }
+        _ => std::fs::canonicalize(&vault).map_err(|err| err.to_string())?,
+    };
+    app.opener()
+        .reveal_item_in_dir(&target)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 fn asset_save(
     vault_watcher: tauri::State<watcher::VaultWatcher>,
     vault: String,
@@ -172,6 +186,7 @@ pub fn run() {
             folder_create,
             entry_rename,
             entry_delete,
+            entry_reveal,
             asset_save,
             search_docs,
         ])

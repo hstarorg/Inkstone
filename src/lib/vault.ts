@@ -86,6 +86,8 @@ export const vaultApi = {
     invoke<string>("entry_rename", { vault, oldPath, newPath }),
   deleteEntry: (vault: string, path: string) =>
     invoke<void>("entry_delete", { vault, path }),
+  revealEntry: (vault: string, path?: string | null) =>
+    invoke<void>("entry_reveal", { vault, path: path ?? null }),
   saveAsset: (vault: string, docPath: string, data: string, ext: string) =>
     invoke<string>("asset_save", { vault, docPath, data, ext }),
   searchDocs: (query: string, limit = 30) =>
