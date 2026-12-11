@@ -12,6 +12,7 @@ interface SearchPluginState {
   term: string;
   matches: Match[];
   activeIndex: number;
+  hasJumped: boolean;
   decorations: DecorationSet;
 }
 
@@ -34,15 +35,42 @@ function findMatches(doc: PMNode, term: string): Match[] {
   const matches: Match[] = [];
   if (!term) return matches;
   const query = term.toLowerCase();
+
+  // Search per textblock so matches spanning marks (e.g. `**bold** text`) are found.
   doc.descendants((node, pos) => {
-    if (!node.isText || !node.text) return;
-    const text = node.text.toLowerCase();
-    let index = text.indexOf(query);
+    if (!node.isTextblock) return;
+    let combined = "";
+    const posMap: number[] = [];
+
+    node.descendants((child, childOffset) => {
+      if (child.isText && child.text) {
+        const startPos = pos + 1 + childOffset;
+        for (let i = 0; i < child.text.length; i += 1) {
+          posMap.push(startPos + i);
+        }
+        combined += child.text;
+      } else if (child.isInline) {
+        // Non-text inline atoms (image, hardBreak, rawInline) act as word boundaries.
+        posMap.push(-1);
+        combined += "\uFFFC";
+      }
+      return false;
+    });
+
+    if (!combined) return false;
+    const lower = combined.toLowerCase();
+    let index = lower.indexOf(query);
     while (index !== -1) {
-      matches.push({ from: pos + index, to: pos + index + query.length });
-      index = text.indexOf(query, index + query.length);
+      const from = posMap[index];
+      const endPos = posMap[index + query.length - 1];
+      if (from !== -1 && endPos !== -1) {
+        matches.push({ from, to: endPos + 1 });
+      }
+      index = lower.indexOf(query, index + query.length);
     }
+    return false;
   });
+
   return matches;
 }
 
@@ -50,6 +78,7 @@ function buildState(
   doc: PMNode,
   term: string,
   activeIndex: number,
+  hasJumped: boolean,
 ): SearchPluginState {
   const matches = findMatches(doc, term);
   const clamped = matches.length
@@ -66,7 +95,7 @@ function buildState(
       }),
     ),
   );
-  return { term, matches, activeIndex: clamped, decorations };
+  return { term, matches, activeIndex: clamped, hasJumped, decorations };
 }
 
 function jumpToMatch(index: number) {
@@ -84,7 +113,7 @@ function jumpToMatch(index: number) {
     const match = pluginState.matches[target];
     if (dispatch) {
       const tr = state.tr
-        .setMeta(searchPluginKey, { activeIndex: target })
+        .setMeta(searchPluginKey, { activeIndex: target, hasJumped: true })
         .setSelection(TextSelection.create(state.doc, match.from, match.to))
         .scrollIntoView();
       dispatch(tr);
@@ -119,7 +148,10 @@ export const Search = Extension.create({
         ({ state, dispatch }) => {
           const pluginState = searchPluginKey.getState(state);
           if (!pluginState) return false;
-          return jumpToMatch(pluginState.activeIndex + 1)({ state, dispatch });
+          const nextIdx = pluginState.hasJumped
+            ? pluginState.activeIndex + 1
+            : pluginState.activeIndex;
+          return jumpToMatch(nextIdx)({ state, dispatch });
         },
       findPrevious:
         () =>
@@ -163,18 +195,29 @@ export const Search = Extension.create({
       new Plugin<SearchPluginState>({
         key: searchPluginKey,
         state: {
-          init: (_, state) => buildState(state.doc, "", 0),
+          init: (_, state) => buildState(state.doc, "", 0, false),
           apply: (tr, value, _oldState, newState) => {
             const meta = tr.getMeta(searchPluginKey) as
-              { term?: string; activeIndex?: number } | undefined;
+              | { term?: string; activeIndex?: number; hasJumped?: boolean }
+              | undefined;
             if (meta?.term !== undefined) {
-              return buildState(newState.doc, meta.term, 0);
+              return buildState(newState.doc, meta.term, 0, false);
             }
             if (meta?.activeIndex !== undefined) {
-              return buildState(newState.doc, value.term, meta.activeIndex);
+              return buildState(
+                newState.doc,
+                value.term,
+                meta.activeIndex,
+                meta.hasJumped ?? value.hasJumped,
+              );
             }
             if (tr.docChanged && value.term) {
-              return buildState(newState.doc, value.term, value.activeIndex);
+              return buildState(
+                newState.doc,
+                value.term,
+                value.activeIndex,
+                value.hasJumped,
+              );
             }
             return value;
           },

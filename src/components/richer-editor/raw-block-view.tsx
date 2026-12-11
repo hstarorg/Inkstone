@@ -2,7 +2,8 @@ import { useState } from "react";
 import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react";
 import { Code2 } from "lucide-react";
 
-const HTML_COMMENT_RE = /^\s*<!--[\s\S]*-->\s*$/;
+// Match only blocks composed exclusively of HTML comments so visible HTML between comments is never hidden.
+export const HTML_COMMENT_RE = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)+$/;
 
 export function RawBlockView({
   node,

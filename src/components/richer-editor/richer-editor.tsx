@@ -240,7 +240,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
       ],
       content: defaultValue,
       editable,
-      autofocus: autofocus && editable ? "end" : false,
+      autofocus: false,
       editorProps: {
         attributes: {
           class: cn(
@@ -285,6 +285,17 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
         onChangeRef.current?.(editor.getJSON());
       },
     });
+
+    // Only autofocus when no other input (e.g. inline rename in FileTree) owns focus.
+    const didAutofocusRef = useRef(false);
+    useEffect(() => {
+      if (!editor || didAutofocusRef.current) return;
+      didAutofocusRef.current = true;
+      if (!autofocus || !editable) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
+      editor.commands.focus("end");
+    }, [editor, autofocus, editable]);
 
     // Synchronize edit vs reading mode in place without remounting or marking dirty.
     useEffect(() => {
@@ -473,7 +484,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
         )}
         {lightbox && (
           <div
-            className="print-hide fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
+            className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
             onClick={() => setLightbox(null)}
           >
             <button

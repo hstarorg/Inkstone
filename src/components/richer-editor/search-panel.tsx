@@ -54,7 +54,7 @@ export function SearchPanel({
 
   return (
     <div
-      className="print-hide absolute top-2 right-4 z-40 flex items-center gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md"
+      className="print-hide absolute top-2 right-4 z-30 flex items-center gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md"
       onKeyDown={handleKeyDown}
     >
       <div className="flex flex-col gap-1">

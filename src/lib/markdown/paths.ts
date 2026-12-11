@@ -83,11 +83,15 @@ export function resolveVaultImagePath(
     return null;
   }
 
+  // Strip URL query strings and fragments (e.g. `#gh-dark-mode-only`) before resolving disk path.
+  const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0];
+  if (!withoutQueryOrHash) return null;
+
   let decoded: string;
   try {
-    decoded = decodeURI(trimmed);
+    decoded = decodeURI(withoutQueryOrHash);
   } catch {
-    decoded = trimmed;
+    decoded = withoutQueryOrHash;
   }
 
   const docSegments = docRelPath.replace(/\\/g, "/").split("/").filter(Boolean);

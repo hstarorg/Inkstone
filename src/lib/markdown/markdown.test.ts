@@ -580,6 +580,16 @@ describe("Relative image paths, outline, and reading stats", () => {
       resolveVaultImagePath("/vault", "README.md", "./img/a%20b.png"),
     ).toBe("/vault/img/a b.png");
     expect(
+      resolveVaultImagePath(
+        "/vault",
+        "docs/spec.md",
+        "../assets/diagram.png#gh-dark-mode-only",
+      ),
+    ).toBe("/vault/assets/diagram.png");
+    expect(
+      resolveVaultImagePath("/vault", "README.md", "./assets/logo.png?v=2"),
+    ).toBe("/vault/assets/logo.png");
+    expect(
       resolveVaultImagePath("/vault", "README.md", "../../etc/passwd"),
     ).toBeNull();
     expect(

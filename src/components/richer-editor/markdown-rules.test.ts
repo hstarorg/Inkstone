@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { parsePropertyValue } from "@/components/frontmatter-bar";
+import { spaceCjkLatin } from "@/lib/cjk-spacing";
 import { parseMarkdownBody } from "@/lib/markdown";
 import { computeInsertedSpaceOffsets } from "./cjk-spacing-extension";
 import { flattenBlocksToInline } from "./markdown-clipboard";
 import { CODE_INPUT_REGEX, CODE_PASTE_REGEX } from "./markdown-code";
+import { HTML_COMMENT_RE } from "./raw-block-view";
 
 describe("MarkdownCode input/paste regexes", () => {
   it("does not consume the character preceding an inline code span", () => {
@@ -74,5 +76,17 @@ describe("P1 CjkAutoSpacing & Frontmatter helpers", () => {
     expect(parsePropertyValue("42", undefined)).toBe(42);
     expect(parsePropertyValue("true", undefined)).toBe(true);
     expect(parsePropertyValue("false", true)).toBe(false);
+  });
+
+  it("matches only pure HTML comment blocks and keeps URL-adjacent CJK spacing accurate", () => {
+    expect(HTML_COMMENT_RE.test("<!-- note -->")).toBe(true);
+    expect(HTML_COMMENT_RE.test("<!-- a -->\n<!-- b -->")).toBe(true);
+    expect(HTML_COMMENT_RE.test("<!-- a --><div>visible</div><!-- b -->")).toBe(
+      false,
+    );
+
+    expect(spaceCjkLatin("访问https://example.com后使用Inkstone写作")).toBe(
+      "访问https://example.com后使用 Inkstone 写作",
+    );
   });
 });
