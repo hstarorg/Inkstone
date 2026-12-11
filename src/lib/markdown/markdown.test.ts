@@ -9,6 +9,7 @@ import {
   resolveVaultImagePath,
   resolveVaultMarkdownLink,
   serializeMarkdownDocument,
+  splitFrontmatter,
 } from "./index";
 
 const schema = getSchema(createHeadlessMarkdownExtensions());
@@ -622,5 +623,115 @@ describe("Relative image paths, outline, and reading stats", () => {
       resolveVaultMarkdownLink("README.md", "https://example.com/a.md"),
     ).toBeNull();
     expect(resolveVaultMarkdownLink("README.md", "./image.png")).toBeNull();
+  });
+});
+
+describe("P0 Markdown converter & frontmatter regressions", () => {
+  it("preserves checkboxes in mixed task/bullet lists and ordered task lists idempotently", () => {
+    const mixed = "- [x] Done\n- Plain note\n- [ ] Todo\n";
+    const parsedMixed = parseMarkdownDocument(mixed);
+    expect(parsedMixed.doc.content?.map((n) => n.type)).toEqual([
+      "taskList",
+      "bulletList",
+      "taskList",
+    ]);
+
+    const md1 = roundTrip(mixed);
+    const md2 = roundTrip(md1);
+    expect(md1).toContain("[x] Done");
+    expect(md1).toContain("Plain note");
+    expect(md1).toContain("[ ] Todo");
+    expect(md2).toBe(md1);
+
+    const preserved1 = serializeMarkdownDocument({
+      doc: parsedMixed.doc,
+      rawFrontmatter: null,
+      frontmatterData: {},
+      frontmatterDirty: false,
+      lineEnding: "\n",
+      blockMap: parsedMixed.blockMap,
+    });
+    const reparsedPreserved = parseMarkdownDocument(preserved1);
+    expect(reparsedPreserved.doc.content?.map((n) => n.type)).toEqual([
+      "taskList",
+      "bulletList",
+      "taskList",
+    ]);
+
+    const orderedTasks = "1. [x] Step one\n2. [ ] Step two\n";
+    const ord1 = roundTrip(orderedTasks);
+    const ord2 = roundTrip(ord1);
+    expect(ord1).toContain("[x] Step one");
+    expect(ord1).toContain("[ ] Step two");
+    expect(ord2).toBe(ord1);
+  });
+
+  it("keeps adjacent lists separate during block-level preservation after deleting an intervening block", () => {
+    const raw =
+      "- bullet item\n\nMiddle paragraph.\n\n- [x] task item\n\n1. first\n\nAnother break.\n\n5. fifth\n";
+    const parsed = parseMarkdownDocument(raw);
+    const editedDoc = structuredClone(parsed.doc);
+    // Remove both intervening paragraphs so bulletList touches taskList and orderedList(1) touches orderedList(5).
+    editedDoc.content = (editedDoc.content ?? []).filter(
+      (block) => block.type !== "paragraph",
+    );
+
+    const out = serializeMarkdownDocument({
+      doc: editedDoc,
+      rawFrontmatter: null,
+      frontmatterData: {},
+      frontmatterDirty: false,
+      lineEnding: "\n",
+      blockMap: parsed.blockMap,
+    });
+    const reparsed = parseMarkdownDocument(out);
+    expect(reparsed.doc.content?.map((b) => b.type)).toEqual([
+      "bulletList",
+      "taskList",
+      "orderedList",
+      "orderedList",
+    ]);
+    expect(reparsed.doc.content?.[3]?.attrs?.start).toBe(5);
+  });
+
+  it("does not duplicate container prefixes for multi-line raw blocks inside blockquotes", () => {
+    const raw = '> [ref]: https://example.com\n>   "Title"\n';
+    const md1 = roundTrip(raw);
+    const md2 = roundTrip(md1);
+    const md3 = roundTrip(md2);
+    expect(md2).toBe(md1);
+    expect(md3).toBe(md1);
+    expect(md1).not.toContain("> >");
+  });
+
+  it("does not hijack leading horizontal rules as YAML frontmatter", () => {
+    const hrWithBlank = "---\n\nHello world\n\n---\n";
+    const split1 = splitFrontmatter(hrWithBlank);
+    expect(split1.rawFrontmatter).toBeNull();
+    expect(split1.parseError).toBeNull();
+    expect(split1.body).toBe(hrWithBlank);
+
+    const hrWithColonAfterBlank = "---\n\nNote: important\n\n---\n";
+    const split2 = splitFrontmatter(hrWithColonAfterBlank);
+    expect(split2.rawFrontmatter).toBeNull();
+    expect(split2.parseError).toBeNull();
+
+    const hrWithPlainProse = "---\nHello world\n---\n";
+    const split3 = splitFrontmatter(hrWithPlainProse);
+    expect(split3.rawFrontmatter).toBeNull();
+    expect(split3.parseError).toBeNull();
+    expect(split3.body).toBe(hrWithPlainProse);
+
+    // Real YAML frontmatter and malformed YAML mappings are still detected properly.
+    const validFm = "---\ntitle: Inkstone\n---\n\nBody\n";
+    const splitValid = splitFrontmatter(validFm);
+    expect(splitValid.rawFrontmatter).not.toBeNull();
+    expect(splitValid.data).toEqual({ title: "Inkstone" });
+    expect(splitValid.parseError).toBeNull();
+
+    const malformedFm = "---\ntitle: [unclosed\n---\n\nBody\n";
+    const splitBad = splitFrontmatter(malformedFm);
+    expect(splitBad.rawFrontmatter).not.toBeNull();
+    expect(splitBad.parseError).not.toBeNull();
   });
 });

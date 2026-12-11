@@ -10,8 +10,12 @@ export interface FrontmatterSplit {
   parseError: string | null;
 }
 
-const FRONTMATTER_REGEX = /^---(\r?\n)([\s\S]*?)(\r?\n)---(?:\r?\n|$)(\r?\n)*/;
+// Line 2 must not be blank so a leading horizontal rule (`---\n\n...`) is not hijacked as frontmatter.
+const FRONTMATTER_REGEX =
+  /^---(\r?\n)(?![ \t]*\r?\n)([\s\S]*?)(\r?\n)---(?:\r?\n|$)(\r?\n)*/;
 const EMPTY_FRONTMATTER_REGEX = /^---(\r?\n)---(?:\r?\n|$)(\r?\n)*/;
+const LOOKS_LIKE_YAML_MAPPING_RE =
+  /(?:^|\r?\n)[ \t]*[^#\s][^:\r\n]*:(?:[ \t]|$|\r?\n)/;
 
 export function detectLineEnding(text: string): LineEnding {
   return text.includes("\r\n") ? "\r\n" : "\n";
@@ -53,6 +57,15 @@ export function splitFrontmatter(raw: string): FrontmatterSplit {
       return { rawFrontmatter, data: {}, body, lineEnding, parseError: null };
     }
     if (typeof parsed !== "object" || Array.isArray(parsed)) {
+      if (!LOOKS_LIKE_YAML_MAPPING_RE.test(yamlSource)) {
+        return {
+          rawFrontmatter: null,
+          data: {},
+          body: raw,
+          lineEnding,
+          parseError: null,
+        };
+      }
       return {
         rawFrontmatter,
         data: {},
@@ -69,6 +82,15 @@ export function splitFrontmatter(raw: string): FrontmatterSplit {
       parseError: null,
     };
   } catch (error) {
+    if (!LOOKS_LIKE_YAML_MAPPING_RE.test(yamlSource)) {
+      return {
+        rawFrontmatter: null,
+        data: {},
+        body: raw,
+        lineEnding,
+        parseError: null,
+      };
+    }
     return {
       rawFrontmatter,
       data: {},

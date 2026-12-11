@@ -15,8 +15,9 @@ declare module "@tiptap/core" {
   }
 }
 
-const INPUT_REGEX = /(?:^|[^`])(`([^`]+)`)$/;
-const PASTE_REGEX = /(?:^|[^`])(`([^`]+)`)/g;
+// Lookbehind avoids capturing the preceding character, which markInputRule would otherwise delete.
+export const CODE_INPUT_REGEX = /(?<!`)(`([^`]+)`)$/;
+export const CODE_PASTE_REGEX = /(?<!`)(`([^`]+)`)(?!`)/g;
 
 // Custom inline code mark with `excludes: ""` so Markdown constructs like
 // `[`code`](url)` and `**`code`**` survive ProseMirror schema validation.
@@ -60,7 +61,7 @@ export const MarkdownCode = Mark.create({
   addInputRules() {
     return [
       markInputRule({
-        find: INPUT_REGEX,
+        find: CODE_INPUT_REGEX,
         type: this.type,
       }),
     ];
@@ -69,7 +70,7 @@ export const MarkdownCode = Mark.create({
   addPasteRules() {
     return [
       markPasteRule({
-        find: PASTE_REGEX,
+        find: CODE_PASTE_REGEX,
         type: this.type,
       }),
     ];
