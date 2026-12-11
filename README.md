@@ -75,6 +75,7 @@ pnpm tauri dev
 | `Cmd/Ctrl + F`             | Find & replace in current note    |
 | `Cmd/Ctrl + N`             | New Markdown note                 |
 | `Cmd/Ctrl + S`             | Flush save immediately            |
+| `Cmd/Ctrl + ,`             | Open Preferences                  |
 
 ## Docs & roadmap
 

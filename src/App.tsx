@@ -15,9 +15,11 @@ import {
   PanelLeft,
   Pencil,
   Search,
+  Settings,
 } from "lucide-react";
 import { FileTree, type InlineCreateState } from "@/components/file-tree";
 import { FrontmatterBar } from "@/components/frontmatter-bar";
+import { NoteActionsMenu } from "@/components/note-actions-menu";
 import { OutlinePanel } from "@/components/outline-panel";
 import {
   RicherEditor,
@@ -25,10 +27,12 @@ import {
   type RicherEditorHandle,
 } from "@/components/richer-editor";
 import { SearchPalette } from "@/components/search-palette";
+import { SettingsModal } from "@/components/settings-modal";
 import { SourceEditor } from "@/components/source-editor";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
 import { ThemePicker } from "@/components/theme-picker";
 import { Button } from "@/components/ui/button";
+import { applyCjkSpacingToDoc } from "@/lib/cjk-spacing";
 import {
   computeReadingStats,
   extractOutline,
@@ -38,6 +42,13 @@ import {
   type BlockPreservationMap,
   type LineEnding,
 } from "@/lib/markdown";
+import {
+  applyTypographyPreferences,
+  DEFAULT_PREFERENCES,
+  loadPreferences,
+  savePreferences,
+  type EditorPreferences,
+} from "@/lib/preferences";
 import {
   applyThemeToDocument,
   loadThemePreference,
@@ -160,11 +171,15 @@ function App() {
   const [zenMode, setZenMode] = useState(false);
   const [activeHeadingIdx, setActiveHeadingIdx] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(
     null,
   );
   const [themePref, setThemePref] = useState<ThemePreference>(() =>
     loadThemePreference(),
+  );
+  const [preferences, setPreferences] = useState<EditorPreferences>(() =>
+    loadPreferences(),
   );
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -179,6 +194,8 @@ function App() {
   const viewModeRef = useRef<ViewMode>(viewMode);
   const zenModeRef = useRef<boolean>(zenMode);
   const searchOpenRef = useRef<boolean>(searchOpen);
+  const settingsOpenRef = useRef<boolean>(settingsOpen);
+  const preferencesRef = useRef<EditorPreferences>(preferences);
   const preZenPanelsRef = useRef<{ sidebar: boolean; outline: boolean }>({
     sidebar: true,
     outline: false,
@@ -213,6 +230,24 @@ function App() {
   useEffect(() => {
     searchOpenRef.current = searchOpen;
   }, [searchOpen]);
+
+  useEffect(() => {
+    settingsOpenRef.current = settingsOpen;
+  }, [settingsOpen]);
+
+  useEffect(() => {
+    preferencesRef.current = preferences;
+    applyTypographyPreferences(preferences);
+    savePreferences(preferences);
+  }, [preferences]);
+
+  const updatePreferences = useCallback((patch: Partial<EditorPreferences>) => {
+    setPreferences((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const resetPreferences = useCallback(() => {
+    setPreferences(DEFAULT_PREFERENCES);
+  }, []);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -621,10 +656,18 @@ function App() {
       if (
         event.key === "Escape" &&
         zenModeRef.current &&
-        !searchOpenRef.current
+        !searchOpenRef.current &&
+        !settingsOpenRef.current
       ) {
         event.preventDefault();
         toggleZenMode();
+        return;
+      }
+
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.key === ",") {
+        event.preventDefault();
+        setSettingsOpen((open) => !open);
         return;
       }
 
@@ -641,7 +684,6 @@ function App() {
         return;
       }
 
-      const mod = event.metaKey || event.ctrlKey;
       if (!mod) return;
       const key = event.key.toLowerCase();
 
@@ -734,7 +776,9 @@ function App() {
           frontmatterData: current.frontmatterData,
           frontmatterDirty: current.frontmatterDirty,
           lineEnding: current.lineEnding,
-          blockMap: current.blockMap,
+          blockMap: preferencesRef.current.preserveUntouchedBlocks
+            ? current.blockMap
+            : null,
         });
         setTabs((prev) =>
           prev[current.path]
@@ -765,7 +809,9 @@ function App() {
         frontmatterData: current.frontmatterData,
         frontmatterDirty: current.frontmatterDirty,
         lineEnding: current.lineEnding,
-        blockMap: current.blockMap,
+        blockMap: preferencesRef.current.preserveUntouchedBlocks
+          ? current.blockMap
+          : null,
       });
 
       setTabs((prev) =>
@@ -799,7 +845,9 @@ function App() {
         frontmatterData: nextData,
         frontmatterDirty: true,
         lineEnding: current.lineEnding,
-        blockMap: current.blockMap,
+        blockMap: preferencesRef.current.preserveUntouchedBlocks
+          ? current.blockMap
+          : null,
       });
 
       setTabs((prev) =>
@@ -845,6 +893,83 @@ function App() {
     },
     [scheduleSave],
   );
+
+  const handleCopyRichText = useCallback(async () => {
+    const html = editorRef.current?.getHTML();
+    const path = activeTabPathRef.current;
+    const current = path ? tabsRef.current[path] : null;
+    if (!html || !current) return;
+
+    if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+      try {
+        const item = new ClipboardItem({
+          "text/html": new Blob([html], { type: "text/html" }),
+          "text/plain": new Blob([current.rawMarkdown], { type: "text/plain" }),
+        });
+        await navigator.clipboard.write([item]);
+        return;
+      } catch {
+        // Fallback to plain text if ClipboardItem HTML write is restricted.
+      }
+    }
+    await navigator.clipboard.writeText(current.rawMarkdown);
+  }, []);
+
+  const handleCopyMarkdown = useCallback(async () => {
+    const path = activeTabPathRef.current;
+    const current = path ? tabsRef.current[path] : null;
+    if (!current) return;
+    await navigator.clipboard.writeText(current.rawMarkdown);
+  }, []);
+
+  const handleFormatCjkSpacing = useCallback(() => {
+    const path = activeTabPathRef.current;
+    const current = path ? tabsRef.current[path] : null;
+    if (!current) return;
+
+    const sourceDoc =
+      viewModeRef.current === "source"
+        ? parseMarkdownDocument(current.rawMarkdown).doc
+        : current.doc;
+    const { doc: spacedDoc, changed } = applyCjkSpacingToDoc(sourceDoc);
+    if (!changed) return;
+
+    const serialized = serializeMarkdownDocument({
+      doc: spacedDoc,
+      rawFrontmatter: current.rawFrontmatter,
+      frontmatterData: current.frontmatterData,
+      frontmatterDirty: current.frontmatterDirty,
+      lineEnding: current.lineEnding,
+      blockMap: preferencesRef.current.preserveUntouchedBlocks
+        ? current.blockMap
+        : null,
+    });
+
+    setTabs((prev) =>
+      prev[current.path]
+        ? {
+            ...prev,
+            [current.path]: {
+              ...prev[current.path],
+              doc: spacedDoc,
+              rawMarkdown: serialized,
+              dirty: true,
+              externalRevision: prev[current.path].externalRevision + 1,
+            },
+          }
+        : prev,
+    );
+    scheduleSave(current.path, serialized, current.contentHash);
+  }, [scheduleSave]);
+
+  const handlePrintPdf = useCallback(() => {
+    if (viewModeRef.current === "source") {
+      setViewMode("read");
+      setTimeout(() => window.print(), 80);
+    } else {
+      window.print();
+    }
+  }, []);
 
   const reloadActiveFromDisk = async () => {
     const vault = vaultRef.current;
@@ -1087,13 +1212,31 @@ function App() {
   if (!vaultInfo) {
     return (
       <div className="relative flex h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-foreground">
-        <div className="absolute top-3 right-3">
+        {settingsOpen && (
+          <SettingsModal
+            preferences={preferences}
+            onUpdate={updatePreferences}
+            onReset={resetPreferences}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+        <div className="absolute top-3 right-3 flex items-center gap-1">
           <ThemePicker
             preference={themePref}
             activePreset={activeTheme}
             onSelectTheme={handleSelectTheme}
             onToggleFollowSystem={handleToggleFollowSystem}
           />
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label="Preferences"
+            title="Preferences (Cmd/Ctrl+,)"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings className="size-4" />
+          </Button>
         </div>
         <div className="flex flex-col items-center gap-3 text-center">
           <img
@@ -1155,6 +1298,15 @@ function App() {
         <SearchPalette
           onOpen={(path) => void openDocument(vaultInfo.path, path)}
           onClose={() => setSearchOpen(false)}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          preferences={preferences}
+          onUpdate={updatePreferences}
+          onReset={resetPreferences}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 
@@ -1377,6 +1529,13 @@ function App() {
                   >
                     <Maximize2 className="size-3.5" />
                   </Button>
+                  <NoteActionsMenu
+                    canCopyRichText={viewMode !== "source"}
+                    onCopyRichText={handleCopyRichText}
+                    onCopyMarkdown={handleCopyMarkdown}
+                    onFormatCjkSpacing={handleFormatCjkSpacing}
+                    onPrintPdf={handlePrintPdf}
+                  />
                 </>
               )}
 
@@ -1386,6 +1545,17 @@ function App() {
                 onSelectTheme={handleSelectTheme}
                 onToggleFollowSystem={handleToggleFollowSystem}
               />
+
+              <Button
+                variant={settingsOpen ? "secondary" : "ghost"}
+                size="icon"
+                className="size-7"
+                aria-label="Preferences"
+                title="Preferences (Cmd/Ctrl+,)"
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Settings className="size-4" />
+              </Button>
             </div>
           </header>
         )}
@@ -1400,7 +1570,7 @@ function App() {
         )}
 
         {zenMode && activeDoc && (
-          <div className="fixed top-3 right-4 z-40 flex items-center gap-1.5 rounded-lg border bg-popover/90 px-2 py-1 text-xs opacity-25 shadow-sm backdrop-blur-xs transition-opacity hover:opacity-100 focus-within:opacity-100">
+          <div className="print-hide fixed top-3 right-4 z-40 flex items-center gap-1.5 rounded-lg border bg-popover/90 px-2 py-1 text-xs opacity-25 shadow-sm backdrop-blur-xs transition-opacity hover:opacity-100 focus-within:opacity-100">
             <button
               type="button"
               onClick={() => switchMode(viewMode === "read" ? "edit" : "read")}
@@ -1478,6 +1648,10 @@ function App() {
                   externalValue={activeDoc.doc}
                   editable={viewMode === "edit"}
                   autofocus={viewMode === "edit"}
+                  showStats={preferences.showStats}
+                  smartTypography={preferences.smartTypography}
+                  autoCjkSpacing={preferences.autoCjkSpacing}
+                  enableSlashMenu={preferences.enableSlashMenu}
                   readingMinutes={readingStats?.readingMinutes}
                   onChange={handleEditorChange}
                   onActiveHeadingChange={setActiveHeadingIdx}

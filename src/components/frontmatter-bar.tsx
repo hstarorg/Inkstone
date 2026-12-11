@@ -55,7 +55,7 @@ export function FrontmatterBar({
   if (!hasRawFrontmatter && entries.length === 0) {
     if (!editable) return null;
     return (
-      <div className="mx-auto max-w-[70ch] px-8 pt-6">
+      <div className="print-hide inkstone-prose-measure mx-auto px-8 pt-6">
         {!addingKey ? (
           <button
             type="button"
@@ -139,7 +139,7 @@ export function FrontmatterBar({
   }
 
   return (
-    <div className="mx-auto max-w-[70ch] px-8 pt-6">
+    <div className="print-hide inkstone-prose-measure mx-auto px-8 pt-6">
       <div className="rounded-lg border bg-muted/25 text-xs">
         <button
           type="button"

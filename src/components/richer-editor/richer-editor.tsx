@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { InputRule } from "@tiptap/core";
 import {
   EditorContent,
   ReactNodeViewRenderer,
@@ -32,6 +33,7 @@ import {
 } from "./asset-image";
 import { RicherEditorBubbleMenu } from "./bubble-menu";
 import { Callout } from "./callout";
+import { CjkAutoSpacing } from "./cjk-spacing-extension";
 import { CodeBlockView } from "./code-block-view";
 import { FocusMode } from "./focus-mode";
 import { MarkdownClipboard } from "./markdown-clipboard";
@@ -56,14 +58,48 @@ const CodeBlock = CodeBlockLowlight.extend({
   },
 }).configure({ lowlight });
 
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    toggleableTypography: {
+      setSmartTypography: (enabled: boolean) => ReturnType;
+    };
+  }
+}
+
+const ToggleableTypography = Typography.extend({
+  addStorage() {
+    return { enabled: true };
+  },
+  addCommands() {
+    return {
+      setSmartTypography: (enabled: boolean) => () => {
+        this.storage.enabled = enabled;
+        return true;
+      },
+    };
+  },
+  addInputRules() {
+    const parentRules = this.parent?.() ?? [];
+    return parentRules.map(
+      (rule) =>
+        new InputRule({
+          find: rule.find,
+          handler: (props) =>
+            this.storage.enabled ? rule.handler(props) : null,
+        }),
+    );
+  },
+});
+
 export interface RicherEditorHandle {
   scrollToHeading: (index: number) => void;
   focus: () => void;
+  getHTML: () => string;
 }
 
 export interface RicherEditorProps {
   defaultValue?: JSONContent;
-  /** Increment whenever external disk content replaces the document cleanly. */
+  /** Increment whenever external disk content or an explicit transform replaces the document. */
   externalRevision?: number;
   /** Latest document value to apply when externalRevision increments. */
   externalValue?: JSONContent;
@@ -73,6 +109,9 @@ export interface RicherEditorProps {
   autofocus?: boolean;
   placeholder?: string;
   showStats?: boolean;
+  smartTypography?: boolean;
+  autoCjkSpacing?: boolean;
+  enableSlashMenu?: boolean;
   readingMinutes?: number;
   uploadImage?: UploadImage;
   resolveAssetSrc?: ResolveAssetSrc;
@@ -97,7 +136,7 @@ function StatsBadge({
   });
 
   return (
-    <div className="pointer-events-none absolute right-4 bottom-2.5 z-20 flex items-center gap-2 rounded-md bg-background/85 px-2 py-0.5 text-[11px] text-muted-foreground backdrop-blur-xs">
+    <div className="print-hide pointer-events-none absolute right-4 bottom-2.5 z-20 flex items-center gap-2 rounded-md bg-background/85 px-2 py-0.5 text-[11px] text-muted-foreground backdrop-blur-xs">
       <span>{words} words</span>
       <span className="opacity-40">·</span>
       <span>{characters} chars</span>
@@ -123,6 +162,9 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
       autofocus = false,
       placeholder = "Start writing, or type / for blocks…",
       showStats = true,
+      smartTypography = true,
+      autoCjkSpacing = false,
+      enableSlashMenu = true,
       readingMinutes,
       uploadImage,
       resolveAssetSrc = (src) => src,
@@ -170,7 +212,8 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
         MarkdownTableCell,
         TaskList,
         TaskItem.configure({ nested: true }),
-        Typography,
+        ToggleableTypography,
+        CjkAutoSpacing.configure({ enabled: autoCjkSpacing }),
         Placeholder.configure({ placeholder }),
         CharacterCount,
         Search,
@@ -178,7 +221,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
         Callout,
         RawBlock,
         RawInline,
-        SlashCommand,
+        SlashCommand.configure({ enabled: enableSlashMenu }),
         NodeRange,
         MarkdownClipboard,
       ],
@@ -188,7 +231,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
       editorProps: {
         attributes: {
           class: cn(
-            "prose prose-neutral dark:prose-invert mx-auto max-w-[70ch] px-8 py-10 focus:outline-none",
+            "prose prose-neutral dark:prose-invert inkstone-prose-measure mx-auto px-8 py-10 focus:outline-none",
             contentClassName,
           ),
         },
@@ -196,7 +239,6 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
           const target = event.target as HTMLElement | null;
           if (!target) return false;
 
-          // Open links on click in reading mode, or Cmd/Ctrl+click in edit mode.
           const anchor = target.closest("a[href]") as HTMLAnchorElement | null;
           if (
             anchor &&
@@ -210,7 +252,6 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
             }
           }
 
-          // Lightbox zoom on image click in reading mode.
           if (!editableRef.current && target.tagName === "IMG") {
             const img = target as HTMLImageElement;
             if (img.src) {
@@ -232,6 +273,14 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
       if (!editor) return;
       editor.setEditable(editable, false);
     }, [editor, editable]);
+
+    // Sync runtime writing preference toggles directly via commands without remounting.
+    useEffect(() => {
+      if (!editor) return;
+      editor.commands.setSmartTypography(smartTypography);
+      editor.commands.setCjkAutoSpacing(autoCjkSpacing);
+      editor.commands.setSlashCommandEnabled(enableSlashMenu);
+    }, [editor, smartTypography, autoCjkSpacing, enableSlashMenu]);
 
     // Apply external reloads without emitting dirty change callbacks.
     useEffect(() => {
@@ -317,6 +366,9 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
         focus() {
           editor?.commands.focus();
         },
+        getHTML() {
+          return editor?.getHTML() ?? "";
+        },
       }),
       [editor],
     );
@@ -344,7 +396,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
         {editor && editable && <RicherEditorBubbleMenu editor={editor} />}
         {editor && editable && (
           <DragHandle editor={editor}>
-            <div className="mr-1 cursor-grab rounded-md p-0.5 text-popover-foreground/40 hover:bg-accent hover:text-accent-foreground">
+            <div className="print-hide mr-1 cursor-grab rounded-md p-0.5 text-popover-foreground/40 hover:bg-accent hover:text-accent-foreground">
               <GripVertical className="size-4" />
             </div>
           </DragHandle>
@@ -373,7 +425,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
             title="Toggle typewriter focus mode"
             onClick={() => setFocusMode((value) => !value)}
             className={cn(
-              "absolute bottom-2.5 left-4 z-20 rounded-md border bg-background/85 p-1.5 text-muted-foreground backdrop-blur-xs hover:bg-accent hover:text-accent-foreground",
+              "print-hide absolute bottom-2.5 left-4 z-20 rounded-md border bg-background/85 p-1.5 text-muted-foreground backdrop-blur-xs hover:bg-accent hover:text-accent-foreground",
               focusMode && "bg-accent text-accent-foreground",
             )}
           >
@@ -385,7 +437,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
         )}
         {lightbox && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
+            className="print-hide fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
             onClick={() => setLightbox(null)}
           >
             <button

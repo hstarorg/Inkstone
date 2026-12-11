@@ -162,15 +162,43 @@ function positionElement(
   }
 }
 
-export const SlashCommand = Extension.create({
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    slashCommand: {
+      setSlashCommandEnabled: (enabled: boolean) => ReturnType;
+    };
+  }
+}
+
+export const SlashCommand = Extension.create<
+  { enabled: boolean },
+  { enabled: boolean }
+>({
   name: "slashCommand",
+
+  addOptions() {
+    return { enabled: true };
+  },
+
+  addStorage() {
+    return { enabled: this.options.enabled };
+  },
+
+  addCommands() {
+    return {
+      setSlashCommandEnabled: (enabled: boolean) => () => {
+        this.storage.enabled = enabled;
+        return true;
+      },
+    };
+  },
 
   addProseMirrorPlugins() {
     return [
       Suggestion<SlashCommandItem>({
         editor: this.editor,
         char: "/",
-        allow: ({ editor }) => editor.isEditable,
+        allow: ({ editor }) => editor.isEditable && this.storage.enabled,
         command: ({ editor, range, props }) => props.run(editor, range),
         items: ({ query }) => filterCommands(query),
         render: () => {

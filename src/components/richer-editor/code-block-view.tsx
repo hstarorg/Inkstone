@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   NodeViewContent,
   NodeViewWrapper,
   type ReactNodeViewProps,
 } from "@tiptap/react";
-import { Check, Copy } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy } from "lucide-react";
 
 export function CodeBlockView({
   node,
@@ -13,10 +13,17 @@ export function CodeBlockView({
   extension,
 }: ReactNodeViewProps) {
   const [copied, setCopied] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const languages = (
     extension.options.lowlight.listLanguages() as string[]
   ).sort();
   const language = (node.attrs.language as string | null) ?? "";
+
+  const lineCount = useMemo(() => {
+    const text = node.textContent;
+    if (!text) return 1;
+    return text.split("\n").length;
+  }, [node.textContent]);
 
   const copyCode = () => {
     void navigator.clipboard.writeText(node.textContent).then(() => {
@@ -26,33 +33,57 @@ export function CodeBlockView({
   };
 
   return (
-    <NodeViewWrapper className="code-block">
-      <div className="code-block-controls" contentEditable={false}>
-        {editor.isEditable ? (
-          <select
-            value={language || "auto"}
-            aria-label="Code language"
-            onChange={(event) =>
-              updateAttributes({
-                language:
-                  event.target.value === "auto" ? null : event.target.value,
-              })
-            }
+    <NodeViewWrapper
+      className="code-block"
+      data-collapsed={collapsed ? "true" : "false"}
+    >
+      <div className="code-block-header" contentEditable={false}>
+        <div className="code-block-header-left">
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            aria-label={collapsed ? "Expand code block" : "Collapse code block"}
+            aria-expanded={!collapsed}
+            className="code-block-fold"
           >
-            <option value="auto">plain</option>
-            {languages.map((lang) => (
-              <option key={lang} value={lang}>
-                {lang}
-              </option>
-            ))}
-          </select>
-        ) : (
-          language && <span className="code-block-lang">{language}</span>
-        )}
+            {collapsed ? (
+              <ChevronRight className="size-3.5" />
+            ) : (
+              <ChevronDown className="size-3.5" />
+            )}
+          </button>
+          {editor.isEditable ? (
+            <select
+              value={language || "auto"}
+              aria-label="Code language"
+              onChange={(event) =>
+                updateAttributes({
+                  language:
+                    event.target.value === "auto" ? null : event.target.value,
+                })
+              }
+            >
+              <option value="auto">plain</option>
+              {languages.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="code-block-lang">{language || "plain"}</span>
+          )}
+          {collapsed && (
+            <span className="code-block-line-count">
+              {lineCount} {lineCount === 1 ? "line" : "lines"}
+            </span>
+          )}
+        </div>
         <button
           type="button"
           onClick={copyCode}
           aria-label="Copy code"
+          title="Copy code"
           className="code-block-copy"
         >
           {copied ? (
@@ -62,9 +93,20 @@ export function CodeBlockView({
           )}
         </button>
       </div>
-      <pre spellCheck={false}>
-        <NodeViewContent<"code"> as="code" />
-      </pre>
+      <div className="code-block-body">
+        <div
+          className="code-block-gutter"
+          aria-hidden="true"
+          contentEditable={false}
+        >
+          {Array.from({ length: lineCount }, (_, idx) => (
+            <span key={idx}>{idx + 1}</span>
+          ))}
+        </div>
+        <pre spellCheck={false}>
+          <NodeViewContent<"code"> as="code" />
+        </pre>
+      </div>
     </NodeViewWrapper>
   );
 }

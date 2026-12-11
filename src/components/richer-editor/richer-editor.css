@@ -1,7 +1,11 @@
-/* Base editor typography tuned for Markdown writing */
+/* Base editor typography tuned for Markdown writing + user preferences */
+.inkstone-prose-measure {
+  max-width: var(--editor-max-width, 70ch);
+}
+
 .tiptap {
-  font-size: 0.96875rem;
-  line-height: 1.7;
+  font-size: var(--editor-font-size, 16px);
+  line-height: var(--editor-line-height, 1.75);
 }
 
 .tiptap p {
@@ -51,8 +55,8 @@
 
 /* Dedicated Reading Mode: calm, book-like rhythm & cleaner prose */
 .inkstone-reading-view .tiptap {
-  font-size: 1.03125rem;
-  line-height: 1.82;
+  font-size: calc(var(--editor-font-size, 16px) + 0.5px);
+  line-height: calc(var(--editor-line-height, 1.75) + 0.08);
   padding-top: 2.5rem;
   padding-bottom: 5rem;
 }
@@ -303,58 +307,138 @@
   outline-offset: 2px;
 }
 
-/* Code blocks with language picker & copy button */
+/* Code blocks with header, collapsible body, optional line numbers & copy button */
 .tiptap .code-block {
   position: relative;
-  margin-block: 0.85em;
-}
-
-.tiptap .code-block pre {
-  margin: 0;
+  margin-block: 0.9em;
   border-radius: 0.55rem;
   background: var(--code-bg);
   color: var(--code-fg);
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
 }
 
-.tiptap .code-block-controls {
-  position: absolute;
-  top: 0.45rem;
-  right: 0.5rem;
-  z-index: 1;
+.tiptap .code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+  user-select: none;
+}
+
+.tiptap .code-block[data-collapsed="true"] .code-block-header {
+  border-bottom: none;
+}
+
+.tiptap .code-block-header-left {
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  opacity: 0;
-  transition: opacity 0.15s;
 }
 
-.tiptap .code-block:hover .code-block-controls,
-.tiptap .code-block:focus-within .code-block-controls {
-  opacity: 1;
-}
-
-.tiptap .code-block-controls select,
-.tiptap .code-block-controls .code-block-copy {
-  font-size: 0.72rem;
-  padding: 0.15rem 0.4rem;
-  border-radius: 0.35rem;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  background: rgba(255, 255, 255, 0.08);
-  color: #d1d5db;
+.tiptap .code-block-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.15rem;
+  border-radius: 0.25rem;
+  color: #9ca3af;
   cursor: pointer;
 }
 
-.tiptap .code-block-controls .code-block-copy {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.25rem;
+.tiptap .code-block-fold:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e5e7eb;
 }
 
-.tiptap .code-block-controls .code-block-lang {
-  font-size: 0.7rem;
+:root[data-code-collapsible="false"] .tiptap .code-block-fold {
+  display: none;
+}
+
+.tiptap .code-block-header select,
+.tiptap .code-block-copy {
+  font-size: 0.72rem;
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.3rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+}
+
+.tiptap .code-block-header select:hover,
+.tiptap .code-block-header select:focus,
+.tiptap .code-block-copy:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e5e7eb;
+}
+
+.tiptap .code-block-copy {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem;
+}
+
+.tiptap .code-block-lang,
+.tiptap .code-block-line-count {
+  font-size: 0.72rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   color: #9ca3af;
-  padding: 0.1rem 0.3rem;
+}
+
+.tiptap .code-block-line-count {
+  opacity: 0.75;
+}
+
+.tiptap .code-block-body {
+  display: flex;
+  align-items: flex-start;
+  overflow-x: auto;
+}
+
+.tiptap .code-block[data-collapsed="true"] .code-block-body {
+  display: none;
+}
+
+.tiptap .code-block-gutter {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  padding: 0.85rem 0.65rem 0.85rem 0.8rem;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8125em;
+  line-height: 1.65;
+  text-align: right;
+  color: rgba(255, 255, 255, 0.3);
+  user-select: none;
+  min-width: 2.5rem;
+}
+
+:root[data-code-line-numbers="false"] .tiptap .code-block-gutter {
+  display: none;
+}
+
+.tiptap .code-block pre {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border-radius: 0;
+  background: transparent;
+  color: var(--code-fg);
+  font-size: 0.8125em;
+  line-height: 1.65;
+}
+
+.tiptap .code-block pre code {
+  display: block;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 /* Syntax highlight tokens tuned for dark code-block surface */

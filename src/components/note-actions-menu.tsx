@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Check,
+  Copy,
+  FileCode2,
+  MoreHorizontal,
+  Printer,
+  Sparkles,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+export function NoteActionsMenu({
+  canCopyRichText,
+  onCopyRichText,
+  onCopyMarkdown,
+  onFormatCjkSpacing,
+  onPrintPdf,
+}: {
+  canCopyRichText: boolean;
+  onCopyRichText: () => Promise<void>;
+  onCopyMarkdown: () => Promise<void>;
+  onFormatCjkSpacing: () => void;
+  onPrintPdf: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const showFeedback = (label: string) => {
+    setFeedback(label);
+    setTimeout(() => {
+      setFeedback(null);
+      setOpen(false);
+    }, 650);
+  };
+
+  return (
+    <div ref={containerRef} className="relative">
+      <Button
+        variant={open ? "secondary" : "ghost"}
+        size="icon"
+        className="size-7"
+        aria-label="Note actions"
+        aria-expanded={open}
+        title="Copy, format & export"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <MoreHorizontal className="size-4" />
+      </Button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute top-9 right-0 z-50 w-56 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
+        >
+          {canCopyRichText && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() =>
+                void onCopyRichText().then(() => showFeedback("rich"))
+              }
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
+            >
+              {feedback === "rich" ? (
+                <Check className="size-3.5 text-emerald-500" />
+              ) : (
+                <Copy className="size-3.5 text-muted-foreground" />
+              )}
+              <span>
+                {feedback === "rich" ? "Copied rich text" : "Copy as Rich Text"}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void onCopyMarkdown().then(() => showFeedback("md"))}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
+          >
+            {feedback === "md" ? (
+              <Check className="size-3.5 text-emerald-500" />
+            ) : (
+              <FileCode2 className="size-3.5 text-muted-foreground" />
+            )}
+            <span>
+              {feedback === "md" ? "Copied Markdown" : "Copy as Markdown"}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onFormatCjkSpacing();
+              showFeedback("cjk");
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
+          >
+            {feedback === "cjk" ? (
+              <Check className="size-3.5 text-emerald-500" />
+            ) : (
+              <Sparkles className="size-3.5 text-muted-foreground" />
+            )}
+            <span>
+              {feedback === "cjk"
+                ? "Formatted CJK spacing"
+                : "Format CJK & Latin spacing"}
+            </span>
+          </button>
+          <div className="my-1 h-px bg-border" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onPrintPdf();
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
+          >
+            <Printer className="size-3.5 text-muted-foreground" />
+            <span>Print / Export PDF…</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
