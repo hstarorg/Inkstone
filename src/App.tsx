@@ -95,7 +95,6 @@ interface OpenTabState {
   rawFrontmatter: string | null;
   frontmatterData: Record<string, unknown>;
   frontmatterError: string | null;
-  frontmatterDirty: boolean;
   lineEnding: LineEnding;
   blockMap: BlockPreservationMap;
   doc: JSONContent;
@@ -174,7 +173,6 @@ function buildTabState(
     rawFrontmatter: parsed.rawFrontmatter,
     frontmatterData: parsed.frontmatterData,
     frontmatterError: parsed.frontmatterError,
-    frontmatterDirty: false,
     lineEnding: parsed.lineEnding,
     blockMap: parsed.blockMap,
     doc: parsed.doc,
@@ -507,7 +505,6 @@ function App() {
               rawFrontmatter: reparsed.rawFrontmatter,
               frontmatterData: reparsed.frontmatterData,
               frontmatterError: reparsed.frontmatterError,
-              frontmatterDirty: false,
               lineEnding: reparsed.lineEnding,
               blockMap: reparsed.blockMap,
               doc: reparsed.doc,
@@ -694,7 +691,6 @@ function App() {
       rawFrontmatter: parsed.rawFrontmatter,
       frontmatterData: parsed.frontmatterData,
       frontmatterError: parsed.frontmatterError,
-      frontmatterDirty: false,
       lineEnding: parsed.lineEnding,
       blockMap: parsed.blockMap,
       doc: parsed.doc,
@@ -711,7 +707,6 @@ function App() {
           rawFrontmatter: parsed.rawFrontmatter,
           frontmatterData: parsed.frontmatterData,
           frontmatterError: parsed.frontmatterError,
-          frontmatterDirty: false,
           lineEnding: parsed.lineEnding,
           blockMap: parsed.blockMap,
           doc: parsed.doc,
@@ -1075,7 +1070,6 @@ function App() {
         rawFrontmatter: parsed.rawFrontmatter,
         frontmatterData: parsed.frontmatterData,
         frontmatterError: parsed.frontmatterError,
-        frontmatterDirty: false,
         lineEnding: parsed.lineEnding,
         blockMap: parsed.blockMap,
         doc: parsed.doc,
@@ -1092,7 +1086,6 @@ function App() {
             rawFrontmatter: parsed.rawFrontmatter,
             frontmatterData: parsed.frontmatterData,
             frontmatterError: parsed.frontmatterError,
-            frontmatterDirty: false,
             lineEnding: parsed.lineEnding,
             blockMap: parsed.blockMap,
             doc: parsed.doc,
@@ -1105,8 +1098,6 @@ function App() {
         const serialized = serializeMarkdownDocument({
           doc: current.doc,
           rawFrontmatter: current.rawFrontmatter,
-          frontmatterData: current.frontmatterData,
-          frontmatterDirty: current.frontmatterDirty,
           lineEnding: current.lineEnding,
           blockMap: preferencesRef.current.preserveUntouchedBlocks
             ? current.blockMap
@@ -1294,8 +1285,6 @@ function App() {
       const serialized = serializeMarkdownDocument({
         doc: nextDoc,
         rawFrontmatter: current.rawFrontmatter,
-        frontmatterData: current.frontmatterData,
-        frontmatterDirty: current.frontmatterDirty,
         lineEnding: current.lineEnding,
         blockMap: preferencesRef.current.preserveUntouchedBlocks
           ? current.blockMap
@@ -1319,54 +1308,6 @@ function App() {
               [current.path]: {
                 ...prev[current.path],
                 doc: nextDoc,
-                rawMarkdown: serialized,
-                dirty: true,
-              },
-            }
-          : prev,
-      );
-
-      scheduleSave(current.path, serialized, current.contentHash, seq);
-    },
-    [bumpEditSeq, scheduleSave],
-  );
-
-  const handleFrontmatterChange = useCallback(
-    (nextData: Record<string, unknown>) => {
-      const path = activeTabPathRef.current;
-      const current = path ? tabsRef.current[path] : null;
-      if (!current) return;
-
-      const serialized = serializeMarkdownDocument({
-        doc: current.doc,
-        rawFrontmatter: current.rawFrontmatter,
-        frontmatterData: nextData,
-        frontmatterDirty: true,
-        lineEnding: current.lineEnding,
-        blockMap: preferencesRef.current.preserveUntouchedBlocks
-          ? current.blockMap
-          : null,
-      });
-
-      const seq = bumpEditSeq(current.path);
-      tabsRef.current = {
-        ...tabsRef.current,
-        [current.path]: {
-          ...current,
-          frontmatterData: nextData,
-          frontmatterDirty: true,
-          rawMarkdown: serialized,
-          dirty: true,
-        },
-      };
-      setTabs((prev) =>
-        prev[current.path]
-          ? {
-              ...prev,
-              [current.path]: {
-                ...prev[current.path],
-                frontmatterData: nextData,
-                frontmatterDirty: true,
                 rawMarkdown: serialized,
                 dirty: true,
               },
@@ -1462,7 +1403,6 @@ function App() {
     const frontmatterError = parsedSource
       ? parsedSource.frontmatterError
       : current.frontmatterError;
-    const frontmatterDirty = parsedSource ? false : current.frontmatterDirty;
     const lineEnding = parsedSource
       ? parsedSource.lineEnding
       : current.lineEnding;
@@ -1471,8 +1411,6 @@ function App() {
     const serialized = serializeMarkdownDocument({
       doc: spacedDoc,
       rawFrontmatter,
-      frontmatterData,
-      frontmatterDirty,
       lineEnding,
       blockMap: preferencesRef.current.preserveUntouchedBlocks
         ? blockMap
@@ -1485,7 +1423,6 @@ function App() {
       rawFrontmatter,
       frontmatterData,
       frontmatterError,
-      frontmatterDirty,
       lineEnding,
       blockMap,
       doc: spacedDoc,
@@ -1503,7 +1440,6 @@ function App() {
               rawFrontmatter,
               frontmatterData,
               frontmatterError,
-              frontmatterDirty,
               lineEnding,
               blockMap,
               doc: spacedDoc,
@@ -2306,8 +2242,7 @@ function App() {
                       data={activeDoc.frontmatterData}
                       hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
                       parseError={activeDoc.frontmatterError}
-                      editable={viewMode === "edit"}
-                      onChange={handleFrontmatterChange}
+                      onEditInSource={() => switchMode("source")}
                     />
                   }
                 />

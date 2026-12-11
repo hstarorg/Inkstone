@@ -9,8 +9,6 @@ import {
 } from "./converter";
 import {
   joinFrontmatter,
-  parsePropertyValue,
-  serializeFrontmatter,
   splitFrontmatter,
   type LineEnding,
 } from "./frontmatter";
@@ -40,18 +38,13 @@ export function parseMarkdownDocument(raw: string): ParsedMarkdownDocument {
 export function serializeMarkdownDocument(params: {
   doc: JSONContent;
   rawFrontmatter: string | null;
-  frontmatterData: Record<string, unknown>;
-  frontmatterDirty: boolean;
   lineEnding: LineEnding;
   blockMap?: BlockPreservationMap | null;
 }): string {
   const body = params.blockMap
     ? serializeMarkdownBodyWithPreservation(params.doc, params.blockMap)
     : serializeMarkdownBody(params.doc);
-  const frontmatter = params.frontmatterDirty
-    ? serializeFrontmatter(params.frontmatterData, params.lineEnding)
-    : params.rawFrontmatter;
-  return joinFrontmatter(frontmatter, body, params.lineEnding);
+  return joinFrontmatter(params.rawFrontmatter, body, params.lineEnding);
 }
 
 export {
@@ -60,8 +53,6 @@ export {
   serializeMarkdownBody,
   serializeMarkdownBodyWithPreservation,
   splitFrontmatter,
-  serializeFrontmatter,
-  parsePropertyValue,
   joinFrontmatter,
 };
 export {
