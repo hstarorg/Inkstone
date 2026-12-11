@@ -161,7 +161,7 @@ const TABLE_ACTIONS: {
   },
 ];
 
-export function RicherEditorBubbleMenu({ editor }: { editor: Editor }) {
+export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState("");
   const linkOpenRef = useRef(false);

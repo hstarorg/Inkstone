@@ -31,7 +31,7 @@ import {
   type ResolveAssetSrc,
   type UploadImage,
 } from "./asset-image";
-import { RicherEditorBubbleMenu } from "./bubble-menu";
+import { MdEditorBubbleMenu } from "./bubble-menu";
 import { Callout } from "./callout";
 import { CjkAutoSpacing } from "./cjk-spacing-extension";
 import { CodeBlockView } from "./code-block-view";
@@ -48,7 +48,7 @@ import { RawBlock, RawInline } from "./raw-markdown";
 import { Search } from "./search";
 import { SearchPanel } from "./search-panel";
 import { SlashCommand } from "./slash-menu";
-import "./richer-editor.css";
+import "./md-editor.css";
 
 const lowlight = createLowlight(common);
 
@@ -97,13 +97,13 @@ const ToggleableTypography = Typography.extend({
   },
 });
 
-export interface RicherEditorHandle {
+export interface MdEditorHandle {
   scrollToHeading: (index: number) => void;
   focus: () => void;
   getHTML: () => string;
 }
 
-export interface RicherEditorProps {
+export interface MdEditorProps {
   defaultValue?: JSONContent;
   /** Increment whenever external disk content or an explicit transform replaces the document. */
   externalRevision?: number;
@@ -157,8 +157,8 @@ function StatsBadge({
   );
 }
 
-export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
-  function RicherEditor(
+export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
+  function MdEditor(
     {
       defaultValue,
       externalRevision = 0,
@@ -439,7 +439,7 @@ export const RicherEditor = forwardRef<RicherEditorHandle, RicherEditorProps>(
           className,
         )}
       >
-        {editor && editable && <RicherEditorBubbleMenu editor={editor} />}
+        {editor && editable && <MdEditorBubbleMenu editor={editor} />}
         {editor && editable && (
           <DragHandle editor={editor}>
             <div className="print-hide mr-1 cursor-grab rounded-md p-0.5 text-popover-foreground/40 hover:bg-accent hover:text-accent-foreground">

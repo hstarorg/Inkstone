@@ -30,10 +30,10 @@ import { FrontmatterBar } from "@/components/frontmatter-bar";
 import { NoteActionsMenu } from "@/components/note-actions-menu";
 import { OutlinePanel } from "@/components/outline-panel";
 import {
-  RicherEditor,
+  MdEditor,
   type JSONContent,
-  type RicherEditorHandle,
-} from "@/components/richer-editor";
+  type MdEditorHandle,
+} from "@/components/md-editor";
 import { SourceEditor } from "@/components/source-editor";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
 import { ThemePicker } from "@/components/theme-picker";
@@ -234,7 +234,7 @@ function App() {
   );
   const [error, setError] = useState<string | null>(null);
 
-  const editorRef = useRef<RicherEditorHandle>(null);
+  const editorRef = useRef<MdEditorHandle>(null);
   const tabsRef = useRef<Record<string, OpenTabState>>(tabs);
   const tabOrderRef = useRef<string[]>(tabOrder);
   const activeTabPathRef = useRef<string | null>(activeTabPath);
@@ -2231,7 +2231,7 @@ function App() {
                   onChange={handleSourceChange}
                 />
               ) : (
-                <RicherEditor
+                <MdEditor
                   key={`${vaultInfo.path}:${activeDoc.path}`}
                   ref={editorRef}
                   defaultValue={activeDoc.doc}

@@ -1,7 +1,7 @@
 import { getSchema } from "@tiptap/core";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { describe, expect, it } from "vitest";
-import { createHeadlessMarkdownExtensions } from "@/components/richer-editor/markdown-schema";
+import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
 import {
   computeReadingStats,
   extractOutline,

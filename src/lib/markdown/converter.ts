@@ -25,7 +25,7 @@ import { unified } from "unified";
 import {
   isCalloutVariant,
   type CalloutVariant,
-} from "@/components/richer-editor/callout-variants";
+} from "@/components/md-editor/callout-variants";
 
 type MarkSpec = NonNullable<JSONContent["marks"]>[number];
 
