@@ -127,9 +127,9 @@ impl SearchIndex {
         let full_query_lower = trimmed.to_lowercase();
 
         for doc in guard.docs.values() {
-            let all_match = terms.iter().all(|term| {
-                doc.rel_path_lower.contains(term) || doc.content_lower.contains(term)
-            });
+            let all_match = terms
+                .iter()
+                .all(|term| doc.rel_path_lower.contains(term) || doc.content_lower.contains(term));
             if !all_match {
                 continue;
             }
@@ -243,7 +243,11 @@ fn make_hit(
     }
 }
 
-fn extract_snippet(content: &str, content_lower: &str, terms: &[String]) -> (String, String, String) {
+fn extract_snippet(
+    content: &str,
+    content_lower: &str,
+    terms: &[String],
+) -> (String, String, String) {
     // Find earliest match among search terms in the lowercased body.
     let mut best: Option<(usize, usize)> = None;
     for term in terms {
@@ -275,8 +279,9 @@ fn extract_snippet(content: &str, content_lower: &str, terms: &[String]) -> (Str
         .count();
     let all_chars: Vec<char> = content.chars().collect();
 
-    let window_start = chars_before.saturating_sub(36);
-    let match_end = (chars_before + chars_match).min(all_chars.len());
+    let safe_start = chars_before.min(all_chars.len());
+    let window_start = safe_start.saturating_sub(36);
+    let match_end = (safe_start + chars_match).min(all_chars.len());
     let window_end = (match_end + 64).min(all_chars.len());
 
     let clean_ws = |slice: &[char]| -> String {
@@ -296,11 +301,11 @@ fn extract_snippet(content: &str, content_lower: &str, terms: &[String]) -> (Str
         s
     };
 
-    let mut prefix = clean_ws(&all_chars[window_start..chars_before.min(all_chars.len())]);
+    let mut prefix = clean_ws(&all_chars[window_start..safe_start]);
     if window_start > 0 {
         prefix = format!("…{}", prefix.trim_start());
     }
-    let matched = clean_ws(&all_chars[chars_before.min(all_chars.len())..match_end]);
+    let matched = clean_ws(&all_chars[safe_start..match_end]);
     let mut suffix = clean_ws(&all_chars[match_end..window_end]);
     if window_end < all_chars.len() {
         suffix = format!("{}…", suffix.trim_end());
@@ -363,5 +368,16 @@ mod tests {
 
         index.remove_path("b");
         assert!(index.search("unique", 10).is_empty());
+    }
+
+    #[test]
+    fn handles_unicode_case_folding_expansion_without_panicking() {
+        let index = SearchIndex::default();
+        let content = format!("{}needle", "İ".repeat(50));
+        index.upsert_doc("turkish.md".to_string(), content, 100);
+
+        let hits = index.search("needle", 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "turkish.md");
     }
 }

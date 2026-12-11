@@ -140,10 +140,13 @@ fn scan_dir(dir: &Path, prefix: &str) -> Result<Vec<TreeNode>, String> {
 pub fn read_doc(vault: &str, rel_path: &str) -> Result<DocPayload, String> {
     let normalized = normalize_rel_posix(rel_path)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
+    if !is_markdown_file(&abs) {
+        return Err(format!("not a Markdown file: {normalized}"));
+    }
     let bytes = fs::read(&abs).map_err(|err| format!("failed to read '{normalized}': {err}"))?;
     let content_hash = sha256_hex(&bytes);
-    let raw_str = String::from_utf8(bytes)
-        .map_err(|_| format!("file '{normalized}' is not valid UTF-8"))?;
+    let raw_str =
+        String::from_utf8(bytes).map_err(|_| format!("file '{normalized}' is not valid UTF-8"))?;
     let content = raw_str
         .strip_prefix('\u{feff}')
         .unwrap_or(&raw_str)
@@ -177,6 +180,9 @@ pub fn write_doc(
 ) -> Result<(WriteResult, PathBuf), String> {
     let normalized = normalize_rel_posix(rel_path)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
+    if !is_markdown_file(&abs) {
+        return Err(format!("not a Markdown file: {normalized}"));
+    }
 
     let use_crlf = if abs.exists() {
         let existing_bytes =
@@ -188,6 +194,8 @@ pub fn write_doc(
             }
         }
         detect_crlf(&existing_bytes)
+    } else if expected_hash.is_some() {
+        return Err("CONFLICT: file was deleted or moved externally on disk".to_string());
     } else {
         false
     };
@@ -281,6 +289,24 @@ pub fn create_folder(vault: &str, rel_path: &str) -> Result<(String, PathBuf), S
     Ok((normalized, abs))
 }
 
+fn is_same_entry(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b)) {
+            return ma.dev() == mb.dev() && ma.ino() == mb.ino();
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        if let (Ok(ca), Ok(cb)) = (fs::canonicalize(a), fs::canonicalize(b)) {
+            return ca == cb;
+        }
+        false
+    }
+}
+
 pub fn rename_entry(
     vault: &str,
     old_rel: &str,
@@ -304,13 +330,19 @@ pub fn rename_entry(
     }
 
     let is_case_only_rename = old_norm.eq_ignore_ascii_case(&new_norm);
-    if !is_case_only_rename {
+    if is_case_only_rename {
+        // On case-sensitive filesystems, a differently-cased sibling is a distinct file.
+        if new_abs.exists() && !is_same_entry(&old_abs, &new_abs) {
+            return Err(format!("destination already exists: {new_norm}"));
+        }
+    } else {
         if new_abs.exists() {
             return Err(format!("destination already exists: {new_norm}"));
         }
-        if let (Some(parent), Some(name)) =
-            (new_abs.parent(), new_abs.file_name().and_then(|s| s.to_str()))
-        {
+        if let (Some(parent), Some(name)) = (
+            new_abs.parent(),
+            new_abs.file_name().and_then(|s| s.to_str()),
+        ) {
             if sibling_exists_case_insensitive(parent, name) {
                 return Err(format!("destination name conflict: {new_norm}"));
             }
@@ -417,18 +449,61 @@ mod tests {
         fs::write(dir.path().join("crlf.md"), "line 1\r\nline 2\r\n").unwrap();
 
         let doc = read_doc(vault, "crlf.md").unwrap();
-        let (written, _) =
-            write_doc(vault, "crlf.md", "line 1\nline 2\nline 3\n", Some(&doc.content_hash))
-                .unwrap();
+        let (written, _) = write_doc(
+            vault,
+            "crlf.md",
+            "line 1\nline 2\nline 3\n",
+            Some(&doc.content_hash),
+        )
+        .unwrap();
 
         let raw_bytes = fs::read(dir.path().join("crlf.md")).unwrap();
         assert_eq!(raw_bytes, b"line 1\r\nline 2\r\nline 3\r\n");
 
         // Simulate external edit changing disk contents.
         fs::write(dir.path().join("crlf.md"), "external edit\r\n").unwrap();
-        let err = write_doc(vault, "crlf.md", "stale edit\n", Some(&written.content_hash))
-            .unwrap_err();
+        let err = write_doc(
+            vault,
+            "crlf.md",
+            "stale edit\n",
+            Some(&written.content_hash),
+        )
+        .unwrap_err();
         assert!(err.starts_with("CONFLICT:"));
+    }
+
+    #[test]
+    fn detects_external_deletion_as_conflict_and_rejects_non_markdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().to_str().unwrap();
+        let md_path = dir.path().join("note.md");
+        fs::write(&md_path, "initial\n").unwrap();
+
+        let doc = read_doc(vault, "note.md").unwrap();
+        fs::remove_file(&md_path).unwrap();
+
+        let err = write_doc(vault, "note.md", "edited\n", Some(&doc.content_hash)).unwrap_err();
+        assert!(err.starts_with("CONFLICT:"));
+        assert!(!md_path.exists());
+
+        fs::write(dir.path().join("secret.txt"), "not markdown").unwrap();
+        assert!(read_doc(vault, "secret.txt").is_err());
+        assert!(write_doc(vault, "secret.txt", "overwrite", None).is_err());
+    }
+
+    #[test]
+    fn rejects_case_only_rename_collision_on_case_sensitive_fs() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().to_str().unwrap();
+        let lower = dir.path().join("note.md");
+        let upper = dir.path().join("Note.md");
+        fs::write(&lower, "lower").unwrap();
+        fs::write(&upper, "upper").unwrap();
+
+        if !is_same_entry(&lower, &upper) {
+            assert!(rename_entry(vault, "note.md", "Note.md").is_err());
+            assert_eq!(fs::read_to_string(&upper).unwrap(), "upper");
+        }
     }
 
     #[test]

@@ -19,7 +19,9 @@ pub fn is_ignored_name(name: &str) -> bool {
     if name.starts_with('.') || name.contains(TEMP_MARKER) {
         return true;
     }
-    IGNORED_DIRS.iter().any(|ignored| name.eq_ignore_ascii_case(ignored))
+    IGNORED_DIRS
+        .iter()
+        .any(|ignored| name.eq_ignore_ascii_case(ignored))
 }
 
 pub fn is_markdown_file(path: &Path) -> bool {
@@ -230,15 +232,21 @@ pub fn sweep_temp_files(dir: &Path) {
         let Some(name_str) = name.to_str() else {
             continue;
         };
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if name_str.contains(TEMP_MARKER) && path.is_file() {
+        if name_str.contains(TEMP_MARKER) && file_type.is_file() {
             let _ = fs::remove_file(&path);
             continue;
         }
         if is_ignored_name(name_str) {
             continue;
         }
-        if path.is_dir() {
+        if file_type.is_dir() {
             sweep_temp_files(&path);
         }
     }
@@ -289,5 +297,24 @@ mod tests {
         sweep_temp_files(dir.path());
         assert!(!tmp.exists());
         assert!(keep.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sweep_skips_symlinks_without_recursing_or_deleting_targets() {
+        use std::os::unix::fs::symlink;
+
+        let vault_dir = tempfile::tempdir().unwrap();
+        let outside_dir = tempfile::tempdir().unwrap();
+        let outside_tmp = outside_dir.path().join("keep.md.inkstone-tmp-999");
+        fs::write(&outside_tmp, b"external").unwrap();
+
+        let loop_link = vault_dir.path().join("loop");
+        let file_link = vault_dir.path().join("linked.md.inkstone-tmp-1");
+        symlink(vault_dir.path(), &loop_link).unwrap();
+        symlink(&outside_tmp, &file_link).unwrap();
+
+        sweep_temp_files(vault_dir.path());
+        assert!(outside_tmp.exists());
     }
 }

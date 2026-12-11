@@ -87,10 +87,7 @@ fn is_ignored_path(vault_root: &Path, path: &Path) -> bool {
     false
 }
 
-fn is_recent_self_write(
-    self_writes: &Arc<Mutex<HashMap<PathBuf, Instant>>>,
-    path: &Path,
-) -> bool {
+fn is_recent_self_write(self_writes: &Arc<Mutex<HashMap<PathBuf, Instant>>>, path: &Path) -> bool {
     let key = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let Ok(mut map) = self_writes.lock() else {
         return false;
