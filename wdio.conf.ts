@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 const isWin = process.platform === "win32";
-const binaryName = isWin ? "inkstone.exe" : "inkstone";
+const binaryName = isWin ? "Inkstone.exe" : "Inkstone";
 const profile = process.env.INKSTONE_E2E_PROFILE ?? "debug";
 const appBinaryPath = path.resolve(
   process.cwd(),
