@@ -15,6 +15,7 @@ import {
   BookOpen,
   Code2,
   FilePlus,
+  Focus,
   FolderOpen,
   FolderPlus,
   ListTree,
@@ -1209,6 +1210,17 @@ function App() {
       ) {
         event.preventDefault();
         setOutlineOpen((open) => !open);
+      } else if (
+        key === "t" &&
+        event.shiftKey &&
+        activeTabPathRef.current &&
+        viewModeRef.current === "edit"
+      ) {
+        event.preventDefault();
+        setPreferences((prev) => ({
+          ...prev,
+          typewriterFocus: !prev.typewriterFocus,
+        }));
       } else if (event.shiftKey) {
         return;
       } else if (key === "k" && vaultRef.current) {
@@ -2067,14 +2079,21 @@ function App() {
                     variant="ghost"
                     size="icon"
                     className="size-7"
-                    aria-label="Enter Zen mode"
-                    title="Zen mode (Cmd/Ctrl+Shift+Enter)"
+                    aria-label="Expand editor"
+                    title="Expand editor (Cmd/Ctrl+Shift+Enter)"
                     onClick={toggleZenMode}
                   >
                     <Maximize2 className="size-3.5" />
                   </Button>
                   <NoteActionsMenu
                     canCopyRichText={viewMode !== "source"}
+                    canToggleFocus={viewMode === "edit"}
+                    typewriterFocus={preferences.typewriterFocus}
+                    onToggleTypewriterFocus={() =>
+                      updatePreferences({
+                        typewriterFocus: !preferences.typewriterFocus,
+                      })
+                    }
                     onCopyRichText={handleCopyRichText}
                     onCopyMarkdown={handleCopyMarkdown}
                     onFormatCjkSpacing={handleFormatCjkSpacing}
@@ -2132,15 +2151,38 @@ function App() {
                 </>
               )}
             </button>
+            {viewMode === "edit" && (
+              <>
+                <div className="h-3.5 w-px bg-border" />
+                <button
+                  type="button"
+                  aria-pressed={preferences.typewriterFocus}
+                  title="Typewriter & focus mode (Cmd/Ctrl+Shift+T)"
+                  onClick={() =>
+                    updatePreferences({
+                      typewriterFocus: !preferences.typewriterFocus,
+                    })
+                  }
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground",
+                    preferences.typewriterFocus &&
+                      "bg-accent text-accent-foreground",
+                  )}
+                >
+                  <Focus className="size-3" />
+                  <span>Focus</span>
+                </button>
+              </>
+            )}
             <div className="h-3.5 w-px bg-border" />
             <button
               type="button"
               onClick={toggleZenMode}
-              title="Exit Zen mode (Esc)"
+              title="Exit expanded editor (Esc)"
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Minimize2 className="size-3" />
-              <span>Exit Zen</span>
+              <span>Exit</span>
             </button>
           </div>
         )}
@@ -2214,6 +2256,7 @@ function App() {
                   smartTypography={preferences.smartTypography}
                   autoCjkSpacing={preferences.autoCjkSpacing}
                   enableSlashMenu={preferences.enableSlashMenu}
+                  focusMode={preferences.typewriterFocus}
                   readingMinutes={readingStats?.readingMinutes}
                   onChange={handleEditorChange}
                   onActiveHeadingChange={setActiveHeadingIdx}

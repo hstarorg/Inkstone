@@ -220,6 +220,12 @@ export function SettingsModal({
               onChange={(enableSlashMenu) => onUpdate({ enableSlashMenu })}
             />
             <ToggleRow
+              label="Typewriter & focus mode"
+              description="Dim surrounding paragraphs and keep the active line centered"
+              checked={preferences.typewriterFocus}
+              onChange={(typewriterFocus) => onUpdate({ typewriterFocus })}
+            />
+            <ToggleRow
               label="Word count & reading time"
               description="Display live stats in the bottom-right corner"
               checked={preferences.showStats}

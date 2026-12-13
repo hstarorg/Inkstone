@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   FileCode2,
+  Focus,
   MoreHorizontal,
   Printer,
   Sparkles,
@@ -11,12 +12,18 @@ import { Button } from "@/components/ui/button";
 
 export function NoteActionsMenu({
   canCopyRichText,
+  canToggleFocus,
+  typewriterFocus,
+  onToggleTypewriterFocus,
   onCopyRichText,
   onCopyMarkdown,
   onFormatCjkSpacing,
   onPrintPdf,
 }: {
   canCopyRichText: boolean;
+  canToggleFocus: boolean;
+  typewriterFocus: boolean;
+  onToggleTypewriterFocus: () => void;
   onCopyRichText: () => Promise<void>;
   onCopyMarkdown: () => Promise<void>;
   onFormatCjkSpacing: () => void;
@@ -71,6 +78,25 @@ export function NoteActionsMenu({
           role="menu"
           className="absolute top-9 right-0 z-50 w-56 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
         >
+          {canToggleFocus && (
+            <>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={typewriterFocus}
+                onClick={() => {
+                  onToggleTypewriterFocus();
+                  setOpen(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
+              >
+                <Focus className="size-3.5 text-muted-foreground" />
+                <span className="flex-1">Typewriter &amp; focus</span>
+                {typewriterFocus && <Check className="size-3.5 text-primary" />}
+              </button>
+              <div className="my-1 h-px bg-border" />
+            </>
+          )}
           {canCopyRichText && (
             <button
               type="button"
