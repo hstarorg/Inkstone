@@ -306,23 +306,6 @@ function App() {
     setPreferences(DEFAULT_PREFERENCES);
   }, []);
 
-  // Sync dynamic window title with active note, dirty state, and vault name.
-  const activeDocPath = activeDoc?.path ?? null;
-  const activeDocDirty = activeDoc?.dirty ?? false;
-  useEffect(() => {
-    let title = "Inkstone";
-    if (vaultInfo && activeDocPath) {
-      const prefix = activeDocDirty ? "• " : "";
-      title = `${prefix}${noteDisplayName(activeDocPath)} — ${vaultInfo.name} — Inkstone`;
-    } else if (vaultInfo) {
-      title = `${vaultInfo.name} — Inkstone`;
-    }
-    document.title = title;
-    void getCurrentWindow()
-      .setTitle(title)
-      .catch(() => {});
-  }, [vaultInfo, activeDocPath, activeDocDirty]);
-
   // Smooth horizontal drag resize for the file tree sidebar.
   useEffect(() => {
     if (!resizingSidebar) return;
