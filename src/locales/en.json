@@ -1,0 +1,348 @@
+{
+  "common": {
+    "cancel": "Cancel",
+    "close": "Close",
+    "dismiss": "Dismiss",
+    "retry": "Retry",
+    "done": "Done",
+    "rename": "Rename",
+    "download": "Download",
+    "tryAgain": "Try again",
+    "moveToTrash": "Move to Trash",
+    "moving": "Moving…"
+  },
+  "errorBoundary": {
+    "defaultTitle": "Something went wrong",
+    "defaultDescription": "This view encountered an unexpected rendering error.",
+    "appTitle": "Inkstone encountered an error",
+    "appDescription": "An unexpected error prevented the workspace from rendering.",
+    "reloadWindow": "Reload window",
+    "noteTitle": "Could not render this note",
+    "noteDescription": "Your other open tabs are unaffected. Try switching to Source mode to inspect the raw Markdown.",
+    "openInSource": "Open in Source mode",
+    "outlineTitle": "Outline unavailable",
+    "outlineDescription": "Failed to render headings for this note."
+  },
+  "app": {
+    "brand": "Inkstone",
+    "welcomeTagline": "Open any folder of Markdown files. Zero hidden metadata, clean reading & writing, ready for Git and AI tools.",
+    "openFolder": "Open folder",
+    "recentFolders": "Recent folders",
+    "couldNotOpenFolder": "Could not open folder: {{detail}}",
+    "movedToTrashToast": "Moved \"{{name}}\" to Trash",
+    "noActiveDocument": "No active document",
+    "emptyStateTitle": "Select a note or create a new one",
+    "emptyStateHint": "Press {{shortcut}} to search across all Markdown files",
+    "newNote": "New note",
+    "newNoteShortcut": "New note (Cmd/Ctrl+N)",
+    "newFolder": "New folder",
+    "collapseAllFolders": "Collapse all folders",
+    "searchNotes": "Search notes…",
+    "resizeSidebar": "Resize sidebar",
+    "resizeSidebarTitle": "Drag to resize sidebar (double-click to reset)",
+    "toggleSidebar": "Toggle sidebar",
+    "toggleSidebarShortcut": "Toggle sidebar (Cmd/Ctrl+\\)",
+    "unsavedChanges": "Unsaved changes",
+    "viewMode": "View mode",
+    "read": "Read",
+    "readViewShortcut": "Reading view (Cmd/Ctrl+E)",
+    "edit": "Edit",
+    "editViewShortcut": "Edit view (Cmd/Ctrl+E)",
+    "source": "Source",
+    "sourceViewTitle": "Raw Markdown source",
+    "toggleOutline": "Toggle outline",
+    "toggleOutlineShortcut": "Toggle outline (Cmd/Ctrl+Shift+O)",
+    "expandEditor": "Expand editor",
+    "expandEditorShortcut": "Expand editor (Cmd/Ctrl+Shift+Enter)",
+    "preferences": "Preferences",
+    "preferencesShortcut": "Preferences (Cmd/Ctrl+,)",
+    "focus": "Focus",
+    "focusShortcut": "Typewriter & focus mode (Cmd/Ctrl+Shift+T)",
+    "exit": "Exit",
+    "exitExpandedShortcut": "Exit expanded editor (Esc)",
+    "conflictBanner": "This file changed on disk outside Inkstone while you had unsaved edits.",
+    "reloadFromDisk": "Reload from disk",
+    "keepMyEdits": "Keep my edits",
+    "confirmQuitConflictOne": "{{names}} has unresolved external changes. Quit anyway and discard unsaved edits?",
+    "confirmQuitConflictMany": "{{names}} have unresolved external changes. Quit anyway and discard unsaved edits?",
+    "confirmQuitSaveFailed": "{{names}} could not be saved to disk. Quit anyway and discard unsaved edits?",
+    "confirmCloseTabConflict": "\"{{name}}\" has unresolved external changes. Close tab and discard your unsaved edits?",
+    "confirmCloseTabSaveFailed": "\"{{name}}\" could not be saved to disk. Close tab and discard your unsaved edits?",
+    "confirmSwitchVaultConflictOne": "You have 1 open note with unresolved external changes. Switch folder and discard unsaved edits?",
+    "confirmSwitchVaultConflictMany": "You have {{count}} open notes with unresolved external changes. Switch folder and discard unsaved edits?",
+    "confirmSwitchVaultSaveFailedOne": "You have 1 open note that could not be saved to disk. Switch folder and discard unsaved edits?",
+    "confirmSwitchVaultSaveFailedMany": "You have {{count}} open notes that could not be saved to disk. Switch folder and discard unsaved edits?"
+  },
+  "vault": {
+    "recentFolders": "Recent folders",
+    "openAnotherFolder": "Open another folder…",
+    "revealInFinder": "Reveal folder in Finder",
+    "revealInExplorer": "Show folder in Explorer",
+    "revealInFileManager": "Show folder in file manager"
+  },
+  "fileTree": {
+    "folderNamePlaceholder": "Folder name…",
+    "noteNamePlaceholder": "Note name…",
+    "empty": "No Markdown notes yet",
+    "newNote": "New note",
+    "newFolder": "New folder",
+    "newSubfolder": "New subfolder",
+    "copyRelativePath": "Copy relative path",
+    "revealInFinder": "Reveal in Finder",
+    "revealInExplorer": "Show in Explorer",
+    "revealInFileManager": "Show in file manager"
+  },
+  "tabs": {
+    "openNotes": "Open notes",
+    "externalConflict": "External conflict",
+    "unsavedChanges": "Unsaved changes",
+    "closeTab": "Close {{name}}"
+  },
+  "frontmatter": {
+    "properties": "Properties",
+    "propertiesWithCount": "Properties ({{count}})",
+    "invalidYamlBadge": "Invalid YAML (preserved verbatim)",
+    "editInSource": "Edit in Source",
+    "invalidYamlDescription": "YAML frontmatter could not be parsed ({{error}}). It is preserved untouched on disk; switch to Source mode to edit it directly.",
+    "emptyBlock": "Empty YAML frontmatter block."
+  },
+  "noteActions": {
+    "ariaLabel": "Note actions",
+    "title": "Copy, format & export",
+    "typewriterFocus": "Typewriter & focus",
+    "copyRichText": "Copy as Rich Text",
+    "copiedRichText": "Copied rich text",
+    "copyMarkdown": "Copy as Markdown",
+    "copiedMarkdown": "Copied Markdown",
+    "formatCjkSpacing": "Format CJK & Latin spacing",
+    "formattedCjkSpacing": "Formatted CJK spacing",
+    "printPdf": "Print / Export PDF…"
+  },
+  "outline": {
+    "title": "Outline",
+    "empty": "No headings in this note"
+  },
+  "search": {
+    "placeholder": "Find a note or search full text…",
+    "noMatches": "No matching notes found",
+    "emptyVault": "No Markdown files in this folder yet"
+  },
+  "theme": {
+    "buttonAriaLabel": "Appearance theme: {{name}}",
+    "buttonTitle": "Theme: {{name}}",
+    "dialogLabel": "Theme selector",
+    "heading": "Paper & ink theme",
+    "followSystem": "Follow system",
+    "presets": {
+      "xuan": {
+        "name": "Xuan Paper",
+        "subtitle": "Warm rice paper"
+      },
+      "porcelain": {
+        "name": "Porcelain",
+        "subtitle": "Crisp daylight"
+      },
+      "slate": {
+        "name": "Inkstone",
+        "subtitle": "Carved slate"
+      },
+      "sumi": {
+        "name": "Sumi Night",
+        "subtitle": "Warm charcoal"
+      }
+    }
+  },
+  "settings": {
+    "title": "Preferences",
+    "closeAriaLabel": "Close preferences",
+    "general": {
+      "section": "General",
+      "language": "Language"
+    },
+    "typography": {
+      "section": "Typography",
+      "fontSize": "Font size",
+      "lineSpacing": "Line spacing",
+      "lineHeight": {
+        "compact": "Compact",
+        "comfortable": "Normal",
+        "relaxed": "Relaxed"
+      },
+      "pageWidth": "Page width",
+      "pageWidthOptions": {
+        "narrow": "Narrow",
+        "standard": "Standard",
+        "wide": "Wide",
+        "full": "Full"
+      }
+    },
+    "writing": {
+      "section": "Writing",
+      "smartTypography": "Smart typography",
+      "smartTypographyDesc": "Convert straight quotes, dashes, and ellipsis as you type",
+      "autoCjkSpacing": "Auto-space CJK & Latin",
+      "autoCjkSpacingDesc": "Insert spaces between Chinese characters and Latin/digits",
+      "slashMenu": "Slash command menu",
+      "slashMenuDesc": "Open the block insertion picker when typing /",
+      "typewriterFocus": "Typewriter & focus mode",
+      "typewriterFocusDesc": "Dim surrounding paragraphs and keep the active line centered",
+      "showStats": "Word count & reading time",
+      "showStatsDesc": "Display live stats in the bottom-right corner"
+    },
+    "codeAndMarkdown": {
+      "section": "Code blocks & Markdown",
+      "codeLineNumbers": "Code line numbers",
+      "codeLineNumbersDesc": "Show a line-number gutter inside fenced code blocks",
+      "collapsibleCodeBlocks": "Collapsible code blocks",
+      "collapsibleCodeBlocksDesc": "Allow folding long code blocks in place",
+      "preserveUntouchedBlocks": "Minimal-diff preservation",
+      "preserveUntouchedBlocksDesc": "Keep untouched paragraphs verbatim for clean git diffs"
+    },
+    "updates": {
+      "section": "Updates",
+      "checking": "Checking GitHub Releases…",
+      "downloading": "Downloading v{{version}}…",
+      "installing": "Installing update and restarting…",
+      "upToDate": "You are on the latest version.",
+      "readyToInstall": "Version v{{version}} is ready to install.",
+      "availableDownload": "Version v{{version}} is available on GitHub Releases.",
+      "checkError": "Could not check for updates.",
+      "idle": "Checks GitHub Releases for new versions.",
+      "updateAndRestart": "Update & Restart",
+      "checkForUpdates": "Check for updates"
+    },
+    "resetDefaults": "Reset defaults",
+    "savedAutomatically": "Saved automatically"
+  },
+  "updater": {
+    "downloadingWithPercent": "Downloading Inkstone v{{version}} ({{percent}})",
+    "downloading": "Downloading Inkstone v{{version}}…",
+    "installing": "Installing Inkstone v{{version}} and restarting…",
+    "availableInstall": "Inkstone v{{version}} is available.",
+    "availableDownload": "Inkstone v{{version}} is available on GitHub Releases.",
+    "updateAndRestart": "Update & Restart",
+    "dismissAriaLabel": "Dismiss update notification",
+    "errors": {
+      "checkFailed": "Failed to check for updates.",
+      "conflictBeforeInstall": "Resolve external document conflicts before restarting to install the update.",
+      "saveBeforeInstallFailed": "Could not save all open documents before updating. Please resolve any conflicts or save errors and try again."
+    }
+  },
+  "dialogs": {
+    "delete": {
+      "titleFolder": "Move folder to Trash?",
+      "titleNote": "Move note to Trash?",
+      "descriptionFolder": "This folder will be moved to your system Trash and can be restored anytime.",
+      "descriptionNote": "This note will be moved to your system Trash and can be restored anytime.",
+      "containsPrefix": "This folder contains",
+      "noteOne": "1 note",
+      "noteMany": "{{count}} notes",
+      "subfolderOne": "1 subfolder",
+      "subfolderMany": "{{count}} subfolders",
+      "listJoin": "{{notes}} and {{folders}}",
+      "unsavedFolder": "Unsaved edits in notes inside this folder will be discarded.",
+      "unsavedNote": "Unsaved edits in this note will be discarded.",
+      "typeToConfirmBefore": "Type",
+      "typeToConfirmAfter": "to confirm"
+    }
+  },
+  "sourceEditor": {
+    "placeholder": "Write raw Markdown…",
+    "phrases": {
+      "Find": "Find",
+      "Replace": "Replace",
+      "next": "next",
+      "previous": "previous",
+      "all": "all",
+      "match case": "match case",
+      "by word": "by word",
+      "regexp": "regexp",
+      "replace": "replace",
+      "replace all": "replace all",
+      "close": "close",
+      "current match": "current match",
+      "replaced $ matches": "replaced $ matches",
+      "replaced match on line $": "replaced match on line $",
+      "on line": "on line"
+    }
+  },
+  "editor": {
+    "placeholder": "Start writing, or type / for blocks…",
+    "stats": {
+      "words": "{{count}} words",
+      "chars": "{{count}} chars",
+      "minRead": "{{count}} min read"
+    },
+    "closeImagePreview": "Close image preview",
+    "bubbleMenu": {
+      "h1": "Heading 1",
+      "h2": "Heading 2",
+      "h3": "Heading 3",
+      "bulletList": "Bullet list",
+      "orderedList": "Ordered list",
+      "blockquote": "Blockquote",
+      "bold": "Bold",
+      "italic": "Italic",
+      "strike": "Strikethrough",
+      "code": "Inline code",
+      "addRow": "+Row",
+      "delRow": "−Row",
+      "addCol": "+Col",
+      "delCol": "−Col",
+      "deleteTable": "Delete table",
+      "applyLink": "Apply link",
+      "removeLink": "Remove link",
+      "editLink": "Edit link",
+      "clearFormatting": "Clear formatting"
+    },
+    "slashMenu": {
+      "noResults": "No results",
+      "text": "Text",
+      "h1": "Heading 1",
+      "h2": "Heading 2",
+      "h3": "Heading 3",
+      "bulletList": "Bullet list",
+      "orderedList": "Ordered list",
+      "taskList": "Task list",
+      "table": "Table",
+      "quote": "Quote",
+      "codeBlock": "Code block",
+      "callout": "Alert / Callout",
+      "divider": "Divider"
+    },
+    "searchPanel": {
+      "findPlaceholder": "Find",
+      "replacePlaceholder": "Replace",
+      "previousMatch": "Previous match",
+      "nextMatch": "Next match",
+      "closeSearch": "Close search",
+      "replace": "Replace",
+      "replaceAll": "Replace all"
+    },
+    "callout": {
+      "ariaLabel": "Alert: {{label}}",
+      "cycleTitle": "{{label}} — click to cycle alert type",
+      "variants": {
+        "note": "Note",
+        "tip": "Tip",
+        "important": "Important",
+        "warning": "Warning",
+        "caution": "Caution"
+      }
+    },
+    "codeBlock": {
+      "expand": "Expand code block",
+      "collapse": "Collapse code block",
+      "languageAriaLabel": "Code language",
+      "plain": "plain",
+      "lineOne": "1 line",
+      "lineMany": "{{count}} lines",
+      "copy": "Copy code"
+    },
+    "rawBlock": {
+      "htmlComment": "HTML comment (preserved)",
+      "rawMarkdown": "Raw Markdown / HTML",
+      "editRaw": "Edit raw"
+    }
+  }
+}

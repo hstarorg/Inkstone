@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import {
   defaultKeymap,
   history,
@@ -17,7 +18,12 @@ import {
   search,
   searchKeymap,
 } from "@codemirror/search";
-import { Annotation, EditorState, Transaction } from "@codemirror/state";
+import {
+  Annotation,
+  Compartment,
+  EditorState,
+  Transaction,
+} from "@codemirror/state";
 import {
   drawSelection,
   dropCursor,
@@ -33,6 +39,7 @@ import { tags } from "@lezer/highlight";
 import type { LineEnding } from "@/lib/markdown";
 
 const externalSync = Annotation.define<boolean>();
+const i18nCompartment = new Compartment();
 
 const inkstoneHighlightStyle = HighlightStyle.define([
   {
@@ -214,10 +221,18 @@ export function SourceEditor({
   typographyKey?: string;
   onChange: (next: string) => void;
 }) {
+  const { t, i18n } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const initialValueRef = useRef(value);
+  const initialPlaceholderRef = useRef(t("sourceEditor.placeholder"));
+  const initialPhrasesRef = useRef(
+    t("sourceEditor.phrases", { returnObjects: true }) as Record<
+      string,
+      string
+    >,
+  );
   const lineEndingRef = useRef<LineEnding>(
     lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n"),
   );
@@ -250,7 +265,10 @@ export function SourceEditor({
         highlightActiveLine(),
         highlightSelectionMatches(),
         EditorView.lineWrapping,
-        placeholder("Write raw Markdown…"),
+        i18nCompartment.of([
+          placeholder(initialPlaceholderRef.current),
+          EditorState.phrases.of(initialPhrasesRef.current),
+        ]),
         markdown({ base: markdownLanguage }),
         syntaxHighlighting(inkstoneHighlightStyle),
         search({ top: true }),
@@ -301,6 +319,21 @@ export function SourceEditor({
   useEffect(() => {
     viewRef.current?.requestMeasure();
   }, [typographyKey]);
+
+  // Update CodeMirror placeholder and built-in search panel labels when UI language changes.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const phrases = t("sourceEditor.phrases", {
+      returnObjects: true,
+    }) as Record<string, string>;
+    view.dispatch({
+      effects: i18nCompartment.reconfigure([
+        placeholder(t("sourceEditor.placeholder")),
+        EditorState.phrases.of(phrases),
+      ]),
+    });
+  }, [i18n.language, t]);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">

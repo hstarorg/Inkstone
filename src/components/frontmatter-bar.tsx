@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Code2, Tag } from "lucide-react";
 
 function safeJsonStringify(value: unknown): string {
@@ -42,6 +43,7 @@ export function FrontmatterBar({
   parseError: string | null;
   onEditInSource?: () => void;
 }) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
 
   if (!hasRawFrontmatter) {
@@ -66,11 +68,15 @@ export function FrontmatterBar({
             )}
             <Tag className="size-3 shrink-0" />
             <span className="font-medium">
-              Properties{entries.length > 0 ? ` (${entries.length})` : ""}
+              {entries.length > 0
+                ? t("frontmatter.propertiesWithCount", {
+                    count: entries.length,
+                  })
+                : t("frontmatter.properties")}
             </span>
             {parseError && (
               <span className="ml-2 truncate text-amber-600 dark:text-amber-400">
-                Invalid YAML (preserved verbatim)
+                {t("frontmatter.invalidYamlBadge")}
               </span>
             )}
           </button>
@@ -82,7 +88,7 @@ export function FrontmatterBar({
               className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Code2 className="size-3" />
-              <span>Edit in Source</span>
+              <span>{t("frontmatter.editInSource")}</span>
             </button>
           )}
         </div>
@@ -91,13 +97,11 @@ export function FrontmatterBar({
           <div className="space-y-1.5 border-t px-3 py-2.5">
             {parseError ? (
               <p className="text-muted-foreground">
-                YAML frontmatter could not be parsed ({parseError}). It is
-                preserved untouched on disk; switch to Source mode to edit it
-                directly.
+                {t("frontmatter.invalidYamlDescription", { error: parseError })}
               </p>
             ) : entries.length === 0 ? (
               <p className="text-muted-foreground">
-                Empty YAML frontmatter block.
+                {t("frontmatter.emptyBlock")}
               </p>
             ) : (
               entries.map(([key, value]) => (

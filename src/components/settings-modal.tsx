@@ -1,6 +1,8 @@
 import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { ExternalLink, Loader2, RefreshCw, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { changeLanguage, locales, type Language } from "@/i18n";
 import {
   DEFAULT_PREFERENCES,
   MAX_FONT_SIZE,
@@ -93,17 +95,17 @@ function SegmentedRow<T extends string>({
   );
 }
 
-const LINE_HEIGHT_OPTIONS: { value: LineHeightPreset; label: string }[] = [
-  { value: "compact", label: "Compact" },
-  { value: "comfortable", label: "Normal" },
-  { value: "relaxed", label: "Relaxed" },
+const LINE_HEIGHT_PRESETS: readonly LineHeightPreset[] = [
+  "compact",
+  "comfortable",
+  "relaxed",
 ];
 
-const PAGE_WIDTH_OPTIONS: { value: PageWidthPreset; label: string }[] = [
-  { value: "narrow", label: "Narrow" },
-  { value: "standard", label: "Standard" },
-  { value: "wide", label: "Wide" },
-  { value: "full", label: "Full" },
+const PAGE_WIDTH_PRESETS: readonly PageWidthPreset[] = [
+  "narrow",
+  "standard",
+  "wide",
+  "full",
 ];
 
 export function SettingsModal({
@@ -125,6 +127,8 @@ export function SettingsModal({
   onOpenReleasePage: () => void;
   onClose: () => void;
 }) {
+  const { t, i18n } = useTranslation();
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -138,6 +142,24 @@ export function SettingsModal({
 
   const isDefault =
     JSON.stringify(preferences) === JSON.stringify(DEFAULT_PREFERENCES);
+  const currentLanguage = (locales.find(
+    ({ code }) => code === i18n.resolvedLanguage || code === i18n.language,
+  )?.code ?? locales[0].code) as Language;
+  const languageOptions = locales.map(({ code, label }) => ({
+    value: code,
+    label,
+  }));
+  const lineHeightOptions = LINE_HEIGHT_PRESETS.map((value) => ({
+    value,
+    label: t(`settings.typography.lineHeight.${value}`),
+  }));
+  const pageWidthOptions = PAGE_WIDTH_PRESETS.map((value) => ({
+    value,
+    label: t(`settings.typography.pageWidthOptions.${value}`),
+  }));
+  const updaterErrorText = updater.errorKey
+    ? t(`updater.errors.${updater.errorKey}`)
+    : updater.error;
 
   return (
     <div
@@ -146,17 +168,17 @@ export function SettingsModal({
     >
       <div
         role="dialog"
-        aria-label="Preferences"
+        aria-label={t("settings.title")}
         onMouseDown={(event) => event.stopPropagation()}
         className="flex max-h-[82vh] w-full max-w-md flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
       >
         <div className="flex items-center justify-between border-b px-4 py-3">
-          <h2 className="text-sm font-semibold">Preferences</h2>
+          <h2 className="text-sm font-semibold">{t("settings.title")}</h2>
           <Button
             variant="ghost"
             size="icon"
             className="size-7"
-            aria-label="Close preferences"
+            aria-label={t("settings.closeAriaLabel")}
             onClick={onClose}
           >
             <X className="size-4" />
@@ -166,11 +188,23 @@ export function SettingsModal({
         <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
           <section className="space-y-1">
             <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
-              Typography
+              {t("settings.general.section")}
+            </h3>
+            <SegmentedRow
+              label={t("settings.general.language")}
+              value={currentLanguage}
+              options={languageOptions}
+              onChange={(language) => void changeLanguage(language)}
+            />
+          </section>
+
+          <section className="space-y-1 border-t pt-4">
+            <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
+              {t("settings.typography.section")}
             </h3>
             <div className="flex items-center justify-between gap-3 px-2 py-1.5">
               <span className="text-xs font-medium text-foreground">
-                Font size
+                {t("settings.typography.fontSize")}
               </span>
               <div className="flex items-center gap-2">
                 <input
@@ -182,7 +216,7 @@ export function SettingsModal({
                   onChange={(event) =>
                     onUpdate({ fontSize: Number(event.target.value) })
                   }
-                  aria-label="Font size"
+                  aria-label={t("settings.typography.fontSize")}
                   className="w-28 accent-primary"
                 />
                 <span className="w-9 text-right font-mono text-xs text-muted-foreground">
@@ -192,51 +226,51 @@ export function SettingsModal({
             </div>
 
             <SegmentedRow
-              label="Line spacing"
+              label={t("settings.typography.lineSpacing")}
               value={preferences.lineHeight}
-              options={LINE_HEIGHT_OPTIONS}
+              options={lineHeightOptions}
               onChange={(lineHeight) => onUpdate({ lineHeight })}
             />
 
             <SegmentedRow
-              label="Page width"
+              label={t("settings.typography.pageWidth")}
               value={preferences.pageWidth}
-              options={PAGE_WIDTH_OPTIONS}
+              options={pageWidthOptions}
               onChange={(pageWidth) => onUpdate({ pageWidth })}
             />
           </section>
 
           <section className="space-y-0.5 border-t pt-4">
             <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
-              Writing
+              {t("settings.writing.section")}
             </h3>
             <ToggleRow
-              label="Smart typography"
-              description="Convert straight quotes, dashes, and ellipsis as you type"
+              label={t("settings.writing.smartTypography")}
+              description={t("settings.writing.smartTypographyDesc")}
               checked={preferences.smartTypography}
               onChange={(smartTypography) => onUpdate({ smartTypography })}
             />
             <ToggleRow
-              label="Auto-space CJK & Latin"
-              description="Insert spaces between Chinese characters and Latin/digits"
+              label={t("settings.writing.autoCjkSpacing")}
+              description={t("settings.writing.autoCjkSpacingDesc")}
               checked={preferences.autoCjkSpacing}
               onChange={(autoCjkSpacing) => onUpdate({ autoCjkSpacing })}
             />
             <ToggleRow
-              label="Slash command menu"
-              description="Open the block insertion picker when typing /"
+              label={t("settings.writing.slashMenu")}
+              description={t("settings.writing.slashMenuDesc")}
               checked={preferences.enableSlashMenu}
               onChange={(enableSlashMenu) => onUpdate({ enableSlashMenu })}
             />
             <ToggleRow
-              label="Typewriter & focus mode"
-              description="Dim surrounding paragraphs and keep the active line centered"
+              label={t("settings.writing.typewriterFocus")}
+              description={t("settings.writing.typewriterFocusDesc")}
               checked={preferences.typewriterFocus}
               onChange={(typewriterFocus) => onUpdate({ typewriterFocus })}
             />
             <ToggleRow
-              label="Word count & reading time"
-              description="Display live stats in the bottom-right corner"
+              label={t("settings.writing.showStats")}
+              description={t("settings.writing.showStatsDesc")}
               checked={preferences.showStats}
               onChange={(showStats) => onUpdate({ showStats })}
             />
@@ -244,27 +278,31 @@ export function SettingsModal({
 
           <section className="space-y-0.5 border-t pt-4">
             <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
-              Code blocks &amp; Markdown
+              {t("settings.codeAndMarkdown.section")}
             </h3>
             <ToggleRow
-              label="Code line numbers"
-              description="Show a line-number gutter inside fenced code blocks"
+              label={t("settings.codeAndMarkdown.codeLineNumbers")}
+              description={t("settings.codeAndMarkdown.codeLineNumbersDesc")}
               checked={preferences.showCodeLineNumbers}
               onChange={(showCodeLineNumbers) =>
                 onUpdate({ showCodeLineNumbers })
               }
             />
             <ToggleRow
-              label="Collapsible code blocks"
-              description="Allow folding long code blocks in place"
+              label={t("settings.codeAndMarkdown.collapsibleCodeBlocks")}
+              description={t(
+                "settings.codeAndMarkdown.collapsibleCodeBlocksDesc",
+              )}
               checked={preferences.collapsibleCodeBlocks}
               onChange={(collapsibleCodeBlocks) =>
                 onUpdate({ collapsibleCodeBlocks })
               }
             />
             <ToggleRow
-              label="Minimal-diff preservation"
-              description="Keep untouched paragraphs verbatim for clean git diffs"
+              label={t("settings.codeAndMarkdown.preserveUntouchedBlocks")}
+              description={t(
+                "settings.codeAndMarkdown.preserveUntouchedBlocksDesc",
+              )}
               checked={preferences.preserveUntouchedBlocks}
               onChange={(preserveUntouchedBlocks) =>
                 onUpdate({ preserveUntouchedBlocks })
@@ -274,30 +312,36 @@ export function SettingsModal({
 
           <section className="space-y-2 border-t pt-4">
             <h3 className="px-2 text-[11px] font-medium text-muted-foreground">
-              Updates
+              {t("settings.updates.section")}
             </h3>
             <div className="flex items-center justify-between gap-3 px-2 py-1">
               <div className="min-w-0 flex-1">
                 <span className="block text-xs font-medium text-foreground">
-                  Inkstone
+                  {t("app.brand")}
                   {updater.currentVersion ? ` v${updater.currentVersion}` : ""}
                 </span>
                 <span className="block text-[11px] text-muted-foreground">
                   {updater.status === "checking"
-                    ? "Checking GitHub Releases…"
+                    ? t("settings.updates.checking")
                     : updater.status === "downloading"
-                      ? `Downloading v${updater.available?.version ?? ""}…`
+                      ? t("settings.updates.downloading", {
+                          version: updater.available?.version ?? "",
+                        })
                       : updater.status === "installing"
-                        ? "Installing update and restarting…"
+                        ? t("settings.updates.installing")
                         : updater.status === "up-to-date"
-                          ? "You are on the latest version."
+                          ? t("settings.updates.upToDate")
                           : updater.status === "available" && updater.available
                             ? updater.available.mode === "install"
-                              ? `Version v${updater.available.version} is ready to install.`
-                              : `Version v${updater.available.version} is available on GitHub Releases.`
+                              ? t("settings.updates.readyToInstall", {
+                                  version: updater.available.version,
+                                })
+                              : t("settings.updates.availableDownload", {
+                                  version: updater.available.version,
+                                })
                             : updater.status === "error"
-                              ? "Could not check for updates."
-                              : "Checks GitHub Releases for new versions."}
+                              ? t("settings.updates.checkError")
+                              : t("settings.updates.idle")}
                 </span>
               </div>
 
@@ -312,7 +356,7 @@ export function SettingsModal({
                     className="h-7 px-2.5 text-xs"
                     onClick={onInstallUpdate}
                   >
-                    Update &amp; Restart
+                    {t("settings.updates.updateAndRestart")}
                   </Button>
                 ) : updater.status === "available" && updater.available ? (
                   <>
@@ -323,7 +367,7 @@ export function SettingsModal({
                         className="h-7 px-2.5 text-xs"
                         onClick={onInstallUpdate}
                       >
-                        Retry
+                        {t("common.retry")}
                       </Button>
                     )}
                     <Button
@@ -332,7 +376,7 @@ export function SettingsModal({
                       className="h-7 gap-1 px-2.5 text-xs"
                       onClick={onOpenReleasePage}
                     >
-                      <span>Download</span>
+                      <span>{t("common.download")}</span>
                       <ExternalLink className="size-3" />
                     </Button>
                   </>
@@ -355,14 +399,14 @@ export function SettingsModal({
                     ) : (
                       <RefreshCw className="size-3" />
                     )}
-                    <span>Check for updates</span>
+                    <span>{t("settings.updates.checkForUpdates")}</span>
                   </Button>
                 )}
               </div>
             </div>
-            {updater.error && (
+            {updaterErrorText && (
               <p className="px-2 text-[11px] break-words text-destructive">
-                {updater.error}
+                {updaterErrorText}
               </p>
             )}
           </section>
@@ -376,10 +420,10 @@ export function SettingsModal({
             className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
           >
             <RotateCcw className="size-3.5" />
-            Reset defaults
+            {t("settings.resetDefaults")}
           </button>
           <span className="text-[11px] text-muted-foreground">
-            Saved automatically
+            {t("settings.savedAutomatically")}
           </span>
         </div>
       </div>

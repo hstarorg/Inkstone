@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Check,
   Copy,
@@ -29,6 +30,7 @@ export function NoteActionsMenu({
   onFormatCjkSpacing: () => void;
   onPrintPdf: () => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -65,9 +67,9 @@ export function NoteActionsMenu({
         variant={open ? "secondary" : "ghost"}
         size="icon"
         className="size-7"
-        aria-label="Note actions"
+        aria-label={t("noteActions.ariaLabel")}
         aria-expanded={open}
-        title="Copy, format & export"
+        title={t("noteActions.title")}
         onClick={() => setOpen((v) => !v)}
       >
         <MoreHorizontal className="size-4" />
@@ -91,7 +93,9 @@ export function NoteActionsMenu({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
               >
                 <Focus className="size-3.5 text-muted-foreground" />
-                <span className="flex-1">Typewriter &amp; focus</span>
+                <span className="flex-1">
+                  {t("noteActions.typewriterFocus")}
+                </span>
                 {typewriterFocus && <Check className="size-3.5 text-primary" />}
               </button>
               <div className="my-1 h-px bg-border" />
@@ -112,7 +116,9 @@ export function NoteActionsMenu({
                 <Copy className="size-3.5 text-muted-foreground" />
               )}
               <span>
-                {feedback === "rich" ? "Copied rich text" : "Copy as Rich Text"}
+                {feedback === "rich"
+                  ? t("noteActions.copiedRichText")
+                  : t("noteActions.copyRichText")}
               </span>
             </button>
           )}
@@ -128,7 +134,9 @@ export function NoteActionsMenu({
               <FileCode2 className="size-3.5 text-muted-foreground" />
             )}
             <span>
-              {feedback === "md" ? "Copied Markdown" : "Copy as Markdown"}
+              {feedback === "md"
+                ? t("noteActions.copiedMarkdown")
+                : t("noteActions.copyMarkdown")}
             </span>
           </button>
           <button
@@ -147,8 +155,8 @@ export function NoteActionsMenu({
             )}
             <span>
               {feedback === "cjk"
-                ? "Formatted CJK spacing"
-                : "Format CJK & Latin spacing"}
+                ? t("noteActions.formattedCjkSpacing")
+                : t("noteActions.formatCjkSpacing")}
             </span>
           </button>
           <div className="my-1 h-px bg-border" />
@@ -162,7 +170,7 @@ export function NoteActionsMenu({
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
           >
             <Printer className="size-3.5 text-muted-foreground" />
-            <span>Print / Export PDF…</span>
+            <span>{t("noteActions.printPdf")}</span>
           </button>
         </div>
       )}

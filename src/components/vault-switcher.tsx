@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, FolderOpen, FolderSearch } from "lucide-react";
 import type { VaultInfo } from "@/lib/vault";
 
@@ -6,11 +7,14 @@ function folderName(path: string): string {
   return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
 }
 
-function revealFolderLabel(): string {
+function revealFolderKey():
+  | "vault.revealInFinder"
+  | "vault.revealInExplorer"
+  | "vault.revealInFileManager" {
   const platform = navigator.platform || "";
-  if (/Mac/i.test(platform)) return "Reveal folder in Finder";
-  if (/Win/i.test(platform)) return "Show folder in Explorer";
-  return "Show folder in file manager";
+  if (/Mac/i.test(platform)) return "vault.revealInFinder";
+  if (/Win/i.test(platform)) return "vault.revealInExplorer";
+  return "vault.revealInFileManager";
 }
 
 export function VaultSwitcher({
@@ -26,6 +30,7 @@ export function VaultSwitcher({
   onPickFolder: () => void;
   onRevealCurrent: () => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -69,7 +74,7 @@ export function VaultSwitcher({
           className="absolute top-9 left-0 z-50 w-64 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
         >
           <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
-            Recent folders
+            {t("vault.recentFolders")}
           </div>
           <div className="max-h-56 overflow-y-auto">
             {recentVaults.map((path) => {
@@ -111,7 +116,7 @@ export function VaultSwitcher({
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
           >
             <FolderOpen className="size-3.5 text-muted-foreground" />
-            <span>Open another folder…</span>
+            <span>{t("vault.openAnotherFolder")}</span>
           </button>
           <button
             type="button"
@@ -123,7 +128,7 @@ export function VaultSwitcher({
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
           >
             <FolderSearch className="size-3.5 text-muted-foreground" />
-            <span>{revealFolderLabel()}</span>
+            <span>{t(revealFolderKey())}</span>
           </button>
         </div>
       )}

@@ -1,13 +1,14 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { i18n } from "@/i18n";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
   resetKey?: string;
-  title?: string;
-  description?: string;
-  actionLabel?: string;
+  title?: string | (() => string);
+  description?: string | (() => string);
+  actionLabel?: string | (() => string);
   onAction?: () => void;
 }
 
@@ -42,11 +43,16 @@ export class ErrorBoundary extends Component<
     }
 
     const {
-      title = "Something went wrong",
-      description = "This view encountered an unexpected rendering error.",
+      title = () => i18n.t("errorBoundary.defaultTitle"),
+      description = () => i18n.t("errorBoundary.defaultDescription"),
       actionLabel,
       onAction,
     } = this.props;
+    const resolvedTitle = typeof title === "function" ? title() : title;
+    const resolvedDescription =
+      typeof description === "function" ? description() : description;
+    const resolvedActionLabel =
+      typeof actionLabel === "function" ? actionLabel() : actionLabel;
 
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6 py-8 text-center">
@@ -54,9 +60,9 @@ export class ErrorBoundary extends Component<
           <AlertTriangle className="size-4" />
         </div>
         <div className="max-w-sm space-y-1">
-          <p className="text-sm font-medium text-foreground">{title}</p>
+          <p className="text-sm font-medium text-foreground">{resolvedTitle}</p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            {description}
+            {resolvedDescription}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -67,9 +73,9 @@ export class ErrorBoundary extends Component<
             onClick={() => this.setState({ error: null })}
           >
             <RotateCcw className="size-3.5" />
-            Try again
+            {i18n.t("common.tryAgain")}
           </Button>
-          {actionLabel && onAction && (
+          {resolvedActionLabel && onAction && (
             <Button
               type="button"
               variant="secondary"
@@ -79,7 +85,7 @@ export class ErrorBoundary extends Component<
                 onAction();
               }}
             >
-              {actionLabel}
+              {resolvedActionLabel}
             </Button>
           )}
         </div>

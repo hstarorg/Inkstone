@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { FileText, SearchIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { vaultApi, type SearchHit } from "@/lib/vault";
@@ -10,6 +11,7 @@ export function SearchPalette({
   onOpen: (path: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [selected, setSelected] = useState(0);
@@ -89,7 +91,7 @@ export function SearchPalette({
             autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Find a note or search full text…"
+            placeholder={t("search.placeholder")}
             className="h-11 flex-1 bg-transparent text-sm focus:outline-none"
           />
           <kbd className="rounded border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
@@ -99,9 +101,7 @@ export function SearchPalette({
         <div className="max-h-96 overflow-y-auto p-1.5">
           {hits.length === 0 ? (
             <p className="px-3 py-8 text-center text-sm text-muted-foreground">
-              {query.trim()
-                ? "No matching notes found"
-                : "No Markdown files in this folder yet"}
+              {query.trim() ? t("search.noMatches") : t("search.emptyVault")}
             </p>
           ) : (
             hits.map((hit, index) => (

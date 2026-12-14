@@ -1,11 +1,25 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { Editor, Range } from "@tiptap/core";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+export type SlashCommandKey =
+  | "text"
+  | "h1"
+  | "h2"
+  | "h3"
+  | "bulletList"
+  | "orderedList"
+  | "taskList"
+  | "table"
+  | "quote"
+  | "codeBlock"
+  | "callout"
+  | "divider";
+
 export interface SlashCommandItem {
-  key: string;
-  label: string;
+  key: SlashCommandKey;
   keywords: string;
   icon: LucideIcon;
   run: (editor: Editor, range: Range) => void;
@@ -22,6 +36,7 @@ export interface SlashListRef {
 
 export const SlashList = forwardRef<SlashListRef, SlashListProps>(
   function SlashList({ items, command }, ref) {
+    const { t } = useTranslation();
     const [selected, setSelected] = useState(0);
 
     useEffect(() => {
@@ -50,7 +65,7 @@ export const SlashList = forwardRef<SlashListRef, SlashListProps>(
     if (items.length === 0) {
       return (
         <div className="rounded-lg border bg-popover px-3 py-2 text-sm text-muted-foreground shadow-md">
-          No results
+          {t("editor.slashMenu.noResults")}
         </div>
       );
     }
@@ -69,7 +84,7 @@ export const SlashList = forwardRef<SlashListRef, SlashListProps>(
             )}
           >
             <item.icon className="size-4 shrink-0" />
-            {item.label}
+            {t(`editor.slashMenu.${item.key}`)}
           </button>
         ))}
       </div>

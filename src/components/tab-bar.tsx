@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { AlertTriangle, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +28,7 @@ export function TabBar({
   onSelect: (path: string) => void;
   onClose: (path: string) => void;
 }) {
+  const { t } = useTranslation();
   const activeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -46,7 +48,7 @@ export function TabBar({
   return (
     <div
       role="tablist"
-      aria-label="Open notes"
+      aria-label={t("tabs.openNotes")}
       className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b bg-sidebar/55 select-none"
     >
       {tabs.map((tab) => {
@@ -96,18 +98,18 @@ export function TabBar({
             {tab.conflict ? (
               <AlertTriangle
                 className="size-3 shrink-0 text-amber-500"
-                aria-label="External conflict"
+                aria-label={t("tabs.externalConflict")}
               />
             ) : tab.dirty ? (
               <span
                 className="size-1.5 shrink-0 rounded-full bg-amber-500 group-hover:hidden"
-                aria-label="Unsaved changes"
+                aria-label={t("tabs.unsavedChanges")}
               />
             ) : null}
 
             <button
               type="button"
-              aria-label={`Close ${tab.displayName}`}
+              aria-label={t("tabs.closeTab", { name: tab.displayName })}
               onClick={(event) => {
                 event.stopPropagation();
                 onClose(tab.path);

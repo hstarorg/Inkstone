@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useEditorState, type Editor } from "@tiptap/react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { searchPluginKey } from "./search";
@@ -12,6 +13,7 @@ export function SearchPanel({
   editable?: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [term, setTerm] = useState("");
   const [replacement, setReplacement] = useState("");
 
@@ -62,14 +64,14 @@ export function SearchPanel({
           autoFocus
           value={term}
           onChange={(event) => setTerm(event.target.value)}
-          placeholder="Find"
+          placeholder={t("editor.searchPanel.findPlaceholder")}
           className="h-7 w-44 rounded-md border bg-transparent px-2 text-sm focus:outline-none"
         />
         {editable && (
           <input
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
-            placeholder="Replace"
+            placeholder={t("editor.searchPanel.replacePlaceholder")}
             className="h-7 w-44 rounded-md border bg-transparent px-2 text-sm focus:outline-none"
           />
         )}
@@ -81,7 +83,7 @@ export function SearchPanel({
           </span>
           <button
             type="button"
-            aria-label="Previous match"
+            aria-label={t("editor.searchPanel.previousMatch")}
             onClick={() => editor.commands.findPrevious()}
             className="rounded-md p-1 hover:bg-accent hover:text-accent-foreground"
           >
@@ -89,7 +91,7 @@ export function SearchPanel({
           </button>
           <button
             type="button"
-            aria-label="Next match"
+            aria-label={t("editor.searchPanel.nextMatch")}
             onClick={() => editor.commands.findNext()}
             className="rounded-md p-1 hover:bg-accent hover:text-accent-foreground"
           >
@@ -97,7 +99,7 @@ export function SearchPanel({
           </button>
           <button
             type="button"
-            aria-label="Close search"
+            aria-label={t("editor.searchPanel.closeSearch")}
             onClick={onClose}
             className="rounded-md p-1 hover:bg-accent hover:text-accent-foreground"
           >
@@ -111,14 +113,14 @@ export function SearchPanel({
               onClick={() => editor.commands.replaceActive(replacement)}
               className="rounded-md px-2 py-0.5 text-xs hover:bg-accent hover:text-accent-foreground"
             >
-              Replace
+              {t("editor.searchPanel.replace")}
             </button>
             <button
               type="button"
               onClick={() => editor.commands.replaceAll(replacement)}
               className="rounded-md px-2 py-0.5 text-xs hover:bg-accent hover:text-accent-foreground"
             >
-              Replace all
+              {t("editor.searchPanel.replaceAll")}
             </button>
           </div>
         )}

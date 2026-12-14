@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { ArrowDownToLine, ExternalLink, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { UpdaterState } from "@/lib/updater";
@@ -22,12 +23,20 @@ export function UpdateBanner({
   onDownloadPage: () => void;
   onDismiss: () => void;
 }) {
-  const { available, status, dismissedVersion, error, fallbackToDownload } =
-    state;
+  const { t } = useTranslation();
+  const {
+    available,
+    status,
+    dismissedVersion,
+    error,
+    errorKey,
+    fallbackToDownload,
+  } = state;
   if (!available) return null;
 
   const isBusy = status === "downloading" || status === "installing";
-  if (!isBusy && !error && dismissedVersion === available.version) {
+  const errorText = errorKey ? t(`updater.errors.${errorKey}`) : error;
+  if (!isBusy && !errorText && dismissedVersion === available.version) {
     return null;
   }
 
@@ -47,18 +56,22 @@ export function UpdateBanner({
         )}
         <span className="truncate">
           {status === "downloading" ? (
-            <>
-              Downloading Inkstone v{available.version}
-              {pct ? ` (${pct})` : "…"}
-            </>
+            pct ? (
+              t("updater.downloadingWithPercent", {
+                version: available.version,
+                percent: pct,
+              })
+            ) : (
+              t("updater.downloading", { version: available.version })
+            )
           ) : status === "installing" ? (
-            <>Installing Inkstone v{available.version} and restarting…</>
-          ) : error ? (
-            <span className="text-destructive">{error}</span>
+            t("updater.installing", { version: available.version })
+          ) : errorText ? (
+            <span className="text-destructive">{errorText}</span>
           ) : available.mode === "install" ? (
-            <>Inkstone v{available.version} is available.</>
+            t("updater.availableInstall", { version: available.version })
           ) : (
-            <>Inkstone v{available.version} is available on GitHub Releases.</>
+            t("updater.availableDownload", { version: available.version })
           )}
         </span>
       </div>
@@ -72,7 +85,7 @@ export function UpdateBanner({
               className="h-6 px-2.5 text-xs"
               onClick={onInstall}
             >
-              Update &amp; Restart
+              {t("updater.updateAndRestart")}
             </Button>
           ) : (
             <>
@@ -83,7 +96,7 @@ export function UpdateBanner({
                   className="h-6 px-2 text-xs"
                   onClick={onInstall}
                 >
-                  Retry
+                  {t("common.retry")}
                 </Button>
               )}
               <Button
@@ -92,7 +105,7 @@ export function UpdateBanner({
                 className="h-6 gap-1 px-2.5 text-xs"
                 onClick={onDownloadPage}
               >
-                <span>Download</span>
+                <span>{t("common.download")}</span>
                 <ExternalLink className="size-3" />
               </Button>
             </>
@@ -100,7 +113,7 @@ export function UpdateBanner({
         {!isBusy && (
           <button
             type="button"
-            aria-label="Dismiss update notification"
+            aria-label={t("updater.dismissAriaLabel")}
             onClick={onDismiss}
             className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >

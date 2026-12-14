@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -93,6 +94,7 @@ import {
   type ThemeId,
   type ThemePreference,
 } from "@/lib/theme";
+import { i18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import {
   INITIAL_UPDATER_STATE,
@@ -262,6 +264,7 @@ function loadSidebarWidth(): number {
 }
 
 function App() {
+  const { t } = useTranslation();
   const [vaultInfo, setVaultInfo] = useState<VaultInfo | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
   const startupMetricsRef = useRef<{
@@ -762,12 +765,12 @@ function App() {
               .map((tab) => `"${noteDisplayName(tab.path)}"`)
               .join(", ");
             const hasConflict = unsaved.some((tab) => tab.conflict);
-            const reason = hasConflict
-              ? `${unsaved.length === 1 ? "has" : "have"} unresolved external changes`
-              : "could not be saved to disk";
-            const confirmed = window.confirm(
-              `${names} ${reason}. Quit anyway and discard unsaved edits?`,
-            );
+            const message = hasConflict
+              ? unsaved.length === 1
+                ? i18n.t("app.confirmQuitConflictOne", { names })
+                : i18n.t("app.confirmQuitConflictMany", { names })
+              : i18n.t("app.confirmQuitSaveFailed", { names });
+            const confirmed = window.confirm(message);
             if (!confirmed) {
               shouldDestroy = false;
               setActiveTabPath(unsaved[0].path);
@@ -924,12 +927,14 @@ function App() {
       await flushTabSave(path);
       const tab = tabsRef.current[path];
       if (!skipConflictPrompt && (tab?.conflict || tab?.dirty)) {
-        const reason = tab.conflict
-          ? "has unresolved external changes"
-          : "could not be saved to disk";
-        const confirmed = window.confirm(
-          `"${noteDisplayName(path)}" ${reason}. Close tab and discard your unsaved edits?`,
-        );
+        const message = tab.conflict
+          ? i18n.t("app.confirmCloseTabConflict", {
+              name: noteDisplayName(path),
+            })
+          : i18n.t("app.confirmCloseTabSaveFailed", {
+              name: noteDisplayName(path),
+            });
+        const confirmed = window.confirm(message);
         if (!confirmed) {
           setActiveTabPath(path);
           return;
@@ -986,12 +991,18 @@ function App() {
       );
       if (unsaved.length > 0) {
         const hasConflict = unsaved.some((tab) => tab.conflict);
-        const detail = hasConflict
-          ? "with unresolved external changes"
-          : "that could not be saved to disk";
-        const confirmed = window.confirm(
-          `You have ${unsaved.length} open ${unsaved.length === 1 ? "note" : "notes"} ${detail}. Switch folder and discard unsaved edits?`,
-        );
+        const message = hasConflict
+          ? unsaved.length === 1
+            ? i18n.t("app.confirmSwitchVaultConflictOne")
+            : i18n.t("app.confirmSwitchVaultConflictMany", {
+                count: unsaved.length,
+              })
+          : unsaved.length === 1
+            ? i18n.t("app.confirmSwitchVaultSaveFailedOne")
+            : i18n.t("app.confirmSwitchVaultSaveFailedMany", {
+                count: unsaved.length,
+              });
+        const confirmed = window.confirm(message);
         if (!confirmed) {
           setActiveTabPath(unsaved[0].path);
           return;
@@ -1080,7 +1091,9 @@ function App() {
         }
       } catch (openError) {
         if (gen === openVaultGenRef.current) {
-          setError(`Could not open folder: ${String(openError)}`);
+          setError(
+            i18n.t("app.couldNotOpenFolder", { detail: String(openError) }),
+          );
         }
       } finally {
         if (gen === openVaultGenRef.current) {
@@ -1884,7 +1897,7 @@ function App() {
           }
         }
       }
-      showToast(`Moved "${displayName}" to Trash`);
+      showToast(i18n.t("app.movedToTrashToast", { name: displayName }));
     } catch (deleteError) {
       setPendingDelete(null);
       setError(String(deleteError));
@@ -1896,7 +1909,7 @@ function App() {
   const uploadImage = useCallback(async (file: File) => {
     const vault = vaultRef.current;
     const docPath = activeTabPathRef.current;
-    if (!vault || !docPath) throw new Error("No active document");
+    if (!vault || !docPath) throw new Error(i18n.t("app.noActiveDocument"));
     const ext = EXT_BY_MIME[file.type] ?? file.name.split(".").pop() ?? "png";
     return vaultApi.saveAsset(
       vault,
@@ -2029,8 +2042,8 @@ function App() {
             variant="ghost"
             size="icon"
             className="size-7"
-            aria-label="Preferences"
-            title="Preferences (Cmd/Ctrl+,)"
+            aria-label={t("app.preferences")}
+            title={t("app.preferencesShortcut")}
             onClick={() => setSettingsOpen(true)}
           >
             <Settings className="size-4" />
@@ -2039,25 +2052,26 @@ function App() {
         <div className="flex flex-col items-center gap-3 text-center">
           <img
             src="/logo.svg"
-            alt="Inkstone"
+            alt={t("app.brand")}
             className="size-16 rounded-2xl shadow-sm"
           />
-          <h1 className="text-xl font-semibold tracking-tight">Inkstone</h1>
+          <h1 className="text-xl font-semibold tracking-tight">
+            {t("app.brand")}
+          </h1>
           <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-            Open any folder of Markdown files. Zero hidden metadata, clean
-            reading &amp; writing, ready for Git and AI tools.
+            {t("app.welcomeTagline")}
           </p>
         </div>
 
         <Button onClick={() => void pickFolder()} className="gap-2">
           <FolderOpen className="size-4" />
-          Open folder
+          {t("app.openFolder")}
         </Button>
 
         {recentVaults.length > 0 && (
           <div className="w-full max-w-sm space-y-1.5">
             <p className="px-2 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
-              Recent folders
+              {t("app.recentFolders")}
             </p>
             <div className="rounded-lg border bg-card/50 p-1">
               {recentVaults.map((path) => (
@@ -2159,8 +2173,8 @@ function App() {
               variant="ghost"
               size="icon"
               className="size-7 shrink-0"
-              aria-label="New note"
-              title="New note (Cmd/Ctrl+N)"
+              aria-label={t("app.newNote")}
+              title={t("app.newNoteShortcut")}
               onClick={() => setInlineCreate({ parentDir: "", kind: "file" })}
             >
               <FilePlus className="size-3.5" />
@@ -2169,8 +2183,8 @@ function App() {
               variant="ghost"
               size="icon"
               className="size-7 shrink-0"
-              aria-label="New folder"
-              title="New folder"
+              aria-label={t("app.newFolder")}
+              title={t("app.newFolder")}
               onClick={() => setInlineCreate({ parentDir: "", kind: "folder" })}
             >
               <FolderPlus className="size-3.5" />
@@ -2179,8 +2193,8 @@ function App() {
               variant="ghost"
               size="icon"
               className="size-7 shrink-0"
-              aria-label="Collapse all folders"
-              title="Collapse all folders"
+              aria-label={t("app.collapseAllFolders")}
+              title={t("app.collapseAllFolders")}
               onClick={() => setCollapseAllRevision((n) => n + 1)}
             >
               <ChevronsDownUp className="size-3.5" />
@@ -2194,7 +2208,7 @@ function App() {
               className="flex w-full items-center gap-2 rounded-md border bg-background/70 px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground"
             >
               <Search className="size-3.5" />
-              <span className="flex-1 text-left">Search notes…</span>
+              <span className="flex-1 text-left">{t("app.searchNotes")}</span>
               <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">
                 {IS_MAC ? "⌘K" : "Ctrl+K"}
               </kbd>
@@ -2234,8 +2248,8 @@ function App() {
           <div
             role="separator"
             aria-orientation="vertical"
-            aria-label="Resize sidebar"
-            title="Drag to resize sidebar (double-click to reset)"
+            aria-label={t("app.resizeSidebar")}
+            title={t("app.resizeSidebarTitle")}
             onMouseDown={(event) => {
               event.preventDefault();
               setResizingSidebar(true);
@@ -2257,8 +2271,8 @@ function App() {
                 variant="ghost"
                 size="icon"
                 className="size-7 shrink-0"
-                aria-label="Toggle sidebar"
-                title="Toggle sidebar (Cmd/Ctrl+\)"
+                aria-label={t("app.toggleSidebar")}
+                title={t("app.toggleSidebarShortcut")}
                 onClick={() => setSidebarOpen((open) => !open)}
               >
                 <PanelLeft className="size-4" />
@@ -2285,7 +2299,7 @@ function App() {
                   {activeDoc.dirty && (
                     <span
                       className="ml-1 size-1.5 shrink-0 rounded-full bg-amber-500"
-                      title="Unsaved changes"
+                      title={t("app.unsavedChanges")}
                     />
                   )}
                 </div>
@@ -2300,7 +2314,7 @@ function App() {
               {activeDoc && (
                 <div
                   role="tablist"
-                  aria-label="View mode"
+                  aria-label={t("app.viewMode")}
                   className="flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
                 >
                   <button
@@ -2308,7 +2322,7 @@ function App() {
                     role="tab"
                     aria-selected={viewMode === "read"}
                     onClick={() => switchMode("read")}
-                    title="Reading view (Cmd/Ctrl+E)"
+                    title={t("app.readViewShortcut")}
                     className={cn(
                       "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
                       viewMode === "read"
@@ -2317,14 +2331,14 @@ function App() {
                     )}
                   >
                     <BookOpen className="size-3.5" />
-                    <span>Read</span>
+                    <span>{t("app.read")}</span>
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={viewMode === "edit"}
                     onClick={() => switchMode("edit")}
-                    title="Edit view (Cmd/Ctrl+E)"
+                    title={t("app.editViewShortcut")}
                     className={cn(
                       "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
                       viewMode === "edit"
@@ -2333,14 +2347,14 @@ function App() {
                     )}
                   >
                     <Pencil className="size-3.5" />
-                    <span>Edit</span>
+                    <span>{t("app.edit")}</span>
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={viewMode === "source"}
                     onClick={() => switchMode("source")}
-                    title="Raw Markdown source"
+                    title={t("app.sourceViewTitle")}
                     className={cn(
                       "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
                       viewMode === "source"
@@ -2349,7 +2363,7 @@ function App() {
                     )}
                   >
                     <Code2 className="size-3.5" />
-                    <span>Source</span>
+                    <span>{t("app.source")}</span>
                   </button>
                 </div>
               )}
@@ -2360,8 +2374,8 @@ function App() {
                     variant={outlineOpen ? "secondary" : "ghost"}
                     size="icon"
                     className="size-7"
-                    aria-label="Toggle outline"
-                    title="Toggle outline (Cmd/Ctrl+Shift+O)"
+                    aria-label={t("app.toggleOutline")}
+                    title={t("app.toggleOutlineShortcut")}
                     onClick={() => setOutlineOpen((open) => !open)}
                   >
                     <ListTree className="size-4" />
@@ -2370,8 +2384,8 @@ function App() {
                     variant="ghost"
                     size="icon"
                     className="size-7"
-                    aria-label="Expand editor"
-                    title="Expand editor (Cmd/Ctrl+Shift+Enter)"
+                    aria-label={t("app.expandEditor")}
+                    title={t("app.expandEditorShortcut")}
                     onClick={toggleZenMode}
                   >
                     <Maximize2 className="size-3.5" />
@@ -2404,8 +2418,8 @@ function App() {
                 variant={settingsOpen ? "secondary" : "ghost"}
                 size="icon"
                 className="size-7"
-                aria-label="Preferences"
-                title="Preferences (Cmd/Ctrl+,)"
+                aria-label={t("app.preferences")}
+                title={t("app.preferencesShortcut")}
                 onClick={() => setSettingsOpen(true)}
               >
                 <Settings className="size-4" />
@@ -2433,12 +2447,12 @@ function App() {
               {viewMode === "read" ? (
                 <>
                   <Pencil className="size-3" />
-                  <span>Edit</span>
+                  <span>{t("app.edit")}</span>
                 </>
               ) : (
                 <>
                   <BookOpen className="size-3" />
-                  <span>Read</span>
+                  <span>{t("app.read")}</span>
                 </>
               )}
             </button>
@@ -2448,7 +2462,7 @@ function App() {
                 <button
                   type="button"
                   aria-pressed={preferences.typewriterFocus}
-                  title="Typewriter & focus mode (Cmd/Ctrl+Shift+T)"
+                  title={t("app.focusShortcut")}
                   onClick={() =>
                     updatePreferences({
                       typewriterFocus: !preferences.typewriterFocus,
@@ -2461,7 +2475,7 @@ function App() {
                   )}
                 >
                   <Focus className="size-3" />
-                  <span>Focus</span>
+                  <span>{t("app.focus")}</span>
                 </button>
               </>
             )}
@@ -2469,11 +2483,11 @@ function App() {
             <button
               type="button"
               onClick={toggleZenMode}
-              title="Exit expanded editor (Esc)"
+              title={t("app.exitExpandedShortcut")}
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Minimize2 className="size-3" />
-              <span>Exit</span>
+              <span>{t("app.exit")}</span>
             </button>
           </div>
         )}
@@ -2495,7 +2509,7 @@ function App() {
               onClick={() => setError(null)}
               className="shrink-0 font-medium underline"
             >
-              Dismiss
+              {t("common.dismiss")}
             </button>
           </div>
         )}
@@ -2504,10 +2518,7 @@ function App() {
           <div className="print-hide flex items-center justify-between gap-3 border-b bg-amber-500/15 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
             <div className="flex items-center gap-2">
               <AlertTriangle className="size-4 shrink-0" />
-              <span>
-                This file changed on disk outside Inkstone while you had unsaved
-                edits.
-              </span>
+              <span>{t("app.conflictBanner")}</span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Button
@@ -2516,7 +2527,7 @@ function App() {
                 className="h-6 px-2 text-xs"
                 onClick={() => void reloadActiveFromDisk()}
               >
-                Reload from disk
+                {t("app.reloadFromDisk")}
               </Button>
               <Button
                 variant="destructive"
@@ -2524,7 +2535,7 @@ function App() {
                 className="h-6 px-2 text-xs"
                 onClick={() => void overwriteDiskWithLocal()}
               >
-                Keep my edits
+                {t("app.keepMyEdits")}
               </Button>
             </div>
           </div>
@@ -2535,10 +2546,12 @@ function App() {
             {activeDoc ? (
               <ErrorBoundary
                 resetKey={`${vaultInfo.path}:${activeDoc.path}:${viewMode}`}
-                title="Could not render this note"
-                description="Your other open tabs are unaffected. Try switching to Source mode to inspect the raw Markdown."
+                title={t("errorBoundary.noteTitle")}
+                description={t("errorBoundary.noteDescription")}
                 actionLabel={
-                  viewMode !== "source" ? "Open in Source mode" : undefined
+                  viewMode !== "source"
+                    ? t("errorBoundary.openInSource")
+                    : undefined
                 }
                 onAction={
                   viewMode !== "source" ? () => switchMode("source") : undefined
@@ -2591,16 +2604,17 @@ function App() {
               <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
                 <img
                   src="/logo.svg"
-                  alt="Inkstone"
+                  alt={t("app.brand")}
                   className="size-14 rounded-2xl opacity-85"
                 />
                 <div className="space-y-1">
                   <p className="text-sm font-medium text-foreground">
-                    Select a note or create a new one
+                    {t("app.emptyStateTitle")}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Press {IS_MAC ? "⌘K" : "Ctrl+K"} to search across all
-                    Markdown files
+                    {t("app.emptyStateHint", {
+                      shortcut: IS_MAC ? "⌘K" : "Ctrl+K",
+                    })}
                   </p>
                 </div>
                 <Button
@@ -2610,7 +2624,7 @@ function App() {
                   }}
                 >
                   <FilePlus className="size-4" />
-                  New note
+                  {t("app.newNote")}
                 </Button>
               </div>
             )}
@@ -2619,8 +2633,8 @@ function App() {
           {!zenMode && activeDoc && outlineOpen && (
             <ErrorBoundary
               resetKey={`${vaultInfo.path}:${activeDoc.path}:outline`}
-              title="Outline unavailable"
-              description="Failed to render headings for this note."
+              title={t("errorBoundary.outlineTitle")}
+              description={t("errorBoundary.outlineDescription")}
             >
               <OutlinePanel
                 headings={headings}
