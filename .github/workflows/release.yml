@@ -200,7 +200,7 @@ jobs:
           releaseBody: |
             Download the installer for your platform from the assets below.
 
-            > **macOS note:** Builds are currently unsigned. On first launch, right-click **Inkstone.app** and choose **Open** (or allow it in **System Settings → Privacy & Security**).
+            > **macOS note:** Builds are currently unsigned. On first launch, if macOS shows *"Apple could not verify 'Inkstone' is free of malware"*, click **Done**, then open **System Settings → Privacy & Security → Security** and click **Open Anyway** — or run `xattr -cr /Applications/Inkstone.app` in Terminal once.
           releaseDraft: true
           prerelease: ${{ needs.check.outputs.prerelease == 'true' }}
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}

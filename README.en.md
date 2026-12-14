@@ -30,6 +30,16 @@ Inkstone treats a plain folder of `.md` files on your disk as the single source 
 | Search            | Pure in-memory Rust index (filename quick-open & full-text snippet search for English and CJK)          |
 | Automated testing | Vitest frontend integration tests + Cargo Rust integration tests + WebdriverIO native desktop E2E tests |
 
+## Installation
+
+Download the installer for your platform from [GitHub Releases](https://github.com/hstarorg/Inkstone/releases/latest) (macOS Apple Silicon / Intel `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`).
+
+> **macOS first-launch note:** Builds are currently unsigned. If macOS displays _"Apple could not verify 'Inkstone' is free of malware"_ on first launch, click **Done**, open **System Settings → Privacy & Security → Security**, and click **Open Anyway** — or run once in Terminal:
+>
+> ```bash
+> xattr -cr /Applications/Inkstone.app
+> ```
+
 ## Getting Started
 
 ### Prerequisites

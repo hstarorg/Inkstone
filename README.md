@@ -30,6 +30,16 @@
 | 检索索引       | 纯 Rust 内存索引（支持文件名快搜与中英文全文片段高亮检索）                                           |
 | 自动化测试     | Vitest 前端集成测试 + Cargo Rust 集成测试 + WebdriverIO 原生桌面 E2E 测试                            |
 
+## 下载安装
+
+前往 [GitHub Releases](https://github.com/hstarorg/Inkstone/releases/latest) 下载对应平台安装包（macOS Apple Silicon / Intel `.dmg`、Windows `.exe`、Linux `.AppImage` / `.deb`）。
+
+> **macOS 首次打开提示**：当前安装包暂未经过 Apple 开发者签名与公证。首次打开若系统提示 _"Apple could not verify 'Inkstone' is free of malware"_，点 **Done（完成）** 后前往 **系统设置 → 隐私与安全性 → 安全性** 点击 **仍要打开（Open Anyway）**；或在终端执行一次：
+>
+> ```bash
+> xattr -cr /Applications/Inkstone.app
+> ```
+
 ## 快速开始
 
 ### 环境要求
