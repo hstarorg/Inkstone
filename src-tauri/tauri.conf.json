@@ -28,13 +28,34 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["dmg", "nsis", "appimage", "deb"],
+    "category": "Productivity",
+    "publisher": "hstarorg",
+    "homepage": "https://github.com/hstarorg/Inkstone",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "shortDescription": "Minimal local-first Markdown knowledge base",
+    "longDescription": "Inkstone is a minimalist, local-first cross-platform desktop Markdown knowledge base built directly on plain folders and .md files, ready for Git and AI tools.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico"
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "editors"
+      }
+    }
   }
 }

@@ -9,6 +9,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "tauri:build": "tauri build",
+    "tauri:build:dmg": "tauri build --bundles dmg",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
