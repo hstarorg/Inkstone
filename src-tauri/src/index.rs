@@ -5,7 +5,8 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 struct IndexedDoc {
@@ -23,9 +24,16 @@ struct IndexInner {
     docs: HashMap<String, IndexedDoc>,
 }
 
+#[derive(Debug, Default)]
+struct RebuildSync {
+    target_gen: u64,
+    completed_gen: u64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SearchIndex {
     inner: Arc<RwLock<IndexInner>>,
+    rebuild_sync: Arc<(Mutex<RebuildSync>, Condvar)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -43,16 +51,91 @@ pub struct SearchHit {
 
 impl SearchIndex {
     pub fn rebuild(&self, vault: &str) -> Result<(), String> {
-        let root = canonicalize_clean(Path::new(vault))?;
-        let mut docs = HashMap::new();
-        collect_docs(&root, "", &mut docs);
+        let generation = self.begin_async_rebuild();
+        self.finish_async_rebuild(vault, generation)
+    }
 
-        let mut guard = self
-            .inner
-            .write()
-            .map_err(|_| "search index lock poisoned".to_string())?;
-        guard.docs = docs;
-        Ok(())
+    /// Marks a new vault generation as indexing and clears stale entries from the previous vault.
+    pub fn begin_async_rebuild(&self) -> u64 {
+        let generation = {
+            let mut sync = self
+                .rebuild_sync
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            sync.target_gen = sync.target_gen.saturating_add(1);
+            sync.target_gen
+        };
+        if let Ok(mut guard) = self.inner.write() {
+            guard.docs.clear();
+        }
+        generation
+    }
+
+    pub fn is_current_gen(&self, generation: u64) -> bool {
+        self.rebuild_sync
+            .0
+            .lock()
+            .map(|sync| sync.target_gen == generation)
+            .unwrap_or(false)
+    }
+
+    /// Builds the full-text index off-lock and commits it only if `generation` is still the latest vault.
+    pub fn finish_async_rebuild(&self, vault: &str, generation: u64) -> Result<(), String> {
+        let build_result = canonicalize_clean(Path::new(vault)).map(|root| {
+            let mut docs = HashMap::new();
+            collect_docs(&root, "", &mut docs);
+            docs
+        });
+
+        let mut sync = self
+            .rebuild_sync
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if generation != sync.target_gen {
+            return Ok(());
+        }
+
+        let res = match build_result {
+            Ok(docs) => match self.inner.write() {
+                Ok(mut guard) => {
+                    guard.docs = docs;
+                    Ok(())
+                }
+                Err(_) => Err("search index lock poisoned".to_string()),
+            },
+            Err(err) => Err(err),
+        };
+
+        if sync.completed_gen < generation {
+            sync.completed_gen = generation;
+        }
+        self.rebuild_sync.1.notify_all();
+        res
+    }
+
+    /// Waits for an in-flight background rebuild of the active vault to finish before querying.
+    pub fn wait_ready(&self) {
+        let (lock, cvar) = &*self.rebuild_sync;
+        let mut sync = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let target = sync.target_gen;
+        if sync.completed_gen >= target {
+            return;
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while sync.completed_gen < target {
+            let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                break;
+            };
+            let (next_sync, timeout) = cvar
+                .wait_timeout(sync, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            sync = next_sync;
+            if timeout.timed_out() {
+                break;
+            }
+        }
     }
 
     pub fn index_dir(&self, abs_dir: &Path, rel_prefix: &str) {
@@ -108,6 +191,7 @@ impl SearchIndex {
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
+        self.wait_ready();
         let Ok(guard) = self.inner.read() else {
             return Vec::new();
         };
