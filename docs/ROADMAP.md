@@ -122,11 +122,11 @@
 - [ ] 产物范围：macOS dmg（无 Apple Developer 账号前暂未签名/公证，后续补齐）、Windows NSIS（暂不买代码签名证书，接受 SmartScreen "未知发布者" 提示先上线）、Linux AppImage + deb
 - [ ] 开启 `bundle.createUpdaterArtifacts: true`，使用官方 `tauri-apps/tauri-action` 自动执行 minisign 签名并汇总生成 `latest.json` 上传至 GitHub Release
 
-**R7.2 · 自动更新（Windows / Linux AppImage 自更新，macOS / `.deb` 新版本提醒）**
+**R7.2 · 自动更新（全桌面平台优先就地安装，失败自动降级下载）**
 
 - [ ] **密钥与配置**：生成 minisign 密钥对（私钥仅存 GitHub Actions Secret 绝不入库，公钥写入 `tauri.conf.json` 的 `plugins.updater.pubkey`）；接入 `tauri-plugin-updater` + `tauri-plugin-process`，配置 `plugins.updater.endpoints` 与 `capabilities/default.json` 权限（`updater:default`、`process:default`）
 - [ ] **检查与交互策略**：启动后静默请求一次更新清单（离线/网络失败静默忽略，不弹报错），并在应用内提供手动 "Check for updates" 入口；发现新版本以非侵入提示条展示（不打断阅读或编辑），由用户主动点击触发
-- [ ] **分平台兜底**：Windows 与 Linux AppImage 支持应用内下载、校验并重启安装；macOS 与非 AppImage 的 Linux 安装包（如 `.deb`，通过运行环境识别）降级为提示新版本并一键跳转 GitHub Release 下载页
+- [ ] **优先安装 + 失败兜底**：macOS / Windows / Linux 统一优先尝试应用内下载、验签并重启安装；若下载、验签或安装因权限/签名/系统限制失败，自动展示错误并降级提供一键跳转 GitHub Release 下载页（同时保留重试按钮）
 - [ ] **重启前数据保护**：点击"更新并重启"后不得绕开数据保护——若当前文档处于外部修改冲突态（`conflict`）则阻止重启并提示先处理冲突；否则必须先执行 `flushPendingSave()` 将防抖中的脏编辑落盘且确认成功后才调用 `relaunch()`
 - [ ] **端到端验证**：跑通一次真实版本跳变（旧版 build 指向真实 GitHub Release，验证检测 → 下载 → 签名校验 → 落盘保护 → 重启全流程）
 
@@ -169,7 +169,7 @@
 4. 裁剪范围：彻底移除静态加密（M5）与 Plait 画布（M3）
 5. 版本控制与备份：基于标准 Git（历史、Diff、自动快照、远端仓库备份）
 6. 技术底座：Tauri 2 + React 19 + TS + Vite + Tailwind v4 + shadcn/ui，MIT License，macOS 一等公民
-7. 自动更新与签名策略：基于 GitHub Release + Tauri updater（minisign）；当前仅 Windows / Linux AppImage 启用就地自更新，macOS（无 Apple 账号前）与 `.deb` 降级为新版本提醒 + 跳转下载；Windows 暂不采购代码签名证书
+7. 自动更新与签名策略：基于 GitHub Release + Tauri updater（minisign）；macOS / Windows / Linux 全桌面平台统一优先尝试应用内下载验签并重启安装，遇到权限或未公证拦截等失败时自动降级展示错误并提供一键跳转 GitHub Release 下载页；Windows 暂不采购代码签名证书
 8. 优先级收敛：双链/标签/Mermaid/KaTeX（原 R5）后移至低优先级可选扩展，主线优先推进 Git 版本控制与发布打磨
 
 ## 待决策

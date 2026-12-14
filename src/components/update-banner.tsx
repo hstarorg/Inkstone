@@ -22,7 +22,8 @@ export function UpdateBanner({
   onDownloadPage: () => void;
   onDismiss: () => void;
 }) {
-  const { available, status, dismissedVersion, error } = state;
+  const { available, status, dismissedVersion, error, fallbackToDownload } =
+    state;
   if (!available) return null;
 
   const isBusy = status === "downloading" || status === "installing";
@@ -64,7 +65,7 @@ export function UpdateBanner({
 
       <div className="flex shrink-0 items-center gap-1.5">
         {!isBusy &&
-          (available.mode === "install" ? (
+          (available.mode === "install" && !fallbackToDownload ? (
             <Button
               size="sm"
               variant="secondary"
@@ -74,15 +75,27 @@ export function UpdateBanner({
               Update &amp; Restart
             </Button>
           ) : (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-6 gap-1 px-2.5 text-xs"
-              onClick={onDownloadPage}
-            >
-              <span>Download</span>
-              <ExternalLink className="size-3" />
-            </Button>
+            <>
+              {available.mode === "install" && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-xs"
+                  onClick={onInstall}
+                >
+                  Retry
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-6 gap-1 px-2.5 text-xs"
+                onClick={onDownloadPage}
+              >
+                <span>Download</span>
+                <ExternalLink className="size-3" />
+              </Button>
+            </>
           ))}
         {!isBusy && (
           <button

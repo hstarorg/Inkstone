@@ -41,6 +41,7 @@ export interface UpdaterState {
   downloadedBytes: number;
   totalBytes: number | null;
   error: string | null;
+  fallbackToDownload: boolean;
   dismissedVersion: string | null;
 }
 
@@ -71,12 +72,13 @@ export interface InstallSafetyGate {
 export const INITIAL_UPDATER_STATE: UpdaterState = {
   status: "idle",
   currentVersion: "",
-  mode: "download",
+  mode: "install",
   releaseUrl: RELEASES_LATEST_URL,
   available: null,
   downloadedBytes: 0,
   totalBytes: null,
   error: null,
+  fallbackToDownload: false,
   dismissedVersion: null,
 };
 
@@ -172,6 +174,7 @@ export class UpdaterController {
         this.setState({
           status: "checking",
           error: null,
+          fallbackToDownload: false,
           dismissedVersion: null,
         });
       }
@@ -194,6 +197,7 @@ export class UpdaterController {
             downloadedBytes: 0,
             totalBytes: null,
             error: null,
+            fallbackToDownload: false,
           });
           return;
         }
@@ -226,6 +230,7 @@ export class UpdaterController {
           downloadedBytes: 0,
           totalBytes: null,
           error: null,
+          fallbackToDownload: false,
         });
       } catch (err) {
         if (silent) {
@@ -258,6 +263,7 @@ export class UpdaterController {
         status: "available",
         error:
           "Resolve external document conflicts before restarting to install the update.",
+        fallbackToDownload: false,
       });
       return;
     }
@@ -273,6 +279,7 @@ export class UpdaterController {
           downloadedBytes: 0,
           totalBytes: null,
           error: null,
+          fallbackToDownload: false,
         });
 
         await handle.download((event) => {
@@ -295,6 +302,7 @@ export class UpdaterController {
           status: "available",
           error:
             "Resolve external document conflicts before restarting to install the update.",
+          fallbackToDownload: false,
         });
         return;
       }
@@ -306,17 +314,23 @@ export class UpdaterController {
           status: "available",
           error:
             "Could not save all open documents before updating. Please resolve any conflicts or save errors and try again.",
+          fallbackToDownload: false,
         });
         return;
       }
 
-      this.setState({ status: "installing", error: null });
+      this.setState({
+        status: "installing",
+        error: null,
+        fallbackToDownload: false,
+      });
       await handle.install();
       await this.deps.relaunchApp();
     } catch (err) {
       this.setState({
         status: "available",
         error: formatError(err),
+        fallbackToDownload: true,
       });
     } finally {
       this.installInFlight = false;

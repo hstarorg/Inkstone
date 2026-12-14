@@ -304,7 +304,8 @@ export function SettingsModal({
               <div className="flex shrink-0 items-center gap-1.5">
                 {updater.status === "available" &&
                 updater.available &&
-                updater.available.mode === "install" ? (
+                updater.available.mode === "install" &&
+                !updater.fallbackToDownload ? (
                   <Button
                     size="sm"
                     variant="secondary"
@@ -314,15 +315,27 @@ export function SettingsModal({
                     Update &amp; Restart
                   </Button>
                 ) : updater.status === "available" && updater.available ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-7 gap-1 px-2.5 text-xs"
-                    onClick={onOpenReleasePage}
-                  >
-                    <span>Download</span>
-                    <ExternalLink className="size-3" />
-                  </Button>
+                  <>
+                    {updater.available.mode === "install" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-xs"
+                        onClick={onInstallUpdate}
+                      >
+                        Retry
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 gap-1 px-2.5 text-xs"
+                      onClick={onOpenReleasePage}
+                    >
+                      <span>Download</span>
+                      <ExternalLink className="size-3" />
+                    </Button>
+                  </>
                 ) : (
                   <Button
                     size="sm"
