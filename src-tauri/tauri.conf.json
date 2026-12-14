@@ -28,7 +28,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["dmg", "nsis", "appimage", "deb"],
+    "createUpdaterArtifacts": true,
+    "targets": ["app", "dmg", "nsis", "appimage", "deb"],
     "category": "Productivity",
     "publisher": "hstarorg",
     "homepage": "https://github.com/hstarorg/Inkstone",
@@ -56,6 +57,14 @@
       "deb": {
         "section": "editors"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIyM0JCMUU4QUI2QTI4QQpSV1NLb3JhS0hyc2pBb2tFQ1hEWHZlWWtUUEFSQ29uYXU0eTJKdXo4VDFMdjZvdTg2MHp4VWFiKwo=",
+      "endpoints": [
+        "https://github.com/hstarorg/Inkstone/releases/latest/download/latest.json"
+      ]
     }
   }
 }

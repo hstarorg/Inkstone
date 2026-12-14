@@ -43,6 +43,7 @@ import {
 } from "@/components/md-editor";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
 import { ThemePicker } from "@/components/theme-picker";
+import { UpdateBanner } from "@/components/update-banner";
 import { VaultSwitcher } from "@/components/vault-switcher";
 
 const SourceEditor = lazy(() =>
@@ -91,6 +92,11 @@ import {
   type ThemePreference,
 } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import {
+  INITIAL_UPDATER_STATE,
+  UpdaterController,
+  type UpdaterState,
+} from "@/lib/updater";
 import { vaultApi, type TreeNode, type VaultInfo } from "@/lib/vault";
 
 type ViewMode = "edit" | "read" | "source";
@@ -286,6 +292,11 @@ function App() {
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
   const [error, setError] = useState<string | null>(null);
+  const [updaterState, setUpdaterState] = useState<UpdaterState>(
+    INITIAL_UPDATER_STATE,
+  );
+
+  const updaterControllerRef = useRef<UpdaterController | null>(null);
 
   const editorRef = useRef<MdEditorHandle>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -649,6 +660,48 @@ function App() {
       }),
     );
   }, [flushTabSave]);
+
+  useEffect(() => {
+    const controller = new UpdaterController();
+    updaterControllerRef.current = controller;
+    const unsubscribe = controller.subscribe(setUpdaterState);
+    void controller.loadCapability();
+    const timer = setTimeout(() => {
+      void controller.checkForUpdates({ silent: true });
+    }, 3000);
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+      controller.dispose();
+      if (updaterControllerRef.current === controller) {
+        updaterControllerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCheckForUpdates = useCallback(() => {
+    void updaterControllerRef.current?.checkForUpdates({ silent: false });
+  }, []);
+
+  const handleOpenReleasePage = useCallback(() => {
+    void updaterControllerRef.current?.openReleasePage();
+  }, []);
+
+  const handleDismissUpdateBanner = useCallback(() => {
+    updaterControllerRef.current?.dismissBanner();
+  }, []);
+
+  const handleInstallUpdate = useCallback(() => {
+    void updaterControllerRef.current?.installAndRelaunch({
+      hasConflict: () =>
+        Object.values(tabsRef.current).some((tab) => tab.conflict),
+      flushAllPendingSaves,
+      hasUnsavedChanges: () =>
+        pendingSavesRef.current.size > 0 ||
+        inFlightSavesRef.current.size > 0 ||
+        Object.values(tabsRef.current).some((tab) => tab.dirty),
+    });
+  }, [flushAllPendingSaves]);
 
   const scheduleSave = useCallback(
     (path: string, markdown: string, expectedHash: string, seq: number) => {
@@ -1853,8 +1906,12 @@ function App() {
           <Suspense fallback={null}>
             <SettingsModal
               preferences={preferences}
+              updater={updaterState}
               onUpdate={updatePreferences}
               onReset={resetPreferences}
+              onCheckForUpdates={handleCheckForUpdates}
+              onInstallUpdate={handleInstallUpdate}
+              onOpenReleasePage={handleOpenReleasePage}
               onClose={() => setSettingsOpen(false)}
             />
           </Suspense>
@@ -1946,8 +2003,12 @@ function App() {
         <Suspense fallback={null}>
           <SettingsModal
             preferences={preferences}
+            updater={updaterState}
             onUpdate={updatePreferences}
             onReset={resetPreferences}
+            onCheckForUpdates={handleCheckForUpdates}
+            onInstallUpdate={handleInstallUpdate}
+            onOpenReleasePage={handleOpenReleasePage}
             onClose={() => setSettingsOpen(false)}
           />
         </Suspense>
@@ -2313,6 +2374,15 @@ function App() {
               <span>Exit</span>
             </button>
           </div>
+        )}
+
+        {!zenMode && (
+          <UpdateBanner
+            state={updaterState}
+            onInstall={handleInstallUpdate}
+            onDownloadPage={handleOpenReleasePage}
+            onDismiss={handleDismissUpdateBanner}
+          />
         )}
 
         {error && (
