@@ -14,7 +14,6 @@ import { applyCjkSpacingToDoc, spaceCjkLatin } from "@/lib/cjk-spacing";
 import {
   parseMarkdownBody,
   parseMarkdownDocument,
-  parsePropertyValue,
   serializeMarkdownDocument,
 } from "@/lib/markdown";
 
@@ -76,8 +75,6 @@ describe("Markdown-locked ProseMirror schema & editing pipeline", () => {
     const out = serializeMarkdownDocument({
       doc: nextState.doc.toJSON(),
       rawFrontmatter: parsed.rawFrontmatter,
-      frontmatterData: parsed.frontmatterData,
-      frontmatterDirty: false,
       lineEnding: parsed.lineEnding,
     });
     expect(out).toContain("[`code`](https://example.com)");
@@ -102,8 +99,6 @@ describe("Markdown-locked ProseMirror schema & editing pipeline", () => {
     const serialized = serializeMarkdownDocument({
       doc: validTable.toJSON(),
       rawFrontmatter: null,
-      frontmatterData: {},
-      frontmatterDirty: false,
       lineEnding: "\n",
     });
 
@@ -152,8 +147,8 @@ describe("Markdown-locked ProseMirror schema & editing pipeline", () => {
   });
 });
 
-describe("CJK auto-spacing & Frontmatter property editing workflow", () => {
-  it("formats mixed CJK/Latin Markdown documents end-to-end while protecting URLs, links, and code", () => {
+describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
+  it("formats mixed CJK/Latin Markdown documents end-to-end while protecting Frontmatter, URLs, links, and code", () => {
     const raw = [
       "---",
       "title: Inkstone2026设计稿",
@@ -175,8 +170,6 @@ describe("CJK auto-spacing & Frontmatter property editing workflow", () => {
     const saved = serializeMarkdownDocument({
       doc: validated.toJSON(),
       rawFrontmatter: parsed.rawFrontmatter,
-      frontmatterData: parsed.frontmatterData,
-      frontmatterDirty: false,
       lineEnding: parsed.lineEnding,
     });
 
@@ -239,41 +232,32 @@ describe("CJK auto-spacing & Frontmatter property editing workflow", () => {
     );
   });
 
-  it("parses and updates Frontmatter property values into serialized YAML", () => {
-    const parsed = parseMarkdownDocument(
-      "---\ntitle: Old\ntags:\n  - draft\npublished: false\n---\n\n# Note\n",
-    );
-
-    const nextFrontmatter = {
-      ...parsed.frontmatterData,
-      title: parsePropertyValue(
-        "My Multi Word Title",
-        parsed.frontmatterData.title,
-      ),
-      tags: parsePropertyValue(
-        "markdown, local-first, rust",
-        parsed.frontmatterData.tags,
-      ),
-      published: parsePropertyValue("true", parsed.frontmatterData.published),
-      priority: parsePropertyValue("42", undefined),
-    };
-
-    expect(nextFrontmatter).toEqual({
-      title: "My Multi Word Title",
-      tags: ["markdown", "local-first", "rust"],
+  it("extracts structured read-only Frontmatter metadata while keeping raw YAML untouched across body edits", () => {
+    const rawYaml =
+      "---\n# Preserved comment\ntitle: Inkstone Spec\ntags: [markdown, local-first]\npublished: true\n---\n\n";
+    const parsed = parseMarkdownDocument(`${rawYaml}# Original Heading\n`);
+    expect(parsed.frontmatterData).toEqual({
+      title: "Inkstone Spec",
+      tags: ["markdown", "local-first"],
       published: true,
-      priority: 42,
     });
 
+    const editedBody = {
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 1 },
+          content: [{ type: "text", text: "Updated Heading" }],
+        },
+      ],
+    };
     const out = serializeMarkdownDocument({
-      doc: parsed.doc,
+      doc: editedBody,
       rawFrontmatter: parsed.rawFrontmatter,
-      frontmatterData: nextFrontmatter,
-      frontmatterDirty: true,
       lineEnding: parsed.lineEnding,
     });
-
-    const reloaded = parseMarkdownDocument(out);
-    expect(reloaded.frontmatterData).toEqual(nextFrontmatter);
+    expect(out.startsWith(rawYaml)).toBe(true);
+    expect(out).toContain("# Updated Heading");
   });
 });

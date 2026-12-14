@@ -120,9 +120,7 @@ impl WorkspaceSession {
     }
 
     pub fn delete_entry(&self, vault: &str, path: &str) -> Result<(), String> {
-        self.delete_entry_with(vault, path, |abs| {
-            trash::delete(abs).map_err(|err| err.to_string())
-        })
+        self.delete_entry_with(vault, path, vault::move_to_os_trash)
     }
 
     pub fn delete_entry_with<F>(&self, vault: &str, path: &str, remover: F) -> Result<(), String>
@@ -425,11 +423,45 @@ async fn search_docs(
         .map_err(|err| err.to_string())
 }
 
+pub const RELEASES_LATEST_URL: &str = "https://github.com/hstarorg/Inkstone/releases/latest";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCapability {
+    pub current_version: String,
+    pub mode: String,
+    pub release_url: String,
+}
+
+/// Windows NSIS and Linux AppImage support verified in-place updates.
+/// Unsigned macOS builds and system-managed Linux packages (e.g. .deb) fall back to release downloads.
+pub fn resolve_update_mode(target_os: &str, has_appimage_env: bool) -> &'static str {
+    match target_os {
+        "windows" => "install",
+        "linux" if has_appimage_env => "install",
+        _ => "download",
+    }
+}
+
+#[tauri::command]
+fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
+    let has_appimage_env = std::env::var_os("APPIMAGE").is_some();
+    UpdateCapability {
+        current_version: app.package_info().version.to_string(),
+        mode: resolve_update_mode(std::env::consts::OS, has_appimage_env).to_string(),
+        release_url: RELEASES_LATEST_URL.to_string(),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init());
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
     #[cfg(feature = "e2e-webdriver")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
@@ -453,6 +485,7 @@ pub fn run() {
             entry_reveal,
             asset_save,
             search_docs,
+            app_update_capability,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

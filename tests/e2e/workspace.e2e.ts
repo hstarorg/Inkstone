@@ -66,6 +66,10 @@ describe("Inkstone native desktop E2E workflows", () => {
       timeoutMsg: "expected daily-journal.md to be created on disk",
     });
 
+    // Plain notes without YAML frontmatter must stay clean with no "+ Add property" clutter.
+    const addPropertyClutter = await $("button*=Add property");
+    await expect(addPropertyClutter).not.toBeDisplayed();
+
     // Type in Tiptap Edit mode first and verify debounced atomic save to real disk.
     const pmSelector = '.ProseMirror[contenteditable="true"]';
     await $(pmSelector).waitForDisplayed();

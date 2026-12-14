@@ -22,7 +22,7 @@ import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import NodeRange from "@tiptap/extension-node-range";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
-import { Focus, GripVertical, X } from "lucide-react";
+import { GripVertical, X } from "lucide-react";
 import { common, createLowlight } from "lowlight";
 import { cn } from "@/lib/utils";
 import {
@@ -118,6 +118,7 @@ export interface MdEditorProps {
   smartTypography?: boolean;
   autoCjkSpacing?: boolean;
   enableSlashMenu?: boolean;
+  focusMode?: boolean;
   readingMinutes?: number;
   uploadImage?: UploadImage;
   resolveAssetSrc?: ResolveAssetSrc;
@@ -172,6 +173,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       smartTypography = true,
       autoCjkSpacing = false,
       enableSlashMenu = true,
+      focusMode = false,
       readingMinutes,
       uploadImage,
       resolveAssetSrc = (src) => src,
@@ -183,7 +185,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     ref,
   ) {
     const [searchOpen, setSearchOpen] = useState(false);
-    const [focusMode, setFocusMode] = useState(false);
     const [lightbox, setLightbox] = useState<{
       src: string;
       alt: string;
@@ -464,21 +465,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           {topSlot}
           <EditorContent editor={editor} />
         </div>
-        {editor && editable && (
-          <button
-            type="button"
-            aria-label="Toggle focus mode"
-            aria-pressed={focusMode}
-            title="Toggle typewriter focus mode"
-            onClick={() => setFocusMode((value) => !value)}
-            className={cn(
-              "print-hide absolute bottom-2.5 left-4 z-20 rounded-md border bg-background/85 p-1.5 text-muted-foreground backdrop-blur-xs hover:bg-accent hover:text-accent-foreground",
-              focusMode && "bg-accent text-accent-foreground",
-            )}
-          >
-            <Focus className="size-3.5" />
-          </button>
-        )}
         {editor && showStats && (
           <StatsBadge editor={editor} readingMinutes={readingMinutes} />
         )}

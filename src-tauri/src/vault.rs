@@ -389,10 +389,27 @@ pub fn rename_entry(
     Ok((new_norm, old_abs, new_abs))
 }
 
+pub fn move_to_os_trash(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        // Prefer native NSFileManager to avoid macOS Finder Automation permission prompts.
+        let mut ctx = trash::TrashContext::new();
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+        if ctx.delete(path).is_ok() {
+            return Ok(());
+        }
+        ctx.set_delete_method(DeleteMethod::Finder);
+        ctx.delete(path).map_err(|err| err.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        trash::delete(path).map_err(|err| err.to_string())
+    }
+}
+
 pub fn delete_entry(vault: &str, rel_path: &str) -> Result<PathBuf, String> {
-    delete_entry_with(vault, rel_path, |abs| {
-        trash::delete(abs).map_err(|err| err.to_string())
-    })
+    delete_entry_with(vault, rel_path, move_to_os_trash)
 }
 
 pub fn delete_entry_with<F>(vault: &str, rel_path: &str, remover: F) -> Result<PathBuf, String>

@@ -101,40 +101,6 @@ export function splitFrontmatter(raw: string): FrontmatterSplit {
   }
 }
 
-export function serializeFrontmatter(
-  data: Record<string, unknown>,
-  lineEnding: LineEnding = "\n",
-): string | null {
-  const keys = Object.keys(data);
-  if (keys.length === 0) return null;
-  const dumped = YAML.stringify(data).trimEnd();
-  const block = `---\n${dumped}\n---\n\n`;
-  return lineEnding === "\r\n" ? block.replace(/\n/g, "\r\n") : block;
-}
-
-export function parsePropertyValue(raw: string, previous?: unknown): unknown {
-  const trimmed = raw.trim();
-  if (Array.isArray(previous)) {
-    return trimmed
-      ? trimmed
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean)
-      : [];
-  }
-  if (typeof previous === "boolean" || previous === undefined) {
-    if (trimmed.toLowerCase() === "true") return true;
-    if (trimmed.toLowerCase() === "false") return false;
-  }
-  if (
-    (typeof previous === "number" || previous === undefined) &&
-    /^-?\d+(?:\.\d+)?$/.test(trimmed)
-  ) {
-    return Number(trimmed);
-  }
-  return trimmed;
-}
-
 export function joinFrontmatter(
   rawFrontmatter: string | null,
   body: string,

@@ -1,0 +1,194 @@
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+export interface DeleteTarget {
+  path: string;
+  displayName: string;
+  isFolder: boolean;
+  nestedNoteCount: number;
+  nestedFolderCount: number;
+  hasUnsavedChanges: boolean;
+}
+
+function formatFolderSummary(notes: number, folders: number): string {
+  const parts: string[] = [];
+  if (notes > 0) {
+    parts.push(`${notes} ${notes === 1 ? "note" : "notes"}`);
+  }
+  if (folders > 0) {
+    parts.push(`${folders} ${folders === 1 ? "subfolder" : "subfolders"}`);
+  }
+  return parts.join(" and ");
+}
+
+export function DeleteConfirmDialog({
+  target,
+  deleting,
+  onConfirm,
+  onCancel,
+}: {
+  target: DeleteTarget;
+  deleting: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const [typedName, setTypedName] = useState("");
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  const isNonEmptyFolder =
+    target.isFolder &&
+    (target.nestedNoteCount > 0 || target.nestedFolderCount > 0);
+  const nameMatches = typedName.trim() === target.displayName;
+  const canConfirm = !deleting && (!isNonEmptyFolder || nameMatches);
+
+  useEffect(() => {
+    if (isNonEmptyFolder) {
+      nameInputRef.current?.focus();
+    } else {
+      // Focus the safe Cancel action by default so an accidental Enter never deletes a note.
+      cancelButtonRef.current?.focus();
+    }
+  }, [isNonEmptyFolder]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !deleting) {
+        event.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deleting, onCancel]);
+
+  const folderSummary = formatFolderSummary(
+    target.nestedNoteCount,
+    target.nestedFolderCount,
+  );
+
+  return (
+    <div
+      className="print-hide fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[1px]"
+      onMouseDown={() => {
+        if (!deleting) onCancel();
+      }}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-confirm-title"
+        aria-describedby="delete-confirm-desc"
+        onMouseDown={(event) => event.stopPropagation()}
+        className="w-full max-w-md overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
+      >
+        <div className="space-y-3 px-5 pt-5 pb-4">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+              <Trash2 className="size-4" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <h2
+                id="delete-confirm-title"
+                className="text-sm font-semibold text-foreground"
+              >
+                Move {target.isFolder ? "folder" : "note"} to Trash?
+              </h2>
+              <p
+                id="delete-confirm-desc"
+                className="text-xs leading-relaxed text-muted-foreground"
+              >
+                This {target.isFolder ? "folder" : "note"} will be moved to your
+                system Trash and can be restored anytime.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-lg border bg-muted/40 px-3 py-2 font-mono text-xs break-all text-foreground">
+            {target.path}
+          </div>
+
+          {isNonEmptyFolder && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                This folder contains <strong>{folderSummary}</strong>.
+              </span>
+            </div>
+          )}
+
+          {target.hasUnsavedChanges && (
+            <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                Unsaved edits in{" "}
+                {target.isFolder ? "notes inside this folder" : "this note"}{" "}
+                will be discarded.
+              </span>
+            </div>
+          )}
+
+          {isNonEmptyFolder && (
+            <div className="space-y-1.5 pt-1">
+              <label
+                htmlFor="delete-confirm-folder-input"
+                className="block text-xs text-muted-foreground"
+              >
+                Type{" "}
+                <span className="font-mono font-medium text-foreground">
+                  {target.displayName}
+                </span>{" "}
+                to confirm
+              </label>
+              <input
+                id="delete-confirm-folder-input"
+                ref={nameInputRef}
+                type="text"
+                value={typedName}
+                disabled={deleting}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={target.displayName}
+                onChange={(event) => setTypedName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    !event.nativeEvent.isComposing &&
+                    canConfirm
+                  ) {
+                    event.preventDefault();
+                    onConfirm();
+                  }
+                }}
+                className="w-full rounded-lg border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus:ring-2 focus:ring-ring/40 focus:outline-none"
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t bg-muted/20 px-5 py-3">
+          <Button
+            ref={cancelButtonRef}
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={deleting}
+            onClick={onCancel}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            disabled={!canConfirm}
+            onClick={onConfirm}
+          >
+            {deleting ? "Moving…" : "Move to Trash"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

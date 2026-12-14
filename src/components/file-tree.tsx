@@ -1,12 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown,
   ChevronRight,
   Copy,
   FilePlus,
-  FileText,
-  Folder,
-  FolderOpen,
   FolderPlus,
   FolderSearch,
   Pencil,
@@ -39,6 +35,16 @@ function baseName(path: string): string {
   return idx === -1 ? path : path.slice(idx + 1);
 }
 
+function collectFolderPaths(nodes: TreeNode[], out: string[] = []): string[] {
+  for (const node of nodes) {
+    if (node.kind === "folder") {
+      out.push(node.path);
+      collectFolderPaths(node.children, out);
+    }
+  }
+  return out;
+}
+
 function revealLabel(): string {
   const platform = navigator.platform || "";
   if (/Mac/i.test(platform)) return "Reveal in Finder";
@@ -50,6 +56,7 @@ export function FileTree({
   nodes,
   activePath,
   inlineCreate,
+  collapseAllRevision = 0,
   onCancelCreate,
   onCommitCreate,
   onSelectFile,
@@ -62,6 +69,7 @@ export function FileTree({
   nodes: TreeNode[];
   activePath: string | null;
   inlineCreate: InlineCreateState | null;
+  collapseAllRevision?: number;
   onCancelCreate: () => void;
   onCommitCreate: (
     parentDir: string,
@@ -84,6 +92,23 @@ export function FileTree({
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const draggingPathRef = useRef<string | null>(null);
+  const lastCollapseRevisionRef = useRef(collapseAllRevision);
+  const nodesRef = useRef(nodes);
+
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
+
+  useEffect(() => {
+    if (collapseAllRevision === lastCollapseRevisionRef.current) return;
+    lastCollapseRevisionRef.current = collapseAllRevision;
+    const collapsed = new Map<string, boolean>();
+    for (const folderPath of collectFolderPaths(nodesRef.current)) {
+      collapsed.set(folderPath, false);
+    }
+    setUserExpanded(collapsed);
+  }, [collapseAllRevision]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -180,17 +205,36 @@ export function FileTree({
     onCommitCreate(inlineCreate.parentDir, inlineCreate.kind, trimmed);
   };
 
-  const renderInlineCreateInput = (parentDir: string, depth: number) => {
+  const clearDragState = () => {
+    draggingPathRef.current = null;
+    setDragOverFolder(null);
+  };
+
+  const canAcceptInternalDrag = (
+    event: React.DragEvent,
+    targetFolder: string,
+  ): boolean => {
+    const dragged = draggingPathRef.current;
+    if (!dragged) return false;
+    if (!event.dataTransfer.types.includes("text/inkstone-path")) return false;
+    if (dragged === targetFolder) return false;
+    if (targetFolder && targetFolder.startsWith(`${dragged}/`)) return false;
+    if (parentDirectory(dragged) === targetFolder) return false;
+    return true;
+  };
+
+  const renderInlineCreateInput = (parentDir: string) => {
     if (!inlineCreate || inlineCreate.parentDir !== parentDir) return null;
+    const isFolder = inlineCreate.kind === "folder";
     return (
       <div
-        style={{ paddingLeft: `${0.5 + depth * 0.85}rem` }}
-        className="flex items-center gap-1.5 py-1 pr-2"
+        className={cn(
+          "flex h-7 items-center gap-1.5 pr-1.5",
+          isFolder ? "pl-1.5" : "pl-[26px]",
+        )}
       >
-        {inlineCreate.kind === "folder" ? (
-          <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-        ) : (
-          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+        {isFolder && (
+          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/60" />
         )}
         <input
           autoFocus
@@ -209,16 +253,14 @@ export function FileTree({
               onCancelCreate();
             }
           }}
-          placeholder={
-            inlineCreate.kind === "folder" ? "Folder name…" : "Note name…"
-          }
-          className="h-6 min-w-0 flex-1 rounded border bg-background px-1.5 text-xs focus:outline-none"
+          placeholder={isFolder ? "Folder name…" : "Note name…"}
+          className="h-6 min-w-0 flex-1 rounded border border-ring/60 bg-background px-1.5 text-[13px] text-foreground focus:outline-none"
         />
       </div>
     );
   };
 
-  const renderNodes = (list: TreeNode[], depth: number) =>
+  const renderNodes = (list: TreeNode[]) =>
     list.map((node) => {
       if (node.kind === "folder") {
         const isOpen = isFolderOpen(node.path);
@@ -237,27 +279,40 @@ export function FileTree({
                 })
               }
               onDragStart={(event) => {
+                draggingPathRef.current = node.path;
                 event.dataTransfer.setData("text/inkstone-path", node.path);
                 event.dataTransfer.effectAllowed = "move";
               }}
+              onDragEnd={clearDragState}
               onDragOver={(event) => {
-                if (event.dataTransfer.types.includes("text/inkstone-path")) {
+                if (canAcceptInternalDrag(event, node.path)) {
                   event.preventDefault();
                   event.stopPropagation();
-                  setDragOverFolder(node.path);
+                  if (dragOverFolder !== node.path) {
+                    setDragOverFolder(node.path);
+                  }
                 }
               }}
-              onDragLeave={() => {
+              onDragLeave={(event) => {
+                if (
+                  event.currentTarget.contains(
+                    event.relatedTarget as Node | null,
+                  )
+                ) {
+                  return;
+                }
                 if (dragOverFolder === node.path) setDragOverFolder(null);
               }}
               onDrop={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                setDragOverFolder(null);
-                const dragged =
+                const dragged = draggingPathRef.current;
+                const payload =
                   event.dataTransfer.getData("text/inkstone-path");
+                clearDragState();
                 if (
                   dragged &&
+                  payload === dragged &&
                   dragged !== node.path &&
                   !node.path.startsWith(`${dragged}/`) &&
                   parentDirectory(dragged) !== node.path
@@ -265,24 +320,20 @@ export function FileTree({
                   onMove(dragged, node.path);
                 }
               }}
-              style={{ paddingLeft: `${0.35 + depth * 0.85}rem` }}
               className={cn(
-                "group flex items-center gap-1 rounded-md py-1 pr-1 text-sm text-sidebar-foreground hover:bg-sidebar-accent/60",
-                isDropTarget && "bg-sidebar-accent ring-1 ring-ring",
+                "flex h-7 items-center rounded-md px-1.5 text-sidebar-foreground transition-colors duration-75 hover:bg-sidebar-accent/55",
+                isDropTarget &&
+                  "bg-sidebar-accent/85 ring-1 ring-ring/70 ring-inset",
               )}
             >
               {isRenaming ? (
-                <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-                  {isOpen ? (
-                    <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  {isOpen ? (
-                    <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                  )}
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <ChevronRight
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground/75 transition-transform duration-150",
+                      isOpen && "rotate-90",
+                    )}
+                  />
                   <input
                     autoFocus
                     value={renameValue}
@@ -300,89 +351,31 @@ export function FileTree({
                         setRenamingPath(null);
                       }
                     }}
-                    className="h-5 min-w-0 flex-1 rounded border bg-background px-1 text-xs focus:outline-none"
+                    className="h-6 min-w-0 flex-1 rounded border border-ring/60 bg-background px-1.5 text-[13px] font-medium text-foreground focus:outline-none"
                   />
                 </div>
               ) : (
                 <button
                   type="button"
                   onClick={() => toggleFolder(node.path)}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left focus:outline-none"
                 >
-                  {isOpen ? (
-                    <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  {isOpen ? (
-                    <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                  )}
+                  <ChevronRight
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground/75 transition-transform duration-150",
+                      isOpen && "rotate-90",
+                    )}
+                  />
                   <span className="truncate text-[13px] font-medium">
                     {node.name}
                   </span>
                 </button>
               )}
-              {!isRenaming && (
-                <div className="hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex">
-                  <button
-                    type="button"
-                    aria-label="New note in folder"
-                    title="New note in folder"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setCreateValue("");
-                      onStartCreateInFolder(node.path, "file");
-                    }}
-                    className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
-                  >
-                    <FilePlus className="size-3" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="New subfolder"
-                    title="New subfolder"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setCreateValue("");
-                      onStartCreateInFolder(node.path, "folder");
-                    }}
-                    className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
-                  >
-                    <FolderPlus className="size-3" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Rename folder"
-                    title="Rename"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      startRename(node.path, node.name);
-                    }}
-                    className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
-                  >
-                    <Pencil className="size-3" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Move folder to Trash"
-                    title="Move to Trash"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onDelete(node.path, node.name, true);
-                    }}
-                    className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-destructive"
-                  >
-                    <Trash2 className="size-3" />
-                  </button>
-                </div>
-              )}
             </div>
             {isOpen && (
-              <div>
-                {renderInlineCreateInput(node.path, depth + 1)}
-                {renderNodes(node.children, depth + 1)}
+              <div className="ml-3 border-l border-sidebar-border/75 pl-1.5">
+                {renderInlineCreateInput(node.path)}
+                {renderNodes(node.children)}
               </div>
             )}
           </div>
@@ -405,78 +398,47 @@ export function FileTree({
             })
           }
           onDragStart={(event) => {
+            draggingPathRef.current = node.path;
             event.dataTransfer.setData("text/inkstone-path", node.path);
             event.dataTransfer.effectAllowed = "move";
           }}
-          style={{ paddingLeft: `${1.35 + depth * 0.85}rem` }}
+          onDragEnd={clearDragState}
           className={cn(
-            "group flex items-center gap-1 rounded-md py-1 pr-1 text-sm",
+            "flex h-7 items-center rounded-md pr-2 pl-[26px] transition-colors duration-75",
             active
-              ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-              : "text-sidebar-foreground/90 hover:bg-sidebar-accent/50",
+              ? "bg-sidebar-accent text-sidebar-accent-foreground"
+              : "text-sidebar-foreground/85 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground",
           )}
         >
           {isRenaming ? (
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-              <FileText className="size-3.5 shrink-0 text-muted-foreground/80" />
-              <input
-                autoFocus
-                value={renameValue}
-                onClick={(event) => event.stopPropagation()}
-                onChange={(event) => setRenameValue(event.target.value)}
-                onBlur={() => commitRename(node.path, false)}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing) return;
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    commitRename(node.path, false);
-                  }
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    setRenamingPath(null);
-                  }
-                }}
-                className="h-5 min-w-0 flex-1 rounded border bg-background px-1 text-xs font-normal focus:outline-none"
-              />
-            </div>
+            <input
+              autoFocus
+              value={renameValue}
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => setRenameValue(event.target.value)}
+              onBlur={() => commitRename(node.path, false)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitRename(node.path, false);
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setRenamingPath(null);
+                }
+              }}
+              className="h-6 min-w-0 flex-1 rounded border border-ring/60 bg-background px-1.5 text-[13px] font-normal text-foreground focus:outline-none"
+            />
           ) : (
             <button
               type="button"
               onClick={() => onSelectFile(node.path)}
               onDoubleClick={() => startRename(node.path, node.displayName)}
-              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              className="flex h-full min-w-0 flex-1 items-center text-left focus:outline-none"
             >
-              <FileText className="size-3.5 shrink-0 text-muted-foreground/80" />
               <span className="truncate text-[13px]">{node.displayName}</span>
             </button>
-          )}
-          {!isRenaming && (
-            <div className="hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex">
-              <button
-                type="button"
-                aria-label="Rename note"
-                title="Rename"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  startRename(node.path, node.displayName);
-                }}
-                className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
-              >
-                <Pencil className="size-3" />
-              </button>
-              <button
-                type="button"
-                aria-label="Move note to Trash"
-                title="Move to Trash"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onDelete(node.path, baseName(node.path), false);
-                }}
-                className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-destructive"
-              >
-                <Trash2 className="size-3" />
-              </button>
-            </div>
           )}
         </div>
       );
@@ -485,35 +447,39 @@ export function FileTree({
   return (
     <div
       className={cn(
-        "flex-1 overflow-y-auto px-2 py-1.5",
+        "flex-1 space-y-px overflow-y-auto overscroll-contain px-2 py-1.5 [scrollbar-gutter:stable]",
         dragOverFolder === "" && "bg-sidebar-accent/30",
       )}
       onContextMenu={(event) => openContextMenu(event, { kind: "root" })}
       onDragOver={(event) => {
-        if (event.dataTransfer.types.includes("text/inkstone-path")) {
+        if (canAcceptInternalDrag(event, "")) {
           event.preventDefault();
-          setDragOverFolder("");
+          if (dragOverFolder !== "") setDragOverFolder("");
         }
       }}
-      onDragLeave={() => {
+      onDragLeave={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          return;
+        }
         if (dragOverFolder === "") setDragOverFolder(null);
       }}
       onDrop={(event) => {
         event.preventDefault();
-        setDragOverFolder(null);
-        const dragged = event.dataTransfer.getData("text/inkstone-path");
-        if (dragged && parentDirectory(dragged) !== "") {
+        const dragged = draggingPathRef.current;
+        const payload = event.dataTransfer.getData("text/inkstone-path");
+        clearDragState();
+        if (dragged && payload === dragged && parentDirectory(dragged) !== "") {
           onMove(dragged, "");
         }
       }}
     >
-      {renderInlineCreateInput("", 0)}
+      {renderInlineCreateInput("")}
       {nodes.length === 0 && !inlineCreate ? (
         <p className="px-2 py-8 text-center text-xs text-muted-foreground">
           No Markdown notes yet
         </p>
       ) : (
-        renderNodes(nodes, 0)
+        renderNodes(nodes)
       )}
 
       {contextMenu && (

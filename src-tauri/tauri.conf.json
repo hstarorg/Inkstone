@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "inkstone",
+  "productName": "Inkstone",
   "version": "0.1.0",
   "identifier": "com.inkstone.app",
   "build": {
@@ -28,13 +28,43 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "targets": ["app", "dmg", "nsis", "appimage", "deb"],
+    "category": "Productivity",
+    "publisher": "hstarorg",
+    "homepage": "https://github.com/hstarorg/Inkstone",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "shortDescription": "Minimal local-first Markdown knowledge base",
+    "longDescription": "Inkstone is a minimalist, local-first cross-platform desktop Markdown knowledge base built directly on plain folders and .md files, ready for Git and AI tools.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico"
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "editors"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIyM0JCMUU4QUI2QTI4QQpSV1NLb3JhS0hyc2pBb2tFQ1hEWHZlWWtUUEFSQ29uYXU0eTJKdXo4VDFMdjZvdTg2MHp4VWFiKwo=",
+      "endpoints": [
+        "https://github.com/hstarorg/Inkstone/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

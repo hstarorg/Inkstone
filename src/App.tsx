@@ -13,8 +13,10 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   BookOpen,
+  ChevronsDownUp,
   Code2,
   FilePlus,
+  Focus,
   FolderOpen,
   FolderPlus,
   ListTree,
@@ -25,6 +27,11 @@ import {
   Search,
   Settings,
 } from "lucide-react";
+import {
+  DeleteConfirmDialog,
+  type DeleteTarget,
+} from "@/components/delete-confirm-dialog";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { FileTree, type InlineCreateState } from "@/components/file-tree";
 import { FrontmatterBar } from "@/components/frontmatter-bar";
 import { NoteActionsMenu } from "@/components/note-actions-menu";
@@ -36,6 +43,7 @@ import {
 } from "@/components/md-editor";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
 import { ThemePicker } from "@/components/theme-picker";
+import { UpdateBanner } from "@/components/update-banner";
 import { VaultSwitcher } from "@/components/vault-switcher";
 
 const SourceEditor = lazy(() =>
@@ -84,6 +92,11 @@ import {
   type ThemePreference,
 } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import {
+  INITIAL_UPDATER_STATE,
+  UpdaterController,
+  type UpdaterState,
+} from "@/lib/updater";
 import { vaultApi, type TreeNode, type VaultInfo } from "@/lib/vault";
 
 type ViewMode = "edit" | "read" | "source";
@@ -95,7 +108,6 @@ interface OpenTabState {
   rawFrontmatter: string | null;
   frontmatterData: Record<string, unknown>;
   frontmatterError: string | null;
-  frontmatterDirty: boolean;
   lineEnding: LineEnding;
   blockMap: BlockPreservationMap;
   doc: JSONContent;
@@ -160,6 +172,45 @@ function treeContainsFile(nodes: TreeNode[], target: string): boolean {
   return false;
 }
 
+function countFolderDescendants(
+  nodes: TreeNode[],
+  folderPath: string,
+): { notes: number; folders: number } {
+  const countSubtree = (
+    children: TreeNode[],
+  ): { notes: number; folders: number } => {
+    let notes = 0;
+    let folders = 0;
+    for (const child of children) {
+      if (child.kind === "file") {
+        notes += 1;
+      } else {
+        folders += 1;
+        const sub = countSubtree(child.children);
+        notes += sub.notes;
+        folders += sub.folders;
+      }
+    }
+    return { notes, folders };
+  };
+
+  const walk = (
+    list: TreeNode[],
+  ): { notes: number; folders: number } | null => {
+    for (const node of list) {
+      if (node.kind !== "folder") continue;
+      if (node.path === folderPath) {
+        return countSubtree(node.children);
+      }
+      const found = walk(node.children);
+      if (found) return found;
+    }
+    return null;
+  };
+
+  return walk(nodes) ?? { notes: 0, folders: 0 };
+}
+
 function buildTabState(
   path: string,
   content: string,
@@ -174,7 +225,6 @@ function buildTabState(
     rawFrontmatter: parsed.rawFrontmatter,
     frontmatterData: parsed.frontmatterData,
     frontmatterError: parsed.frontmatterError,
-    frontmatterDirty: false,
     lineEnding: parsed.lineEnding,
     blockMap: parsed.blockMap,
     doc: parsed.doc,
@@ -225,6 +275,10 @@ function App() {
   const [activeHeadingIdx, setActiveHeadingIdx] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
+  const [deletingEntry, setDeletingEntry] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [collapseAllRevision, setCollapseAllRevision] = useState(0);
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(
     null,
   );
@@ -238,8 +292,14 @@ function App() {
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
   const [error, setError] = useState<string | null>(null);
+  const [updaterState, setUpdaterState] = useState<UpdaterState>(
+    INITIAL_UPDATER_STATE,
+  );
+
+  const updaterControllerRef = useRef<UpdaterController | null>(null);
 
   const editorRef = useRef<MdEditorHandle>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabsRef = useRef<Record<string, OpenTabState>>(tabs);
   const tabOrderRef = useRef<string[]>(tabOrder);
   const activeTabPathRef = useRef<string | null>(activeTabPath);
@@ -308,22 +368,24 @@ function App() {
     setPreferences(DEFAULT_PREFERENCES);
   }, []);
 
-  // Sync dynamic window title with active note, dirty state, and vault name.
-  const activeDocPath = activeDoc?.path ?? null;
-  const activeDocDirty = activeDoc?.dirty ?? false;
-  useEffect(() => {
-    let title = "Inkstone";
-    if (vaultInfo && activeDocPath) {
-      const prefix = activeDocDirty ? "• " : "";
-      title = `${prefix}${noteDisplayName(activeDocPath)} — ${vaultInfo.name} — Inkstone`;
-    } else if (vaultInfo) {
-      title = `${vaultInfo.name} — Inkstone`;
+  const showToast = useCallback((message: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
     }
-    document.title = title;
-    void getCurrentWindow()
-      .setTitle(title)
-      .catch(() => {});
-  }, [vaultInfo, activeDocPath, activeDocDirty]);
+    setToastMessage(message);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Smooth horizontal drag resize for the file tree sidebar.
   useEffect(() => {
@@ -507,7 +569,6 @@ function App() {
               rawFrontmatter: reparsed.rawFrontmatter,
               frontmatterData: reparsed.frontmatterData,
               frontmatterError: reparsed.frontmatterError,
-              frontmatterDirty: false,
               lineEnding: reparsed.lineEnding,
               blockMap: reparsed.blockMap,
               doc: reparsed.doc,
@@ -599,6 +660,48 @@ function App() {
       }),
     );
   }, [flushTabSave]);
+
+  useEffect(() => {
+    const controller = new UpdaterController();
+    updaterControllerRef.current = controller;
+    const unsubscribe = controller.subscribe(setUpdaterState);
+    void controller.loadCapability();
+    const timer = setTimeout(() => {
+      void controller.checkForUpdates({ silent: true });
+    }, 3000);
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+      controller.dispose();
+      if (updaterControllerRef.current === controller) {
+        updaterControllerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCheckForUpdates = useCallback(() => {
+    void updaterControllerRef.current?.checkForUpdates({ silent: false });
+  }, []);
+
+  const handleOpenReleasePage = useCallback(() => {
+    void updaterControllerRef.current?.openReleasePage();
+  }, []);
+
+  const handleDismissUpdateBanner = useCallback(() => {
+    updaterControllerRef.current?.dismissBanner();
+  }, []);
+
+  const handleInstallUpdate = useCallback(() => {
+    void updaterControllerRef.current?.installAndRelaunch({
+      hasConflict: () =>
+        Object.values(tabsRef.current).some((tab) => tab.conflict),
+      flushAllPendingSaves,
+      hasUnsavedChanges: () =>
+        pendingSavesRef.current.size > 0 ||
+        inFlightSavesRef.current.size > 0 ||
+        Object.values(tabsRef.current).some((tab) => tab.dirty),
+    });
+  }, [flushAllPendingSaves]);
 
   const scheduleSave = useCallback(
     (path: string, markdown: string, expectedHash: string, seq: number) => {
@@ -694,7 +797,6 @@ function App() {
       rawFrontmatter: parsed.rawFrontmatter,
       frontmatterData: parsed.frontmatterData,
       frontmatterError: parsed.frontmatterError,
-      frontmatterDirty: false,
       lineEnding: parsed.lineEnding,
       blockMap: parsed.blockMap,
       doc: parsed.doc,
@@ -711,7 +813,6 @@ function App() {
           rawFrontmatter: parsed.rawFrontmatter,
           frontmatterData: parsed.frontmatterData,
           frontmatterError: parsed.frontmatterError,
-          frontmatterDirty: false,
           lineEnding: parsed.lineEnding,
           blockMap: parsed.blockMap,
           doc: parsed.doc,
@@ -882,6 +983,7 @@ function App() {
         setRecentVaults(recent);
         zenModeRef.current = false;
         setZenMode(false);
+        setPendingDelete(null);
 
         const validSavedTabs = Array.from(
           new Set(savedTabs.filter((p) => treeContainsFile(nextTree, p))),
@@ -1075,7 +1177,6 @@ function App() {
         rawFrontmatter: parsed.rawFrontmatter,
         frontmatterData: parsed.frontmatterData,
         frontmatterError: parsed.frontmatterError,
-        frontmatterDirty: false,
         lineEnding: parsed.lineEnding,
         blockMap: parsed.blockMap,
         doc: parsed.doc,
@@ -1092,7 +1193,6 @@ function App() {
             rawFrontmatter: parsed.rawFrontmatter,
             frontmatterData: parsed.frontmatterData,
             frontmatterError: parsed.frontmatterError,
-            frontmatterDirty: false,
             lineEnding: parsed.lineEnding,
             blockMap: parsed.blockMap,
             doc: parsed.doc,
@@ -1105,8 +1205,6 @@ function App() {
         const serialized = serializeMarkdownDocument({
           doc: current.doc,
           rawFrontmatter: current.rawFrontmatter,
-          frontmatterData: current.frontmatterData,
-          frontmatterDirty: current.frontmatterDirty,
           lineEnding: current.lineEnding,
           blockMap: preferencesRef.current.preserveUntouchedBlocks
             ? current.blockMap
@@ -1235,6 +1333,17 @@ function App() {
       ) {
         event.preventDefault();
         setOutlineOpen((open) => !open);
+      } else if (
+        key === "t" &&
+        event.shiftKey &&
+        activeTabPathRef.current &&
+        viewModeRef.current === "edit"
+      ) {
+        event.preventDefault();
+        setPreferences((prev) => ({
+          ...prev,
+          typewriterFocus: !prev.typewriterFocus,
+        }));
       } else if (event.shiftKey) {
         return;
       } else if (key === "k" && vaultRef.current) {
@@ -1294,8 +1403,6 @@ function App() {
       const serialized = serializeMarkdownDocument({
         doc: nextDoc,
         rawFrontmatter: current.rawFrontmatter,
-        frontmatterData: current.frontmatterData,
-        frontmatterDirty: current.frontmatterDirty,
         lineEnding: current.lineEnding,
         blockMap: preferencesRef.current.preserveUntouchedBlocks
           ? current.blockMap
@@ -1319,54 +1426,6 @@ function App() {
               [current.path]: {
                 ...prev[current.path],
                 doc: nextDoc,
-                rawMarkdown: serialized,
-                dirty: true,
-              },
-            }
-          : prev,
-      );
-
-      scheduleSave(current.path, serialized, current.contentHash, seq);
-    },
-    [bumpEditSeq, scheduleSave],
-  );
-
-  const handleFrontmatterChange = useCallback(
-    (nextData: Record<string, unknown>) => {
-      const path = activeTabPathRef.current;
-      const current = path ? tabsRef.current[path] : null;
-      if (!current) return;
-
-      const serialized = serializeMarkdownDocument({
-        doc: current.doc,
-        rawFrontmatter: current.rawFrontmatter,
-        frontmatterData: nextData,
-        frontmatterDirty: true,
-        lineEnding: current.lineEnding,
-        blockMap: preferencesRef.current.preserveUntouchedBlocks
-          ? current.blockMap
-          : null,
-      });
-
-      const seq = bumpEditSeq(current.path);
-      tabsRef.current = {
-        ...tabsRef.current,
-        [current.path]: {
-          ...current,
-          frontmatterData: nextData,
-          frontmatterDirty: true,
-          rawMarkdown: serialized,
-          dirty: true,
-        },
-      };
-      setTabs((prev) =>
-        prev[current.path]
-          ? {
-              ...prev,
-              [current.path]: {
-                ...prev[current.path],
-                frontmatterData: nextData,
-                frontmatterDirty: true,
                 rawMarkdown: serialized,
                 dirty: true,
               },
@@ -1462,7 +1521,6 @@ function App() {
     const frontmatterError = parsedSource
       ? parsedSource.frontmatterError
       : current.frontmatterError;
-    const frontmatterDirty = parsedSource ? false : current.frontmatterDirty;
     const lineEnding = parsedSource
       ? parsedSource.lineEnding
       : current.lineEnding;
@@ -1471,8 +1529,6 @@ function App() {
     const serialized = serializeMarkdownDocument({
       doc: spacedDoc,
       rawFrontmatter,
-      frontmatterData,
-      frontmatterDirty,
       lineEnding,
       blockMap: preferencesRef.current.preserveUntouchedBlocks
         ? blockMap
@@ -1485,7 +1541,6 @@ function App() {
       rawFrontmatter,
       frontmatterData,
       frontmatterError,
-      frontmatterDirty,
       lineEnding,
       blockMap,
       doc: spacedDoc,
@@ -1503,7 +1558,6 @@ function App() {
               rawFrontmatter,
               frontmatterData,
               frontmatterError,
-              frontmatterDirty,
               lineEnding,
               blockMap,
               doc: spacedDoc,
@@ -1669,18 +1723,36 @@ function App() {
     }
   };
 
-  const handleDeleteEntry = async (
+  const requestDeleteEntry = (
     path: string,
     displayName: string,
     isFolder: boolean,
   ) => {
-    const vault = vaultRef.current;
-    if (!vault) return;
-    const confirmed = window.confirm(
-      `Move ${isFolder ? "folder" : "note"} "${displayName}" to Trash?`,
+    if (!vaultRef.current) return;
+    const counts = isFolder
+      ? countFolderDescendants(tree, path)
+      : { notes: 0, folders: 0 };
+    const hasUnsavedChanges = tabOrderRef.current.some(
+      (p) =>
+        (p === path || (isFolder && p.startsWith(`${path}/`))) &&
+        Boolean(tabsRef.current[p]?.dirty),
     );
-    if (!confirmed) return;
+    setPendingDelete({
+      path,
+      displayName,
+      isFolder,
+      nestedNoteCount: counts.notes,
+      nestedFolderCount: counts.folders,
+      hasUnsavedChanges,
+    });
+  };
 
+  const confirmDeleteEntry = async () => {
+    const vault = vaultRef.current;
+    const target = pendingDelete;
+    if (!vault || !target || deletingEntry) return;
+
+    const { path, displayName, isFolder } = target;
     const affected = tabOrderRef.current.filter(
       (p) => p === path || (isFolder && p.startsWith(`${path}/`)),
     );
@@ -1688,32 +1760,39 @@ function App() {
       cancelPendingSave(p);
     }
 
+    setDeletingEntry(true);
     setError(null);
     try {
       await vaultApi.deleteEntry(vault, path);
+      setPendingDelete(null);
       await refreshTree(vault);
       if (affected.length > 0) {
         const affectedSet = new Set(affected);
         const remaining = tabOrderRef.current.filter(
           (p) => !affectedSet.has(p),
         );
+        const nextTabs = { ...tabsRef.current };
+        for (const p of affected) delete nextTabs[p];
+        tabsRef.current = nextTabs;
+        tabOrderRef.current = remaining;
         setTabOrder(remaining);
-        setTabs((prev) => {
-          const next = { ...prev };
-          for (const p of affected) delete next[p];
-          return next;
-        });
+        setTabs(nextTabs);
         if (
           activeTabPathRef.current &&
           affectedSet.has(activeTabPathRef.current)
         ) {
           const nextActive = remaining[0] ?? null;
+          activeTabPathRef.current = nextActive;
           setActiveTabPath(nextActive);
           void vaultApi.setLastDoc(vault, nextActive);
         }
       }
+      showToast(`Moved "${displayName}" to Trash`);
     } catch (deleteError) {
+      setPendingDelete(null);
       setError(String(deleteError));
+    } finally {
+      setDeletingEntry(false);
     }
   };
 
@@ -1827,8 +1906,12 @@ function App() {
           <Suspense fallback={null}>
             <SettingsModal
               preferences={preferences}
+              updater={updaterState}
               onUpdate={updatePreferences}
               onReset={resetPreferences}
+              onCheckForUpdates={handleCheckForUpdates}
+              onInstallUpdate={handleInstallUpdate}
+              onOpenReleasePage={handleOpenReleasePage}
               onClose={() => setSettingsOpen(false)}
             />
           </Suspense>
@@ -1920,11 +2003,37 @@ function App() {
         <Suspense fallback={null}>
           <SettingsModal
             preferences={preferences}
+            updater={updaterState}
             onUpdate={updatePreferences}
             onReset={resetPreferences}
+            onCheckForUpdates={handleCheckForUpdates}
+            onInstallUpdate={handleInstallUpdate}
+            onOpenReleasePage={handleOpenReleasePage}
             onClose={() => setSettingsOpen(false)}
           />
         </Suspense>
+      )}
+
+      {pendingDelete && (
+        <DeleteConfirmDialog
+          key={pendingDelete.path}
+          target={pendingDelete}
+          deleting={deletingEntry}
+          onConfirm={() => void confirmDeleteEntry()}
+          onCancel={() => {
+            if (!deletingEntry) setPendingDelete(null);
+          }}
+        />
+      )}
+
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="print-hide pointer-events-none fixed bottom-4 left-1/2 z-[65] -translate-x-1/2 rounded-lg border bg-popover/95 px-3.5 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-xs"
+        >
+          {toastMessage}
+        </div>
       )}
 
       {!zenMode && sidebarOpen && (
@@ -1964,6 +2073,16 @@ function App() {
             >
               <FolderPlus className="size-3.5" />
             </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 shrink-0"
+              aria-label="Collapse all folders"
+              title="Collapse all folders"
+              onClick={() => setCollapseAllRevision((n) => n + 1)}
+            >
+              <ChevronsDownUp className="size-3.5" />
+            </Button>
           </div>
 
           <div className="px-2 pt-2 pb-1">
@@ -1985,6 +2104,7 @@ function App() {
             nodes={tree}
             activePath={activeDoc?.path ?? null}
             inlineCreate={inlineCreate}
+            collapseAllRevision={collapseAllRevision}
             onCancelCreate={() => setInlineCreate(null)}
             onCommitCreate={(parentDir, kind, name) =>
               void handleCommitCreate(parentDir, kind, name)
@@ -2000,7 +2120,7 @@ function App() {
               void handleMoveEntry(oldPath, targetFolder)
             }
             onDelete={(path, name, isFolder) =>
-              void handleDeleteEntry(path, name, isFolder)
+              requestDeleteEntry(path, name, isFolder)
             }
             onReveal={(path) => {
               void vaultApi
@@ -2148,14 +2268,21 @@ function App() {
                     variant="ghost"
                     size="icon"
                     className="size-7"
-                    aria-label="Enter Zen mode"
-                    title="Zen mode (Cmd/Ctrl+Shift+Enter)"
+                    aria-label="Expand editor"
+                    title="Expand editor (Cmd/Ctrl+Shift+Enter)"
                     onClick={toggleZenMode}
                   >
                     <Maximize2 className="size-3.5" />
                   </Button>
                   <NoteActionsMenu
                     canCopyRichText={viewMode !== "source"}
+                    canToggleFocus={viewMode === "edit"}
+                    typewriterFocus={preferences.typewriterFocus}
+                    onToggleTypewriterFocus={() =>
+                      updatePreferences({
+                        typewriterFocus: !preferences.typewriterFocus,
+                      })
+                    }
                     onCopyRichText={handleCopyRichText}
                     onCopyMarkdown={handleCopyMarkdown}
                     onFormatCjkSpacing={handleFormatCjkSpacing}
@@ -2213,17 +2340,49 @@ function App() {
                 </>
               )}
             </button>
+            {viewMode === "edit" && (
+              <>
+                <div className="h-3.5 w-px bg-border" />
+                <button
+                  type="button"
+                  aria-pressed={preferences.typewriterFocus}
+                  title="Typewriter & focus mode (Cmd/Ctrl+Shift+T)"
+                  onClick={() =>
+                    updatePreferences({
+                      typewriterFocus: !preferences.typewriterFocus,
+                    })
+                  }
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground",
+                    preferences.typewriterFocus &&
+                      "bg-accent text-accent-foreground",
+                  )}
+                >
+                  <Focus className="size-3" />
+                  <span>Focus</span>
+                </button>
+              </>
+            )}
             <div className="h-3.5 w-px bg-border" />
             <button
               type="button"
               onClick={toggleZenMode}
-              title="Exit Zen mode (Esc)"
+              title="Exit expanded editor (Esc)"
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Minimize2 className="size-3" />
-              <span>Exit Zen</span>
+              <span>Exit</span>
             </button>
           </div>
+        )}
+
+        {!zenMode && (
+          <UpdateBanner
+            state={updaterState}
+            onInstall={handleInstallUpdate}
+            onDownloadPage={handleOpenReleasePage}
+            onDismiss={handleDismissUpdateBanner}
+          />
         )}
 
         {error && (
@@ -2272,46 +2431,58 @@ function App() {
         <div className="flex min-h-0 flex-1">
           <main className="min-w-0 flex-1">
             {activeDoc ? (
-              viewMode === "source" ? (
-                <Suspense fallback={null}>
-                  <SourceEditor
-                    key={`${vaultInfo.path}:${activeDoc.path}`}
-                    value={activeDoc.rawMarkdown}
-                    lineEnding={activeDoc.lineEnding}
-                    typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
-                    onChange={handleSourceChange}
-                  />
-                </Suspense>
-              ) : (
-                <MdEditor
-                  key={`${vaultInfo.path}:${activeDoc.path}`}
-                  ref={editorRef}
-                  defaultValue={activeDoc.doc}
-                  externalRevision={activeDoc.externalRevision}
-                  externalValue={activeDoc.doc}
-                  editable={viewMode === "edit"}
-                  autofocus={viewMode === "edit"}
-                  showStats={preferences.showStats}
-                  smartTypography={preferences.smartTypography}
-                  autoCjkSpacing={preferences.autoCjkSpacing}
-                  enableSlashMenu={preferences.enableSlashMenu}
-                  readingMinutes={readingStats?.readingMinutes}
-                  onChange={handleEditorChange}
-                  onActiveHeadingChange={setActiveHeadingIdx}
-                  uploadImage={uploadImage}
-                  resolveAssetSrc={resolveAssetSrc}
-                  onOpenLink={handleOpenRelativeLink}
-                  topSlot={
-                    <FrontmatterBar
-                      data={activeDoc.frontmatterData}
-                      hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
-                      parseError={activeDoc.frontmatterError}
-                      editable={viewMode === "edit"}
-                      onChange={handleFrontmatterChange}
+              <ErrorBoundary
+                resetKey={`${vaultInfo.path}:${activeDoc.path}:${viewMode}`}
+                title="Could not render this note"
+                description="Your other open tabs are unaffected. Try switching to Source mode to inspect the raw Markdown."
+                actionLabel={
+                  viewMode !== "source" ? "Open in Source mode" : undefined
+                }
+                onAction={
+                  viewMode !== "source" ? () => switchMode("source") : undefined
+                }
+              >
+                {viewMode === "source" ? (
+                  <Suspense fallback={null}>
+                    <SourceEditor
+                      key={`${vaultInfo.path}:${activeDoc.path}`}
+                      value={activeDoc.rawMarkdown}
+                      lineEnding={activeDoc.lineEnding}
+                      typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
+                      onChange={handleSourceChange}
                     />
-                  }
-                />
-              )
+                  </Suspense>
+                ) : (
+                  <MdEditor
+                    key={`${vaultInfo.path}:${activeDoc.path}`}
+                    ref={editorRef}
+                    defaultValue={activeDoc.doc}
+                    externalRevision={activeDoc.externalRevision}
+                    externalValue={activeDoc.doc}
+                    editable={viewMode === "edit"}
+                    autofocus={viewMode === "edit"}
+                    showStats={preferences.showStats}
+                    smartTypography={preferences.smartTypography}
+                    autoCjkSpacing={preferences.autoCjkSpacing}
+                    enableSlashMenu={preferences.enableSlashMenu}
+                    focusMode={preferences.typewriterFocus}
+                    readingMinutes={readingStats?.readingMinutes}
+                    onChange={handleEditorChange}
+                    onActiveHeadingChange={setActiveHeadingIdx}
+                    uploadImage={uploadImage}
+                    resolveAssetSrc={resolveAssetSrc}
+                    onOpenLink={handleOpenRelativeLink}
+                    topSlot={
+                      <FrontmatterBar
+                        data={activeDoc.frontmatterData}
+                        hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
+                        parseError={activeDoc.frontmatterError}
+                        onEditInSource={() => switchMode("source")}
+                      />
+                    }
+                  />
+                )}
+              </ErrorBoundary>
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
                 <img
@@ -2342,18 +2513,27 @@ function App() {
           </main>
 
           {!zenMode && activeDoc && outlineOpen && (
-            <OutlinePanel
-              headings={headings}
-              activeIndex={activeHeadingIdx}
-              onSelect={(idx) => {
-                if (viewMode === "source") {
-                  switchMode("read");
-                  setTimeout(() => editorRef.current?.scrollToHeading(idx), 50);
-                } else {
-                  editorRef.current?.scrollToHeading(idx);
-                }
-              }}
-            />
+            <ErrorBoundary
+              resetKey={`${vaultInfo.path}:${activeDoc.path}:outline`}
+              title="Outline unavailable"
+              description="Failed to render headings for this note."
+            >
+              <OutlinePanel
+                headings={headings}
+                activeIndex={activeHeadingIdx}
+                onSelect={(idx) => {
+                  if (viewMode === "source") {
+                    switchMode("read");
+                    setTimeout(
+                      () => editorRef.current?.scrollToHeading(idx),
+                      50,
+                    );
+                  } else {
+                    editorRef.current?.scrollToHeading(idx);
+                  }
+                }}
+              />
+            </ErrorBoundary>
           )}
         </div>
       </div>

@@ -178,6 +178,7 @@ describe("Editor preferences persistence & typography application", () => {
       pageWidth: "wide" as const,
       smartTypography: false,
       autoCjkSpacing: true,
+      typewriterFocus: true,
       showCodeLineNumbers: false,
       collapsibleCodeBlocks: false,
     };

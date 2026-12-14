@@ -3,15 +3,15 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { parseMarkdownBody, serializeMarkdownBody } from "@/lib/markdown";
 
 const MARKDOWN_PATTERNS = [
-  /^#{1,6}\s/m,
-  /^\s*[-*+]\s/m,
-  /^\s*\d+\.\s/m,
-  /^\s*>\s/m,
+  /^#{1,6}[ \t]/m,
+  /^[ \t]*[-*+][ \t]/m,
+  /^[ \t]*\d+\.[ \t]/m,
+  /^[ \t]*>[ \t]/m,
   /```/,
-  /\*\*[^*]+\*\*/,
-  /\[[^\]]+\]\([^)]+\)/,
-  /^\s*[-*_]{3,}\s*$/m,
-  /^\|.*\|/m,
+  /\*\*[^*\n]+\*\*/,
+  /\[[^[\]\n]+\]\([^()\n]+\)/,
+  /^[ \t]*[-*_]{3,}[ \t]*$/m,
+  /^\|[^\n]*\|/m,
 ];
 
 function looksLikeMarkdown(text: string): boolean {

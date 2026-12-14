@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { RotateCcw, X } from "lucide-react";
+import { ExternalLink, Loader2, RefreshCw, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DEFAULT_PREFERENCES,
@@ -9,6 +9,7 @@ import {
   type LineHeightPreset,
   type PageWidthPreset,
 } from "@/lib/preferences";
+import type { UpdaterState } from "@/lib/updater";
 import { cn } from "@/lib/utils";
 
 function ToggleRow({
@@ -107,13 +108,21 @@ const PAGE_WIDTH_OPTIONS: { value: PageWidthPreset; label: string }[] = [
 
 export function SettingsModal({
   preferences,
+  updater,
   onUpdate,
   onReset,
+  onCheckForUpdates,
+  onInstallUpdate,
+  onOpenReleasePage,
   onClose,
 }: {
   preferences: EditorPreferences;
+  updater: UpdaterState;
   onUpdate: (patch: Partial<EditorPreferences>) => void;
   onReset: () => void;
+  onCheckForUpdates: () => void;
+  onInstallUpdate: () => void;
+  onOpenReleasePage: () => void;
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -220,6 +229,12 @@ export function SettingsModal({
               onChange={(enableSlashMenu) => onUpdate({ enableSlashMenu })}
             />
             <ToggleRow
+              label="Typewriter & focus mode"
+              description="Dim surrounding paragraphs and keep the active line centered"
+              checked={preferences.typewriterFocus}
+              onChange={(typewriterFocus) => onUpdate({ typewriterFocus })}
+            />
+            <ToggleRow
               label="Word count & reading time"
               description="Display live stats in the bottom-right corner"
               checked={preferences.showStats}
@@ -255,6 +270,88 @@ export function SettingsModal({
                 onUpdate({ preserveUntouchedBlocks })
               }
             />
+          </section>
+
+          <section className="space-y-2 border-t pt-4">
+            <h3 className="px-2 text-[11px] font-medium text-muted-foreground">
+              Updates
+            </h3>
+            <div className="flex items-center justify-between gap-3 px-2 py-1">
+              <div className="min-w-0 flex-1">
+                <span className="block text-xs font-medium text-foreground">
+                  Inkstone
+                  {updater.currentVersion ? ` v${updater.currentVersion}` : ""}
+                </span>
+                <span className="block text-[11px] text-muted-foreground">
+                  {updater.status === "checking"
+                    ? "Checking GitHub Releases…"
+                    : updater.status === "downloading"
+                      ? `Downloading v${updater.available?.version ?? ""}…`
+                      : updater.status === "installing"
+                        ? "Installing update and restarting…"
+                        : updater.status === "up-to-date"
+                          ? "You are on the latest version."
+                          : updater.status === "available" && updater.available
+                            ? updater.available.mode === "install"
+                              ? `Version v${updater.available.version} is ready to install.`
+                              : `Version v${updater.available.version} is available on GitHub Releases.`
+                            : updater.status === "error"
+                              ? "Could not check for updates."
+                              : "Checks GitHub Releases for new versions."}
+                </span>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {updater.status === "available" &&
+                updater.available &&
+                updater.available.mode === "install" ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={onInstallUpdate}
+                  >
+                    Update &amp; Restart
+                  </Button>
+                ) : updater.status === "available" && updater.available ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-7 gap-1 px-2.5 text-xs"
+                    onClick={onOpenReleasePage}
+                  >
+                    <span>Download</span>
+                    <ExternalLink className="size-3" />
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1.5 px-2.5 text-xs"
+                    disabled={
+                      updater.status === "checking" ||
+                      updater.status === "downloading" ||
+                      updater.status === "installing"
+                    }
+                    onClick={onCheckForUpdates}
+                  >
+                    {updater.status === "checking" ||
+                    updater.status === "downloading" ||
+                    updater.status === "installing" ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="size-3" />
+                    )}
+                    <span>Check for updates</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+            {updater.error && (
+              <p className="px-2 text-[11px] break-words text-destructive">
+                {updater.error}
+              </p>
+            )}
           </section>
         </div>
 

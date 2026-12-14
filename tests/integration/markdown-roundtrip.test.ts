@@ -21,8 +21,6 @@ function roundTrip(raw: string): string {
   return serializeMarkdownDocument({
     doc: pmNode.toJSON(),
     rawFrontmatter: parsed.rawFrontmatter,
-    frontmatterData: parsed.frontmatterData,
-    frontmatterDirty: false,
     lineEnding: parsed.lineEnding,
   });
 }
@@ -354,29 +352,6 @@ describe("Markdown golden corpus round-trip idempotency", () => {
     expect(out.startsWith("---\n# Custom YAML comment")).toBe(true);
   });
 
-  it("re-serializes YAML frontmatter only when explicitly marked dirty", () => {
-    const sample = GOLDEN_SAMPLES.find((s) => s.name.startsWith("14."))!;
-    const parsed = parseMarkdownDocument(sample.markdown);
-    const pmNode = ProseMirrorNode.fromJSON(schema, parsed.doc);
-
-    const updated = serializeMarkdownDocument({
-      doc: pmNode.toJSON(),
-      rawFrontmatter: parsed.rawFrontmatter,
-      frontmatterData: {
-        ...parsed.frontmatterData,
-        title: "Updated Architecture Title",
-      },
-      frontmatterDirty: true,
-      lineEnding: parsed.lineEnding,
-      blockMap: parsed.blockMap,
-    });
-
-    expect(updated).toContain("title: Updated Architecture Title");
-    expect(updated).toContain("# Inkstone Architecture");
-    const reparsed = parseMarkdownDocument(updated);
-    expect(reparsed.frontmatterData.title).toBe("Updated Architecture Title");
-  });
-
   it("preserves HTML comments and details blocks without dropping content", () => {
     const commentSample = GOLDEN_SAMPLES.find((s) => s.name.startsWith("16."))!;
     const outComment = roundTrip(commentSample.markdown);
@@ -437,8 +412,6 @@ describe("Block-level minimal-diff verbatim preservation", () => {
     const out = serializeMarkdownDocument({
       doc: pmJson,
       rawFrontmatter: parsed.rawFrontmatter,
-      frontmatterData: parsed.frontmatterData,
-      frontmatterDirty: false,
       lineEnding: parsed.lineEnding,
       blockMap: parsed.blockMap,
     });
@@ -482,8 +455,6 @@ describe("Block-level minimal-diff verbatim preservation", () => {
     const out = serializeMarkdownDocument({
       doc: { type: "doc", content: nextContent },
       rawFrontmatter: null,
-      frontmatterData: {},
-      frontmatterDirty: false,
       lineEnding: "\n",
       blockMap: parsed.blockMap,
     });
@@ -507,8 +478,6 @@ describe("Block-level minimal-diff verbatim preservation", () => {
     const md1 = serializeMarkdownDocument({
       doc: edited,
       rawFrontmatter: parsed1.rawFrontmatter,
-      frontmatterData: parsed1.frontmatterData,
-      frontmatterDirty: false,
       lineEnding: parsed1.lineEnding,
       blockMap: parsed1.blockMap,
     });
@@ -516,8 +485,6 @@ describe("Block-level minimal-diff verbatim preservation", () => {
     const md2 = serializeMarkdownDocument({
       doc: parsed2.doc,
       rawFrontmatter: parsed2.rawFrontmatter,
-      frontmatterData: parsed2.frontmatterData,
-      frontmatterDirty: false,
       lineEnding: parsed2.lineEnding,
       blockMap: parsed2.blockMap,
     });
@@ -549,8 +516,6 @@ describe("Block-level minimal-diff verbatim preservation", () => {
     const out = serializeMarkdownDocument({
       doc: simulatedTiptapDoc,
       rawFrontmatter: null,
-      frontmatterData: {},
-      frontmatterDirty: false,
       lineEnding: "\n",
       blockMap: parsed.blockMap,
     });
@@ -646,8 +611,6 @@ describe("Markdown converter & frontmatter edge-case workflows", () => {
     const preserved1 = serializeMarkdownDocument({
       doc: parsedMixed.doc,
       rawFrontmatter: null,
-      frontmatterData: {},
-      frontmatterDirty: false,
       lineEnding: "\n",
       blockMap: parsedMixed.blockMap,
     });
@@ -678,8 +641,6 @@ describe("Markdown converter & frontmatter edge-case workflows", () => {
     const out = serializeMarkdownDocument({
       doc: editedDoc,
       rawFrontmatter: null,
-      frontmatterData: {},
-      frontmatterDirty: false,
       lineEnding: "\n",
       blockMap: parsed.blockMap,
     });
