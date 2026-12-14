@@ -12,7 +12,9 @@ export function OutlinePanel({
   onSelect: (index: number) => void;
 }) {
   const minLevel =
-    headings.length > 0 ? Math.min(...headings.map((h) => h.level)) : 1;
+    headings.length > 0
+      ? headings.reduce((min, h) => (h.level < min ? h.level : min), Infinity)
+      : 1;
 
   return (
     <aside className="flex w-56 shrink-0 flex-col border-l bg-sidebar/50">
