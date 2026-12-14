@@ -7,6 +7,7 @@ pub mod watcher;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
@@ -38,6 +39,25 @@ impl WorkspaceSession {
         self.active_vault.set(Some(info.path.clone()));
         let _ = self.search_index.rebuild(&info.path);
         Ok(info)
+    }
+
+    /// Opens a vault without blocking on full-vault search indexing or stale temp-file sweeping.
+    pub fn open_vault_fast(&self, path: &str) -> Result<(vault::VaultInfo, PathBuf, u64), String> {
+        let (info, canonical) = vault::validate_vault_root(path)?;
+        self.active_vault.set(Some(info.path.clone()));
+        let generation = self.search_index.begin_async_rebuild();
+        let search_index = self.search_index.clone();
+        let canonical_for_bg = canonical.clone();
+        let vault_path_for_bg = info.path.clone();
+
+        std::thread::spawn(move || {
+            if search_index.is_current_gen(generation) {
+                paths::sweep_temp_files(&canonical_for_bg);
+            }
+            let _ = search_index.finish_async_rebuild(&vault_path_for_bg, generation);
+        });
+
+        Ok((info, canonical, generation))
     }
 
     pub fn list_tree(&self, vault: &str) -> Result<Vec<vault::TreeNode>, String> {
@@ -181,6 +201,129 @@ fn allow_vault_assets(app: &tauri::AppHandle, vault_path: &str) {
         .allow_directory(PathBuf::from(vault_path), true);
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BootstrapPayload {
+    pub recent_vaults: Vec<String>,
+    pub vault: Option<vault::VaultInfo>,
+    pub tree: Vec<vault::TreeNode>,
+    pub open_tabs: Vec<String>,
+    pub active_doc: Option<vault::DocPayload>,
+    pub rust_elapsed_ms: u64,
+}
+
+#[derive(Default)]
+struct StartupPrefetch(Mutex<Option<tauri::async_runtime::JoinHandle<BootstrapPayload>>>);
+
+fn spawn_vault_watcher(
+    app: tauri::AppHandle,
+    session: WorkspaceSession,
+    canonical: PathBuf,
+    generation: u64,
+) {
+    std::thread::spawn(move || {
+        if !session.search_index.is_current_gen(generation) {
+            return;
+        }
+        session
+            .watcher
+            .watch(app, session.search_index.clone(), canonical);
+    });
+}
+
+fn compute_bootstrap(app: &tauri::AppHandle, session: &WorkspaceSession) -> BootstrapPayload {
+    let started = Instant::now();
+    let cfg = config::load(app);
+    let recent_vaults: Vec<String> = cfg
+        .recent_vaults
+        .into_iter()
+        .filter(|path| Path::new(path).is_dir())
+        .collect();
+
+    let Some(first_vault) = recent_vaults.first().cloned() else {
+        return BootstrapPayload {
+            recent_vaults,
+            vault: None,
+            tree: Vec::new(),
+            open_tabs: Vec::new(),
+            active_doc: None,
+            rust_elapsed_ms: started.elapsed().as_millis() as u64,
+        };
+    };
+
+    let Ok((info, canonical, generation)) = session.open_vault_fast(&first_vault) else {
+        return BootstrapPayload {
+            recent_vaults,
+            vault: None,
+            tree: Vec::new(),
+            open_tabs: Vec::new(),
+            active_doc: None,
+            rust_elapsed_ms: started.elapsed().as_millis() as u64,
+        };
+    };
+
+    allow_vault_assets(app, &info.path);
+    spawn_vault_watcher(app.clone(), session.clone(), canonical, generation);
+
+    let tree = vault::list_tree(&info.path).unwrap_or_default();
+    let saved_tabs = cfg.open_tabs.get(&info.path).cloned().unwrap_or_default();
+    let last_doc = cfg.last_docs.get(&info.path).cloned();
+
+    let mut open_tabs: Vec<String> = Vec::new();
+    for tab_path in saved_tabs {
+        if vault::tree_contains_file(&tree, &tab_path) && !open_tabs.contains(&tab_path) {
+            open_tabs.push(tab_path);
+        }
+    }
+    if let Some(ref last) = last_doc {
+        if vault::tree_contains_file(&tree, last) && !open_tabs.contains(last) {
+            open_tabs.push(last.clone());
+        }
+    }
+
+    let active_path = last_doc
+        .filter(|p| open_tabs.contains(p))
+        .or_else(|| open_tabs.first().cloned())
+        .or_else(|| {
+            let first = vault::find_first_file(&tree)?;
+            open_tabs.push(first.clone());
+            Some(first)
+        });
+
+    let active_doc = active_path
+        .as_deref()
+        .and_then(|rel| vault::read_doc(&info.path, rel).ok());
+
+    BootstrapPayload {
+        recent_vaults,
+        vault: Some(info),
+        tree,
+        open_tabs,
+        active_doc,
+        rust_elapsed_ms: started.elapsed().as_millis() as u64,
+    }
+}
+
+#[tauri::command]
+async fn vault_bootstrap(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    prefetch: tauri::State<'_, StartupPrefetch>,
+) -> Result<BootstrapPayload, String> {
+    let handle = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
+
+    if let Some(handle) = handle {
+        if let Ok(payload) = handle.await {
+            return Ok(payload);
+        }
+    }
+
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || compute_bootstrap(&app, &session))
+        .await
+        .map_err(|err| err.to_string())
+}
+
 #[tauri::command]
 async fn vault_open(
     app: tauri::AppHandle,
@@ -190,14 +333,10 @@ async fn vault_open(
     let session = session.inner().clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let info = session.open_vault(&path)?;
+        let (info, canonical, generation) = session.open_vault_fast(&path)?;
         config::record_recent_vault(&app, &info.path);
         allow_vault_assets(&app, &info.path);
-        session.watcher.watch(
-            app.clone(),
-            session.search_index.clone(),
-            PathBuf::from(&info.path),
-        );
+        spawn_vault_watcher(app, session, canonical, generation);
         Ok(info)
     })
     .await
@@ -444,6 +583,20 @@ pub fn resolve_update_mode(target_os: &str, has_appimage_env: bool) -> &'static 
 }
 
 #[tauri::command]
+async fn app_set_window_theme(app: tauri::AppHandle, theme: String) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
+        let (r, g, b) = config::theme_background_rgb(Some(&theme), system_dark);
+        let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        config::set_window_theme(&app, &theme);
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
     let has_appimage_env = std::env::var_os("APPIMAGE").is_some();
     UpdateCapability {
@@ -468,7 +621,30 @@ pub fn run() {
 
     builder
         .manage(WorkspaceSession::default())
+        .manage(StartupPrefetch::default())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            // Paint the native window with the persisted theme color and show it immediately
+            // so the window appears alongside the Dock icon with zero white flash.
+            let cfg = config::load(&handle);
+            if let Some(window) = app.get_webview_window("main") {
+                let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
+                let (r, g, b) =
+                    config::theme_background_rgb(cfg.window_theme.as_deref(), system_dark);
+                let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+                let _ = window.show();
+            }
+
+            let session = app.state::<WorkspaceSession>().inner().clone();
+            let prefetch_task =
+                tauri::async_runtime::spawn_blocking(move || compute_bootstrap(&handle, &session));
+            if let Ok(mut slot) = app.state::<StartupPrefetch>().0.lock() {
+                *slot = Some(prefetch_task);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            vault_bootstrap,
             vault_open,
             vault_recent,
             vault_get_last_doc,
@@ -485,6 +661,7 @@ pub fn run() {
             entry_reveal,
             asset_save,
             search_docs,
+            app_set_window_theme,
             app_update_capability,
         ])
         .run(tauri::generate_context!())

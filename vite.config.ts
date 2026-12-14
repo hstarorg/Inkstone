@@ -17,11 +17,12 @@ export default defineConfig(async () => ({
       output: {
         manualChunks(id) {
           if (id.includes("node_modules")) {
-            if (id.includes("highlight.js") || id.includes("lowlight")) {
-              return "vendor-highlight";
-            }
-            if (id.includes("@tiptap") || id.includes("prosemirror")) {
-              return "vendor-editor";
+            if (
+              (id.includes("highlight.js") && id.includes("/languages/")) ||
+              id.includes("lowlight/lib/common") ||
+              id.includes("lowlight/lib/all")
+            ) {
+              return "vendor-highlight-langs";
             }
             if (
               id.includes("remark") ||

@@ -1,28 +1,96 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Inkstone logo">
   <defs>
-    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#F5EFE2"/>
-      <stop offset="1" stop-color="#E9E1CE"/>
+    <!-- Warm dark Duan slate outer ground -->
+    <linearGradient id="bg" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#3F434E"/>
+      <stop offset="0.5" stop-color="#272A33"/>
+      <stop offset="1" stop-color="#191B22"/>
     </linearGradient>
-    <linearGradient id="wood" gradientUnits="userSpaceOnUse" x1="436" y1="58" x2="352" y2="180">
-      <stop offset="0" stop-color="#B98A54"/>
-      <stop offset="1" stop-color="#8F6238"/>
+    <!-- Sculpted stone tablet rim -->
+    <linearGradient id="stoneRim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#606573"/>
+      <stop offset="0.35" stop-color="#3E424D"/>
+      <stop offset="1" stop-color="#22252D"/>
     </linearGradient>
-    <linearGradient id="soak" gradientUnits="userSpaceOnUse" x1="352" y1="180" x2="317" y2="231">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="0.5" stop-color="#EFE9DB"/>
-      <stop offset="1" stop-color="#1A1820"/>
+    <!-- Recessed smooth slate grinding slope -->
+    <linearGradient id="grinding" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#14161C"/>
+      <stop offset="0.52" stop-color="#2B2F3A"/>
+      <stop offset="1" stop-color="#3A3F4D"/>
     </linearGradient>
+    <!-- Glossy obsidian liquid ink pool -->
+    <radialGradient id="inkPool" cx="0.48" cy="0.35" r="0.65">
+      <stop offset="0" stop-color="#1F2430"/>
+      <stop offset="0.52" stop-color="#0B0C10"/>
+      <stop offset="1" stop-color="#050608"/>
+    </radialGradient>
+    <!-- Warm paper-moonlight reflection on wet ink -->
+    <linearGradient id="moonGloss" x1="0" y1="0" x2="1" y2="0.5">
+      <stop offset="0" stop-color="#FAF6EC" stop-opacity="0.72"/>
+      <stop offset="0.55" stop-color="#E7DEC9" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#FAF6EC" stop-opacity="0"/>
+    </linearGradient>
+    <!-- Carved sandalwood brush handle -->
+    <linearGradient id="brushWood" gradientUnits="userSpaceOnUse" x1="422" y1="68" x2="306" y2="196">
+      <stop offset="0" stop-color="#D7AB74"/>
+      <stop offset="0.55" stop-color="#B17F4A"/>
+      <stop offset="1" stop-color="#8A5D31"/>
+    </linearGradient>
+    <linearGradient id="brushTip" gradientUnits="userSpaceOnUse" x1="312" y1="192" x2="262" y2="246">
+      <stop offset="0" stop-color="#FAF6EC"/>
+      <stop offset="0.55" stop-color="#DDD4C0"/>
+      <stop offset="1" stop-color="#101218"/>
+    </linearGradient>
+    <linearGradient id="seal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E5503D"/>
+      <stop offset="1" stop-color="#BE3524"/>
+    </linearGradient>
+    <clipPath id="squircle">
+      <rect x="0" y="0" width="512" height="512" rx="115"/>
+    </clipPath>
+    <clipPath id="chamberClip">
+      <rect x="86" y="84" width="340" height="344" rx="58"/>
+    </clipPath>
+    <filter id="brushShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#06070A" flood-opacity="0.55"/>
+    </filter>
   </defs>
-  <!-- Paper: warm xuan-paper ground -->
-  <rect x="32" y="32" width="448" height="448" rx="112" fill="url(#paper)"/>
-  <rect x="35" y="35" width="442" height="442" rx="109" fill="none" stroke="#5A4626" stroke-opacity="0.14" stroke-width="4"/>
-  <!-- The stroke: calligraphic "one" — pressed start, lifted finish -->
-  <path d="M 100 246 C 170 234 250 228 317 231 C 255 256 168 282 100 290 C 84 282 84 254 100 246 Z" fill="#17151D"/>
-  <!-- Brush: resting at the end of the stroke -->
-  <path d="M 436 58 L 352 180" stroke="url(#wood)" stroke-width="26" stroke-linecap="round"/>
-  <path d="M 364 189 C 352 208 334 222 317 231 C 328 210 334 192 340 172 Z" fill="url(#soak)" stroke="#B7AB90" stroke-opacity="0.5" stroke-width="2"/>
-  <!-- Personal seal: cinnabar, hui-shaped -->
-  <rect x="154" y="390" width="36" height="36" rx="8" fill="#C43E2E"/>
-  <rect x="165" y="401" width="14" height="14" rx="3" fill="#F5EFE2"/>
+
+  <g clip-path="url(#squircle)">
+    <rect x="0" y="0" width="512" height="512" fill="url(#bg)"/>
+    <rect x="2" y="2" width="508" height="508" rx="113" fill="none" stroke="#9EA6B8" stroke-opacity="0.2" stroke-width="4"/>
+
+    <!-- Carved Duan inkstone rim -->
+    <rect x="56" y="54" width="400" height="404" rx="78" fill="url(#stoneRim)" stroke="#888F9F" stroke-opacity="0.32" stroke-width="2.5"/>
+
+    <!-- Recessed inkstone chamber -->
+    <rect x="86" y="84" width="340" height="344" rx="58" fill="url(#grinding)"/>
+
+    <g clip-path="url(#chamberClip)">
+      <!-- Deep crescent liquid ink pool -->
+      <path d="M 74 72 H 438 V 248 C 384 294 322 308 256 308 C 190 308 128 294 74 248 Z" fill="url(#inkPool)"/>
+      <!-- Meniscus rim separating pool from grinding slope -->
+      <path d="M 94 244 C 146 286 200 298 256 298 C 312 298 366 286 418 244" fill="none" stroke="#F5EFE2" stroke-opacity="0.28" stroke-width="3.5"/>
+      <!-- Moonlight specular gloss on wet ink -->
+      <path d="M 118 148 C 146 112 204 102 276 108 C 220 122 168 146 132 184 C 116 176 112 160 118 148 Z" fill="url(#moonGloss)"/>
+      <!-- Ink ripple around brush tip -->
+      <ellipse cx="258" cy="242" rx="64" ry="18" fill="none" stroke="#FAF6EC" stroke-opacity="0.26" stroke-width="2.5"/>
+      <ellipse cx="258" cy="242" rx="32" ry="9" fill="none" stroke="#FAF6EC" stroke-opacity="0.42" stroke-width="2"/>
+    </g>
+
+    <!-- Recessed chamber inner bevel -->
+    <rect x="86" y="84" width="340" height="344" rx="58" fill="none" stroke="#0C0D12" stroke-opacity="0.65" stroke-width="4"/>
+
+    <!-- Resting calligraphy brush dipping into the ink pool -->
+    <g filter="url(#brushShadow)">
+      <path d="M 412 82 L 308 194" stroke="url(#brushWood)" stroke-width="28" stroke-linecap="round"/>
+      <path d="M 320 181 L 305 197" stroke="#F5EFE2" stroke-width="30" stroke-linecap="butt"/>
+      <path d="M 318 202 C 302 222 282 238 260 246 C 272 222 282 202 292 180 Z" fill="url(#brushTip)"/>
+    </g>
+
+    <!-- Signature vermilion cinnabar seal -->
+    <rect x="122" y="338" width="56" height="56" rx="12" fill="url(#seal)"/>
+    <rect x="135" y="351" width="30" height="30" rx="5" fill="none" stroke="#FAF6EC" stroke-width="4.5"/>
+    <rect x="146" y="362" width="8" height="8" rx="1.5" fill="#FAF6EC"/>
+  </g>
 </svg>

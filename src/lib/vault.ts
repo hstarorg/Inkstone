@@ -52,7 +52,17 @@ export interface FsChangedEvent {
   structural: boolean;
 }
 
+export interface BootstrapPayload {
+  recentVaults: string[];
+  vault: VaultInfo | null;
+  tree: TreeNode[];
+  openTabs: string[];
+  activeDoc: DocPayload | null;
+  rustElapsedMs: number;
+}
+
 export const vaultApi = {
+  bootstrap: () => invoke<BootstrapPayload>("vault_bootstrap"),
   open: (path: string) => invoke<VaultInfo>("vault_open", { path }),
   recent: () => invoke<string[]>("vault_recent"),
   getLastDoc: (vault: string) =>
@@ -96,6 +106,8 @@ export const vaultApi = {
     invoke<string>("asset_save", { vault, docPath, data, ext }),
   searchDocs: (query: string, limit = 30) =>
     invoke<SearchHit[]>("search_docs", { query, limit }),
+  setWindowTheme: (theme: string) =>
+    invoke<void>("app_set_window_theme", { theme }),
   onFsChanged: (
     handler: (event: FsChangedEvent) => void,
   ): Promise<UnlistenFn> =>

@@ -27,6 +27,19 @@ pub struct AppConfig {
     pub last_docs: HashMap<String, String>,
     #[serde(default)]
     pub open_tabs: HashMap<String, Vec<String>>,
+    #[serde(default)]
+    pub window_theme: Option<String>,
+}
+
+pub fn theme_background_rgb(theme_id: Option<&str>, system_dark: bool) -> (u8, u8, u8) {
+    match theme_id {
+        Some("xuan") => (247, 244, 236),
+        Some("porcelain") => (252, 252, 250),
+        Some("slate") => (24, 26, 29),
+        Some("sumi") => (27, 25, 23),
+        _ if system_dark => (24, 26, 29),
+        _ => (247, 244, 236),
+    }
 }
 
 pub struct ConfigStore {
@@ -128,6 +141,21 @@ impl ConfigStore {
             } else {
                 config.open_tabs.insert(vault_path.to_string(), paths);
             }
+            self.save_unlocked(config, unreadable);
+        }
+    }
+
+    pub fn set_window_theme(&self, theme: &str) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        let _ = self.ensure_loaded(&mut cache);
+        let unreadable = cache.unreadable;
+        if let Some(config) = cache.config.as_mut() {
+            if config.window_theme.as_deref() == Some(theme) {
+                return;
+            }
+            config.window_theme = Some(theme.to_string());
             self.save_unlocked(config, unreadable);
         }
     }
@@ -302,6 +330,21 @@ pub fn set_open_tabs(app: &tauri::AppHandle, vault_path: &str, paths: Vec<String
         } else {
             config.open_tabs.insert(vault_path.to_string(), paths);
         }
+        save_unlocked(app, config, unreadable);
+    }
+}
+
+pub fn set_window_theme(app: &tauri::AppHandle, theme: &str) {
+    let Ok(mut cache) = CONFIG_CACHE.lock() else {
+        return;
+    };
+    let _ = ensure_loaded(&mut cache, app);
+    let unreadable = cache.unreadable;
+    if let Some(config) = cache.config.as_mut() {
+        if config.window_theme.as_deref() == Some(theme) {
+            return;
+        }
+        config.window_theme = Some(theme.to_string());
         save_unlocked(app, config, unreadable);
     }
 }

@@ -36,15 +36,17 @@ import { FileTree, type InlineCreateState } from "@/components/file-tree";
 import { FrontmatterBar } from "@/components/frontmatter-bar";
 import { NoteActionsMenu } from "@/components/note-actions-menu";
 import { OutlinePanel } from "@/components/outline-panel";
-import {
-  MdEditor,
-  type JSONContent,
-  type MdEditorHandle,
-} from "@/components/md-editor";
+import type { JSONContent, MdEditorHandle } from "@/components/md-editor";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
 import { ThemePicker } from "@/components/theme-picker";
 import { UpdateBanner } from "@/components/update-banner";
 import { VaultSwitcher } from "@/components/vault-switcher";
+
+const loadMdEditor = () =>
+  import("@/components/md-editor").then((mod) => ({
+    default: mod.MdEditor,
+  }));
+const MdEditor = lazy(loadMdEditor);
 
 const SourceEditor = lazy(() =>
   import("@/components/source-editor").then((mod) => ({
@@ -261,6 +263,17 @@ function loadSidebarWidth(): number {
 
 function App() {
   const [vaultInfo, setVaultInfo] = useState<VaultInfo | null>(null);
+  const [bootstrapping, setBootstrapping] = useState(true);
+  const startupMetricsRef = useRef<{
+    rustBootstrapMs: number | null;
+    bootstrapResolvedMs: number | null;
+    firstPaintMs: number | null;
+  }>({
+    rustBootstrapMs: null,
+    bootstrapResolvedMs: null,
+    firstPaintMs: null,
+  });
+  const windowRevealedRef = useRef(false);
   const [recentVaults, setRecentVaults] = useState<string[]>([]);
   const [tree, setTree] = useState<TreeNode[]>([]);
   const [tabs, setTabs] = useState<Record<string, OpenTabState>>({});
@@ -440,6 +453,9 @@ function App() {
   useEffect(() => {
     applyThemeToDocument(activeTheme);
     saveThemePreference(themePref);
+    if ("__TAURI_INTERNALS__" in window) {
+      void vaultApi.setWindowTheme(activeTheme.id).catch(() => {});
+    }
   }, [activeTheme, themePref]);
 
   const handleSelectTheme = useCallback((id: ThemeId) => {
@@ -822,33 +838,25 @@ function App() {
     });
   }, []);
 
-  const activateTab = useCallback(
-    async (path: string) => {
-      const currentActive = activeTabPathRef.current;
-      if (currentActive === path) return;
-      if (currentActive) {
-        syncSourceTabBeforeLeaving(currentActive);
-        await flushTabSave(currentActive);
-      }
-      setActiveTabPath(path);
-      setActiveHeadingIdx(0);
-      if (vaultRef.current) {
-        void vaultApi.setLastDoc(vaultRef.current, path);
-      }
-    },
-    [flushTabSave, syncSourceTabBeforeLeaving],
-  );
-
   const openDocument = useCallback(
     async (vaultPath: string, relPath: string) => {
       if (tabsRef.current[relPath]) {
-        await activateTab(relPath);
+        const currentActive = activeTabPathRef.current;
+        if (currentActive === relPath) return;
+        if (currentActive) {
+          syncSourceTabBeforeLeaving(currentActive);
+          await flushTabSave(currentActive);
+        }
+        activeTabPathRef.current = relPath;
+        setActiveTabPath(relPath);
+        setActiveHeadingIdx(0);
+        void vaultApi.setLastDoc(vaultPath, relPath);
         return;
       }
 
       const docGen = ++openDocGenRef.current;
       const currentActive = activeTabPathRef.current;
-      if (currentActive) {
+      if (currentActive && currentActive !== relPath) {
         syncSourceTabBeforeLeaving(currentActive);
         await flushTabSave(currentActive);
       }
@@ -883,7 +891,32 @@ function App() {
         }
       }
     },
-    [activateTab, flushTabSave, syncSourceTabBeforeLeaving],
+    [flushTabSave, syncSourceTabBeforeLeaving],
+  );
+
+  const activateTab = useCallback(
+    async (path: string) => {
+      const vault = vaultRef.current;
+      if (!tabsRef.current[path]) {
+        if (vault) {
+          await openDocument(vault, path);
+        }
+        return;
+      }
+      const currentActive = activeTabPathRef.current;
+      if (currentActive === path) return;
+      if (currentActive) {
+        syncSourceTabBeforeLeaving(currentActive);
+        await flushTabSave(currentActive);
+      }
+      activeTabPathRef.current = path;
+      setActiveTabPath(path);
+      setActiveHeadingIdx(0);
+      if (vault) {
+        void vaultApi.setLastDoc(vault, path);
+      }
+    },
+    [flushTabSave, openDocument, syncSourceTabBeforeLeaving],
   );
 
   const closeTab = useCallback(
@@ -929,6 +962,9 @@ function App() {
         setActiveHeadingIdx(0);
         if (vaultRef.current) {
           void vaultApi.setLastDoc(vaultRef.current, nextActive);
+          if (nextActive && !tabsRef.current[nextActive]) {
+            void openDocument(vaultRef.current, nextActive);
+          }
         }
         if (!nextActive && zenModeRef.current) {
           zenModeRef.current = false;
@@ -936,7 +972,7 @@ function App() {
         }
       }
     },
-    [cancelPendingSave, flushTabSave],
+    [cancelPendingSave, flushTabSave, openDocument],
   );
 
   const openVault = useCallback(
@@ -997,39 +1033,38 @@ function App() {
         }
 
         if (validSavedTabs.length > 0) {
-          const settled = await Promise.allSettled(
-            validSavedTabs.map((relPath) =>
-              vaultApi.readDoc(info.path, relPath),
-            ),
-          );
-          if (gen !== openVaultGenRef.current) return;
-
-          const restoredTabs: Record<string, OpenTabState> = {};
-          const restoredOrder: string[] = [];
-          for (const entry of settled) {
-            if (entry.status === "fulfilled") {
-              const payload = entry.value;
-              restoredTabs[payload.path] = buildTabState(
-                payload.path,
-                payload.content,
-                payload.contentHash,
-              );
-              restoredOrder.push(payload.path);
-            }
-          }
           const initialActive =
-            lastDoc && restoredTabs[lastDoc]
+            lastDoc && validSavedTabs.includes(lastDoc)
               ? lastDoc
-              : (restoredOrder[0] ?? null);
+              : validSavedTabs[0];
+
+          // Only read and parse the active document immediately; background tabs hydrate lazily on demand.
+          let activeTabState: OpenTabState | null = null;
+          try {
+            const payload = await vaultApi.readDoc(info.path, initialActive);
+            if (gen !== openVaultGenRef.current) return;
+            activeTabState = buildTabState(
+              payload.path,
+              payload.content,
+              payload.contentHash,
+            );
+          } catch {
+            if (gen !== openVaultGenRef.current) return;
+          }
+
+          const restoredTabs: Record<string, OpenTabState> = activeTabState
+            ? { [activeTabState.path]: activeTabState }
+            : {};
+          const resolvedActive = activeTabState?.path ?? null;
           tabsRef.current = restoredTabs;
-          tabOrderRef.current = restoredOrder;
-          activeTabPathRef.current = initialActive;
+          tabOrderRef.current = validSavedTabs;
+          activeTabPathRef.current = resolvedActive;
           setTabs(restoredTabs);
-          setTabOrder(restoredOrder);
-          setActiveTabPath(initialActive);
+          setTabOrder(validSavedTabs);
+          setActiveTabPath(resolvedActive);
           setActiveHeadingIdx(0);
-          void vaultApi.setOpenTabs(info.path, restoredOrder);
-          void vaultApi.setLastDoc(info.path, initialActive);
+          void vaultApi.setOpenTabs(info.path, validSavedTabs);
+          void vaultApi.setLastDoc(info.path, resolvedActive);
         } else {
           // Reset refs synchronously so openDocument never mistakes a tab from the previous vault as already open.
           tabsRef.current = {};
@@ -1056,21 +1091,80 @@ function App() {
     [cancelPendingSave, flushAllPendingSaves, openDocument],
   );
 
-  // Restore last opened vault on startup.
+  // Restore last opened vault on startup via a single prefetched Rust bootstrap IPC,
+  // while preloading the rich-text editor chunk in parallel.
   useEffect(() => {
+    void loadMdEditor();
+    const gen = ++openVaultGenRef.current;
+    vaultHydratingRef.current = true;
     vaultApi
-      .recent()
-      .then((recent) => {
-        setRecentVaults(recent);
-        if (recent[0]) {
-          return openVault(recent[0]);
+      .bootstrap()
+      .then((payload) => {
+        if (gen !== openVaultGenRef.current) return;
+        startupMetricsRef.current.rustBootstrapMs = payload.rustElapsedMs;
+        startupMetricsRef.current.bootstrapResolvedMs = Math.round(
+          performance.now(),
+        );
+        setRecentVaults(payload.recentVaults);
+        if (!payload.vault) return;
+
+        editSeqRef.current.clear();
+        vaultRef.current = payload.vault.path;
+        setVaultInfo(payload.vault);
+        setTree(payload.tree);
+        zenModeRef.current = false;
+        setZenMode(false);
+        setPendingDelete(null);
+
+        const initialTabs: Record<string, OpenTabState> = {};
+        if (payload.activeDoc) {
+          initialTabs[payload.activeDoc.path] = buildTabState(
+            payload.activeDoc.path,
+            payload.activeDoc.content,
+            payload.activeDoc.contentHash,
+          );
         }
-        return undefined;
+        const initialActive = payload.activeDoc?.path ?? null;
+        tabsRef.current = initialTabs;
+        tabOrderRef.current = payload.openTabs;
+        activeTabPathRef.current = initialActive;
+        setTabs(initialTabs);
+        setTabOrder(payload.openTabs);
+        setActiveTabPath(initialActive);
+        setActiveHeadingIdx(0);
       })
-      .catch((recentError) => {
-        setError(String(recentError));
+      .catch((bootstrapError) => {
+        if (gen === openVaultGenRef.current) {
+          setError(String(bootstrapError));
+        }
+      })
+      .finally(() => {
+        if (gen === openVaultGenRef.current) {
+          vaultHydratingRef.current = false;
+        }
+        setBootstrapping(false);
       });
-  }, [openVault]);
+  }, []);
+
+  // Record first painted workspace frame timings for startup profiling.
+  useEffect(() => {
+    if (bootstrapping || windowRevealedRef.current) return;
+    const rafId = requestAnimationFrame(() => {
+      if (windowRevealedRef.current) return;
+      windowRevealedRef.current = true;
+      const firstPaintMs = Math.round(performance.now());
+      startupMetricsRef.current.firstPaintMs = firstPaintMs;
+      (
+        window as unknown as {
+          __INKSTONE_STARTUP__?: typeof startupMetricsRef.current;
+        }
+      ).__INKSTONE_STARTUP__ = { ...startupMetricsRef.current };
+      if (import.meta.env.DEV) {
+        console.debug("[inkstone:startup]", startupMetricsRef.current);
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [bootstrapping]);
 
   // Listen for external filesystem changes across all open tabs.
   useEffect(() => {
@@ -1785,6 +1879,9 @@ function App() {
           activeTabPathRef.current = nextActive;
           setActiveTabPath(nextActive);
           void vaultApi.setLastDoc(vault, nextActive);
+          if (nextActive && !tabsRef.current[nextActive]) {
+            void openDocument(vault, nextActive);
+          }
         }
       }
       showToast(`Moved "${displayName}" to Trash`);
@@ -1886,17 +1983,22 @@ function App() {
 
   const tabBarItems: TabBarItem[] = useMemo(
     () =>
-      tabOrder
-        .map((path) => tabs[path])
-        .filter((tab): tab is OpenTabState => Boolean(tab))
-        .map((tab) => ({
-          path: tab.path,
-          displayName: noteDisplayName(tab.path),
-          dirty: tab.dirty,
-          conflict: tab.conflict,
-        })),
+      tabOrder.map((path) => {
+        const tab = tabs[path];
+        return {
+          path,
+          displayName: noteDisplayName(path),
+          dirty: tab?.dirty ?? false,
+          conflict: tab?.conflict ?? false,
+        };
+      }),
     [tabOrder, tabs],
   );
+
+  // Avoid flashing the welcome screen while initial bootstrap resolves the last opened vault.
+  if (!vaultInfo && bootstrapping) {
+    return <div className="h-screen bg-background" />;
+  }
 
   // Welcome screen when no folder is open.
   if (!vaultInfo) {
@@ -2453,34 +2555,36 @@ function App() {
                     />
                   </Suspense>
                 ) : (
-                  <MdEditor
-                    key={`${vaultInfo.path}:${activeDoc.path}`}
-                    ref={editorRef}
-                    defaultValue={activeDoc.doc}
-                    externalRevision={activeDoc.externalRevision}
-                    externalValue={activeDoc.doc}
-                    editable={viewMode === "edit"}
-                    autofocus={viewMode === "edit"}
-                    showStats={preferences.showStats}
-                    smartTypography={preferences.smartTypography}
-                    autoCjkSpacing={preferences.autoCjkSpacing}
-                    enableSlashMenu={preferences.enableSlashMenu}
-                    focusMode={preferences.typewriterFocus}
-                    readingMinutes={readingStats?.readingMinutes}
-                    onChange={handleEditorChange}
-                    onActiveHeadingChange={setActiveHeadingIdx}
-                    uploadImage={uploadImage}
-                    resolveAssetSrc={resolveAssetSrc}
-                    onOpenLink={handleOpenRelativeLink}
-                    topSlot={
-                      <FrontmatterBar
-                        data={activeDoc.frontmatterData}
-                        hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
-                        parseError={activeDoc.frontmatterError}
-                        onEditInSource={() => switchMode("source")}
-                      />
-                    }
-                  />
+                  <Suspense fallback={null}>
+                    <MdEditor
+                      key={`${vaultInfo.path}:${activeDoc.path}`}
+                      ref={editorRef}
+                      defaultValue={activeDoc.doc}
+                      externalRevision={activeDoc.externalRevision}
+                      externalValue={activeDoc.doc}
+                      editable={viewMode === "edit"}
+                      autofocus={viewMode === "edit"}
+                      showStats={preferences.showStats}
+                      smartTypography={preferences.smartTypography}
+                      autoCjkSpacing={preferences.autoCjkSpacing}
+                      enableSlashMenu={preferences.enableSlashMenu}
+                      focusMode={preferences.typewriterFocus}
+                      readingMinutes={readingStats?.readingMinutes}
+                      onChange={handleEditorChange}
+                      onActiveHeadingChange={setActiveHeadingIdx}
+                      uploadImage={uploadImage}
+                      resolveAssetSrc={resolveAssetSrc}
+                      onOpenLink={handleOpenRelativeLink}
+                      topSlot={
+                        <FrontmatterBar
+                          data={activeDoc.frontmatterData}
+                          hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
+                          parseError={activeDoc.frontmatterError}
+                          onEditInSource={() => switchMode("source")}
+                        />
+                      }
+                    />
+                  </Suspense>
                 )}
               </ErrorBoundary>
             ) : (

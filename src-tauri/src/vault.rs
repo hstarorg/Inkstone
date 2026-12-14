@@ -48,7 +48,7 @@ pub struct WriteResult {
     pub content_hash: String,
 }
 
-pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
+pub fn validate_vault_root(path: &str) -> Result<(VaultInfo, PathBuf), String> {
     let root = Path::new(path);
     if !root.exists() {
         return Err(format!("folder does not exist: {path}"));
@@ -57,7 +57,6 @@ pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
         return Err(format!("path is not a directory: {path}"));
     }
     let canonical = canonicalize_clean(root)?;
-    sweep_temp_files(&canonical);
     let name = canonical
         .file_name()
         .and_then(|s| s.to_str())
@@ -67,10 +66,46 @@ pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
         .to_str()
         .ok_or_else(|| "vault path contains invalid UTF-8".to_string())?
         .to_string();
-    Ok(VaultInfo {
-        path: canonical_str,
-        name,
-    })
+    Ok((
+        VaultInfo {
+            path: canonical_str,
+            name,
+        },
+        canonical,
+    ))
+}
+
+pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
+    let (info, canonical) = validate_vault_root(path)?;
+    sweep_temp_files(&canonical);
+    Ok(info)
+}
+
+pub fn tree_contains_file(nodes: &[TreeNode], target: &str) -> bool {
+    for node in nodes {
+        match node {
+            TreeNode::File { path, .. } if path == target => return true,
+            TreeNode::Folder { children, .. } if tree_contains_file(children, target) => {
+                return true
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+pub fn find_first_file(nodes: &[TreeNode]) -> Option<String> {
+    for node in nodes {
+        match node {
+            TreeNode::File { path, .. } => return Some(path.clone()),
+            TreeNode::Folder { children, .. } => {
+                if let Some(found) = find_first_file(children) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
 }
 
 pub fn list_tree(vault: &str) -> Result<Vec<TreeNode>, String> {
