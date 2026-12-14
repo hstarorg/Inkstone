@@ -200,7 +200,9 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       src: string;
       alt: string;
     } | null>(null);
-    const scrollContainerRef = useRef<HTMLDivElement>(null);
+    const [scrollContainer, setScrollContainer] =
+      useState<HTMLDivElement | null>(null);
+    const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const lastExternalRevisionRef = useRef(externalRevision);
     const suppressingUpdateRef = useRef(false);
     const onChangeRef = useRef(onChange);
@@ -469,7 +471,9 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           className,
         )}
       >
-        {editor && editable && <MdEditorBubbleMenu editor={editor} />}
+        {editor && editable && (
+          <MdEditorBubbleMenu editor={editor} scrollTarget={scrollContainer} />
+        )}
         {editor && editable && (
           <DragHandle editor={editor}>
             <div className="print-hide mr-1 cursor-grab rounded-md p-0.5 text-popover-foreground/40 hover:bg-accent hover:text-accent-foreground">
@@ -488,11 +492,16 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           />
         )}
         <div
-          ref={scrollContainerRef}
+          ref={(node) => {
+            scrollContainerRef.current = node;
+            if (node !== scrollContainer) {
+              setScrollContainer(node);
+            }
+          }}
           className="min-h-0 flex-1 overflow-y-auto"
         >
           {topSlot}
-          <EditorContent editor={editor} />
+          <EditorContent editor={editor} className="relative" />
         </div>
         {editor && showStats && (
           <StatsBadge editor={editor} readingMinutes={readingMinutes} />

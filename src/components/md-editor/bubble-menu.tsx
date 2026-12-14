@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isTextSelection } from "@tiptap/core";
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
@@ -162,11 +163,33 @@ const TABLE_ACTIONS: {
   },
 ];
 
-export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
+export function MdEditorBubbleMenu({
+  editor,
+  scrollTarget,
+}: {
+  editor: Editor;
+  scrollTarget?: HTMLElement | null;
+}) {
   const { t } = useTranslation();
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState("");
   const linkOpenRef = useRef(false);
+
+  const floatingOptions = useMemo(
+    () => ({
+      strategy: "fixed" as const,
+      placement: "top" as const,
+      offset: 8,
+      flip: { padding: 12 },
+      shift: { padding: 12 },
+      hide: {
+        strategy: "referenceHidden" as const,
+        ...(scrollTarget ? { boundary: scrollTarget } : {}),
+      },
+      ...(scrollTarget ? { scrollTarget } : {}),
+    }),
+    [scrollTarget],
+  );
 
   useEffect(() => {
     linkOpenRef.current = linkOpen;
@@ -255,14 +278,22 @@ export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
   return (
     <BubbleMenu
       editor={editor}
-      shouldShow={({ editor }) =>
-        editor.isEditable &&
-        !editor.isActive("codeBlock") &&
-        (linkOpenRef.current ||
-          !editor.state.selection.empty ||
-          editor.isActive("table"))
-      }
-      className="flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+      appendTo={() => document.body}
+      resizeDelay={0}
+      options={floatingOptions}
+      shouldShow={({ editor, state, from, to }) => {
+        if (!editor.isEditable || editor.isActive("codeBlock")) {
+          return false;
+        }
+        if (linkOpenRef.current || editor.isActive("table")) {
+          return true;
+        }
+        if (!isTextSelection(state.selection) || state.selection.empty) {
+          return false;
+        }
+        return state.doc.textBetween(from, to).trim().length > 0;
+      }}
+      className="print-hide z-50 flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
     >
       {state.table && state.selectionEmpty && !linkOpen ? (
         tableControls
