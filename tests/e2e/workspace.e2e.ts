@@ -61,7 +61,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(readmeBefore).toContain("title: Inkstone E2E Vault");
   });
 
-  it("creates a new note from the sidebar, edits across Edit / Source / Read views, and saves atomically to disk", async () => {
+  it("creates a new note from the sidebar, edits across Edit / Source views, toggles Read-only Lock, and saves atomically to disk", async () => {
     const vaultDir = getVaultDir();
     const newNoteBtn = await $('button[aria-label="New note"]');
     await newNoteBtn.click();
@@ -119,12 +119,15 @@ describe("Inkstone native desktop E2E workflows", () => {
       },
     );
 
-    // Switch to Reading View: prose renders the new heading and editor becomes non-editable.
-    const readTab = await $('button[role="tab"]*=Read');
-    await readTab.click();
+    // Return to Edit View and toggle Read-only Lock: prose renders the new heading and editor becomes non-editable.
+    const editTab = await $('button[role="tab"]*=Edit');
+    await editTab.click();
 
     const renderedHeading = await $("h2*=Source Section");
     await renderedHeading.waitForDisplayed();
+
+    const lockBtn = await $('button[aria-label="Lock note"]');
+    await lockBtn.click();
 
     const isContentEditable = await browser.execute(() => {
       const pm = document.querySelector(".ProseMirror");
@@ -132,9 +135,9 @@ describe("Inkstone native desktop E2E workflows", () => {
     });
     expect(isContentEditable).toBe("false");
 
-    // Return to Edit View and verify editable state is restored.
-    const editTab = await $('button[role="tab"]*=Edit');
-    await editTab.click();
+    // Unlock note and verify editable state is restored without layout disruption.
+    const unlockBtn = await $('button[aria-label="Unlock note"]');
+    await unlockBtn.click();
     await browser.waitUntil(
       async () =>
         (await browser.execute(() =>

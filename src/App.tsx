@@ -13,7 +13,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
-  BookOpen,
   ChevronsDownUp,
   Code2,
   FilePlus,
@@ -21,6 +20,8 @@ import {
   FolderOpen,
   FolderPlus,
   ListTree,
+  Lock,
+  LockOpen,
   Maximize2,
   Minimize2,
   PanelLeft,
@@ -100,7 +101,7 @@ import {
   type VaultInfo,
 } from "@/lib/vault";
 
-type ViewMode = "edit" | "read" | "source";
+type ViewMode = "edit" | "source";
 
 interface OpenTabState {
   path: string;
@@ -280,6 +281,7 @@ function App() {
   const [tabOrder, setTabOrder] = useState<string[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("edit");
+  const [noteLocked, setNoteLocked] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number>(loadSidebarWidth);
   const [resizingSidebar, setResizingSidebar] = useState(false);
@@ -318,6 +320,7 @@ function App() {
   const activeTabPathRef = useRef<string | null>(activeTabPath);
   const vaultRef = useRef<string | null>(vaultInfo?.path ?? null);
   const viewModeRef = useRef<ViewMode>(viewMode);
+  const noteLockedRef = useRef<boolean>(noteLocked);
   const zenModeRef = useRef<boolean>(zenMode);
   const searchOpenRef = useRef<boolean>(searchOpen);
   const settingsOpenRef = useRef<boolean>(settingsOpen);
@@ -354,6 +357,10 @@ function App() {
   useEffect(() => {
     viewModeRef.current = viewMode;
   }, [viewMode]);
+
+  useEffect(() => {
+    noteLockedRef.current = noteLocked;
+  }, [noteLocked]);
 
   useEffect(() => {
     zenModeRef.current = zenMode;
@@ -1441,21 +1448,31 @@ function App() {
         key === "t" &&
         event.shiftKey &&
         activeTabPathRef.current &&
-        viewModeRef.current === "edit"
+        viewModeRef.current === "edit" &&
+        !noteLockedRef.current
       ) {
         event.preventDefault();
         setPreferences((prev) => ({
           ...prev,
           typewriterFocus: !prev.typewriterFocus,
         }));
+      } else if (key === "l" && event.shiftKey && activeTabPathRef.current) {
+        event.preventDefault();
+        setNoteLocked((locked) => !locked);
       } else if (event.shiftKey) {
         return;
+      } else if (
+        (event.key === "/" || event.code === "Slash") &&
+        activeTabPathRef.current
+      ) {
+        event.preventDefault();
+        switchMode(viewModeRef.current === "source" ? "edit" : "source");
       } else if (key === "k" && vaultRef.current) {
         event.preventDefault();
         setSearchOpen((open) => !open);
       } else if (key === "e" && activeTabPathRef.current) {
         event.preventDefault();
-        switchMode(viewModeRef.current === "read" ? "edit" : "read");
+        setNoteLocked((locked) => !locked);
       } else if (key === "\\" && vaultRef.current && !zenModeRef.current) {
         event.preventDefault();
         setSidebarOpen((open) => !open);
@@ -1604,6 +1621,7 @@ function App() {
   }, []);
 
   const handleFormatCjkSpacing = useCallback(() => {
+    if (noteLockedRef.current) return;
     const path = activeTabPathRef.current;
     const current = path ? tabsRef.current[path] : null;
     if (!current) return;
@@ -1677,7 +1695,7 @@ function App() {
 
   const handlePrintPdf = useCallback(() => {
     if (viewModeRef.current === "source") {
-      switchMode("read");
+      switchMode("edit");
       setTimeout(() => window.print(), 80);
     } else {
       window.print();
@@ -1775,6 +1793,7 @@ function App() {
         await refreshTree(vault);
         await openDocument(vault, created.path);
         setViewMode("edit");
+        setNoteLocked(false);
       }
     } catch (createError) {
       setError(String(createError));
@@ -2317,25 +2336,9 @@ function App() {
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={viewMode === "read"}
-                    onClick={() => switchMode("read")}
-                    title={t("app.readViewShortcut")}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
-                      viewMode === "read"
-                        ? "bg-background font-medium text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <BookOpen className="size-3.5" />
-                    <span>{t("app.read")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
                     aria-selected={viewMode === "edit"}
                     onClick={() => switchMode("edit")}
-                    title={t("app.editViewShortcut")}
+                    title={t("app.editViewTitle")}
                     className={cn(
                       "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
                       viewMode === "edit"
@@ -2368,6 +2371,27 @@ function App() {
               {activeDoc && (
                 <>
                   <Button
+                    variant={noteLocked ? "secondary" : "ghost"}
+                    size="icon"
+                    className={cn("size-7", noteLocked && "text-primary")}
+                    aria-label={
+                      noteLocked ? t("app.unlockNote") : t("app.lockNote")
+                    }
+                    aria-pressed={noteLocked}
+                    title={
+                      noteLocked
+                        ? t("app.unlockNoteShortcut")
+                        : t("app.lockNoteShortcut")
+                    }
+                    onClick={() => setNoteLocked((locked) => !locked)}
+                  >
+                    {noteLocked ? (
+                      <Lock className="size-3.5" />
+                    ) : (
+                      <LockOpen className="size-3.5" />
+                    )}
+                  </Button>
+                  <Button
                     variant={outlineOpen ? "secondary" : "ghost"}
                     size="icon"
                     className="size-7"
@@ -2389,7 +2413,8 @@ function App() {
                   </Button>
                   <NoteActionsMenu
                     canCopyRichText={viewMode !== "source"}
-                    canToggleFocus={viewMode === "edit"}
+                    canToggleFocus={viewMode === "edit" && !noteLocked}
+                    canEditNote={!noteLocked}
                     typewriterFocus={preferences.typewriterFocus}
                     onToggleTypewriterFocus={() =>
                       updatePreferences({
@@ -2438,22 +2463,31 @@ function App() {
           <div className="print-hide fixed top-3 right-4 z-40 flex items-center gap-1.5 rounded-lg border bg-popover/90 px-2 py-1 text-xs opacity-25 shadow-sm backdrop-blur-xs transition-opacity hover:opacity-100 focus-within:opacity-100">
             <button
               type="button"
-              onClick={() => switchMode(viewMode === "read" ? "edit" : "read")}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              aria-pressed={noteLocked}
+              title={
+                noteLocked
+                  ? t("app.unlockNoteShortcut")
+                  : t("app.lockNoteShortcut")
+              }
+              onClick={() => setNoteLocked((locked) => !locked)}
+              className={cn(
+                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground",
+                noteLocked && "bg-accent text-accent-foreground",
+              )}
             >
-              {viewMode === "read" ? (
+              {noteLocked ? (
                 <>
-                  <Pencil className="size-3" />
-                  <span>{t("app.edit")}</span>
+                  <Lock className="size-3" />
+                  <span>{t("app.locked")}</span>
                 </>
               ) : (
                 <>
-                  <BookOpen className="size-3" />
-                  <span>{t("app.read")}</span>
+                  <LockOpen className="size-3" />
+                  <span>{t("app.unlocked")}</span>
                 </>
               )}
             </button>
-            {viewMode === "edit" && (
+            {viewMode === "edit" && !noteLocked && (
               <>
                 <div className="h-3.5 w-px bg-border" />
                 <button
@@ -2561,6 +2595,7 @@ function App() {
                       value={activeDoc.rawMarkdown}
                       lineEnding={activeDoc.lineEnding}
                       typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
+                      editable={!noteLocked}
                       onChange={handleSourceChange}
                     />
                   </Suspense>
@@ -2572,8 +2607,8 @@ function App() {
                       defaultValue={activeDoc.doc}
                       externalRevision={activeDoc.externalRevision}
                       externalValue={activeDoc.doc}
-                      editable={viewMode === "edit"}
-                      autofocus={viewMode === "edit"}
+                      editable={!noteLocked}
+                      autofocus={!noteLocked}
                       showStats={preferences.showStats}
                       smartTypography={preferences.smartTypography}
                       autoCjkSpacing={preferences.autoCjkSpacing}
@@ -2638,7 +2673,7 @@ function App() {
                 activeIndex={activeHeadingIdx}
                 onSelect={(idx) => {
                   if (viewMode === "source") {
-                    switchMode("read");
+                    switchMode("edit");
                     setTimeout(
                       () => editorRef.current?.scrollToHeading(idx),
                       50,

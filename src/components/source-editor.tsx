@@ -46,6 +46,7 @@ import type { LineEnding } from "@/lib/markdown";
 
 const externalSync = Annotation.define<boolean>();
 const i18nCompartment = new Compartment();
+const editableCompartment = new Compartment();
 
 const codeLineSingleDeco = Decoration.line({
   class: "cm-md-code-line cm-md-code-line-single",
@@ -373,11 +374,13 @@ export function SourceEditor({
   value,
   lineEnding,
   typographyKey,
+  editable = true,
   onChange,
 }: {
   value: string;
   lineEnding?: LineEnding;
   typographyKey?: string;
+  editable?: boolean;
   onChange: (next: string) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -385,6 +388,7 @@ export function SourceEditor({
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const initialValueRef = useRef(value);
+  const initialEditableRef = useRef(editable);
   const initialPlaceholderRef = useRef(t("sourceEditor.placeholder"));
   const initialPhrasesRef = useRef(
     t("sourceEditor.phrases", { returnObjects: true }) as Record<
@@ -424,6 +428,10 @@ export function SourceEditor({
         highlightActiveLine(),
         highlightSelectionMatches(),
         EditorView.lineWrapping,
+        editableCompartment.of([
+          EditorState.readOnly.of(!initialEditableRef.current),
+          EditorView.editable.of(initialEditableRef.current),
+        ]),
         i18nCompartment.of([
           placeholder(initialPlaceholderRef.current),
           EditorState.phrases.of(initialPhrasesRef.current),
@@ -479,6 +487,18 @@ export function SourceEditor({
   useEffect(() => {
     viewRef.current?.requestMeasure();
   }, [typographyKey]);
+
+  // Synchronize read-only lock state in place without losing scroll or selection.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: editableCompartment.reconfigure([
+        EditorState.readOnly.of(!editable),
+        EditorView.editable.of(editable),
+      ]),
+    });
+  }, [editable]);
 
   // Update CodeMirror placeholder and built-in search panel labels when UI language changes.
   useEffect(() => {

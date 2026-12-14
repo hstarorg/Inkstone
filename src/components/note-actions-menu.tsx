@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 export function NoteActionsMenu({
   canCopyRichText,
   canToggleFocus,
+  canEditNote = true,
   typewriterFocus,
   onToggleTypewriterFocus,
   onCopyRichText,
@@ -23,6 +24,7 @@ export function NoteActionsMenu({
 }: {
   canCopyRichText: boolean;
   canToggleFocus: boolean;
+  canEditNote?: boolean;
   typewriterFocus: boolean;
   onToggleTypewriterFocus: () => void;
   onCopyRichText: () => Promise<void>;
@@ -139,26 +141,28 @@ export function NoteActionsMenu({
                 : t("noteActions.copyMarkdown")}
             </span>
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onFormatCjkSpacing();
-              showFeedback("cjk");
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
-          >
-            {feedback === "cjk" ? (
-              <Check className="size-3.5 text-emerald-500" />
-            ) : (
-              <Sparkles className="size-3.5 text-muted-foreground" />
-            )}
-            <span>
-              {feedback === "cjk"
-                ? t("noteActions.formattedCjkSpacing")
-                : t("noteActions.formatCjkSpacing")}
-            </span>
-          </button>
+          {canEditNote && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onFormatCjkSpacing();
+                showFeedback("cjk");
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
+            >
+              {feedback === "cjk" ? (
+                <Check className="size-3.5 text-emerald-500" />
+              ) : (
+                <Sparkles className="size-3.5 text-muted-foreground" />
+              )}
+              <span>
+                {feedback === "cjk"
+                  ? t("noteActions.formattedCjkSpacing")
+                  : t("noteActions.formatCjkSpacing")}
+              </span>
+            </button>
+          )}
           <div className="my-1 h-px bg-border" />
           <button
             type="button"
