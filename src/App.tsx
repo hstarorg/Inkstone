@@ -262,6 +262,16 @@ function loadSidebarWidth(): number {
 function App() {
   const [vaultInfo, setVaultInfo] = useState<VaultInfo | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
+  const startupMetricsRef = useRef<{
+    rustBootstrapMs: number | null;
+    bootstrapResolvedMs: number | null;
+    firstPaintMs: number | null;
+  }>({
+    rustBootstrapMs: null,
+    bootstrapResolvedMs: null,
+    firstPaintMs: null,
+  });
+  const windowRevealedRef = useRef(false);
   const [recentVaults, setRecentVaults] = useState<string[]>([]);
   const [tree, setTree] = useState<TreeNode[]>([]);
   const [tabs, setTabs] = useState<Record<string, OpenTabState>>({});
@@ -1084,6 +1094,10 @@ function App() {
       .bootstrap()
       .then((payload) => {
         if (gen !== openVaultGenRef.current) return;
+        startupMetricsRef.current.rustBootstrapMs = payload.rustElapsedMs;
+        startupMetricsRef.current.bootstrapResolvedMs = Math.round(
+          performance.now(),
+        );
         setRecentVaults(payload.recentVaults);
         if (!payload.vault) return;
 
@@ -1124,6 +1138,33 @@ function App() {
         setBootstrapping(false);
       });
   }, []);
+
+  // Reveal the native window only after the first themed workspace frame has painted (zero white flash).
+  useEffect(() => {
+    if (bootstrapping || windowRevealedRef.current) return;
+    const rafId = requestAnimationFrame(() => {
+      if (windowRevealedRef.current) return;
+      windowRevealedRef.current = true;
+      const firstPaintMs = Math.round(performance.now());
+      startupMetricsRef.current.firstPaintMs = firstPaintMs;
+      (
+        window as unknown as {
+          __INKSTONE_STARTUP__?: typeof startupMetricsRef.current;
+        }
+      ).__INKSTONE_STARTUP__ = { ...startupMetricsRef.current };
+      if (import.meta.env.DEV) {
+        console.debug("[inkstone:startup]", startupMetricsRef.current);
+      }
+      if ("__TAURI_INTERNALS__" in window) {
+        const win = getCurrentWindow();
+        void win
+          .show()
+          .then(() => win.setFocus())
+          .catch(() => {});
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [bootstrapping]);
 
   // Listen for external filesystem changes across all open tabs.
   useEffect(() => {

@@ -616,6 +616,16 @@ pub fn run() {
             if let Ok(mut slot) = app.state::<StartupPrefetch>().0.lock() {
                 *slot = Some(prefetch_task);
             }
+            // Safety fallback: ensure the window always becomes visible even if frontend init fails.
+            let reveal_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1200));
+                if let Some(window) = reveal_handle.get_webview_window("main") {
+                    if matches!(window.is_visible(), Ok(false)) {
+                        let _ = window.show();
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
