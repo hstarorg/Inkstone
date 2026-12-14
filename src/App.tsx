@@ -30,6 +30,7 @@ import {
   DeleteConfirmDialog,
   type DeleteTarget,
 } from "@/components/delete-confirm-dialog";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { FileTree, type InlineCreateState } from "@/components/file-tree";
 import { FrontmatterBar } from "@/components/frontmatter-bar";
 import { NoteActionsMenu } from "@/components/note-actions-menu";
@@ -2347,46 +2348,58 @@ function App() {
         <div className="flex min-h-0 flex-1">
           <main className="min-w-0 flex-1">
             {activeDoc ? (
-              viewMode === "source" ? (
-                <Suspense fallback={null}>
-                  <SourceEditor
-                    key={`${vaultInfo.path}:${activeDoc.path}`}
-                    value={activeDoc.rawMarkdown}
-                    lineEnding={activeDoc.lineEnding}
-                    typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
-                    onChange={handleSourceChange}
-                  />
-                </Suspense>
-              ) : (
-                <MdEditor
-                  key={`${vaultInfo.path}:${activeDoc.path}`}
-                  ref={editorRef}
-                  defaultValue={activeDoc.doc}
-                  externalRevision={activeDoc.externalRevision}
-                  externalValue={activeDoc.doc}
-                  editable={viewMode === "edit"}
-                  autofocus={viewMode === "edit"}
-                  showStats={preferences.showStats}
-                  smartTypography={preferences.smartTypography}
-                  autoCjkSpacing={preferences.autoCjkSpacing}
-                  enableSlashMenu={preferences.enableSlashMenu}
-                  focusMode={preferences.typewriterFocus}
-                  readingMinutes={readingStats?.readingMinutes}
-                  onChange={handleEditorChange}
-                  onActiveHeadingChange={setActiveHeadingIdx}
-                  uploadImage={uploadImage}
-                  resolveAssetSrc={resolveAssetSrc}
-                  onOpenLink={handleOpenRelativeLink}
-                  topSlot={
-                    <FrontmatterBar
-                      data={activeDoc.frontmatterData}
-                      hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
-                      parseError={activeDoc.frontmatterError}
-                      onEditInSource={() => switchMode("source")}
+              <ErrorBoundary
+                resetKey={`${vaultInfo.path}:${activeDoc.path}:${viewMode}`}
+                title="Could not render this note"
+                description="Your other open tabs are unaffected. Try switching to Source mode to inspect the raw Markdown."
+                actionLabel={
+                  viewMode !== "source" ? "Open in Source mode" : undefined
+                }
+                onAction={
+                  viewMode !== "source" ? () => switchMode("source") : undefined
+                }
+              >
+                {viewMode === "source" ? (
+                  <Suspense fallback={null}>
+                    <SourceEditor
+                      key={`${vaultInfo.path}:${activeDoc.path}`}
+                      value={activeDoc.rawMarkdown}
+                      lineEnding={activeDoc.lineEnding}
+                      typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
+                      onChange={handleSourceChange}
                     />
-                  }
-                />
-              )
+                  </Suspense>
+                ) : (
+                  <MdEditor
+                    key={`${vaultInfo.path}:${activeDoc.path}`}
+                    ref={editorRef}
+                    defaultValue={activeDoc.doc}
+                    externalRevision={activeDoc.externalRevision}
+                    externalValue={activeDoc.doc}
+                    editable={viewMode === "edit"}
+                    autofocus={viewMode === "edit"}
+                    showStats={preferences.showStats}
+                    smartTypography={preferences.smartTypography}
+                    autoCjkSpacing={preferences.autoCjkSpacing}
+                    enableSlashMenu={preferences.enableSlashMenu}
+                    focusMode={preferences.typewriterFocus}
+                    readingMinutes={readingStats?.readingMinutes}
+                    onChange={handleEditorChange}
+                    onActiveHeadingChange={setActiveHeadingIdx}
+                    uploadImage={uploadImage}
+                    resolveAssetSrc={resolveAssetSrc}
+                    onOpenLink={handleOpenRelativeLink}
+                    topSlot={
+                      <FrontmatterBar
+                        data={activeDoc.frontmatterData}
+                        hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
+                        parseError={activeDoc.frontmatterError}
+                        onEditInSource={() => switchMode("source")}
+                      />
+                    }
+                  />
+                )}
+              </ErrorBoundary>
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
                 <img
@@ -2417,18 +2430,27 @@ function App() {
           </main>
 
           {!zenMode && activeDoc && outlineOpen && (
-            <OutlinePanel
-              headings={headings}
-              activeIndex={activeHeadingIdx}
-              onSelect={(idx) => {
-                if (viewMode === "source") {
-                  switchMode("read");
-                  setTimeout(() => editorRef.current?.scrollToHeading(idx), 50);
-                } else {
-                  editorRef.current?.scrollToHeading(idx);
-                }
-              }}
-            />
+            <ErrorBoundary
+              resetKey={`${vaultInfo.path}:${activeDoc.path}:outline`}
+              title="Outline unavailable"
+              description="Failed to render headings for this note."
+            >
+              <OutlinePanel
+                headings={headings}
+                activeIndex={activeHeadingIdx}
+                onSelect={(idx) => {
+                  if (viewMode === "source") {
+                    switchMode("read");
+                    setTimeout(
+                      () => editorRef.current?.scrollToHeading(idx),
+                      50,
+                    );
+                  } else {
+                    editorRef.current?.scrollToHeading(idx);
+                  }
+                }}
+              />
+            </ErrorBoundary>
           )}
         </div>
       </div>
