@@ -3,7 +3,10 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
 import { computeInsertedSpaceOffsets } from "@/components/md-editor/cjk-spacing-extension";
-import { flattenBlocksToInline } from "@/components/md-editor/markdown-clipboard";
+import {
+  flattenBlocksToInline,
+  serializeClipboardSliceText,
+} from "@/components/md-editor/markdown-clipboard";
 import {
   CODE_INPUT_REGEX,
   CODE_PASTE_REGEX,
@@ -143,6 +146,80 @@ describe("Markdown-locked ProseMirror schema & editing pipeline", () => {
     expect(HTML_COMMENT_RE.test("<!-- a -->\n<!-- b -->")).toBe(true);
     expect(HTML_COMMENT_RE.test("<!-- a --><div>visible</div><!-- b -->")).toBe(
       false,
+    );
+  });
+
+  it("serializes in-block code and heading selections without leaking wrapper fences or # markers while preserving multi-block Markdown", () => {
+    const parsed = parseMarkdownDocument(
+      [
+        "## **Section** Title",
+        "",
+        "```ts",
+        "const a = 1;",
+        "const b = 2;",
+        "```",
+        "",
+        "After paragraph.",
+        "",
+      ].join("\n"),
+    );
+    const doc = ProseMirrorNode.fromJSON(schema, parsed.doc);
+
+    let headingStart = -1;
+    let codeStart = -1;
+    let codeBlockPos = -1;
+    let codeBlockEnd = -1;
+    doc.descendants((node, pos) => {
+      if (node.type.name === "heading" && headingStart < 0) {
+        headingStart = pos + 1;
+      }
+      if (node.type.name === "codeBlock" && codeStart < 0) {
+        codeBlockPos = pos;
+        codeStart = pos + 1;
+        codeBlockEnd = pos + node.nodeSize;
+      }
+    });
+
+    const partialCodeSlice = TextSelection.create(
+      doc,
+      codeStart,
+      codeStart + "const a = 1;".length,
+    ).content();
+    expect(serializeClipboardSliceText(partialCodeSlice)).toBe("const a = 1;");
+
+    const multiLineCodeSlice = TextSelection.create(
+      doc,
+      codeStart,
+      codeStart + "const a = 1;\nconst b = 2;".length,
+    ).content();
+    expect(serializeClipboardSliceText(multiLineCodeSlice)).toBe(
+      "const a = 1;\nconst b = 2;",
+    );
+
+    const partialHeadingSlice = TextSelection.create(
+      doc,
+      headingStart,
+      headingStart + "Section Title".length,
+    ).content();
+    expect(serializeClipboardSliceText(partialHeadingSlice)).toBe(
+      "**Section** Title",
+    );
+
+    const crossBlockSlice = TextSelection.create(
+      doc,
+      headingStart,
+      doc.content.size - 1,
+    ).content();
+    const crossBlockCopied = serializeClipboardSliceText(crossBlockSlice);
+    expect(crossBlockCopied).toContain("## **Section** Title");
+    expect(crossBlockCopied).toContain(
+      "```ts\nconst a = 1;\nconst b = 2;\n```",
+    );
+    expect(crossBlockCopied).toContain("After paragraph.");
+
+    const wholeCodeBlockSlice = doc.slice(codeBlockPos, codeBlockEnd);
+    expect(serializeClipboardSliceText(wholeCodeBlockSlice)).toBe(
+      "```ts\nconst a = 1;\nconst b = 2;\n```",
     );
   });
 });

@@ -116,9 +116,11 @@ export function CodeBlockView({
             <span key={idx}>{idx + 1}</span>
           ))}
         </div>
-        <pre spellCheck={false}>
-          <NodeViewContent<"code"> as="code" />
-        </pre>
+        <NodeViewContent<"pre">
+          as="pre"
+          spellCheck={false}
+          style={{ whiteSpace: "pre" }}
+        />
       </div>
     </NodeViewWrapper>
   );

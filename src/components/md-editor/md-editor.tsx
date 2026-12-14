@@ -60,7 +60,9 @@ const CodeBlock = CodeBlockLowlight.extend({
     };
   },
   addNodeView() {
-    return ReactNodeViewRenderer(CodeBlockView);
+    return ReactNodeViewRenderer(CodeBlockView, {
+      contentDOMElementTag: "code",
+    });
   },
   addProseMirrorPlugins() {
     const parentPlugins = (this.parent?.() ?? []).filter(
