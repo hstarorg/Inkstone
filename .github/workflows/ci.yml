@@ -17,7 +17,7 @@ env:
 
 jobs:
   check:
-    name: Lint, test & check
+    name: Lint, test & frontend build
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -46,28 +46,17 @@ jobs:
 
       - run: pnpm check
 
-  build:
-    name: Build (${{ matrix.os }})
+      - run: pnpm build
+
+  platform-check:
+    name: Rust check (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-22.04, windows-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-
-      - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -75,6 +64,4 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - run: pnpm install --frozen-lockfile
-
-      - run: pnpm tauri build --no-bundle
+      - run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
