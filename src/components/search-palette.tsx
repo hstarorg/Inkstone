@@ -5,19 +5,24 @@ import { cn } from "@/lib/utils";
 import { vaultApi, type SearchHit } from "@/lib/vault";
 
 export function SearchPalette({
+  initialHits,
   onOpen,
   onClose,
 }: {
+  initialHits: SearchHit[];
   onOpen: (path: string) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [queryHits, setQueryHits] = useState<SearchHit[]>([]);
   const [selected, setSelected] = useState(0);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeqRef = useRef(0);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const trimmedQuery = query.trim();
+  const hits = trimmedQuery ? queryHits : initialHits;
 
   useEffect(() => {
     itemRefs.current[selected]?.scrollIntoView({ block: "nearest" });
@@ -26,26 +31,28 @@ export function SearchPalette({
   useEffect(() => {
     if (debounce.current) clearTimeout(debounce.current);
     const seq = ++requestSeqRef.current;
+    if (!trimmedQuery) {
+      return;
+    }
     let cancelled = false;
-    const delay = query.trim() ? 80 : 0;
     debounce.current = setTimeout(() => {
       vaultApi
         .searchDocs(query, 30)
         .then((results) => {
           if (cancelled || seq !== requestSeqRef.current) return;
-          setHits(results);
+          setQueryHits(results);
           setSelected(0);
         })
         .catch(() => {
           if (cancelled || seq !== requestSeqRef.current) return;
-          setHits([]);
+          setQueryHits([]);
         });
-    }, delay);
+    }, 80);
     return () => {
       cancelled = true;
       if (debounce.current) clearTimeout(debounce.current);
     };
-  }, [query]);
+  }, [query, trimmedQuery]);
 
   const openHit = (hit: SearchHit | undefined) => {
     if (!hit) return;
@@ -77,7 +84,7 @@ export function SearchPalette({
 
   return (
     <div
-      className="print-hide fixed inset-0 z-[60] flex items-start justify-center bg-black/30 pt-[14vh] backdrop-blur-[1px]"
+      className="print-hide fixed inset-0 z-[60] flex items-start justify-center bg-black/25 pt-[14vh]"
       onMouseDown={onClose}
     >
       <div
@@ -90,7 +97,13 @@ export function SearchPalette({
           <input
             autoFocus
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setQuery(next);
+              if (!next.trim()) {
+                setSelected(0);
+              }
+            }}
             placeholder={t("search.placeholder")}
             className="h-11 flex-1 bg-transparent text-sm focus:outline-none"
           />

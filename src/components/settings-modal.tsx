@@ -163,7 +163,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
+      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/25 p-4"
       onMouseDown={onClose}
     >
       <div

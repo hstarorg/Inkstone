@@ -38,6 +38,8 @@ import { FrontmatterBar } from "@/components/frontmatter-bar";
 import { NoteActionsMenu } from "@/components/note-actions-menu";
 import { OutlinePanel } from "@/components/outline-panel";
 import type { JSONContent, MdEditorHandle } from "@/components/md-editor";
+import { SearchPalette } from "@/components/search-palette";
+import { SettingsModal } from "@/components/settings-modal";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
 import { ThemePicker } from "@/components/theme-picker";
 import { UpdateBanner } from "@/components/update-banner";
@@ -52,16 +54,6 @@ const MdEditor = lazy(loadMdEditor);
 const SourceEditor = lazy(() =>
   import("@/components/source-editor").then((mod) => ({
     default: mod.SourceEditor,
-  })),
-);
-const SearchPalette = lazy(() =>
-  import("@/components/search-palette").then((mod) => ({
-    default: mod.SearchPalette,
-  })),
-);
-const SettingsModal = lazy(() =>
-  import("@/components/settings-modal").then((mod) => ({
-    default: mod.SettingsModal,
   })),
 );
 import { Button } from "@/components/ui/button";
@@ -101,7 +93,12 @@ import {
   UpdaterController,
   type UpdaterState,
 } from "@/lib/updater";
-import { vaultApi, type TreeNode, type VaultInfo } from "@/lib/vault";
+import {
+  buildRecentSearchHits,
+  vaultApi,
+  type TreeNode,
+  type VaultInfo,
+} from "@/lib/vault";
 
 type ViewMode = "edit" | "read" | "source";
 
@@ -2008,6 +2005,11 @@ function App() {
     [tabOrder, tabs],
   );
 
+  const recentSearchHits = useMemo(
+    () => buildRecentSearchHits(tree, 30),
+    [tree],
+  );
+
   // Avoid flashing the welcome screen while initial bootstrap resolves the last opened vault.
   if (!vaultInfo && bootstrapping) {
     return <div className="h-screen bg-background" />;
@@ -2018,18 +2020,16 @@ function App() {
     return (
       <div className="relative flex h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-foreground">
         {settingsOpen && (
-          <Suspense fallback={null}>
-            <SettingsModal
-              preferences={preferences}
-              updater={updaterState}
-              onUpdate={updatePreferences}
-              onReset={resetPreferences}
-              onCheckForUpdates={handleCheckForUpdates}
-              onInstallUpdate={handleInstallUpdate}
-              onOpenReleasePage={handleOpenReleasePage}
-              onClose={() => setSettingsOpen(false)}
-            />
-          </Suspense>
+          <SettingsModal
+            preferences={preferences}
+            updater={updaterState}
+            onUpdate={updatePreferences}
+            onReset={resetPreferences}
+            onCheckForUpdates={handleCheckForUpdates}
+            onInstallUpdate={handleInstallUpdate}
+            onOpenReleasePage={handleOpenReleasePage}
+            onClose={() => setSettingsOpen(false)}
+          />
         )}
         <div className="absolute top-3 right-3 flex items-center gap-1">
           <ThemePicker
@@ -2107,27 +2107,24 @@ function App() {
   return (
     <div className="relative flex h-screen overflow-hidden bg-background text-foreground">
       {searchOpen && (
-        <Suspense fallback={null}>
-          <SearchPalette
-            onOpen={(path) => void openDocument(vaultInfo.path, path)}
-            onClose={() => setSearchOpen(false)}
-          />
-        </Suspense>
+        <SearchPalette
+          initialHits={recentSearchHits}
+          onOpen={(path) => void openDocument(vaultInfo.path, path)}
+          onClose={() => setSearchOpen(false)}
+        />
       )}
 
       {settingsOpen && (
-        <Suspense fallback={null}>
-          <SettingsModal
-            preferences={preferences}
-            updater={updaterState}
-            onUpdate={updatePreferences}
-            onReset={resetPreferences}
-            onCheckForUpdates={handleCheckForUpdates}
-            onInstallUpdate={handleInstallUpdate}
-            onOpenReleasePage={handleOpenReleasePage}
-            onClose={() => setSettingsOpen(false)}
-          />
-        </Suspense>
+        <SettingsModal
+          preferences={preferences}
+          updater={updaterState}
+          onUpdate={updatePreferences}
+          onReset={resetPreferences}
+          onCheckForUpdates={handleCheckForUpdates}
+          onInstallUpdate={handleInstallUpdate}
+          onOpenReleasePage={handleOpenReleasePage}
+          onClose={() => setSettingsOpen(false)}
+        />
       )}
 
       {pendingDelete && (

@@ -115,3 +115,41 @@ export const vaultApi = {
       handler(event.payload),
     ),
 };
+
+function collectFileNodes(nodes: TreeNode[], out: FileNode[]): void {
+  for (const node of nodes) {
+    if (node.kind === "file") {
+      out.push(node);
+    } else {
+      collectFileNodes(node.children, out);
+    }
+  }
+}
+
+export function buildRecentSearchHits(
+  nodes: TreeNode[],
+  limit = 30,
+): SearchHit[] {
+  const files: FileNode[] = [];
+  collectFileNodes(nodes, files);
+  files.sort((a, b) => {
+    if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
+    const aPath = a.path.toLowerCase();
+    const bPath = b.path.toLowerCase();
+    return aPath < bPath ? -1 : aPath > bPath ? 1 : 0;
+  });
+
+  return files.slice(0, limit).map((file) => {
+    const slash = file.path.lastIndexOf("/");
+    return {
+      path: file.path,
+      displayName: file.displayName,
+      folder: slash === -1 ? "" : file.path.slice(0, slash),
+      matchKind: "recent",
+      snippetPrefix: "",
+      snippetMatch: "",
+      snippetSuffix: "",
+      mtimeMs: file.mtimeMs,
+    };
+  });
+}
