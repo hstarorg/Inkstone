@@ -1,11 +1,34 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Code2, Tag } from "lucide-react";
 
+function safeJsonStringify(value: unknown): string {
+  const seen = new WeakSet<object>();
+  try {
+    return JSON.stringify(value, (_key, nested: unknown) => {
+      if (typeof nested === "object" && nested !== null) {
+        if (seen.has(nested)) return "[Circular]";
+        seen.add(nested);
+      }
+      return nested;
+    });
+  } catch {
+    return "[Unserializable]";
+  }
+}
+
 function formatPropertyValue(value: unknown): string {
   if (value === null || value === undefined) return "";
-  if (Array.isArray(value)) return value.map(String).join(", ");
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => formatPropertyValue(item)).join(", ");
+  }
+  if (typeof value === "object") {
+    return safeJsonStringify(value);
+  }
+  try {
+    return String(value);
+  } catch {
+    return "[Unserializable]";
+  }
 }
 
 export function FrontmatterBar({
@@ -90,7 +113,7 @@ export function FrontmatterBar({
                             key={idx}
                             className="rounded bg-accent px-1.5 py-0.5 text-[11px]"
                           >
-                            {String(item)}
+                            {formatPropertyValue(item)}
                           </span>
                         ))}
                       </span>
