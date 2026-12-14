@@ -100,7 +100,7 @@ export function CodeBlockView({
           className="code-block-copy"
         >
           {copied ? (
-            <Check className="size-3.5 text-emerald-400" />
+            <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
           ) : (
             <Copy className="size-3.5" />
           )}

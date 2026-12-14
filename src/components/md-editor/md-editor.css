@@ -318,7 +318,7 @@
   background: var(--code-bg);
   color: var(--code-fg);
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border: 1px solid var(--code-border);
 }
 
 .tiptap .code-block-header {
@@ -327,8 +327,8 @@
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.35rem 0.6rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--code-border);
+  background: var(--code-header-bg);
   user-select: none;
 }
 
@@ -348,13 +348,13 @@
   justify-content: center;
   padding: 0.15rem;
   border-radius: 0.25rem;
-  color: #9ca3af;
+  color: var(--code-muted);
   cursor: pointer;
 }
 
 .tiptap .code-block-fold:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #e5e7eb;
+  background: color-mix(in srgb, var(--code-fg) 9%, transparent);
+  color: var(--code-fg);
 }
 
 :root[data-code-collapsible="false"] .tiptap .code-block-fold {
@@ -368,16 +368,21 @@
   border-radius: 0.3rem;
   border: 1px solid transparent;
   background: transparent;
-  color: #9ca3af;
+  color: var(--code-muted);
   cursor: pointer;
+}
+
+.tiptap .code-block-header select option {
+  background: var(--popover);
+  color: var(--popover-foreground);
 }
 
 .tiptap .code-block-header select:hover,
 .tiptap .code-block-header select:focus,
 .tiptap .code-block-copy:hover {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.07);
-  color: #e5e7eb;
+  border-color: var(--code-border);
+  background: color-mix(in srgb, var(--code-fg) 8%, transparent);
+  color: var(--code-fg);
 }
 
 .tiptap .code-block-copy {
@@ -390,7 +395,7 @@
 .tiptap .code-block-line-count {
   font-size: 0.72rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: #9ca3af;
+  color: var(--code-muted);
 }
 
 .tiptap .code-block-line-count {
@@ -412,14 +417,14 @@
   flex-direction: column;
   flex: 0 0 auto;
   padding: 0.85rem 0.65rem 0.85rem 0.8rem;
-  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  border-right: 1px solid var(--code-border);
   font-family:
     ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas,
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", monospace;
   font-size: 0.8125em;
   line-height: 1.65;
   text-align: right;
-  color: rgba(255, 255, 255, 0.3);
+  color: color-mix(in srgb, var(--code-muted) 72%, transparent);
   user-select: none;
   min-width: 2.5rem;
 }
@@ -436,7 +441,7 @@
   border-radius: 0;
   background: transparent;
   color: var(--code-fg);
-  caret-color: var(--code-fg);
+  caret-color: var(--ink-accent);
   font-family:
     ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas,
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", monospace;
@@ -456,17 +461,17 @@
   white-space: pre;
 }
 
-/* Syntax highlight tokens tuned for dark code-block surface */
+/* Theme-aware syntax highlight tokens */
 .tiptap .hljs-comment,
 .tiptap .hljs-quote {
-  color: #7f848e;
+  color: var(--hljs-comment);
   font-style: italic;
 }
 
 .tiptap .hljs-keyword,
 .tiptap .hljs-selector-tag,
 .tiptap .hljs-subst {
-  color: #c678dd;
+  color: var(--hljs-keyword);
 }
 
 .tiptap .hljs-number,
@@ -475,21 +480,21 @@
 .tiptap .hljs-template-variable,
 .tiptap .hljs-attr,
 .tiptap .hljs-attribute {
-  color: #d19a66;
+  color: var(--hljs-number);
 }
 
 .tiptap .hljs-string,
 .tiptap .hljs-doctag,
 .tiptap .hljs-regexp,
 .tiptap .hljs-addition {
-  color: #98c379;
+  color: var(--hljs-string);
 }
 
 .tiptap .hljs-title,
 .tiptap .hljs-section,
 .tiptap .hljs-name,
 .tiptap .hljs-function {
-  color: #61afef;
+  color: var(--hljs-title);
 }
 
 .tiptap .hljs-type,
@@ -497,7 +502,7 @@
 .tiptap .hljs-title.class_,
 .tiptap .hljs-built_in,
 .tiptap .hljs-builtin-name {
-  color: #e5c07b;
+  color: var(--hljs-type);
 }
 
 .tiptap .hljs-symbol,
@@ -506,7 +511,7 @@
 .tiptap .hljs-meta,
 .tiptap .hljs-selector-id,
 .tiptap .hljs-deletion {
-  color: #e06c75;
+  color: var(--hljs-symbol);
 }
 
 .tiptap .hljs-emphasis {

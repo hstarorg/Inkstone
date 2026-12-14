@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   applyTypographyPreferences,
@@ -131,6 +133,63 @@ describe("Paper-and-ink theme workflow", () => {
       expect(dataset.theme).toBe("sumi");
       expect(classes.has("dark")).toBe(true);
     });
+  });
+
+  it("defines matching light/dark code block surface and syntax tokens for all 4 presets", () => {
+    const css = readFileSync(resolve(__dirname, "../../src/index.css"), "utf8");
+
+    const extractThemeBlock = (selectorFragment: string): string => {
+      const idx = css.indexOf(selectorFragment);
+      expect(idx).toBeGreaterThanOrEqual(0);
+      const openIdx = css.indexOf("{", idx);
+      const closeIdx = css.indexOf("}", openIdx);
+      return css.slice(openIdx + 1, closeIdx);
+    };
+
+    const hexLuminance = (hex: string): number => {
+      const clean = hex.replace("#", "");
+      const r = parseInt(clean.slice(0, 2), 16) / 255;
+      const g = parseInt(clean.slice(2, 4), 16) / 255;
+      const b = parseInt(clean.slice(4, 6), 16) / 255;
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+
+    const requiredVars = [
+      "--code-bg",
+      "--code-header-bg",
+      "--code-fg",
+      "--code-muted",
+      "--code-border",
+      "--hljs-comment",
+      "--hljs-keyword",
+      "--hljs-number",
+      "--hljs-string",
+      "--hljs-title",
+      "--hljs-type",
+      "--hljs-symbol",
+    ];
+
+    for (const preset of THEME_PRESETS) {
+      const block = extractThemeBlock(`[data-theme="${preset.id}"]`);
+      for (const token of requiredVars) {
+        expect(block).toContain(`${token}:`);
+      }
+
+      const bgMatch = /--code-bg:\s*(#[0-9a-fA-F]{6})/.exec(block);
+      const fgMatch = /--code-fg:\s*(#[0-9a-fA-F]{6})/.exec(block);
+      expect(bgMatch).not.toBeNull();
+      expect(fgMatch).not.toBeNull();
+
+      const bgLum = hexLuminance(bgMatch![1]);
+      const fgLum = hexLuminance(fgMatch![1]);
+      if (preset.appearance === "light") {
+        expect(bgLum).toBeGreaterThan(0.75);
+        expect(fgLum).toBeLessThan(0.25);
+      } else {
+        expect(bgLum).toBeLessThan(0.15);
+        expect(fgLum).toBeGreaterThan(0.75);
+      }
+    }
   });
 });
 
