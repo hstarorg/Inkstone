@@ -221,33 +221,27 @@ const inkstoneSourceTheme = EditorView.theme({
   ".cm-line.cm-md-code-line": {
     backgroundColor: "var(--code-bg)",
     color: "var(--code-fg)",
-    borderLeft: "1px solid var(--code-border)",
-    borderRight: "1px solid var(--code-border)",
+    boxShadow:
+      "inset 1px 0 0 var(--code-border), inset -1px 0 0 var(--code-border)",
     paddingLeft: "0.85rem",
     paddingRight: "0.85rem",
   },
   ".cm-line.cm-md-code-line-single": {
-    borderTop: "1px solid var(--code-border)",
-    borderBottom: "1px solid var(--code-border)",
+    boxShadow: "inset 0 0 0 1px var(--code-border)",
     borderRadius: "0.5rem",
-    paddingTop: "0.3rem",
-    paddingBottom: "0.3rem",
   },
   ".cm-line.cm-md-code-line-first": {
     backgroundColor: "var(--code-header-bg)",
-    borderTop: "1px solid var(--code-border)",
-    borderBottom:
-      "1px solid color-mix(in srgb, var(--code-border) 75%, transparent)",
+    boxShadow:
+      "inset 1px 1px 0 var(--code-border), inset -1px 0 0 var(--code-border), inset 0 -1px 0 color-mix(in srgb, var(--code-border) 75%, transparent)",
     borderTopLeftRadius: "0.5rem",
     borderTopRightRadius: "0.5rem",
-    paddingTop: "0.25rem",
-    paddingBottom: "0.15rem",
   },
   ".cm-line.cm-md-code-line-last": {
-    borderBottom: "1px solid var(--code-border)",
+    boxShadow:
+      "inset 1px 0 0 var(--code-border), inset -1px -1px 0 var(--code-border)",
     borderBottomLeftRadius: "0.5rem",
     borderBottomRightRadius: "0.5rem",
-    paddingBottom: "0.3rem",
   },
   ".cm-md-inline-code": {
     backgroundColor: "var(--inline-code-bg)",
@@ -292,8 +286,18 @@ const inkstoneSourceTheme = EditorView.theme({
     color: "var(--muted-foreground)",
   },
   ".cm-cursor, .cm-dropCursor": {
-    borderLeftWidth: "1.5px",
-    borderLeftColor: "var(--ink-accent)",
+    borderLeft: "none",
+    width: "0",
+    overflow: "visible",
+  },
+  ".cm-cursor::after, .cm-dropCursor::after": {
+    content: '""',
+    position: "absolute",
+    left: "0",
+    top: "50%",
+    height: "1.2em",
+    transform: "translateY(-50%)",
+    borderLeft: "1.5px solid var(--ink-accent)",
   },
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
     {
