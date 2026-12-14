@@ -261,6 +261,7 @@ function loadSidebarWidth(): number {
 
 function App() {
   const [vaultInfo, setVaultInfo] = useState<VaultInfo | null>(null);
+  const [bootstrapping, setBootstrapping] = useState(true);
   const [recentVaults, setRecentVaults] = useState<string[]>([]);
   const [tree, setTree] = useState<TreeNode[]>([]);
   const [tabs, setTabs] = useState<Record<string, OpenTabState>>({});
@@ -1120,6 +1121,7 @@ function App() {
         if (gen === openVaultGenRef.current) {
           vaultHydratingRef.current = false;
         }
+        setBootstrapping(false);
       });
   }, []);
 
@@ -1951,6 +1953,11 @@ function App() {
       }),
     [tabOrder, tabs],
   );
+
+  // Avoid flashing the welcome screen while initial bootstrap resolves the last opened vault.
+  if (!vaultInfo && bootstrapping) {
+    return <div className="h-screen bg-background" />;
+  }
 
   // Welcome screen when no folder is open.
   if (!vaultInfo) {

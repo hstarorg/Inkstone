@@ -23,7 +23,6 @@ import { TaskItem, TaskList } from "@tiptap/extension-list";
 import NodeRange from "@tiptap/extension-node-range";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import { GripVertical, X } from "lucide-react";
-import { common, createLowlight } from "lowlight";
 import { cn } from "@/lib/utils";
 import {
   createAssetImage,
@@ -34,6 +33,7 @@ import {
 import { MdEditorBubbleMenu } from "./bubble-menu";
 import { Callout } from "./callout";
 import { CjkAutoSpacing } from "./cjk-spacing-extension";
+import { createLazyLowlightPlugin, lowlight } from "./code-block-highlight";
 import { CodeBlockView } from "./code-block-view";
 import { FocusMode } from "./focus-mode";
 import { MarkdownClipboard } from "./markdown-clipboard";
@@ -50,8 +50,6 @@ import { SearchPanel } from "./search-panel";
 import { SlashCommand } from "./slash-menu";
 import "./md-editor.css";
 
-const lowlight = createLowlight(common);
-
 const CodeBlock = CodeBlockLowlight.extend({
   addAttributes() {
     return {
@@ -61,6 +59,13 @@ const CodeBlock = CodeBlockLowlight.extend({
   },
   addNodeView() {
     return ReactNodeViewRenderer(CodeBlockView);
+  },
+  addProseMirrorPlugins() {
+    const parentPlugins = (this.parent?.() ?? []).filter(
+      (plugin) =>
+        !String((plugin as { key?: string }).key ?? "").startsWith("lowlight"),
+    );
+    return [...parentPlugins, createLazyLowlightPlugin(this.name)];
   },
 }).configure({ lowlight });
 
