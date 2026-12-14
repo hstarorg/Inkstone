@@ -36,15 +36,17 @@ import { FileTree, type InlineCreateState } from "@/components/file-tree";
 import { FrontmatterBar } from "@/components/frontmatter-bar";
 import { NoteActionsMenu } from "@/components/note-actions-menu";
 import { OutlinePanel } from "@/components/outline-panel";
-import {
-  MdEditor,
-  type JSONContent,
-  type MdEditorHandle,
-} from "@/components/md-editor";
+import type { JSONContent, MdEditorHandle } from "@/components/md-editor";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
 import { ThemePicker } from "@/components/theme-picker";
 import { UpdateBanner } from "@/components/update-banner";
 import { VaultSwitcher } from "@/components/vault-switcher";
+
+const loadMdEditor = () =>
+  import("@/components/md-editor").then((mod) => ({
+    default: mod.MdEditor,
+  }));
+const MdEditor = lazy(loadMdEditor);
 
 const SourceEditor = lazy(() =>
   import("@/components/source-editor").then((mod) => ({
@@ -451,6 +453,9 @@ function App() {
   useEffect(() => {
     applyThemeToDocument(activeTheme);
     saveThemePreference(themePref);
+    if ("__TAURI_INTERNALS__" in window) {
+      void vaultApi.setWindowTheme(activeTheme.id).catch(() => {});
+    }
   }, [activeTheme, themePref]);
 
   const handleSelectTheme = useCallback((id: ThemeId) => {
@@ -1086,8 +1091,10 @@ function App() {
     [cancelPendingSave, flushAllPendingSaves, openDocument],
   );
 
-  // Restore last opened vault on startup via a single prefetched Rust bootstrap IPC.
+  // Restore last opened vault on startup via a single prefetched Rust bootstrap IPC,
+  // while preloading the rich-text editor chunk in parallel.
   useEffect(() => {
+    void loadMdEditor();
     const gen = ++openVaultGenRef.current;
     vaultHydratingRef.current = true;
     vaultApi
@@ -1139,7 +1146,7 @@ function App() {
       });
   }, []);
 
-  // Reveal the native window only after the first themed workspace frame has painted (zero white flash).
+  // Record first painted workspace frame timings for startup profiling.
   useEffect(() => {
     if (bootstrapping || windowRevealedRef.current) return;
     const rafId = requestAnimationFrame(() => {
@@ -1154,13 +1161,6 @@ function App() {
       ).__INKSTONE_STARTUP__ = { ...startupMetricsRef.current };
       if (import.meta.env.DEV) {
         console.debug("[inkstone:startup]", startupMetricsRef.current);
-      }
-      if ("__TAURI_INTERNALS__" in window) {
-        const win = getCurrentWindow();
-        void win
-          .show()
-          .then(() => win.setFocus())
-          .catch(() => {});
       }
     });
     return () => cancelAnimationFrame(rafId);
@@ -2555,34 +2555,36 @@ function App() {
                     />
                   </Suspense>
                 ) : (
-                  <MdEditor
-                    key={`${vaultInfo.path}:${activeDoc.path}`}
-                    ref={editorRef}
-                    defaultValue={activeDoc.doc}
-                    externalRevision={activeDoc.externalRevision}
-                    externalValue={activeDoc.doc}
-                    editable={viewMode === "edit"}
-                    autofocus={viewMode === "edit"}
-                    showStats={preferences.showStats}
-                    smartTypography={preferences.smartTypography}
-                    autoCjkSpacing={preferences.autoCjkSpacing}
-                    enableSlashMenu={preferences.enableSlashMenu}
-                    focusMode={preferences.typewriterFocus}
-                    readingMinutes={readingStats?.readingMinutes}
-                    onChange={handleEditorChange}
-                    onActiveHeadingChange={setActiveHeadingIdx}
-                    uploadImage={uploadImage}
-                    resolveAssetSrc={resolveAssetSrc}
-                    onOpenLink={handleOpenRelativeLink}
-                    topSlot={
-                      <FrontmatterBar
-                        data={activeDoc.frontmatterData}
-                        hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
-                        parseError={activeDoc.frontmatterError}
-                        onEditInSource={() => switchMode("source")}
-                      />
-                    }
-                  />
+                  <Suspense fallback={null}>
+                    <MdEditor
+                      key={`${vaultInfo.path}:${activeDoc.path}`}
+                      ref={editorRef}
+                      defaultValue={activeDoc.doc}
+                      externalRevision={activeDoc.externalRevision}
+                      externalValue={activeDoc.doc}
+                      editable={viewMode === "edit"}
+                      autofocus={viewMode === "edit"}
+                      showStats={preferences.showStats}
+                      smartTypography={preferences.smartTypography}
+                      autoCjkSpacing={preferences.autoCjkSpacing}
+                      enableSlashMenu={preferences.enableSlashMenu}
+                      focusMode={preferences.typewriterFocus}
+                      readingMinutes={readingStats?.readingMinutes}
+                      onChange={handleEditorChange}
+                      onActiveHeadingChange={setActiveHeadingIdx}
+                      uploadImage={uploadImage}
+                      resolveAssetSrc={resolveAssetSrc}
+                      onOpenLink={handleOpenRelativeLink}
+                      topSlot={
+                        <FrontmatterBar
+                          data={activeDoc.frontmatterData}
+                          hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
+                          parseError={activeDoc.frontmatterError}
+                          onEditInSource={() => switchMode("source")}
+                        />
+                      }
+                    />
+                  </Suspense>
                 )}
               </ErrorBoundary>
             ) : (

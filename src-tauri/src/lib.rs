@@ -583,6 +583,20 @@ pub fn resolve_update_mode(target_os: &str, has_appimage_env: bool) -> &'static 
 }
 
 #[tauri::command]
+async fn app_set_window_theme(app: tauri::AppHandle, theme: String) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
+        let (r, g, b) = config::theme_background_rgb(Some(&theme), system_dark);
+        let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        config::set_window_theme(&app, &theme);
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
     let has_appimage_env = std::env::var_os("APPIMAGE").is_some();
     UpdateCapability {
@@ -610,22 +624,23 @@ pub fn run() {
         .manage(StartupPrefetch::default())
         .setup(|app| {
             let handle = app.handle().clone();
+            // Paint the native window with the persisted theme color and show it immediately
+            // so the window appears alongside the Dock icon with zero white flash.
+            let cfg = config::load(&handle);
+            if let Some(window) = app.get_webview_window("main") {
+                let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
+                let (r, g, b) =
+                    config::theme_background_rgb(cfg.window_theme.as_deref(), system_dark);
+                let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+                let _ = window.show();
+            }
+
             let session = app.state::<WorkspaceSession>().inner().clone();
             let prefetch_task =
                 tauri::async_runtime::spawn_blocking(move || compute_bootstrap(&handle, &session));
             if let Ok(mut slot) = app.state::<StartupPrefetch>().0.lock() {
                 *slot = Some(prefetch_task);
             }
-            // Safety fallback: ensure the window always becomes visible even if frontend init fails.
-            let reveal_handle = app.handle().clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(1200));
-                if let Some(window) = reveal_handle.get_webview_window("main") {
-                    if matches!(window.is_visible(), Ok(false)) {
-                        let _ = window.show();
-                    }
-                }
-            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -646,6 +661,7 @@ pub fn run() {
             entry_reveal,
             asset_save,
             search_docs,
+            app_set_window_theme,
             app_update_capability,
         ])
         .run(tauri::generate_context!())

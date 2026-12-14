@@ -24,12 +24,6 @@ export default defineConfig(async () => ({
             ) {
               return "vendor-highlight-langs";
             }
-            if (id.includes("highlight.js") || id.includes("lowlight")) {
-              return "vendor-highlight-core";
-            }
-            if (id.includes("@tiptap") || id.includes("prosemirror")) {
-              return "vendor-editor";
-            }
             if (
               id.includes("remark") ||
               id.includes("mdast") ||

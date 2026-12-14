@@ -213,7 +213,9 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       onOpenLinkRef.current = onOpenLink;
     }, [onOpenLink]);
 
-    const editor = useEditor({
+    const rawEditor = useEditor({
+      // Avoid Tiptap v3's 1ms pre-mount scheduleDestroy race when MdEditor mounts inside React Suspense.
+      immediatelyRender: false,
       extensions: [
         createAssetImage(resolveAssetSrc),
         createImageDropPaste(uploadImage),
@@ -286,16 +288,17 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           return false;
         },
       },
-      onUpdate: ({ editor, transaction }) => {
+      onUpdate: ({ editor: updatedEditor, transaction }) => {
         if (suppressingUpdateRef.current || !transaction.docChanged) return;
-        onChangeRef.current?.(editor.getJSON());
+        onChangeRef.current?.(updatedEditor.getJSON());
       },
     });
+    const editor = rawEditor && !rawEditor.isDestroyed ? rawEditor : null;
 
     // Only autofocus when no other input (e.g. inline rename in FileTree) owns focus.
     const didAutofocusRef = useRef(false);
     useEffect(() => {
-      if (!editor || didAutofocusRef.current) return;
+      if (!editor || editor.isDestroyed || didAutofocusRef.current) return;
       didAutofocusRef.current = true;
       if (!autofocus || !editable) return;
       const activeTag = document.activeElement?.tagName;
@@ -305,13 +308,13 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
 
     // Synchronize edit vs reading mode in place without remounting or marking dirty.
     useEffect(() => {
-      if (!editor) return;
+      if (!editor || editor.isDestroyed) return;
       editor.setEditable(editable, false);
     }, [editor, editable]);
 
     // Sync runtime writing preference toggles directly via commands without remounting.
     useEffect(() => {
-      if (!editor) return;
+      if (!editor || editor.isDestroyed) return;
       editor.commands.setSmartTypography(smartTypography);
       editor.commands.setCjkAutoSpacing(autoCjkSpacing);
       editor.commands.setSlashCommandEnabled(enableSlashMenu);
@@ -319,7 +322,11 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
 
     // Apply external reloads without emitting dirty change callbacks or triggering CJK auto-spacing.
     useEffect(() => {
-      if (!editor || externalRevision === lastExternalRevisionRef.current) {
+      if (
+        !editor ||
+        editor.isDestroyed ||
+        externalRevision === lastExternalRevisionRef.current
+      ) {
         return;
       }
       lastExternalRevisionRef.current = externalRevision;
@@ -362,15 +369,16 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     }, [lightbox]);
 
     useEffect(() => {
-      if (!editor) return;
+      if (!editor || editor.isDestroyed) return;
       const active = editable && focusMode;
       editor.commands.setFocusMode(active);
       editor.view.dom.classList.toggle("focus-typewriter", active);
     }, [editor, editable, focusMode]);
 
     useEffect(() => {
-      if (!editor || !editable || !focusMode) return;
+      if (!editor || editor.isDestroyed || !editable || !focusMode) return;
       const recenter = () => {
+        if (editor.isDestroyed) return;
         const container = scrollContainerRef.current;
         if (!container) return;
         const cursorRect = editor.view.coordsAtPos(editor.state.selection.from);
@@ -428,10 +436,12 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           }
         },
         focus() {
-          editor?.commands.focus();
+          if (editor && !editor.isDestroyed) {
+            editor.commands.focus();
+          }
         },
         getHTML() {
-          return editor?.getHTML() ?? "";
+          return editor && !editor.isDestroyed ? editor.getHTML() : "";
         },
       }),
       [editor],
