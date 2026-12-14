@@ -13,6 +13,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   BookOpen,
+  ChevronsDownUp,
   Code2,
   FilePlus,
   Focus,
@@ -271,6 +272,7 @@ function App() {
   const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [deletingEntry, setDeletingEntry] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [collapseAllRevision, setCollapseAllRevision] = useState(0);
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(
     null,
   );
@@ -2010,6 +2012,16 @@ function App() {
             >
               <FolderPlus className="size-3.5" />
             </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 shrink-0"
+              aria-label="Collapse all folders"
+              title="Collapse all folders"
+              onClick={() => setCollapseAllRevision((n) => n + 1)}
+            >
+              <ChevronsDownUp className="size-3.5" />
+            </Button>
           </div>
 
           <div className="px-2 pt-2 pb-1">
@@ -2031,6 +2043,7 @@ function App() {
             nodes={tree}
             activePath={activeDoc?.path ?? null}
             inlineCreate={inlineCreate}
+            collapseAllRevision={collapseAllRevision}
             onCancelCreate={() => setInlineCreate(null)}
             onCommitCreate={(parentDir, kind, name) =>
               void handleCommitCreate(parentDir, kind, name)
