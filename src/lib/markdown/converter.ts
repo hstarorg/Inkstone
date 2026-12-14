@@ -65,9 +65,17 @@ const altOrderedSerializer = unified().use(remarkGfm).use(remarkStringify, {
   tightDefinitions: true,
 });
 
+function stripTrailingNewlines(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 10) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function stringifyMdastBlock(node: RootContent): string {
   const root: Root = { type: "root", children: [node] };
-  return serializer.stringify(root).replace(/\n+$/, "");
+  return stripTrailingNewlines(serializer.stringify(root));
 }
 
 function stringifyMdastInline(node: PhrasingContent): string {
@@ -75,7 +83,7 @@ function stringifyMdastInline(node: PhrasingContent): string {
     type: "root",
     children: [{ type: "paragraph", children: [node] }],
   };
-  return serializer.stringify(root).replace(/\n+$/, "");
+  return stripTrailingNewlines(serializer.stringify(root));
 }
 
 function parseAlertFromBlockquote(node: Blockquote): JSONContent | null {
@@ -654,10 +662,10 @@ function wrapWithBoundarySpaces(
 
   const last = cloned[cloned.length - 1];
   if (last && last.type === "text") {
-    const m = /(\s+)$/.exec(last.value);
-    if (m) {
-      trailing = m[1];
-      last.value = last.value.slice(0, last.value.length - trailing.length);
+    const trimmed = last.value.trimEnd();
+    if (trimmed.length < last.value.length) {
+      trailing = last.value.slice(trimmed.length);
+      last.value = trimmed;
     }
   }
 
@@ -1008,7 +1016,7 @@ function serializeSingleBlock(
   const converted = serializeBlockNode(block);
   if (!converted) return "";
   const root: Root = { type: "root", children: [converted] };
-  return activeSerializer.stringify(root).replace(/\n+$/, "");
+  return stripTrailingNewlines(activeSerializer.stringify(root));
 }
 
 function isUnorderedListType(type?: string): boolean {
