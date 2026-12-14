@@ -1,3 +1,5 @@
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { EditorState as CmEditorState } from "@codemirror/state";
 import { getSchema } from "@tiptap/core";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
@@ -13,6 +15,7 @@ import {
 } from "@/components/md-editor/markdown-code";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
+import { buildSourceCodeDecorations } from "@/components/source-editor";
 import { applyCjkSpacingToDoc, spaceCjkLatin } from "@/lib/cjk-spacing";
 import {
   parseMarkdownBody,
@@ -221,6 +224,53 @@ describe("Markdown-locked ProseMirror schema & editing pipeline", () => {
     expect(serializeClipboardSliceText(wholeCodeBlockSlice)).toBe(
       "```ts\nconst a = 1;\nconst b = 2;\n```",
     );
+  });
+
+  it("decorates fenced code blocks with contiguous full-line classes (including blank lines) while keeping inline code as inline pills in Source mode", () => {
+    const raw = [
+      "## Heading with `inline` pill",
+      "",
+      "```typescript",
+      "// db: dev01",
+      "",
+      "// redis",
+      "```",
+      "",
+      "Normal prose line.",
+    ].join("\n");
+
+    const cmState = CmEditorState.create({
+      doc: raw,
+      extensions: [markdown({ base: markdownLanguage })],
+    });
+    const decos = buildSourceCodeDecorations(cmState);
+
+    const entries: { from: number; to: number; cls: string }[] = [];
+    decos.between(0, cmState.doc.length, (from, to, value) => {
+      const spec = (value as unknown as { spec?: { class?: string } }).spec;
+      entries.push({ from, to, cls: spec?.class ?? "" });
+    });
+
+    const inlineEntries = entries.filter((e) =>
+      e.cls.includes("cm-md-inline-code"),
+    );
+    expect(inlineEntries).toHaveLength(1);
+    expect(
+      cmState.doc.sliceString(inlineEntries[0].from, inlineEntries[0].to),
+    ).toBe("`inline`");
+
+    const lineEntries = entries.filter((e) =>
+      e.cls.includes("cm-md-code-line"),
+    );
+    expect(lineEntries.map((e) => cmState.doc.lineAt(e.from).number)).toEqual([
+      3, 4, 5, 6, 7,
+    ]);
+    expect(lineEntries[0].cls).toContain("cm-md-code-line-first");
+    expect(lineEntries[1].cls).toContain("cm-md-code-line-middle");
+    // Blank line 5 inside fenced code block gets seamless middle-line background too.
+    expect(lineEntries[2].cls).toContain("cm-md-code-line-middle");
+    expect(lineEntries[3].cls).toContain("cm-md-code-line-middle");
+    expect(lineEntries[4].cls).toContain("cm-md-code-line-last");
   });
 });
 

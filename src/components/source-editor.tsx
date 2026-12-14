@@ -12,6 +12,7 @@ import {
   HighlightStyle,
   indentOnInput,
   syntaxHighlighting,
+  syntaxTree,
 } from "@codemirror/language";
 import {
   highlightSelectionMatches,
@@ -22,9 +23,12 @@ import {
   Annotation,
   Compartment,
   EditorState,
+  RangeSetBuilder,
   Transaction,
 } from "@codemirror/state";
 import {
+  Decoration,
+  type DecorationSet,
   drawSelection,
   dropCursor,
   EditorView,
@@ -34,12 +38,111 @@ import {
   keymap,
   lineNumbers,
   placeholder,
+  ViewPlugin,
+  type ViewUpdate,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { LineEnding } from "@/lib/markdown";
 
 const externalSync = Annotation.define<boolean>();
 const i18nCompartment = new Compartment();
+
+const codeLineSingleDeco = Decoration.line({
+  class: "cm-md-code-line cm-md-code-line-single",
+});
+const codeLineFirstDeco = Decoration.line({
+  class: "cm-md-code-line cm-md-code-line-first",
+});
+const codeLineMiddleDeco = Decoration.line({
+  class: "cm-md-code-line cm-md-code-line-middle",
+});
+const codeLineLastDeco = Decoration.line({
+  class: "cm-md-code-line cm-md-code-line-last",
+});
+const inlineCodeMarkDeco = Decoration.mark({
+  class: "cm-md-inline-code",
+});
+
+export function buildSourceCodeDecorations(
+  state: EditorState,
+  ranges?: readonly { from: number; to: number }[],
+): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>();
+  const { doc } = state;
+  const activeRanges = ranges ?? [{ from: 0, to: doc.length }];
+  const tree = syntaxTree(state);
+  let lastAddedFrom = -1;
+
+  for (const { from, to } of activeRanges) {
+    tree.iterate({
+      from,
+      to,
+      enter: (node) => {
+        if (node.name === "FencedCode" || node.name === "CodeBlock") {
+          const startLine = doc.lineAt(node.from).number;
+          const endPos = node.to > node.from ? node.to - 1 : node.from;
+          const endLine = doc.lineAt(endPos).number;
+
+          for (let lineNo = startLine; lineNo <= endLine; lineNo += 1) {
+            const line = doc.line(lineNo);
+            if (line.from <= lastAddedFrom) continue;
+            const deco =
+              startLine === endLine
+                ? codeLineSingleDeco
+                : lineNo === startLine
+                  ? codeLineFirstDeco
+                  : lineNo === endLine
+                    ? codeLineLastDeco
+                    : codeLineMiddleDeco;
+            builder.add(line.from, line.from, deco);
+            lastAddedFrom = line.from;
+          }
+          return false;
+        }
+
+        if (node.name === "InlineCode" && node.to > node.from) {
+          if (node.from >= lastAddedFrom) {
+            builder.add(node.from, node.to, inlineCodeMarkDeco);
+            lastAddedFrom = node.from;
+          }
+          return false;
+        }
+        return true;
+      },
+    });
+  }
+
+  return builder.finish();
+}
+
+const markdownCodeBlockDecorations = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+
+    constructor(view: EditorView) {
+      this.decorations = buildSourceCodeDecorations(
+        view.state,
+        view.visibleRanges,
+      );
+    }
+
+    update(update: ViewUpdate) {
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        syntaxTree(update.state) !== syntaxTree(update.startState)
+      ) {
+        this.decorations = buildSourceCodeDecorations(
+          update.state,
+          update.view.visibleRanges,
+        );
+      }
+    }
+  },
+  {
+    decorations: (plugin) => plugin.decorations,
+  },
+);
 
 const inkstoneHighlightStyle = HighlightStyle.define([
   {
@@ -50,6 +153,10 @@ const inkstoneHighlightStyle = HighlightStyle.define([
   {
     tag: [tags.processingInstruction, tags.meta, tags.punctuation],
     color: "color-mix(in srgb, var(--muted-foreground) 78%, transparent)",
+  },
+  {
+    tag: tags.labelName,
+    color: "var(--ink-accent)",
   },
   {
     tag: tags.strong,
@@ -67,11 +174,6 @@ const inkstoneHighlightStyle = HighlightStyle.define([
   {
     tag: [tags.link, tags.url],
     color: "var(--ink-accent)",
-  },
-  {
-    tag: tags.monospace,
-    backgroundColor: "var(--inline-code-bg)",
-    borderRadius: "0.25em",
   },
   {
     tag: [tags.quote, tags.comment],
@@ -114,7 +216,43 @@ const inkstoneSourceTheme = EditorView.theme({
     caretColor: "var(--ink-accent)",
   },
   ".cm-line": {
-    padding: "0 0.25rem",
+    padding: "0 0.5rem",
+  },
+  ".cm-line.cm-md-code-line": {
+    backgroundColor: "var(--code-bg)",
+    color: "var(--code-fg)",
+    borderLeft: "1px solid var(--code-border)",
+    borderRight: "1px solid var(--code-border)",
+    paddingLeft: "0.85rem",
+    paddingRight: "0.85rem",
+  },
+  ".cm-line.cm-md-code-line-single": {
+    borderTop: "1px solid var(--code-border)",
+    borderBottom: "1px solid var(--code-border)",
+    borderRadius: "0.5rem",
+    paddingTop: "0.3rem",
+    paddingBottom: "0.3rem",
+  },
+  ".cm-line.cm-md-code-line-first": {
+    backgroundColor: "var(--code-header-bg)",
+    borderTop: "1px solid var(--code-border)",
+    borderBottom:
+      "1px solid color-mix(in srgb, var(--code-border) 75%, transparent)",
+    borderTopLeftRadius: "0.5rem",
+    borderTopRightRadius: "0.5rem",
+    paddingTop: "0.25rem",
+    paddingBottom: "0.15rem",
+  },
+  ".cm-line.cm-md-code-line-last": {
+    borderBottom: "1px solid var(--code-border)",
+    borderBottomLeftRadius: "0.5rem",
+    borderBottomRightRadius: "0.5rem",
+    paddingBottom: "0.3rem",
+  },
+  ".cm-md-inline-code": {
+    backgroundColor: "var(--inline-code-bg)",
+    borderRadius: "0.28em",
+    padding: "0.1em 0.3em",
   },
   ".cm-gutters": {
     backgroundColor: "transparent",
@@ -131,6 +269,23 @@ const inkstoneSourceTheme = EditorView.theme({
   ".cm-activeLine": {
     backgroundColor: "color-mix(in srgb, currentColor 3.5%, transparent)",
     borderRadius: "0.25rem",
+  },
+  ".cm-activeLine.cm-md-code-line": {
+    backgroundColor: "color-mix(in srgb, var(--code-fg) 6%, var(--code-bg))",
+    borderRadius: "0",
+  },
+  ".cm-activeLine.cm-md-code-line-single": {
+    borderRadius: "0.5rem",
+  },
+  ".cm-activeLine.cm-md-code-line-first": {
+    backgroundColor:
+      "color-mix(in srgb, var(--code-fg) 5%, var(--code-header-bg))",
+    borderTopLeftRadius: "0.5rem",
+    borderTopRightRadius: "0.5rem",
+  },
+  ".cm-activeLine.cm-md-code-line-last": {
+    borderBottomLeftRadius: "0.5rem",
+    borderBottomRightRadius: "0.5rem",
   },
   ".cm-activeLineGutter": {
     backgroundColor: "transparent",
@@ -270,6 +425,7 @@ export function SourceEditor({
           EditorState.phrases.of(initialPhrasesRef.current),
         ]),
         markdown({ base: markdownLanguage }),
+        markdownCodeBlockDecorations,
         syntaxHighlighting(inkstoneHighlightStyle),
         search({ top: true }),
         keymap.of([
