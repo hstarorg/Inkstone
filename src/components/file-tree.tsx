@@ -364,18 +364,6 @@ export function FileTree({
                   >
                     <Pencil className="size-3" />
                   </button>
-                  <button
-                    type="button"
-                    aria-label="Move folder to Trash"
-                    title="Move to Trash"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onDelete(node.path, node.name, true);
-                    }}
-                    className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-destructive"
-                  >
-                    <Trash2 className="size-3" />
-                  </button>
                 </div>
               )}
             </div>
@@ -463,18 +451,6 @@ export function FileTree({
                 className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
               >
                 <Pencil className="size-3" />
-              </button>
-              <button
-                type="button"
-                aria-label="Move note to Trash"
-                title="Move to Trash"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onDelete(node.path, baseName(node.path), false);
-                }}
-                className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-destructive"
-              >
-                <Trash2 className="size-3" />
               </button>
             </div>
           )}

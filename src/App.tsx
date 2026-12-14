@@ -26,6 +26,10 @@ import {
   Search,
   Settings,
 } from "lucide-react";
+import {
+  DeleteConfirmDialog,
+  type DeleteTarget,
+} from "@/components/delete-confirm-dialog";
 import { FileTree, type InlineCreateState } from "@/components/file-tree";
 import { FrontmatterBar } from "@/components/frontmatter-bar";
 import { NoteActionsMenu } from "@/components/note-actions-menu";
@@ -160,6 +164,45 @@ function treeContainsFile(nodes: TreeNode[], target: string): boolean {
   return false;
 }
 
+function countFolderDescendants(
+  nodes: TreeNode[],
+  folderPath: string,
+): { notes: number; folders: number } {
+  const countSubtree = (
+    children: TreeNode[],
+  ): { notes: number; folders: number } => {
+    let notes = 0;
+    let folders = 0;
+    for (const child of children) {
+      if (child.kind === "file") {
+        notes += 1;
+      } else {
+        folders += 1;
+        const sub = countSubtree(child.children);
+        notes += sub.notes;
+        folders += sub.folders;
+      }
+    }
+    return { notes, folders };
+  };
+
+  const walk = (
+    list: TreeNode[],
+  ): { notes: number; folders: number } | null => {
+    for (const node of list) {
+      if (node.kind !== "folder") continue;
+      if (node.path === folderPath) {
+        return countSubtree(node.children);
+      }
+      const found = walk(node.children);
+      if (found) return found;
+    }
+    return null;
+  };
+
+  return walk(nodes) ?? { notes: 0, folders: 0 };
+}
+
 function buildTabState(
   path: string,
   content: string,
@@ -224,6 +267,9 @@ function App() {
   const [activeHeadingIdx, setActiveHeadingIdx] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
+  const [deletingEntry, setDeletingEntry] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(
     null,
   );
@@ -239,6 +285,7 @@ function App() {
   const [error, setError] = useState<string | null>(null);
 
   const editorRef = useRef<MdEditorHandle>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabsRef = useRef<Record<string, OpenTabState>>(tabs);
   const tabOrderRef = useRef<string[]>(tabOrder);
   const activeTabPathRef = useRef<string | null>(activeTabPath);
@@ -305,6 +352,25 @@ function App() {
 
   const resetPreferences = useCallback(() => {
     setPreferences(DEFAULT_PREFERENCES);
+  }, []);
+
+  const showToast = useCallback((message: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToastMessage(message);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   // Smooth horizontal drag resize for the file tree sidebar.
@@ -861,6 +927,7 @@ function App() {
         setRecentVaults(recent);
         zenModeRef.current = false;
         setZenMode(false);
+        setPendingDelete(null);
 
         const validSavedTabs = Array.from(
           new Set(savedTabs.filter((p) => treeContainsFile(nextTree, p))),
@@ -1600,18 +1667,36 @@ function App() {
     }
   };
 
-  const handleDeleteEntry = async (
+  const requestDeleteEntry = (
     path: string,
     displayName: string,
     isFolder: boolean,
   ) => {
-    const vault = vaultRef.current;
-    if (!vault) return;
-    const confirmed = window.confirm(
-      `Move ${isFolder ? "folder" : "note"} "${displayName}" to Trash?`,
+    if (!vaultRef.current) return;
+    const counts = isFolder
+      ? countFolderDescendants(tree, path)
+      : { notes: 0, folders: 0 };
+    const hasUnsavedChanges = tabOrderRef.current.some(
+      (p) =>
+        (p === path || (isFolder && p.startsWith(`${path}/`))) &&
+        Boolean(tabsRef.current[p]?.dirty),
     );
-    if (!confirmed) return;
+    setPendingDelete({
+      path,
+      displayName,
+      isFolder,
+      nestedNoteCount: counts.notes,
+      nestedFolderCount: counts.folders,
+      hasUnsavedChanges,
+    });
+  };
 
+  const confirmDeleteEntry = async () => {
+    const vault = vaultRef.current;
+    const target = pendingDelete;
+    if (!vault || !target || deletingEntry) return;
+
+    const { path, displayName, isFolder } = target;
     const affected = tabOrderRef.current.filter(
       (p) => p === path || (isFolder && p.startsWith(`${path}/`)),
     );
@@ -1619,32 +1704,39 @@ function App() {
       cancelPendingSave(p);
     }
 
+    setDeletingEntry(true);
     setError(null);
     try {
       await vaultApi.deleteEntry(vault, path);
+      setPendingDelete(null);
       await refreshTree(vault);
       if (affected.length > 0) {
         const affectedSet = new Set(affected);
         const remaining = tabOrderRef.current.filter(
           (p) => !affectedSet.has(p),
         );
+        const nextTabs = { ...tabsRef.current };
+        for (const p of affected) delete nextTabs[p];
+        tabsRef.current = nextTabs;
+        tabOrderRef.current = remaining;
         setTabOrder(remaining);
-        setTabs((prev) => {
-          const next = { ...prev };
-          for (const p of affected) delete next[p];
-          return next;
-        });
+        setTabs(nextTabs);
         if (
           activeTabPathRef.current &&
           affectedSet.has(activeTabPathRef.current)
         ) {
           const nextActive = remaining[0] ?? null;
+          activeTabPathRef.current = nextActive;
           setActiveTabPath(nextActive);
           void vaultApi.setLastDoc(vault, nextActive);
         }
       }
+      showToast(`Moved "${displayName}" to Trash`);
     } catch (deleteError) {
+      setPendingDelete(null);
       setError(String(deleteError));
+    } finally {
+      setDeletingEntry(false);
     }
   };
 
@@ -1858,6 +1950,28 @@ function App() {
         </Suspense>
       )}
 
+      {pendingDelete && (
+        <DeleteConfirmDialog
+          key={pendingDelete.path}
+          target={pendingDelete}
+          deleting={deletingEntry}
+          onConfirm={() => void confirmDeleteEntry()}
+          onCancel={() => {
+            if (!deletingEntry) setPendingDelete(null);
+          }}
+        />
+      )}
+
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="print-hide pointer-events-none fixed bottom-4 left-1/2 z-[65] -translate-x-1/2 rounded-lg border bg-popover/95 px-3.5 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-xs"
+        >
+          {toastMessage}
+        </div>
+      )}
+
       {!zenMode && sidebarOpen && (
         <aside
           style={{ width: sidebarWidth }}
@@ -1931,7 +2045,7 @@ function App() {
               void handleMoveEntry(oldPath, targetFolder)
             }
             onDelete={(path, name, isFolder) =>
-              void handleDeleteEntry(path, name, isFolder)
+              requestDeleteEntry(path, name, isFolder)
             }
             onReveal={(path) => {
               void vaultApi

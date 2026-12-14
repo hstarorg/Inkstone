@@ -120,9 +120,7 @@ impl WorkspaceSession {
     }
 
     pub fn delete_entry(&self, vault: &str, path: &str) -> Result<(), String> {
-        self.delete_entry_with(vault, path, |abs| {
-            trash::delete(abs).map_err(|err| err.to_string())
-        })
+        self.delete_entry_with(vault, path, vault::move_to_os_trash)
     }
 
     pub fn delete_entry_with<F>(&self, vault: &str, path: &str, remover: F) -> Result<(), String>
