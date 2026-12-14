@@ -119,17 +119,13 @@ export function ThemePicker({
       <Button
         variant={open ? "secondary" : "ghost"}
         size="icon"
-        className="relative size-7"
+        className="size-7"
         aria-label={`Appearance theme: ${activePreset.name}`}
         aria-expanded={open}
         title={`Theme: ${activePreset.name}`}
         onClick={() => setOpen((v) => !v)}
       >
         <Palette className="size-4" />
-        <span
-          className="absolute right-1 bottom-1 size-1.5 rounded-full ring-1 ring-background"
-          style={{ backgroundColor: activePreset.swatches.accent }}
-        />
       </Button>
 
       {open && (
