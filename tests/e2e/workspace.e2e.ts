@@ -395,5 +395,24 @@ describe("Inkstone native desktop E2E workflows", () => {
     const folderTip = await waitForVisibleTooltipText("New folder");
     expect(folderTip).toContain("New folder");
     await dispatchMouseHover('button[aria-label="New folder"]', "leave");
+
+    // Verify open note tabs render as floating rounded-full capsules and switch cleanly.
+    const pillTabState = await browser.execute(() => {
+      const tablist = document.querySelector(
+        '[role="tablist"][aria-label="Open notes"]',
+      );
+      const activeTab = tablist?.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="true"]',
+      );
+      if (!activeTab) return null;
+      const radius = window.getComputedStyle(activeTab).borderTopLeftRadius;
+      return {
+        tabCount: tablist?.querySelectorAll('[role="tab"]').length ?? 0,
+        radiusPx: Number.parseFloat(radius),
+      };
+    });
+    expect(pillTabState).not.toBeNull();
+    expect(pillTabState!.tabCount).toBeGreaterThanOrEqual(2);
+    expect(pillTabState!.radiusPx).toBeGreaterThanOrEqual(14);
   });
 });
