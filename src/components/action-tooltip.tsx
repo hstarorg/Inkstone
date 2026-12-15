@@ -1,16 +1,62 @@
-import type { ReactElement } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { cn } from "@/lib/utils";
+
+const OPEN_DELAY_MS = 60;
+const WARM_HANDOFF_WINDOW_MS = 400;
+
+interface TooltipGroupController {
+  isWarm: () => boolean;
+  notifyOpened: (closeFn: () => void) => void;
+  notifyClosed: (keepWarm: boolean, closeFn: () => void) => void;
+}
+
+const TooltipGroupContext = createContext<TooltipGroupController | null>(null);
 
 export function ActionTooltipProvider({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const activeCloseRef = useRef<(() => void) | null>(null);
+  const lastClosedAtRef = useRef<number>(-Infinity);
+
+  const controller = useMemo<TooltipGroupController>(
+    () => ({
+      isWarm: () =>
+        activeCloseRef.current !== null ||
+        performance.now() - lastClosedAtRef.current <= WARM_HANDOFF_WINDOW_MS,
+      notifyOpened: (closeFn) => {
+        if (activeCloseRef.current && activeCloseRef.current !== closeFn) {
+          activeCloseRef.current();
+        }
+        activeCloseRef.current = closeFn;
+      },
+      notifyClosed: (keepWarm, closeFn) => {
+        if (activeCloseRef.current === closeFn) {
+          activeCloseRef.current = null;
+        }
+        lastClosedAtRef.current = keepWarm ? performance.now() : -Infinity;
+      },
+    }),
+    [],
+  );
+
   return (
-    <Tooltip.Provider delay={240} closeDelay={0} timeout={450}>
-      {children}
-    </Tooltip.Provider>
+    <TooltipGroupContext.Provider value={controller}>
+      <Tooltip.Provider delay={0} closeDelay={0}>
+        {children}
+      </Tooltip.Provider>
+    </TooltipGroupContext.Provider>
   );
 }
 
@@ -33,9 +79,103 @@ export function ActionTooltip({
   disabled?: boolean;
   children: ReactElement;
 }) {
+  const group = useContext(TooltipGroupContext);
+  const [open, setOpen] = useState(false);
+  const openRef = useRef(false);
+  const disabledRef = useRef(disabled);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerTypeRef = useRef<string>("mouse");
+
+  useEffect(() => {
+    disabledRef.current = disabled;
+    if (disabled && timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, [disabled]);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const forceClose = useCallback(() => {
+    clearTimer();
+    openRef.current = false;
+    setOpen(false);
+  }, [clearTimer]);
+
+  const closeTooltip = useCallback(
+    (keepWarm: boolean) => {
+      clearTimer();
+      const wasOpen = openRef.current;
+      openRef.current = false;
+      setOpen(false);
+      if (wasOpen) {
+        group?.notifyClosed(keepWarm, forceClose);
+      }
+    },
+    [clearTimer, forceClose, group],
+  );
+
+  const openNow = useCallback(() => {
+    clearTimer();
+    openRef.current = true;
+    setOpen(true);
+    group?.notifyOpened(forceClose);
+  }, [clearTimer, forceClose, group]);
+
+  const handleMouseEnter = useCallback(() => {
+    if (disabled || pointerTypeRef.current === "touch") return;
+    clearTimer();
+    if (group?.isWarm()) {
+      openNow();
+      return;
+    }
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      if (disabledRef.current) return;
+      openNow();
+    }, OPEN_DELAY_MS);
+  }, [clearTimer, disabled, group, openNow]);
+
+  useEffect(() => {
+    return () => {
+      clearTimer();
+      if (openRef.current) {
+        openRef.current = false;
+        group?.notifyClosed(false, forceClose);
+      }
+    };
+  }, [clearTimer, forceClose, group]);
+
+  const visible = !disabled && open;
+
   return (
-    <Tooltip.Root disabled={disabled} disableHoverablePopup>
-      <Tooltip.Trigger closeOnClick render={children} />
+    <Tooltip.Root
+      open={visible}
+      disabled={disabled}
+      disableHoverablePopup
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          closeTooltip(false);
+        }
+      }}
+    >
+      <Tooltip.Trigger
+        closeOnClick
+        onPointerEnter={(event) => {
+          pointerTypeRef.current = event.pointerType || "mouse";
+        }}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={() => closeTooltip(true)}
+        onPointerDown={() => closeTooltip(false)}
+        onClick={() => closeTooltip(false)}
+        onBlur={() => closeTooltip(false)}
+        render={children}
+      />
       <Tooltip.Portal>
         <Tooltip.Positioner
           side={side}

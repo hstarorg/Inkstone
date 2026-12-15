@@ -71,15 +71,6 @@ async function dispatchMouseHover(
             clientY,
           }),
         );
-        el.dispatchEvent(
-          new MouseEvent("mousemove", {
-            bubbles: true,
-            clientX,
-            clientY,
-            movementX: 4,
-            movementY: 2,
-          }),
-        );
       } else {
         el.dispatchEvent(
           new PointerEvent("pointerout", {
