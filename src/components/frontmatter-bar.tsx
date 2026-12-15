@@ -36,11 +36,13 @@ export function FrontmatterBar({
   data,
   hasRawFrontmatter,
   parseError,
+  compactTop = false,
   onEditInSource,
 }: {
   data: Record<string, unknown>;
   hasRawFrontmatter: boolean;
   parseError: string | null;
+  compactTop?: boolean;
   onEditInSource?: () => void;
 }) {
   const { t } = useTranslation();
@@ -53,7 +55,9 @@ export function FrontmatterBar({
   const entries = Object.entries(data);
 
   return (
-    <div className="print-hide inkstone-prose-measure mx-auto px-8 pt-6">
+    <div
+      className={`print-hide inkstone-prose-measure mx-auto px-8 ${compactTop ? "pt-2.5" : "pt-6"}`}
+    >
       <div className="rounded-lg border bg-muted/25 text-xs">
         <div className="flex items-center justify-between gap-2 pr-2">
           <button

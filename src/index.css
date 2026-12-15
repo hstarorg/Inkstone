@@ -76,6 +76,9 @@
   --sidebar-accent-foreground: #1e1b18;
   --sidebar-border: #e2ddd0;
   --sidebar-ring: #2f5577;
+  --tabbar: #e7e1d3;
+  --tabbar-border: #d8d1c1;
+  --tab-hover: rgba(251, 249, 243, 0.65);
 
   color-scheme: light;
   --ink-accent: #2f5577;
@@ -126,6 +129,9 @@
   --sidebar-accent-foreground: #141718;
   --sidebar-border: #e5e7e4;
   --sidebar-ring: #1d5b4c;
+  --tabbar: #ecefed;
+  --tabbar-border: #dadfda;
+  --tab-hover: rgba(255, 255, 255, 0.72);
 
   color-scheme: light;
   --ink-accent: #1d5b4c;
@@ -177,6 +183,9 @@
   --sidebar-accent-foreground: #f0f2f5;
   --sidebar-border: #24282e;
   --sidebar-ring: #6ba3be;
+  --tabbar: #101215;
+  --tabbar-border: #2a2f36;
+  --tab-hover: rgba(255, 255, 255, 0.06);
 
   color-scheme: dark;
   --ink-accent: #6ba3be;
@@ -227,6 +236,9 @@
   --sidebar-accent-foreground: #f2ede3;
   --sidebar-border: #27231f;
   --sidebar-ring: #c99a5b;
+  --tabbar: #12100e;
+  --tabbar-border: #302b26;
+  --tab-hover: rgba(255, 248, 235, 0.06);
 
   color-scheme: dark;
   --ink-accent: #c99a5b;

@@ -75,7 +75,7 @@ export function NoteActionsMenu({
             "size-7 transition-colors",
             open
               ? "text-foreground"
-              : "text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/80",
+              : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
           )}
           aria-label={t("noteActions.ariaLabel")}
           aria-expanded={open}

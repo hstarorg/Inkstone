@@ -257,7 +257,7 @@ const MAX_SIDEBAR_WIDTH = 440;
 const SIDEBAR_ICON_BTN_CLASS =
   "size-7 shrink-0 text-sidebar-foreground/75 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80";
 const HEADER_ICON_BTN_CLASS =
-  "size-7 shrink-0 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:bg-accent/80";
+  "size-7 shrink-0 text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]";
 
 function loadSidebarWidth(): number {
   try {
@@ -2348,8 +2348,13 @@ function App() {
 
         <div className="flex min-w-0 flex-1 flex-col">
           {!zenMode && (
-            <header className="relative z-50 flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background px-3">
-              <div className="flex min-w-0 items-center gap-2">
+            <header className="relative z-50 flex h-11 shrink-0 items-center justify-between gap-2 bg-[var(--tabbar)] pr-3 pl-2">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px bg-[var(--tabbar-border)]"
+              />
+
+              <div className="flex h-full min-w-0 flex-1 items-center gap-0.5">
                 <ActionTooltip
                   label={t("app.toggleSidebar")}
                   shortcut={IS_MAC ? "⌘\\" : "Ctrl+\\"}
@@ -2358,52 +2363,34 @@ function App() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className={HEADER_ICON_BTN_CLASS}
+                    className={cn("relative z-20", HEADER_ICON_BTN_CLASS)}
                     aria-label={t("app.toggleSidebar")}
                     onClick={() => setSidebarOpen((open) => !open)}
                   >
                     <PanelLeft className="size-4" />
                   </Button>
                 </ActionTooltip>
-                {activeDoc ? (
-                  <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                    {breadcrumbs.map((segment, index) => (
-                      <span
-                        key={`${segment}-${index}`}
-                        className="flex min-w-0 items-center gap-1.5"
-                      >
-                        {index > 0 && <span className="opacity-40">/</span>}
-                        <span
-                          className={cn(
-                            "truncate",
-                            index === breadcrumbs.length - 1 &&
-                              "font-medium text-foreground",
-                          )}
-                        >
-                          {segment}
-                        </span>
-                      </span>
-                    ))}
-                    {activeDoc.dirty && (
-                      <span
-                        className="ml-1 size-1.5 shrink-0 rounded-full bg-amber-500"
-                        title={t("app.unsavedChanges")}
-                      />
-                    )}
-                  </div>
+
+                {tabBarItems.length > 0 ? (
+                  <TabBar
+                    tabs={tabBarItems}
+                    activePath={activeTabPath}
+                    onSelect={(path) => void activateTab(path)}
+                    onClose={(path) => void closeTab(path)}
+                  />
                 ) : (
-                  <span className="text-xs text-muted-foreground">
+                  <span className="relative z-20 truncate px-2 text-xs text-muted-foreground">
                     {vaultInfo.name}
                   </span>
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="relative z-20 flex shrink-0 items-center gap-1.5">
                 {activeDoc && (
                   <div
                     role="tablist"
                     aria-label={t("app.viewMode")}
-                    className="flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
+                    className="flex items-center rounded-lg border border-[var(--tabbar-border)] bg-background/40 p-0.5 text-xs dark:bg-white/[0.04]"
                   >
                     <ActionTooltip
                       label={t("app.editViewTooltip")}
@@ -2418,7 +2405,7 @@ function App() {
                           "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
                           viewMode === "edit"
                             ? "bg-background font-medium text-foreground shadow-xs"
-                            : "text-muted-foreground hover:bg-background/55 hover:text-foreground",
+                            : "text-muted-foreground hover:bg-background/60 hover:text-foreground dark:hover:bg-white/[0.06]",
                         )}
                       >
                         <Pencil className="size-3.5" />
@@ -2438,7 +2425,7 @@ function App() {
                           "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
                           viewMode === "source"
                             ? "bg-background font-medium text-foreground shadow-xs"
-                            : "text-muted-foreground hover:bg-background/55 hover:text-foreground",
+                            : "text-muted-foreground hover:bg-background/60 hover:text-foreground dark:hover:bg-white/[0.06]",
                         )}
                       >
                         <Code2 className="size-3.5" />
@@ -2465,7 +2452,7 @@ function App() {
                           "size-7 transition-colors",
                           noteLocked
                             ? "text-primary"
-                            : "text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/80",
+                            : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
                         )}
                         aria-label={
                           noteLocked ? t("app.unlockNote") : t("app.lockNote")
@@ -2491,7 +2478,7 @@ function App() {
                           "size-7 transition-colors",
                           outlineOpen
                             ? "text-foreground"
-                            : "text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/80",
+                            : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
                         )}
                         aria-label={t("app.toggleOutline")}
                         onClick={() => setOutlineOpen((open) => !open)}
@@ -2550,7 +2537,7 @@ function App() {
                       "size-7 transition-colors",
                       settingsOpen
                         ? "text-foreground"
-                        : "text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/80",
+                        : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
                     )}
                     aria-label={t("app.preferences")}
                     onClick={() => setSettingsOpen(true)}
@@ -2560,15 +2547,6 @@ function App() {
                 </ActionTooltip>
               </div>
             </header>
-          )}
-
-          {!zenMode && (
-            <TabBar
-              tabs={tabBarItems}
-              activePath={activeTabPath}
-              onSelect={(path) => void activateTab(path)}
-              onClose={(path) => void closeTab(path)}
-            />
           )}
 
           {zenMode && activeDoc && (
@@ -2748,14 +2726,38 @@ function App() {
                         resolveAssetSrc={resolveAssetSrc}
                         onOpenLink={handleOpenRelativeLink}
                         topSlot={
-                          <FrontmatterBar
-                            data={activeDoc.frontmatterData}
-                            hasRawFrontmatter={
-                              activeDoc.rawFrontmatter !== null
-                            }
-                            parseError={activeDoc.frontmatterError}
-                            onEditInSource={() => switchMode("source")}
-                          />
+                          <>
+                            {!zenMode && breadcrumbs.length > 1 && (
+                              <div
+                                data-slot="note-breadcrumbs"
+                                className={cn(
+                                  "print-hide inkstone-prose-measure mx-auto flex items-center gap-1.5 px-8 pt-6 text-xs text-muted-foreground/80",
+                                  activeDoc.rawFrontmatter === null && "-mb-5",
+                                )}
+                              >
+                                {breadcrumbs.map((segment, index) => (
+                                  <span
+                                    key={`${segment}-${index}`}
+                                    className="flex min-w-0 items-center gap-1.5"
+                                  >
+                                    {index > 0 && (
+                                      <span className="opacity-45">/</span>
+                                    )}
+                                    <span className="truncate">{segment}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <FrontmatterBar
+                              data={activeDoc.frontmatterData}
+                              hasRawFrontmatter={
+                                activeDoc.rawFrontmatter !== null
+                              }
+                              parseError={activeDoc.frontmatterError}
+                              compactTop={!zenMode && breadcrumbs.length > 1}
+                              onEditInSource={() => switchMode("source")}
+                            />
+                          </>
                         }
                       />
                     </Suspense>

@@ -396,23 +396,50 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(folderTip).toContain("New folder");
     await dispatchMouseHover('button[aria-label="New folder"]', "leave");
 
-    // Verify open note tabs render as floating rounded-full capsules and switch cleanly.
-    const pillTabState = await browser.execute(() => {
-      const tablist = document.querySelector(
+    // Verify unified single-tier header embeds outward-curved active tabs flush with the paper canvas.
+    const curvedTabState = await browser.execute(() => {
+      const header = document.querySelector("header");
+      const sidebarHeader = document.querySelector("aside > div");
+      const tablist = header?.querySelector(
         '[role="tablist"][aria-label="Open notes"]',
       );
       const activeTab = tablist?.querySelector<HTMLElement>(
         '[role="tab"][aria-selected="true"]',
       );
-      if (!activeTab) return null;
-      const radius = window.getComputedStyle(activeTab).borderTopLeftRadius;
+      const breadcrumbs = document.querySelector<HTMLElement>(
+        '[data-slot="note-breadcrumbs"]',
+      );
+      if (!header || !tablist || !activeTab) return null;
+      const style = window.getComputedStyle(activeTab);
+      const headerRect = header.getBoundingClientRect();
+      const sidebarHeaderRect = sidebarHeader?.getBoundingClientRect();
+      const activeRect = activeTab.getBoundingClientRect();
       return {
-        tabCount: tablist?.querySelectorAll('[role="tab"]').length ?? 0,
-        radiusPx: Number.parseFloat(radius),
+        tabCount: tablist.querySelectorAll('[role="tab"]').length,
+        topLeftRadiusPx: Number.parseFloat(style.borderTopLeftRadius),
+        bottomLeftRadiusPx: Number.parseFloat(style.borderBottomLeftRadius),
+        hasLeftCurve: Boolean(
+          activeTab.querySelector('[data-slot="tab-curve-left"]'),
+        ),
+        hasRightCurve: Boolean(
+          activeTab.querySelector('[data-slot="tab-curve-right"]'),
+        ),
+        bottomDeltaPx: Math.abs(headerRect.bottom - activeRect.bottom),
+        headerAlignDeltaPx: sidebarHeaderRect
+          ? Math.abs(headerRect.height - sidebarHeaderRect.height)
+          : 0,
+        breadcrumbText: breadcrumbs?.textContent ?? "",
       };
     });
-    expect(pillTabState).not.toBeNull();
-    expect(pillTabState!.tabCount).toBeGreaterThanOrEqual(2);
-    expect(pillTabState!.radiusPx).toBeGreaterThanOrEqual(14);
+    expect(curvedTabState).not.toBeNull();
+    expect(curvedTabState!.tabCount).toBeGreaterThanOrEqual(2);
+    expect(curvedTabState!.topLeftRadiusPx).toBe(10);
+    expect(curvedTabState!.bottomLeftRadiusPx).toBe(0);
+    expect(curvedTabState!.hasLeftCurve).toBe(true);
+    expect(curvedTabState!.hasRightCurve).toBe(true);
+    expect(curvedTabState!.bottomDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.headerAlignDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.breadcrumbText).toContain("projects");
+    expect(curvedTabState!.breadcrumbText).toContain("architecture.md");
   });
 });
