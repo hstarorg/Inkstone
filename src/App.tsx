@@ -2354,7 +2354,7 @@ function App() {
                 className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px bg-[var(--tabbar-border)]"
               />
 
-              <div className="flex h-full min-w-0 flex-1 items-center gap-0.5">
+              <div className="flex h-full min-w-0 flex-1 items-center">
                 <ActionTooltip
                   label={t("app.toggleSidebar")}
                   shortcut={IS_MAC ? "⌘\\" : "Ctrl+\\"}

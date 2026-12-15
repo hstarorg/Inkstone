@@ -99,7 +99,7 @@ export function TabBar({
           el.scrollLeft += event.deltaY;
         }
       }}
-      className="relative z-20 flex h-full min-w-0 flex-1 scroll-px-2.5 items-end gap-1 overflow-x-auto px-2.5 select-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="relative z-20 -ml-1 flex h-full min-w-0 flex-1 scroll-px-2.5 items-center gap-1 overflow-x-auto px-2.5 select-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {presentationTabs.map((tab, index) => (
         <ActionTooltip
@@ -146,10 +146,10 @@ export function TabBar({
               }
             }}
             className={cn(
-              "group relative flex max-w-52 min-w-24 shrink-0 cursor-pointer items-center gap-1.5 pr-1.5 pl-3 text-xs transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
+              "group relative flex max-w-52 min-w-24 shrink-0 cursor-pointer items-center gap-1.5 pr-1.5 pl-2.5 text-xs transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
               tab.active
-                ? "z-20 h-[35px] rounded-t-[10px] border-x border-t border-[var(--tabbar-border)] bg-background font-medium text-foreground"
-                : "mb-1 h-7 rounded-lg text-muted-foreground hover:bg-[var(--tab-hover)] hover:text-foreground active:bg-background/80",
+                ? "z-20 h-[39px] self-end rounded-t-[10px] border-x border-t border-[var(--tabbar-border)] bg-background pb-1.5 font-medium text-foreground"
+                : "h-7 self-center rounded-lg text-muted-foreground hover:bg-[var(--tab-hover)] hover:text-foreground active:bg-background/80",
               tab.showDivider &&
                 "after:pointer-events-none after:absolute after:top-1/2 after:-right-[3px] after:h-3.5 after:w-px after:-translate-y-1/2 after:bg-[var(--tabbar-border)] after:transition-opacity hover:after:opacity-0 [&:has(+[role=tab]:hover)]:after:opacity-0",
             )}

@@ -396,24 +396,52 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(folderTip).toContain("New folder");
     await dispatchMouseHover('button[aria-label="New folder"]', "leave");
 
-    // Verify unified single-tier header embeds outward-curved active tabs flush with the paper canvas.
+    // Verify unified single-tier header embeds outward-curved active tabs flush with the paper canvas
+    // and keeps active/inactive tab labels strictly aligned with left/right header buttons.
     const curvedTabState = await browser.execute(() => {
       const header = document.querySelector("header");
       const sidebarHeader = document.querySelector("aside > div");
+      const toggleBtn = header?.querySelector<HTMLElement>(
+        'button[aria-label="Toggle sidebar"]',
+      );
+      const prefsBtn = header?.querySelector<HTMLElement>(
+        'button[aria-label="Preferences"]',
+      );
       const tablist = header?.querySelector(
         '[role="tablist"][aria-label="Open notes"]',
       );
       const activeTab = tablist?.querySelector<HTMLElement>(
         '[role="tab"][aria-selected="true"]',
       );
+      const inactiveTab = tablist?.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="false"]',
+      );
       const breadcrumbs = document.querySelector<HTMLElement>(
         '[data-slot="note-breadcrumbs"]',
       );
-      if (!header || !tablist || !activeTab) return null;
+      if (
+        !header ||
+        !tablist ||
+        !activeTab ||
+        !inactiveTab ||
+        !toggleBtn ||
+        !prefsBtn
+      ) {
+        return null;
+      }
+      const centerY = (el: HTMLElement) => {
+        const r = el.getBoundingClientRect();
+        return r.top + r.height / 2;
+      };
       const style = window.getComputedStyle(activeTab);
       const headerRect = header.getBoundingClientRect();
       const sidebarHeaderRect = sidebarHeader?.getBoundingClientRect();
       const activeRect = activeTab.getBoundingClientRect();
+      const activeLabel =
+        activeTab.querySelector<HTMLElement>("span.truncate") ?? activeTab;
+      const inactiveLabel =
+        inactiveTab.querySelector<HTMLElement>("span.truncate") ?? inactiveTab;
+      const toggleCenterY = centerY(toggleBtn);
       return {
         tabCount: tablist.querySelectorAll('[role="tab"]').length,
         topLeftRadiusPx: Number.parseFloat(style.borderTopLeftRadius),
@@ -428,6 +456,9 @@ describe("Inkstone native desktop E2E workflows", () => {
         headerAlignDeltaPx: sidebarHeaderRect
           ? Math.abs(headerRect.height - sidebarHeaderRect.height)
           : 0,
+        activeCenterDeltaPx: Math.abs(centerY(activeLabel) - toggleCenterY),
+        inactiveCenterDeltaPx: Math.abs(centerY(inactiveLabel) - toggleCenterY),
+        toolbarCenterDeltaPx: Math.abs(centerY(prefsBtn) - toggleCenterY),
         breadcrumbText: breadcrumbs?.textContent ?? "",
       };
     });
@@ -439,6 +470,9 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(curvedTabState!.hasRightCurve).toBe(true);
     expect(curvedTabState!.bottomDeltaPx).toBeLessThan(1);
     expect(curvedTabState!.headerAlignDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.activeCenterDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.inactiveCenterDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.toolbarCenterDeltaPx).toBeLessThan(1);
     expect(curvedTabState!.breadcrumbText).toContain("projects");
     expect(curvedTabState!.breadcrumbText).toContain("architecture.md");
   });
