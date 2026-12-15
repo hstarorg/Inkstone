@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   ChevronRight,
   Copy,
@@ -45,11 +46,14 @@ function collectFolderPaths(nodes: TreeNode[], out: string[] = []): string[] {
   return out;
 }
 
-function revealLabel(): string {
+function revealLabelKey():
+  | "fileTree.revealInFinder"
+  | "fileTree.revealInExplorer"
+  | "fileTree.revealInFileManager" {
   const platform = navigator.platform || "";
-  if (/Mac/i.test(platform)) return "Reveal in Finder";
-  if (/Win/i.test(platform)) return "Show in Explorer";
-  return "Show in file manager";
+  if (/Mac/i.test(platform)) return "fileTree.revealInFinder";
+  if (/Win/i.test(platform)) return "fileTree.revealInExplorer";
+  return "fileTree.revealInFileManager";
 }
 
 export function FileTree({
@@ -83,6 +87,7 @@ export function FileTree({
   onDelete: (path: string, displayName: string, isFolder: boolean) => void;
   onReveal: (path?: string) => void;
 }) {
+  const { t } = useTranslation();
   const [userExpanded, setUserExpanded] = useState<Map<string, boolean>>(
     () => new Map(),
   );
@@ -253,7 +258,11 @@ export function FileTree({
               onCancelCreate();
             }
           }}
-          placeholder={isFolder ? "Folder name…" : "Note name…"}
+          placeholder={
+            isFolder
+              ? t("fileTree.folderNamePlaceholder")
+              : t("fileTree.noteNamePlaceholder")
+          }
           className="h-6 min-w-0 flex-1 rounded border border-ring/60 bg-background px-1.5 text-[13px] text-foreground focus:outline-none"
         />
       </div>
@@ -476,7 +485,7 @@ export function FileTree({
       {renderInlineCreateInput("")}
       {nodes.length === 0 && !inlineCreate ? (
         <p className="px-2 py-8 text-center text-xs text-muted-foreground">
-          No Markdown notes yet
+          {t("fileTree.empty")}
         </p>
       ) : (
         renderNodes(nodes)
@@ -507,7 +516,7 @@ export function FileTree({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
               >
                 <FilePlus className="size-3.5 text-muted-foreground" />
-                <span>New note</span>
+                <span>{t("fileTree.newNote")}</span>
               </button>
               <button
                 type="button"
@@ -526,8 +535,8 @@ export function FileTree({
                 <FolderPlus className="size-3.5 text-muted-foreground" />
                 <span>
                   {contextMenu.target.kind === "folder"
-                    ? "New subfolder"
-                    : "New folder"}
+                    ? t("fileTree.newSubfolder")
+                    : t("fileTree.newFolder")}
                 </span>
               </button>
               <div className="my-1 h-px bg-border" />
@@ -551,7 +560,7 @@ export function FileTree({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
               >
                 <Pencil className="size-3.5 text-muted-foreground" />
-                <span>Rename</span>
+                <span>{t("common.rename")}</span>
               </button>
               <button
                 type="button"
@@ -566,7 +575,7 @@ export function FileTree({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
               >
                 <Copy className="size-3.5 text-muted-foreground" />
-                <span>Copy relative path</span>
+                <span>{t("fileTree.copyRelativePath")}</span>
               </button>
             </>
           )}
@@ -582,7 +591,7 @@ export function FileTree({
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
           >
             <FolderSearch className="size-3.5 text-muted-foreground" />
-            <span>{revealLabel()}</span>
+            <span>{t(revealLabelKey())}</span>
           </button>
 
           {contextMenu.target.kind !== "root" && (
@@ -603,7 +612,7 @@ export function FileTree({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-destructive hover:bg-destructive/10"
               >
                 <Trash2 className="size-3.5" />
-                <span>Move to Trash</span>
+                <span>{t("common.moveToTrash")}</span>
               </button>
             </>
           )}

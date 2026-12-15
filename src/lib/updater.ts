@@ -32,6 +32,9 @@ export type UpdaterStatus =
   | "installing"
   | "error";
 
+export type UpdaterErrorKey =
+  "checkFailed" | "conflictBeforeInstall" | "saveBeforeInstallFailed";
+
 export interface UpdaterState {
   status: UpdaterStatus;
   currentVersion: string;
@@ -41,6 +44,8 @@ export interface UpdaterState {
   downloadedBytes: number;
   totalBytes: number | null;
   error: string | null;
+  errorKey: UpdaterErrorKey | null;
+  fallbackToDownload: boolean;
   dismissedVersion: string | null;
 }
 
@@ -71,12 +76,14 @@ export interface InstallSafetyGate {
 export const INITIAL_UPDATER_STATE: UpdaterState = {
   status: "idle",
   currentVersion: "",
-  mode: "download",
+  mode: "install",
   releaseUrl: RELEASES_LATEST_URL,
   available: null,
   downloadedBytes: 0,
   totalBytes: null,
   error: null,
+  errorKey: null,
+  fallbackToDownload: false,
   dismissedVersion: null,
 };
 
@@ -94,12 +101,17 @@ export const defaultUpdaterDeps: UpdaterDeps = {
   openExternalUrl: (url) => openUrl(url),
 };
 
-function formatError(err: unknown): string {
+function formatError(err: unknown): {
+  error: string;
+  errorKey: UpdaterErrorKey | null;
+} {
   if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message;
+    return { error: err.message, errorKey: null };
   }
   const text = String(err ?? "").trim();
-  return text.length > 0 ? text : "Failed to check for updates.";
+  return text.length > 0
+    ? { error: text, errorKey: null }
+    : { error: "Failed to check for updates.", errorKey: "checkFailed" };
 }
 
 export class UpdaterController {
@@ -172,6 +184,8 @@ export class UpdaterController {
         this.setState({
           status: "checking",
           error: null,
+          errorKey: null,
+          fallbackToDownload: false,
           dismissedVersion: null,
         });
       }
@@ -194,6 +208,8 @@ export class UpdaterController {
             downloadedBytes: 0,
             totalBytes: null,
             error: null,
+            errorKey: null,
+            fallbackToDownload: false,
           });
           return;
         }
@@ -226,6 +242,8 @@ export class UpdaterController {
           downloadedBytes: 0,
           totalBytes: null,
           error: null,
+          errorKey: null,
+          fallbackToDownload: false,
         });
       } catch (err) {
         if (silent) {
@@ -233,7 +251,7 @@ export class UpdaterController {
         }
         this.setState({
           status: "error",
-          error: formatError(err),
+          ...formatError(err),
         });
       }
     };
@@ -258,6 +276,8 @@ export class UpdaterController {
         status: "available",
         error:
           "Resolve external document conflicts before restarting to install the update.",
+        errorKey: "conflictBeforeInstall",
+        fallbackToDownload: false,
       });
       return;
     }
@@ -273,6 +293,8 @@ export class UpdaterController {
           downloadedBytes: 0,
           totalBytes: null,
           error: null,
+          errorKey: null,
+          fallbackToDownload: false,
         });
 
         await handle.download((event) => {
@@ -295,6 +317,8 @@ export class UpdaterController {
           status: "available",
           error:
             "Resolve external document conflicts before restarting to install the update.",
+          errorKey: "conflictBeforeInstall",
+          fallbackToDownload: false,
         });
         return;
       }
@@ -306,17 +330,25 @@ export class UpdaterController {
           status: "available",
           error:
             "Could not save all open documents before updating. Please resolve any conflicts or save errors and try again.",
+          errorKey: "saveBeforeInstallFailed",
+          fallbackToDownload: false,
         });
         return;
       }
 
-      this.setState({ status: "installing", error: null });
+      this.setState({
+        status: "installing",
+        error: null,
+        errorKey: null,
+        fallbackToDownload: false,
+      });
       await handle.install();
       await this.deps.relaunchApp();
     } catch (err) {
       this.setState({
         status: "available",
-        error: formatError(err),
+        ...formatError(err),
+        fallbackToDownload: true,
       });
     } finally {
       this.installInFlight = false;
@@ -328,7 +360,7 @@ export class UpdaterController {
     try {
       await this.deps.openExternalUrl(url);
     } catch (err) {
-      this.setState({ error: formatError(err) });
+      this.setState(formatError(err));
     }
   }
 
@@ -337,6 +369,7 @@ export class UpdaterController {
       this.setState({
         dismissedVersion: this.state.available.version,
         error: null,
+        errorKey: null,
       });
     }
   }

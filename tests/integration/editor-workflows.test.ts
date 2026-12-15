@@ -1,15 +1,21 @@
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { EditorState as CmEditorState } from "@codemirror/state";
 import { getSchema } from "@tiptap/core";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
 import { computeInsertedSpaceOffsets } from "@/components/md-editor/cjk-spacing-extension";
-import { flattenBlocksToInline } from "@/components/md-editor/markdown-clipboard";
+import {
+  flattenBlocksToInline,
+  serializeClipboardSliceText,
+} from "@/components/md-editor/markdown-clipboard";
 import {
   CODE_INPUT_REGEX,
   CODE_PASTE_REGEX,
 } from "@/components/md-editor/markdown-code";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
+import { buildSourceCodeDecorations } from "@/components/source-editor";
 import { applyCjkSpacingToDoc, spaceCjkLatin } from "@/lib/cjk-spacing";
 import {
   parseMarkdownBody,
@@ -144,6 +150,127 @@ describe("Markdown-locked ProseMirror schema & editing pipeline", () => {
     expect(HTML_COMMENT_RE.test("<!-- a --><div>visible</div><!-- b -->")).toBe(
       false,
     );
+  });
+
+  it("serializes in-block code and heading selections without leaking wrapper fences or # markers while preserving multi-block Markdown", () => {
+    const parsed = parseMarkdownDocument(
+      [
+        "## **Section** Title",
+        "",
+        "```ts",
+        "const a = 1;",
+        "const b = 2;",
+        "```",
+        "",
+        "After paragraph.",
+        "",
+      ].join("\n"),
+    );
+    const doc = ProseMirrorNode.fromJSON(schema, parsed.doc);
+
+    let headingStart = -1;
+    let codeStart = -1;
+    let codeBlockPos = -1;
+    let codeBlockEnd = -1;
+    doc.descendants((node, pos) => {
+      if (node.type.name === "heading" && headingStart < 0) {
+        headingStart = pos + 1;
+      }
+      if (node.type.name === "codeBlock" && codeStart < 0) {
+        codeBlockPos = pos;
+        codeStart = pos + 1;
+        codeBlockEnd = pos + node.nodeSize;
+      }
+    });
+
+    const partialCodeSlice = TextSelection.create(
+      doc,
+      codeStart,
+      codeStart + "const a = 1;".length,
+    ).content();
+    expect(serializeClipboardSliceText(partialCodeSlice)).toBe("const a = 1;");
+
+    const multiLineCodeSlice = TextSelection.create(
+      doc,
+      codeStart,
+      codeStart + "const a = 1;\nconst b = 2;".length,
+    ).content();
+    expect(serializeClipboardSliceText(multiLineCodeSlice)).toBe(
+      "const a = 1;\nconst b = 2;",
+    );
+
+    const partialHeadingSlice = TextSelection.create(
+      doc,
+      headingStart,
+      headingStart + "Section Title".length,
+    ).content();
+    expect(serializeClipboardSliceText(partialHeadingSlice)).toBe(
+      "**Section** Title",
+    );
+
+    const crossBlockSlice = TextSelection.create(
+      doc,
+      headingStart,
+      doc.content.size - 1,
+    ).content();
+    const crossBlockCopied = serializeClipboardSliceText(crossBlockSlice);
+    expect(crossBlockCopied).toContain("## **Section** Title");
+    expect(crossBlockCopied).toContain(
+      "```ts\nconst a = 1;\nconst b = 2;\n```",
+    );
+    expect(crossBlockCopied).toContain("After paragraph.");
+
+    const wholeCodeBlockSlice = doc.slice(codeBlockPos, codeBlockEnd);
+    expect(serializeClipboardSliceText(wholeCodeBlockSlice)).toBe(
+      "```ts\nconst a = 1;\nconst b = 2;\n```",
+    );
+  });
+
+  it("decorates fenced code blocks with contiguous full-line classes (including blank lines) while keeping inline code as inline pills in Source mode", () => {
+    const raw = [
+      "## Heading with `inline` pill",
+      "",
+      "```typescript",
+      "// db: dev01",
+      "",
+      "// redis",
+      "```",
+      "",
+      "Normal prose line.",
+    ].join("\n");
+
+    const cmState = CmEditorState.create({
+      doc: raw,
+      extensions: [markdown({ base: markdownLanguage })],
+    });
+    const decos = buildSourceCodeDecorations(cmState);
+
+    const entries: { from: number; to: number; cls: string }[] = [];
+    decos.between(0, cmState.doc.length, (from, to, value) => {
+      const spec = (value as unknown as { spec?: { class?: string } }).spec;
+      entries.push({ from, to, cls: spec?.class ?? "" });
+    });
+
+    const inlineEntries = entries.filter((e) =>
+      e.cls.includes("cm-md-inline-code"),
+    );
+    expect(inlineEntries).toHaveLength(1);
+    expect(
+      cmState.doc.sliceString(inlineEntries[0].from, inlineEntries[0].to),
+    ).toBe("`inline`");
+
+    const lineEntries = entries.filter((e) =>
+      e.cls.includes("cm-md-code-line"),
+    );
+    expect(lineEntries.map((e) => cmState.doc.lineAt(e.from).number)).toEqual([
+      3, 4, 5, 6, 7,
+    ]);
+    expect(lineEntries[0].cls).toContain("cm-md-code-line-first");
+    expect(lineEntries[1].cls).toContain("cm-md-code-line-middle");
+    // Blank line 5 inside fenced code block gets seamless middle-line background too.
+    expect(lineEntries[2].cls).toContain("cm-md-code-line-middle");
+    expect(lineEntries[3].cls).toContain("cm-md-code-line-middle");
+    expect(lineEntries[4].cls).toContain("cm-md-code-line-last");
   });
 });
 

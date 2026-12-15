@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { isTextSelection } from "@tiptap/core";
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
@@ -21,10 +23,23 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+type BubbleActionKey =
+  | "h1"
+  | "h2"
+  | "h3"
+  | "bulletList"
+  | "orderedList"
+  | "blockquote"
+  | "bold"
+  | "italic"
+  | "strike"
+  | "code";
+
+type TableActionKey = "addRow" | "delRow" | "addCol" | "delCol";
+
 interface EditorAction {
-  key: string;
+  key: BubbleActionKey;
   icon: LucideIcon;
-  label: string;
   isActive: (editor: Editor) => boolean;
   toggle: (editor: Editor) => void;
 }
@@ -33,7 +48,6 @@ const BLOCK_ACTIONS: EditorAction[] = [
   {
     key: "h1",
     icon: Heading1,
-    label: "Heading 1",
     isActive: (editor) => editor.isActive("heading", { level: 1 }),
     toggle: (editor) =>
       editor.chain().focus().toggleHeading({ level: 1 }).run(),
@@ -41,7 +55,6 @@ const BLOCK_ACTIONS: EditorAction[] = [
   {
     key: "h2",
     icon: Heading2,
-    label: "Heading 2",
     isActive: (editor) => editor.isActive("heading", { level: 2 }),
     toggle: (editor) =>
       editor.chain().focus().toggleHeading({ level: 2 }).run(),
@@ -49,7 +62,6 @@ const BLOCK_ACTIONS: EditorAction[] = [
   {
     key: "h3",
     icon: Heading3,
-    label: "Heading 3",
     isActive: (editor) => editor.isActive("heading", { level: 3 }),
     toggle: (editor) =>
       editor.chain().focus().toggleHeading({ level: 3 }).run(),
@@ -57,21 +69,18 @@ const BLOCK_ACTIONS: EditorAction[] = [
   {
     key: "bulletList",
     icon: List,
-    label: "Bullet list",
     isActive: (editor) => editor.isActive("bulletList"),
     toggle: (editor) => editor.chain().focus().toggleBulletList().run(),
   },
   {
     key: "orderedList",
     icon: ListOrdered,
-    label: "Ordered list",
     isActive: (editor) => editor.isActive("orderedList"),
     toggle: (editor) => editor.chain().focus().toggleOrderedList().run(),
   },
   {
     key: "blockquote",
     icon: TextQuote,
-    label: "Blockquote",
     isActive: (editor) => editor.isActive("blockquote"),
     toggle: (editor) => editor.chain().focus().toggleBlockquote().run(),
   },
@@ -81,28 +90,24 @@ const MARK_ACTIONS: EditorAction[] = [
   {
     key: "bold",
     icon: Bold,
-    label: "Bold",
     isActive: (editor) => editor.isActive("bold"),
     toggle: (editor) => editor.chain().focus().toggleBold().run(),
   },
   {
     key: "italic",
     icon: Italic,
-    label: "Italic",
     isActive: (editor) => editor.isActive("italic"),
     toggle: (editor) => editor.chain().focus().toggleItalic().run(),
   },
   {
     key: "strike",
     icon: Strikethrough,
-    label: "Strikethrough",
     isActive: (editor) => editor.isActive("strike"),
     toggle: (editor) => editor.chain().focus().toggleStrike().run(),
   },
   {
     key: "code",
     icon: Code,
-    label: "Inline code",
     isActive: (editor) => editor.isActive("code"),
     toggle: (editor) => editor.chain().focus().toggleCode().run(),
   },
@@ -110,17 +115,19 @@ const MARK_ACTIONS: EditorAction[] = [
 
 function ActionButton({
   action,
+  label,
   active,
   editor,
 }: {
   action: EditorAction;
+  label: string;
   active: boolean;
   editor: Editor;
 }) {
   return (
     <button
       type="button"
-      aria-label={action.label}
+      aria-label={label}
       aria-pressed={active}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => action.toggle(editor)}
@@ -135,36 +142,54 @@ function ActionButton({
 }
 
 const TABLE_ACTIONS: {
-  key: string;
-  label: string;
+  key: TableActionKey;
   run: (e: Editor) => void;
 }[] = [
   {
     key: "addRow",
-    label: "+Row",
     run: (e) => e.chain().focus().addRowAfter().run(),
   },
   {
     key: "delRow",
-    label: "−Row",
     run: (e) => e.chain().focus().deleteRow().run(),
   },
   {
     key: "addCol",
-    label: "+Col",
     run: (e) => e.chain().focus().addColumnAfter().run(),
   },
   {
     key: "delCol",
-    label: "−Col",
     run: (e) => e.chain().focus().deleteColumn().run(),
   },
 ];
 
-export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
+export function MdEditorBubbleMenu({
+  editor,
+  scrollTarget,
+}: {
+  editor: Editor;
+  scrollTarget?: HTMLElement | null;
+}) {
+  const { t } = useTranslation();
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState("");
   const linkOpenRef = useRef(false);
+
+  const floatingOptions = useMemo(
+    () => ({
+      strategy: "fixed" as const,
+      placement: "top" as const,
+      offset: 8,
+      flip: { padding: 12 },
+      shift: { padding: 12 },
+      hide: {
+        strategy: "referenceHidden" as const,
+        ...(scrollTarget ? { boundary: scrollTarget } : {}),
+      },
+      ...(scrollTarget ? { scrollTarget } : {}),
+    }),
+    [scrollTarget],
+  );
 
   useEffect(() => {
     linkOpenRef.current = linkOpen;
@@ -223,21 +248,24 @@ export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
 
   const tableControls = (
     <>
-      {TABLE_ACTIONS.map((action) => (
-        <button
-          key={action.key}
-          type="button"
-          aria-label={action.label}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => action.run(editor)}
-          className="rounded-md px-1.5 py-1 text-xs hover:bg-accent hover:text-accent-foreground"
-        >
-          {action.label}
-        </button>
-      ))}
+      {TABLE_ACTIONS.map((action) => {
+        const label = t(`editor.bubbleMenu.${action.key}`);
+        return (
+          <button
+            key={action.key}
+            type="button"
+            aria-label={label}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => action.run(editor)}
+            className="rounded-md px-1.5 py-1 text-xs hover:bg-accent hover:text-accent-foreground"
+          >
+            {label}
+          </button>
+        );
+      })}
       <button
         type="button"
-        aria-label="Delete table"
+        aria-label={t("editor.bubbleMenu.deleteTable")}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => editor.chain().focus().deleteTable().run()}
         className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
@@ -250,14 +278,22 @@ export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
   return (
     <BubbleMenu
       editor={editor}
-      shouldShow={({ editor }) =>
-        editor.isEditable &&
-        !editor.isActive("codeBlock") &&
-        (linkOpenRef.current ||
-          !editor.state.selection.empty ||
-          editor.isActive("table"))
-      }
-      className="flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+      appendTo={() => document.body}
+      resizeDelay={0}
+      options={floatingOptions}
+      shouldShow={({ editor, state, from, to }) => {
+        if (!editor.isEditable || editor.isActive("codeBlock")) {
+          return false;
+        }
+        if (linkOpenRef.current || editor.isActive("table")) {
+          return true;
+        }
+        if (!isTextSelection(state.selection) || state.selection.empty) {
+          return false;
+        }
+        return state.doc.textBetween(from, to).trim().length > 0;
+      }}
+      className="print-hide z-50 flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
     >
       {state.table && state.selectionEmpty && !linkOpen ? (
         tableControls
@@ -289,7 +325,7 @@ export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
           />
           <button
             type="button"
-            aria-label="Apply link"
+            aria-label={t("editor.bubbleMenu.applyLink")}
             onClick={applyLink}
             className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
           >
@@ -297,7 +333,7 @@ export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
           </button>
           <button
             type="button"
-            aria-label="Remove link"
+            aria-label={t("editor.bubbleMenu.removeLink")}
             onClick={removeLink}
             className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
           >
@@ -310,6 +346,7 @@ export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
             <ActionButton
               key={action.key}
               action={action}
+              label={t(`editor.bubbleMenu.${action.key}`)}
               active={state.blocks[index]}
               editor={editor}
             />
@@ -319,6 +356,7 @@ export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
             <ActionButton
               key={action.key}
               action={action}
+              label={t(`editor.bubbleMenu.${action.key}`)}
               active={state.marks[index]}
               editor={editor}
             />
@@ -326,7 +364,7 @@ export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
           <div className="mx-0.5 h-5 w-px bg-border" />
           <button
             type="button"
-            aria-label="Edit link"
+            aria-label={t("editor.bubbleMenu.editLink")}
             aria-pressed={state.link}
             onMouseDown={(event) => event.preventDefault()}
             onClick={openLinkInput}
@@ -339,7 +377,7 @@ export function MdEditorBubbleMenu({ editor }: { editor: Editor }) {
           </button>
           <button
             type="button"
-            aria-label="Clear formatting"
+            aria-label={t("editor.bubbleMenu.clearFormatting")}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => editor.chain().focus().unsetAllMarks().run()}
             className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"

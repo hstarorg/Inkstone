@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { InputRule } from "@tiptap/core";
 import {
@@ -23,6 +24,7 @@ import { TaskItem, TaskList } from "@tiptap/extension-list";
 import NodeRange from "@tiptap/extension-node-range";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import { GripVertical, X } from "lucide-react";
+import { i18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import {
   createAssetImage,
@@ -58,7 +60,9 @@ const CodeBlock = CodeBlockLowlight.extend({
     };
   },
   addNodeView() {
-    return ReactNodeViewRenderer(CodeBlockView);
+    return ReactNodeViewRenderer(CodeBlockView, {
+      contentDOMElementTag: "code",
+    });
   },
   addProseMirrorPlugins() {
     const parentPlugins = (this.parent?.() ?? []).filter(
@@ -140,6 +144,7 @@ function StatsBadge({
   editor: Editor;
   readingMinutes?: number;
 }) {
+  const { t } = useTranslation();
   const { words, characters } = useEditorState({
     editor,
     selector: ({ editor }) => ({
@@ -150,13 +155,13 @@ function StatsBadge({
 
   return (
     <div className="print-hide pointer-events-none absolute right-4 bottom-2.5 z-20 flex items-center gap-2 rounded-md bg-background/85 px-2 py-0.5 text-[11px] text-muted-foreground backdrop-blur-xs">
-      <span>{words} words</span>
+      <span>{t("editor.stats.words", { count: words })}</span>
       <span className="opacity-40">·</span>
-      <span>{characters} chars</span>
+      <span>{t("editor.stats.chars", { count: characters })}</span>
       {readingMinutes !== undefined && readingMinutes > 0 && (
         <>
           <span className="opacity-40">·</span>
-          <span>{readingMinutes} min read</span>
+          <span>{t("editor.stats.minRead", { count: readingMinutes })}</span>
         </>
       )}
     </div>
@@ -173,7 +178,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       onActiveHeadingChange,
       editable = true,
       autofocus = false,
-      placeholder = "Start writing, or type / for blocks…",
+      placeholder,
       showStats = true,
       smartTypography = true,
       autoCjkSpacing = false,
@@ -189,12 +194,15 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     },
     ref,
   ) {
+    const { t, i18n: activeI18n } = useTranslation();
     const [searchOpen, setSearchOpen] = useState(false);
     const [lightbox, setLightbox] = useState<{
       src: string;
       alt: string;
     } | null>(null);
-    const scrollContainerRef = useRef<HTMLDivElement>(null);
+    const [scrollContainer, setScrollContainer] =
+      useState<HTMLDivElement | null>(null);
+    const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const lastExternalRevisionRef = useRef(externalRevision);
     const suppressingUpdateRef = useRef(false);
     const onChangeRef = useRef(onChange);
@@ -235,7 +243,9 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         TaskItem.configure({ nested: true }),
         ToggleableTypography,
         CjkAutoSpacing.configure({ enabled: autoCjkSpacing }),
-        Placeholder.configure({ placeholder }),
+        Placeholder.configure({
+          placeholder: () => placeholder ?? i18n.t("editor.placeholder"),
+        }),
         CharacterCount,
         Search,
         FocusMode,
@@ -311,6 +321,12 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       if (!editor || editor.isDestroyed) return;
       editor.setEditable(editable, false);
     }, [editor, editable]);
+
+    // Refresh Placeholder decorations in place when the UI language or placeholder prop changes.
+    useEffect(() => {
+      if (!editor || editor.isDestroyed) return;
+      editor.view.dispatch(editor.state.tr.setMeta("addToHistory", false));
+    }, [editor, activeI18n.language, placeholder]);
 
     // Sync runtime writing preference toggles directly via commands without remounting.
     useEffect(() => {
@@ -455,7 +471,9 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           className,
         )}
       >
-        {editor && editable && <MdEditorBubbleMenu editor={editor} />}
+        {editor && editable && (
+          <MdEditorBubbleMenu editor={editor} scrollTarget={scrollContainer} />
+        )}
         {editor && editable && (
           <DragHandle editor={editor}>
             <div className="print-hide mr-1 cursor-grab rounded-md p-0.5 text-popover-foreground/40 hover:bg-accent hover:text-accent-foreground">
@@ -474,11 +492,16 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           />
         )}
         <div
-          ref={scrollContainerRef}
+          ref={(node) => {
+            scrollContainerRef.current = node;
+            if (node !== scrollContainer) {
+              setScrollContainer(node);
+            }
+          }}
           className="min-h-0 flex-1 overflow-y-auto"
         >
           {topSlot}
-          <EditorContent editor={editor} />
+          <EditorContent editor={editor} className="relative" />
         </div>
         {editor && showStats && (
           <StatsBadge editor={editor} readingMinutes={readingMinutes} />
@@ -490,7 +513,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           >
             <button
               type="button"
-              aria-label="Close image preview"
+              aria-label={t("editor.closeImagePreview")}
               onClick={() => setLightbox(null)}
               className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
             >

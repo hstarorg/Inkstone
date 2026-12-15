@@ -203,6 +203,7 @@ describe("UpdaterController", () => {
     expect(handle.installSpy).not.toHaveBeenCalled();
     expect(deps.relaunchSpy).not.toHaveBeenCalled();
     expect(controller.getState().status).toBe("available");
+    expect(controller.getState().fallbackToDownload).toBe(false);
     expect(controller.getState().error).toMatch(/conflict/i);
 
     // After the user resolves the conflict, retry installs immediately without downloading again.
@@ -214,6 +215,35 @@ describe("UpdaterController", () => {
     expect(handle.downloadSpy).toHaveBeenCalledTimes(1);
     expect(handle.installSpy).toHaveBeenCalledTimes(1);
     expect(deps.relaunchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to GitHub Release download when in-place install fails", async () => {
+    const handle = createFakeHandle({
+      install: async () => {
+        throw new Error("Permission denied replacing app bundle");
+      },
+    });
+    const deps = createDeps(
+      {
+        currentVersion: "0.1.0",
+        mode: "install",
+        releaseUrl: RELEASES_LATEST_URL,
+      },
+      { checkUpdate: async () => handle },
+    );
+    const controller = new UpdaterController(deps);
+
+    await controller.checkForUpdates({ silent: true });
+    expect(controller.getState().fallbackToDownload).toBe(false);
+
+    await controller.installAndRelaunch(createGate());
+    expect(controller.getState().status).toBe("available");
+    expect(controller.getState().fallbackToDownload).toBe(true);
+    expect(controller.getState().error).toContain("Permission denied");
+    expect(deps.relaunchSpy).not.toHaveBeenCalled();
+
+    await controller.openReleasePage();
+    expect(deps.openUrlSpy).toHaveBeenCalledWith(RELEASES_LATEST_URL);
   });
 
   it("blocks install if pending saves still remain dirty after flush", async () => {

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -12,6 +13,7 @@ export function CodeBlockView({
   updateAttributes,
   extension,
 }: ReactNodeViewProps) {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const languages = useMemo(
@@ -44,7 +46,11 @@ export function CodeBlockView({
           <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}
-            aria-label={collapsed ? "Expand code block" : "Collapse code block"}
+            aria-label={
+              collapsed
+                ? t("editor.codeBlock.expand")
+                : t("editor.codeBlock.collapse")
+            }
             aria-expanded={!collapsed}
             className="code-block-fold"
           >
@@ -57,7 +63,7 @@ export function CodeBlockView({
           {editor.isEditable ? (
             <select
               value={language || "auto"}
-              aria-label="Code language"
+              aria-label={t("editor.codeBlock.languageAriaLabel")}
               onChange={(event) =>
                 updateAttributes({
                   language:
@@ -65,7 +71,7 @@ export function CodeBlockView({
                 })
               }
             >
-              <option value="auto">plain</option>
+              <option value="auto">{t("editor.codeBlock.plain")}</option>
               {isCustomLanguage && <option value={language}>{language}</option>}
               {languages.map((lang) => (
                 <option key={lang} value={lang}>
@@ -74,23 +80,27 @@ export function CodeBlockView({
               ))}
             </select>
           ) : (
-            <span className="code-block-lang">{language || "plain"}</span>
+            <span className="code-block-lang">
+              {language || t("editor.codeBlock.plain")}
+            </span>
           )}
           {collapsed && (
             <span className="code-block-line-count">
-              {lineCount} {lineCount === 1 ? "line" : "lines"}
+              {lineCount === 1
+                ? t("editor.codeBlock.lineOne")
+                : t("editor.codeBlock.lineMany", { count: lineCount })}
             </span>
           )}
         </div>
         <button
           type="button"
           onClick={copyCode}
-          aria-label="Copy code"
-          title="Copy code"
+          aria-label={t("editor.codeBlock.copy")}
+          title={t("editor.codeBlock.copy")}
           className="code-block-copy"
         >
           {copied ? (
-            <Check className="size-3.5 text-emerald-400" />
+            <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
           ) : (
             <Copy className="size-3.5" />
           )}
@@ -106,9 +116,13 @@ export function CodeBlockView({
             <span key={idx}>{idx + 1}</span>
           ))}
         </div>
-        <pre spellCheck={false}>
-          <NodeViewContent<"code"> as="code" />
-        </pre>
+        <div className="code-block-scroll">
+          <NodeViewContent<"pre">
+            as="pre"
+            spellCheck={false}
+            style={{ whiteSpace: "pre" }}
+          />
+        </div>
       </div>
     </NodeViewWrapper>
   );

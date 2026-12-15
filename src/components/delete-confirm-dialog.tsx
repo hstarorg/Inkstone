@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { AlertTriangle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -9,17 +10,6 @@ export interface DeleteTarget {
   nestedNoteCount: number;
   nestedFolderCount: number;
   hasUnsavedChanges: boolean;
-}
-
-function formatFolderSummary(notes: number, folders: number): string {
-  const parts: string[] = [];
-  if (notes > 0) {
-    parts.push(`${notes} ${notes === 1 ? "note" : "notes"}`);
-  }
-  if (folders > 0) {
-    parts.push(`${folders} ${folders === 1 ? "subfolder" : "subfolders"}`);
-  }
-  return parts.join(" and ");
 }
 
 export function DeleteConfirmDialog({
@@ -33,6 +23,7 @@ export function DeleteConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation();
   const [typedName, setTypedName] = useState("");
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -63,10 +54,27 @@ export function DeleteConfirmDialog({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [deleting, onCancel]);
 
-  const folderSummary = formatFolderSummary(
-    target.nestedNoteCount,
-    target.nestedFolderCount,
-  );
+  const notesLabel =
+    target.nestedNoteCount === 0
+      ? ""
+      : target.nestedNoteCount === 1
+        ? t("dialogs.delete.noteOne")
+        : t("dialogs.delete.noteMany", { count: target.nestedNoteCount });
+  const foldersLabel =
+    target.nestedFolderCount === 0
+      ? ""
+      : target.nestedFolderCount === 1
+        ? t("dialogs.delete.subfolderOne")
+        : t("dialogs.delete.subfolderMany", {
+            count: target.nestedFolderCount,
+          });
+  const folderSummary =
+    notesLabel && foldersLabel
+      ? t("dialogs.delete.listJoin", {
+          notes: notesLabel,
+          folders: foldersLabel,
+        })
+      : notesLabel || foldersLabel;
 
   return (
     <div
@@ -93,14 +101,17 @@ export function DeleteConfirmDialog({
                 id="delete-confirm-title"
                 className="text-sm font-semibold text-foreground"
               >
-                Move {target.isFolder ? "folder" : "note"} to Trash?
+                {target.isFolder
+                  ? t("dialogs.delete.titleFolder")
+                  : t("dialogs.delete.titleNote")}
               </h2>
               <p
                 id="delete-confirm-desc"
                 className="text-xs leading-relaxed text-muted-foreground"
               >
-                This {target.isFolder ? "folder" : "note"} will be moved to your
-                system Trash and can be restored anytime.
+                {target.isFolder
+                  ? t("dialogs.delete.descriptionFolder")
+                  : t("dialogs.delete.descriptionNote")}
               </p>
             </div>
           </div>
@@ -113,7 +124,8 @@ export function DeleteConfirmDialog({
             <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
               <span>
-                This folder contains <strong>{folderSummary}</strong>.
+                {t("dialogs.delete.containsPrefix")}{" "}
+                <strong>{folderSummary}</strong>.
               </span>
             </div>
           )}
@@ -122,9 +134,9 @@ export function DeleteConfirmDialog({
             <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
               <span>
-                Unsaved edits in{" "}
-                {target.isFolder ? "notes inside this folder" : "this note"}{" "}
-                will be discarded.
+                {target.isFolder
+                  ? t("dialogs.delete.unsavedFolder")
+                  : t("dialogs.delete.unsavedNote")}
               </span>
             </div>
           )}
@@ -135,11 +147,11 @@ export function DeleteConfirmDialog({
                 htmlFor="delete-confirm-folder-input"
                 className="block text-xs text-muted-foreground"
               >
-                Type{" "}
+                {t("dialogs.delete.typeToConfirmBefore")}{" "}
                 <span className="font-mono font-medium text-foreground">
                   {target.displayName}
                 </span>{" "}
-                to confirm
+                {t("dialogs.delete.typeToConfirmAfter")}
               </label>
               <input
                 id="delete-confirm-folder-input"
@@ -176,7 +188,7 @@ export function DeleteConfirmDialog({
             disabled={deleting}
             onClick={onCancel}
           >
-            Cancel
+            {t("common.cancel")}
           </Button>
           <Button
             type="button"
@@ -185,7 +197,7 @@ export function DeleteConfirmDialog({
             disabled={!canConfirm}
             onClick={onConfirm}
           >
-            {deleting ? "Moving…" : "Move to Trash"}
+            {deleting ? t("common.moving") : t("common.moveToTrash")}
           </Button>
         </div>
       </div>

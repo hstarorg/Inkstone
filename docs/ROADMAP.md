@@ -91,8 +91,7 @@
 > 目标：打造干净克制、顺手耐看的桌面 Markdown 读写工作台。
 
 - [x] **目录树侧栏**：文件夹折叠/展开、当前文件高亮与自动定位、新建文件/文件夹、内联重命名、移动、删除进回收站、侧栏收起
-- [x] **独立阅读模式（Reading View）**：一键（及快捷键）在「编辑模式」与「阅读模式」之间切换；阅读模式采用专注长文排版（克制的行宽、行高、标题层次、代码复制按钮、图片点击灯箱预览、任务列表可勾选或纯只读、零误触编辑）
-- [x] **源码视图切换（Source Mode）**：支持临时切至纯文本 Markdown 源码查看与编辑（排查复杂语法或直接编辑原始 Markdown）
+- [x] **所见即所得 / 源码 双视图与只读锁（WYSIWYG / Source + Read-only Lock）**：收敛为「所见即所得（默认）」与「纯文本 Markdown 源码」两套核心视图（`Cmd/Ctrl+/` 一键互切，排查复杂语法或直接编辑原始 Markdown/Frontmatter）；配套零排版跳动的轻量「只读锁定（Lock）」（`Cmd/Ctrl+Shift+L` / `Cmd/Ctrl+E`），锁定时全面拦截双视图误触输入，并支持单击直达链接与图片点击灯箱预览
 - [x] **文档大纲面板（Outline）**：实时提取标题层级、阅读/编辑滚动跟随高亮、点击平滑跳转
 - [x] **写作体验打磨**：复用并精修 Slash 菜单（含中文/拼音别名）、气泡工具栏、代码块语言选择与高亮、查找替换（Cmd/Ctrl+F）、聚焦/打字机模式、字数与预计阅读时长统计
 - [x] **Cmd/Ctrl+K 快速跳转与全文搜索**：融合「按文件名快速打开」与「全文内容检索」，支持高亮片段预览与纯键盘导航
@@ -101,7 +100,7 @@
 - [x] **写作细节与偏好配置（`Cmd/Ctrl+,`）**：字号/行距/页宽实时调节、智能标点开关、中英文自动加空格开关（IME 合成安全）与一键格式化、Slash 菜单开关、字数统计开关、代码块行号与折叠开关、最小 Diff 保真开关，以及「复制为富文本」「打印/导出 PDF」实用菜单
 - [x] 全部 UI 文案统一规范英文
 
-**验收**：把 10 篇真实长篇技术/个人笔记目录直接打开，在阅读模式、编辑模式、源码模式间自由切换，排版清晰、无格式抖动、外部 AI 改写文件后无缝刷新。
+**验收**：把 10 篇真实长篇技术/个人笔记目录直接打开，在所见即所得视图、源码视图与只读锁定间自由切换，排版清晰、零位移无格式抖动、外部 AI 改写文件后无缝刷新。
 
 ### R6 · Git 版本控制与备份机制
 
@@ -122,11 +121,11 @@
 - [ ] 产物范围：macOS dmg（无 Apple Developer 账号前暂未签名/公证，后续补齐）、Windows NSIS（暂不买代码签名证书，接受 SmartScreen "未知发布者" 提示先上线）、Linux AppImage + deb
 - [ ] 开启 `bundle.createUpdaterArtifacts: true`，使用官方 `tauri-apps/tauri-action` 自动执行 minisign 签名并汇总生成 `latest.json` 上传至 GitHub Release
 
-**R7.2 · 自动更新（Windows / Linux AppImage 自更新，macOS / `.deb` 新版本提醒）**
+**R7.2 · 自动更新（全桌面平台优先就地安装，失败自动降级下载）**
 
 - [ ] **密钥与配置**：生成 minisign 密钥对（私钥仅存 GitHub Actions Secret 绝不入库，公钥写入 `tauri.conf.json` 的 `plugins.updater.pubkey`）；接入 `tauri-plugin-updater` + `tauri-plugin-process`，配置 `plugins.updater.endpoints` 与 `capabilities/default.json` 权限（`updater:default`、`process:default`）
 - [ ] **检查与交互策略**：启动后静默请求一次更新清单（离线/网络失败静默忽略，不弹报错），并在应用内提供手动 "Check for updates" 入口；发现新版本以非侵入提示条展示（不打断阅读或编辑），由用户主动点击触发
-- [ ] **分平台兜底**：Windows 与 Linux AppImage 支持应用内下载、校验并重启安装；macOS 与非 AppImage 的 Linux 安装包（如 `.deb`，通过运行环境识别）降级为提示新版本并一键跳转 GitHub Release 下载页
+- [ ] **优先安装 + 失败兜底**：macOS / Windows / Linux 统一优先尝试应用内下载、验签并重启安装；若下载、验签或安装因权限/签名/系统限制失败，自动展示错误并降级提供一键跳转 GitHub Release 下载页（同时保留重试按钮）
 - [ ] **重启前数据保护**：点击"更新并重启"后不得绕开数据保护——若当前文档处于外部修改冲突态（`conflict`）则阻止重启并提示先处理冲突；否则必须先执行 `flushPendingSave()` 将防抖中的脏编辑落盘且确认成功后才调用 `relaunch()`
 - [ ] **端到端验证**：跑通一次真实版本跳变（旧版 build 指向真实 GitHub Release，验证检测 → 下载 → 签名校验 → 落盘保护 → 重启全流程）
 
@@ -169,7 +168,7 @@
 4. 裁剪范围：彻底移除静态加密（M5）与 Plait 画布（M3）
 5. 版本控制与备份：基于标准 Git（历史、Diff、自动快照、远端仓库备份）
 6. 技术底座：Tauri 2 + React 19 + TS + Vite + Tailwind v4 + shadcn/ui，MIT License，macOS 一等公民
-7. 自动更新与签名策略：基于 GitHub Release + Tauri updater（minisign）；当前仅 Windows / Linux AppImage 启用就地自更新，macOS（无 Apple 账号前）与 `.deb` 降级为新版本提醒 + 跳转下载；Windows 暂不采购代码签名证书
+7. 自动更新与签名策略：基于 GitHub Release + Tauri updater（minisign）；macOS / Windows / Linux 全桌面平台统一优先尝试应用内下载验签并重启安装，遇到权限或未公证拦截等失败时自动降级展示错误并提供一键跳转 GitHub Release 下载页；Windows 暂不采购代码签名证书
 8. 优先级收敛：双链/标签/Mermaid/KaTeX（原 R5）后移至低优先级可选扩展，主线优先推进 Git 版本控制与发布打磨
 
 ## 待决策

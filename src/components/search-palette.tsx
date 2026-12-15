@@ -1,21 +1,28 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { FileText, SearchIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { vaultApi, type SearchHit } from "@/lib/vault";
 
 export function SearchPalette({
+  initialHits,
   onOpen,
   onClose,
 }: {
+  initialHits: SearchHit[];
   onOpen: (path: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [queryHits, setQueryHits] = useState<SearchHit[]>([]);
   const [selected, setSelected] = useState(0);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeqRef = useRef(0);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const trimmedQuery = query.trim();
+  const hits = trimmedQuery ? queryHits : initialHits;
 
   useEffect(() => {
     itemRefs.current[selected]?.scrollIntoView({ block: "nearest" });
@@ -24,26 +31,28 @@ export function SearchPalette({
   useEffect(() => {
     if (debounce.current) clearTimeout(debounce.current);
     const seq = ++requestSeqRef.current;
+    if (!trimmedQuery) {
+      return;
+    }
     let cancelled = false;
-    const delay = query.trim() ? 80 : 0;
     debounce.current = setTimeout(() => {
       vaultApi
         .searchDocs(query, 30)
         .then((results) => {
           if (cancelled || seq !== requestSeqRef.current) return;
-          setHits(results);
+          setQueryHits(results);
           setSelected(0);
         })
         .catch(() => {
           if (cancelled || seq !== requestSeqRef.current) return;
-          setHits([]);
+          setQueryHits([]);
         });
-    }, delay);
+    }, 80);
     return () => {
       cancelled = true;
       if (debounce.current) clearTimeout(debounce.current);
     };
-  }, [query]);
+  }, [query, trimmedQuery]);
 
   const openHit = (hit: SearchHit | undefined) => {
     if (!hit) return;
@@ -75,7 +84,7 @@ export function SearchPalette({
 
   return (
     <div
-      className="print-hide fixed inset-0 z-[60] flex items-start justify-center bg-black/30 pt-[14vh] backdrop-blur-[1px]"
+      className="print-hide fixed inset-0 z-[60] flex items-start justify-center bg-black/25 pt-[14vh]"
       onMouseDown={onClose}
     >
       <div
@@ -88,8 +97,14 @@ export function SearchPalette({
           <input
             autoFocus
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Find a note or search full text…"
+            onChange={(event) => {
+              const next = event.target.value;
+              setQuery(next);
+              if (!next.trim()) {
+                setSelected(0);
+              }
+            }}
+            placeholder={t("search.placeholder")}
             className="h-11 flex-1 bg-transparent text-sm focus:outline-none"
           />
           <kbd className="rounded border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
@@ -99,9 +114,7 @@ export function SearchPalette({
         <div className="max-h-96 overflow-y-auto p-1.5">
           {hits.length === 0 ? (
             <p className="px-3 py-8 text-center text-sm text-muted-foreground">
-              {query.trim()
-                ? "No matching notes found"
-                : "No Markdown files in this folder yet"}
+              {query.trim() ? t("search.noMatches") : t("search.emptyVault")}
             </p>
           ) : (
             hits.map((hit, index) => (

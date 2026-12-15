@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -18,15 +19,12 @@ import {
   type CalloutVariant,
 } from "./callout-variants";
 
-const VARIANT_META: Record<
-  CalloutVariant,
-  { icon: LucideIcon; label: string }
-> = {
-  note: { icon: Info, label: "Note" },
-  tip: { icon: Lightbulb, label: "Tip" },
-  important: { icon: MessageSquareWarning, label: "Important" },
-  warning: { icon: TriangleAlert, label: "Warning" },
-  caution: { icon: Flame, label: "Caution" },
+const VARIANT_ICONS: Record<CalloutVariant, LucideIcon> = {
+  note: Info,
+  tip: Lightbulb,
+  important: MessageSquareWarning,
+  warning: TriangleAlert,
+  caution: Flame,
 };
 
 export function CalloutView({
@@ -34,9 +32,11 @@ export function CalloutView({
   editor,
   updateAttributes,
 }: ReactNodeViewProps) {
+  const { t } = useTranslation();
   const raw = String(node.attrs.variant ?? "note");
   const variant: CalloutVariant = isCalloutVariant(raw) ? raw : "note";
-  const { icon: Icon, label } = VARIANT_META[variant];
+  const Icon = VARIANT_ICONS[variant];
+  const label = t(`editor.callout.variants.${variant}`);
 
   const cycleVariant = () => {
     if (!editor.isEditable) return;
@@ -52,9 +52,9 @@ export function CalloutView({
         contentEditable={false}
         onClick={cycleVariant}
         disabled={!editor.isEditable}
-        aria-label={`Alert: ${label}`}
+        aria-label={t("editor.callout.ariaLabel", { label })}
         title={
-          editor.isEditable ? `${label} — click to cycle alert type` : label
+          editor.isEditable ? t("editor.callout.cycleTitle", { label }) : label
         }
         className="callout-header"
       >

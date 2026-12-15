@@ -1,0 +1,352 @@
+{
+  "common": {
+    "cancel": "取消",
+    "close": "关闭",
+    "dismiss": "关闭",
+    "retry": "重试",
+    "done": "完成",
+    "rename": "重命名",
+    "download": "下载",
+    "tryAgain": "重试",
+    "moveToTrash": "移至废纸篓",
+    "moving": "正在移动…"
+  },
+  "errorBoundary": {
+    "defaultTitle": "出现异常",
+    "defaultDescription": "当前视图发生了意外的渲染错误。",
+    "appTitle": "Inkstone 遇到错误",
+    "appDescription": "发生意外错误，导致工作区无法正常渲染。",
+    "reloadWindow": "重新加载窗口",
+    "noteTitle": "无法渲染此笔记",
+    "noteDescription": "其他已打开的标签页不受影响。可尝试切换到源码模式检查原始 Markdown。",
+    "openInSource": "在源码模式打开",
+    "outlineTitle": "大纲不可用",
+    "outlineDescription": "无法渲染此笔记的标题大纲。"
+  },
+  "app": {
+    "brand": "Inkstone",
+    "welcomeTagline": "打开任意包含 Markdown 文件的文件夹。零隐藏文件侵入，纯粹的阅读与写作体验，原生契合 Git 与 AI 工具。",
+    "openFolder": "打开文件夹",
+    "recentFolders": "最近打开的文件夹",
+    "couldNotOpenFolder": "无法打开文件夹：{{detail}}",
+    "movedToTrashToast": "已将“{{name}}”移至废纸篓",
+    "noActiveDocument": "当前没有打开的文档",
+    "emptyStateTitle": "选择一篇笔记，或新建一篇",
+    "emptyStateHint": "按 {{shortcut}} 搜索所有 Markdown 文件",
+    "newNote": "新建笔记",
+    "newNoteShortcut": "新建笔记 (Cmd/Ctrl+N)",
+    "newFolder": "新建文件夹",
+    "collapseAllFolders": "折叠全部文件夹",
+    "searchNotes": "搜索笔记…",
+    "resizeSidebar": "调整侧边栏宽度",
+    "resizeSidebarTitle": "拖动调整侧边栏宽度（双击重置）",
+    "toggleSidebar": "切换侧边栏",
+    "toggleSidebarShortcut": "切换侧边栏 (Cmd/Ctrl+\\)",
+    "unsavedChanges": "有未保存的更改",
+    "viewMode": "视图模式",
+    "edit": "编辑",
+    "editViewTitle": "所见即所得视图 (Cmd/Ctrl+/)",
+    "source": "源码",
+    "sourceViewTitle": "原始 Markdown 源码 (Cmd/Ctrl+/)",
+    "lockNote": "锁定只读",
+    "unlockNote": "解除锁定",
+    "lockNoteShortcut": "锁定笔记防误触 (Cmd/Ctrl+Shift+L)",
+    "unlockNoteShortcut": "解除只读锁定 (Cmd/Ctrl+Shift+L)",
+    "locked": "已锁定",
+    "unlocked": "锁定",
+    "toggleOutline": "切换大纲",
+    "toggleOutlineShortcut": "切换大纲 (Cmd/Ctrl+Shift+O)",
+    "expandEditor": "展开编辑区",
+    "expandEditorShortcut": "展开编辑区 (Cmd/Ctrl+Shift+Enter)",
+    "preferences": "偏好设置",
+    "preferencesShortcut": "偏好设置 (Cmd/Ctrl+,)",
+    "focus": "专注",
+    "focusShortcut": "打字机与专注模式 (Cmd/Ctrl+Shift+T)",
+    "exit": "退出",
+    "exitExpandedShortcut": "退出展开模式 (Esc)",
+    "conflictBanner": "此文件在你存在未保存编辑时于 Inkstone 外部被修改。",
+    "reloadFromDisk": "从磁盘重新加载",
+    "keepMyEdits": "保留我的更改",
+    "confirmQuitConflictOne": "{{names}} 存在未解决的外部修改。仍要退出并放弃未保存的更改吗？",
+    "confirmQuitConflictMany": "{{names}} 存在未解决的外部修改。仍要退出并放弃未保存的更改吗？",
+    "confirmQuitSaveFailed": "{{names}} 无法保存到磁盘。仍要退出并放弃未保存的更改吗？",
+    "confirmCloseTabConflict": "“{{name}}”存在未解决的外部修改。关闭标签页并放弃未保存的更改吗？",
+    "confirmCloseTabSaveFailed": "“{{name}}”无法保存到磁盘。关闭标签页并放弃未保存的更改吗？",
+    "confirmSwitchVaultConflictOne": "当前有 1 篇打开的笔记存在未解决的外部修改。切换文件夹并放弃未保存的更改吗？",
+    "confirmSwitchVaultConflictMany": "当前有 {{count}} 篇打开的笔记存在未解决的外部修改。切换文件夹并放弃未保存的更改吗？",
+    "confirmSwitchVaultSaveFailedOne": "当前有 1 篇打开的笔记无法保存到磁盘。切换文件夹并放弃未保存的更改吗？",
+    "confirmSwitchVaultSaveFailedMany": "当前有 {{count}} 篇打开的笔记无法保存到磁盘。切换文件夹并放弃未保存的更改吗？"
+  },
+  "vault": {
+    "recentFolders": "最近打开的文件夹",
+    "openAnotherFolder": "打开其他文件夹…",
+    "revealInFinder": "在访达中显示文件夹",
+    "revealInExplorer": "在资源管理器中显示文件夹",
+    "revealInFileManager": "在文件管理器中显示文件夹"
+  },
+  "fileTree": {
+    "folderNamePlaceholder": "文件夹名称…",
+    "noteNamePlaceholder": "笔记名称…",
+    "empty": "暂无 Markdown 笔记",
+    "newNote": "新建笔记",
+    "newFolder": "新建文件夹",
+    "newSubfolder": "新建子文件夹",
+    "copyRelativePath": "复制相对路径",
+    "revealInFinder": "在访达中显示",
+    "revealInExplorer": "在资源管理器中显示",
+    "revealInFileManager": "在文件管理器中显示"
+  },
+  "tabs": {
+    "openNotes": "已打开的笔记",
+    "externalConflict": "外部修改冲突",
+    "unsavedChanges": "未保存的更改",
+    "closeTab": "关闭 {{name}}"
+  },
+  "frontmatter": {
+    "properties": "属性",
+    "propertiesWithCount": "属性 ({{count}})",
+    "invalidYamlBadge": "无效 YAML（原样保留）",
+    "editInSource": "在源码中编辑",
+    "invalidYamlDescription": "无法解析 YAML Frontmatter（{{error}}）。磁盘上的原始内容已完整保留，可切换到源码模式直接编辑。",
+    "emptyBlock": "空的 YAML Frontmatter 区块。"
+  },
+  "noteActions": {
+    "ariaLabel": "笔记操作",
+    "title": "复制、排版与导出",
+    "typewriterFocus": "打字机与专注模式",
+    "copyRichText": "复制为富文本",
+    "copiedRichText": "已复制富文本",
+    "copyMarkdown": "复制为 Markdown",
+    "copiedMarkdown": "已复制 Markdown",
+    "formatCjkSpacing": "中英文自动加空格",
+    "formattedCjkSpacing": "已优化中英文间距",
+    "printPdf": "打印 / 导出 PDF…"
+  },
+  "outline": {
+    "title": "大纲",
+    "empty": "此笔记暂无标题"
+  },
+  "search": {
+    "placeholder": "查找笔记或全文搜索…",
+    "noMatches": "未找到匹配的笔记",
+    "emptyVault": "当前文件夹暂无 Markdown 文件"
+  },
+  "theme": {
+    "buttonAriaLabel": "外观主题：{{name}}",
+    "buttonTitle": "主题：{{name}}",
+    "dialogLabel": "主题选择器",
+    "heading": "纸墨主题",
+    "followSystem": "跟随系统",
+    "presets": {
+      "xuan": {
+        "name": "宣纸",
+        "subtitle": "温润米白"
+      },
+      "porcelain": {
+        "name": "青瓷",
+        "subtitle": "清透日光"
+      },
+      "slate": {
+        "name": "砚台",
+        "subtitle": "沉静石板"
+      },
+      "sumi": {
+        "name": "松烟",
+        "subtitle": "暖调墨黑"
+      }
+    }
+  },
+  "settings": {
+    "title": "偏好设置",
+    "closeAriaLabel": "关闭偏好设置",
+    "general": {
+      "section": "通用",
+      "language": "语言"
+    },
+    "typography": {
+      "section": "排版",
+      "fontSize": "字号",
+      "lineSpacing": "行距",
+      "lineHeight": {
+        "compact": "紧凑",
+        "comfortable": "标准",
+        "relaxed": "宽松"
+      },
+      "pageWidth": "页宽",
+      "pageWidthOptions": {
+        "narrow": "较窄",
+        "standard": "标准",
+        "wide": "较宽",
+        "full": "全宽"
+      }
+    },
+    "writing": {
+      "section": "写作",
+      "smartTypography": "智能标点",
+      "smartTypographyDesc": "输入时自动转换弯引号、破折号与省略号",
+      "autoCjkSpacing": "中英文自动空格",
+      "autoCjkSpacingDesc": "在中文与英文/数字之间自动插入空格",
+      "slashMenu": "斜杠命令菜单",
+      "slashMenuDesc": "输入 / 时打开内容块插入面板",
+      "typewriterFocus": "打字机与专注模式",
+      "typewriterFocusDesc": "淡化周围段落并保持当前行居中",
+      "showStats": "字数与阅读时长",
+      "showStatsDesc": "在右下角实时显示文档统计信息"
+    },
+    "codeAndMarkdown": {
+      "section": "代码块与 Markdown",
+      "codeLineNumbers": "代码块行号",
+      "codeLineNumbersDesc": "在围栏代码块左侧显示行号栏",
+      "collapsibleCodeBlocks": "可折叠代码块",
+      "collapsibleCodeBlocksDesc": "允许在原地折叠较长的代码块",
+      "preserveUntouchedBlocks": "最小 Diff 保留",
+      "preserveUntouchedBlocksDesc": "原样保留未编辑的段落，保持 Git 变更干净"
+    },
+    "updates": {
+      "section": "更新",
+      "checking": "正在检查 GitHub Releases…",
+      "downloading": "正在下载 v{{version}}…",
+      "installing": "正在安装更新并重启…",
+      "upToDate": "当前已是最新版本。",
+      "readyToInstall": "v{{version}} 已准备好安装。",
+      "availableDownload": "GitHub Releases 已有新版本 v{{version}}。",
+      "checkError": "无法检查更新。",
+      "idle": "从 GitHub Releases 检查新版本。",
+      "updateAndRestart": "更新并重启",
+      "checkForUpdates": "检查更新"
+    },
+    "resetDefaults": "恢复默认设置",
+    "savedAutomatically": "自动保存"
+  },
+  "updater": {
+    "downloadingWithPercent": "正在下载 Inkstone v{{version}} ({{percent}})",
+    "downloading": "正在下载 Inkstone v{{version}}…",
+    "installing": "正在安装 Inkstone v{{version}} 并重启…",
+    "availableInstall": "发现新版本 Inkstone v{{version}}。",
+    "availableDownload": "GitHub Releases 已有新版本 Inkstone v{{version}}。",
+    "updateAndRestart": "更新并重启",
+    "dismissAriaLabel": "关闭更新提示",
+    "errors": {
+      "checkFailed": "检查更新失败。",
+      "conflictBeforeInstall": "请先解决外部文档冲突，再重启安装更新。",
+      "saveBeforeInstallFailed": "更新前无法保存所有打开的文档，请先解决冲突或保存错误后重试。"
+    }
+  },
+  "dialogs": {
+    "delete": {
+      "titleFolder": "将文件夹移至废纸篓？",
+      "titleNote": "将笔记移至废纸篓？",
+      "descriptionFolder": "此文件夹将被移至系统废纸篓，随时可以恢复。",
+      "descriptionNote": "此笔记将被移至系统废纸篓，随时可以恢复。",
+      "containsPrefix": "此文件夹包含",
+      "noteOne": "1 篇笔记",
+      "noteMany": "{{count}} 篇笔记",
+      "subfolderOne": "1 个子文件夹",
+      "subfolderMany": "{{count}} 个子文件夹",
+      "listJoin": "{{notes}}和 {{folders}}",
+      "unsavedFolder": "此文件夹内笔记的未保存更改将被丢弃。",
+      "unsavedNote": "此笔记的未保存更改将被丢弃。",
+      "typeToConfirmBefore": "请输入",
+      "typeToConfirmAfter": "以确认"
+    }
+  },
+  "sourceEditor": {
+    "placeholder": "编写原始 Markdown…",
+    "phrases": {
+      "Find": "查找",
+      "Replace": "替换",
+      "next": "下一个",
+      "previous": "上一个",
+      "all": "全部",
+      "match case": "区分大小写",
+      "by word": "全词匹配",
+      "regexp": "正则",
+      "replace": "替换",
+      "replace all": "全部替换",
+      "close": "关闭",
+      "current match": "当前匹配",
+      "replaced $ matches": "已替换 $ 处匹配",
+      "replaced match on line $": "已替换第 $ 行的匹配",
+      "on line": "位于第"
+    }
+  },
+  "editor": {
+    "placeholder": "开始写作，或输入 / 插入内容块…",
+    "stats": {
+      "words": "{{count}} 词",
+      "chars": "{{count}} 字符",
+      "minRead": "预计阅读 {{count}} 分钟"
+    },
+    "closeImagePreview": "关闭图片预览",
+    "bubbleMenu": {
+      "h1": "一级标题",
+      "h2": "二级标题",
+      "h3": "三级标题",
+      "bulletList": "无序列表",
+      "orderedList": "有序列表",
+      "blockquote": "引用",
+      "bold": "加粗",
+      "italic": "斜体",
+      "strike": "删除线",
+      "code": "行内代码",
+      "addRow": "+行",
+      "delRow": "−行",
+      "addCol": "+列",
+      "delCol": "−列",
+      "deleteTable": "删除表格",
+      "applyLink": "应用链接",
+      "removeLink": "移除链接",
+      "editLink": "编辑链接",
+      "clearFormatting": "清除格式"
+    },
+    "slashMenu": {
+      "noResults": "无匹配项",
+      "text": "正文",
+      "h1": "一级标题",
+      "h2": "二级标题",
+      "h3": "三级标题",
+      "bulletList": "无序列表",
+      "orderedList": "有序列表",
+      "taskList": "任务列表",
+      "table": "表格",
+      "quote": "引用",
+      "codeBlock": "代码块",
+      "callout": "提示块",
+      "divider": "分割线"
+    },
+    "searchPanel": {
+      "findPlaceholder": "查找",
+      "replacePlaceholder": "替换",
+      "previousMatch": "上一处匹配",
+      "nextMatch": "下一处匹配",
+      "closeSearch": "关闭查找",
+      "replace": "替换",
+      "replaceAll": "全部替换"
+    },
+    "callout": {
+      "ariaLabel": "提示块：{{label}}",
+      "cycleTitle": "{{label}} — 点击切换提示类型",
+      "variants": {
+        "note": "提示",
+        "tip": "技巧",
+        "important": "重要",
+        "warning": "警告",
+        "caution": "注意"
+      }
+    },
+    "codeBlock": {
+      "expand": "展开代码块",
+      "collapse": "折叠代码块",
+      "languageAriaLabel": "代码语言",
+      "plain": "纯文本",
+      "lineOne": "1 行",
+      "lineMany": "{{count}} 行",
+      "copy": "复制代码"
+    },
+    "rawBlock": {
+      "htmlComment": "HTML 注释（原样保留）",
+      "rawMarkdown": "原始 Markdown / HTML",
+      "editRaw": "编辑源码"
+    }
+  }
+}

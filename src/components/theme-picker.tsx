@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Check, Monitor, Palette } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,10 +12,14 @@ import { cn } from "@/lib/utils";
 
 function ThemeSwatchCard({
   preset,
+  name,
+  subtitle,
   selected,
   onSelect,
 }: {
   preset: ThemePreset;
+  name: string;
+  subtitle: string;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -64,10 +69,10 @@ function ThemeSwatchCard({
       <div className="flex items-start justify-between gap-1 px-0.5">
         <div className="min-w-0">
           <div className="truncate text-xs font-medium text-foreground">
-            {preset.name}
+            {name}
           </div>
           <div className="truncate text-[10px] text-muted-foreground">
-            {preset.subtitle}
+            {subtitle}
           </div>
         </div>
         {selected && (
@@ -89,8 +94,10 @@ export function ThemePicker({
   onSelectTheme: (id: ThemeId) => void;
   onToggleFollowSystem: (follow: boolean) => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const activePresetName = t(`theme.presets.${activePreset.id}.name`);
 
   useEffect(() => {
     if (!open) return;
@@ -120,9 +127,9 @@ export function ThemePicker({
         variant={open ? "secondary" : "ghost"}
         size="icon"
         className="size-7"
-        aria-label={`Appearance theme: ${activePreset.name}`}
+        aria-label={t("theme.buttonAriaLabel", { name: activePresetName })}
         aria-expanded={open}
-        title={`Theme: ${activePreset.name}`}
+        title={t("theme.buttonTitle", { name: activePresetName })}
         onClick={() => setOpen((v) => !v)}
       >
         <Palette className="size-4" />
@@ -131,15 +138,15 @@ export function ThemePicker({
       {open && (
         <div
           role="dialog"
-          aria-label="Theme selector"
+          aria-label={t("theme.dialogLabel")}
           className="absolute top-9 right-0 z-50 w-80 rounded-xl border bg-popover p-3 text-popover-foreground shadow-xl"
         >
           <div className="mb-2.5 flex items-center justify-between px-0.5">
             <span className="text-xs font-medium text-foreground">
-              Paper &amp; ink theme
+              {t("theme.heading")}
             </span>
             <span className="text-[11px] text-muted-foreground">
-              {activePreset.name}
+              {activePresetName}
             </span>
           </div>
 
@@ -148,6 +155,8 @@ export function ThemePicker({
               <ThemeSwatchCard
                 key={preset.id}
                 preset={preset}
+                name={t(`theme.presets.${preset.id}.name`)}
+                subtitle={t(`theme.presets.${preset.id}.subtitle`)}
                 selected={activePreset.id === preset.id}
                 onSelect={() => onSelectTheme(preset.id)}
               />
@@ -164,7 +173,7 @@ export function ThemePicker({
             >
               <span className="flex items-center gap-1.5">
                 <Monitor className="size-3.5" />
-                <span>Follow system</span>
+                <span>{t("theme.followSystem")}</span>
               </span>
               <span
                 className={cn(

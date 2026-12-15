@@ -29,6 +29,17 @@ async function typeIntoContentEditable(
 }
 
 describe("Inkstone native desktop E2E workflows", () => {
+  before(async () => {
+    // Pin English locale so selectors stay deterministic regardless of host OS language.
+    const currentLang = await browser.execute(() => {
+      window.localStorage.setItem("inkstone:language-v1", "en");
+      return document.documentElement.lang;
+    });
+    if (currentLang !== "en") {
+      await browser.refresh();
+    }
+  });
+
   it("opens a real disk vault with zero hidden-file intrusion and renders Markdown + Frontmatter", async () => {
     const vaultDir = getVaultDir();
     const proseHeading = await $("h1*=Welcome to Inkstone");
@@ -50,7 +61,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(readmeBefore).toContain("title: Inkstone E2E Vault");
   });
 
-  it("creates a new note from the sidebar, edits across Edit / Source / Read views, and saves atomically to disk", async () => {
+  it("creates a new note from the sidebar, edits across Edit / Source views, toggles Read-only Lock, and saves atomically to disk", async () => {
     const vaultDir = getVaultDir();
     const newNoteBtn = await $('button[aria-label="New note"]');
     await newNoteBtn.click();
@@ -108,12 +119,15 @@ describe("Inkstone native desktop E2E workflows", () => {
       },
     );
 
-    // Switch to Reading View: prose renders the new heading and editor becomes non-editable.
-    const readTab = await $('button[role="tab"]*=Read');
-    await readTab.click();
+    // Return to Edit View and toggle Read-only Lock: prose renders the new heading and editor becomes non-editable.
+    const editTab = await $('button[role="tab"]*=Edit');
+    await editTab.click();
 
     const renderedHeading = await $("h2*=Source Section");
     await renderedHeading.waitForDisplayed();
+
+    const lockBtn = await $('button[aria-label="Lock note"]');
+    await lockBtn.click();
 
     const isContentEditable = await browser.execute(() => {
       const pm = document.querySelector(".ProseMirror");
@@ -121,9 +135,9 @@ describe("Inkstone native desktop E2E workflows", () => {
     });
     expect(isContentEditable).toBe("false");
 
-    // Return to Edit View and verify editable state is restored.
-    const editTab = await $('button[role="tab"]*=Edit');
-    await editTab.click();
+    // Unlock note and verify editable state is restored without layout disruption.
+    const unlockBtn = await $('button[aria-label="Unlock note"]');
+    await unlockBtn.click();
     await browser.waitUntil(
       async () =>
         (await browser.execute(() =>
@@ -217,5 +231,42 @@ describe("Inkstone native desktop E2E workflows", () => {
           "expected conflict resolution to persist local edits to disk",
       },
     );
+  });
+
+  it("switches UI language between English and Simplified Chinese in Preferences and persists selection", async () => {
+    const prefsBtn = await $('button[aria-label="Preferences"]');
+    await prefsBtn.click();
+
+    const zhBtn = await $("button=简体中文");
+    await zhBtn.waitForDisplayed();
+    await zhBtn.click();
+
+    const zhHeading = await $("h2=偏好设置");
+    await zhHeading.waitForDisplayed();
+
+    const { lang, saved } = await browser.execute(() => ({
+      lang: document.documentElement.lang,
+      saved: window.localStorage.getItem("inkstone:language-v1"),
+    }));
+    expect(lang).toBe("zh-CN");
+    expect(saved).toBe("zh-CN");
+
+    const closeZhPrefs = await $('button[aria-label="关闭偏好设置"]');
+    await closeZhPrefs.click();
+
+    const zhSearchTrigger = await $("button*=搜索笔记…");
+    await expect(zhSearchTrigger).toBeDisplayed();
+
+    const zhPrefsBtn = await $('button[aria-label="偏好设置"]');
+    await zhPrefsBtn.click();
+
+    const enBtn = await $("button=English");
+    await enBtn.waitForDisplayed();
+    await enBtn.click();
+
+    const enHeading = await $("h2=Preferences");
+    await enHeading.waitForDisplayed();
+    const closeEnPrefs = await $('button[aria-label="Close preferences"]');
+    await closeEnPrefs.click();
   });
 });

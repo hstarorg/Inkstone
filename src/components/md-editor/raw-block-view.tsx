@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react";
 import { Code2 } from "lucide-react";
 
@@ -10,6 +11,7 @@ export function RawBlockView({
   editor,
   updateAttributes,
 }: ReactNodeViewProps) {
+  const { t } = useTranslation();
   const markdown = String(node.attrs.markdown ?? "");
   const isComment = HTML_COMMENT_RE.test(markdown);
   const [editing, setEditing] = useState(false);
@@ -38,14 +40,16 @@ export function RawBlockView({
       >
         <span className="flex items-center gap-1.5 font-medium">
           <Code2 className="size-3.5" />
-          {isComment ? "HTML comment (preserved)" : "Raw Markdown / HTML"}
+          {isComment
+            ? t("editor.rawBlock.htmlComment")
+            : t("editor.rawBlock.rawMarkdown")}
         </span>
         <button
           type="button"
           onClick={() => setEditing((v) => !v)}
           className="rounded px-1.5 py-0.5 hover:bg-accent hover:text-accent-foreground"
         >
-          {editing ? "Done" : "Edit raw"}
+          {editing ? t("common.done") : t("editor.rawBlock.editRaw")}
         </button>
       </div>
       {editing ? (

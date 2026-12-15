@@ -1,5 +1,7 @@
 import { Extension, type JSONContent } from "@tiptap/core";
+import type { Slice } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { parseMarkdownBody, serializeMarkdownBody } from "@/lib/markdown";
 
 const MARKDOWN_PATTERNS = [
@@ -14,8 +16,128 @@ const MARKDOWN_PATTERNS = [
   /^\|[^\n]*\|/m,
 ];
 
+const INLINE_TYPES = new Set(["text", "image", "rawInline", "hardBreak"]);
+
 function looksLikeMarkdown(text: string): boolean {
   return MARKDOWN_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+function isOpenSingleCodeBlockSlice(slice: Slice): boolean {
+  return (
+    slice.openStart > 0 &&
+    slice.openEnd > 0 &&
+    slice.content.childCount === 1 &&
+    slice.content.firstChild?.type.name === "codeBlock"
+  );
+}
+
+export function serializeClipboardSliceText(slice: Slice): string {
+  if (isOpenSingleCodeBlockSlice(slice)) {
+    return slice.content.firstChild?.textContent ?? "";
+  }
+
+  const rawContent = slice.content.toJSON() as JSONContent[] | null | undefined;
+  if (!rawContent || rawContent.length === 0) {
+    return slice.content.textBetween(0, slice.content.size, "\n\n");
+  }
+
+  let normalizedContent: JSONContent[] = rawContent;
+  if (rawContent.every((node) => INLINE_TYPES.has(node.type ?? ""))) {
+    normalizedContent = [{ type: "paragraph", content: rawContent }];
+  } else if (
+    slice.openStart > 0 &&
+    slice.openEnd > 0 &&
+    rawContent.length === 1 &&
+    rawContent[0].type === "heading"
+  ) {
+    normalizedContent = [
+      { type: "paragraph", content: rawContent[0].content ?? [] },
+    ];
+  }
+
+  try {
+    return serializeMarkdownBody({
+      type: "doc",
+      content: normalizedContent,
+    }).trimEnd();
+  } catch {
+    return slice.content.textBetween(0, slice.content.size, "\n\n");
+  }
+}
+
+function extractInCodeBlockDomSelection(view: EditorView): string | null {
+  const domSel = view.dom.ownerDocument.getSelection();
+  if (!domSel || domSel.rangeCount === 0 || domSel.isCollapsed) return null;
+
+  const anchorEl =
+    domSel.anchorNode?.nodeType === Node.ELEMENT_NODE
+      ? (domSel.anchorNode as Element)
+      : domSel.anchorNode?.parentElement;
+  const focusEl =
+    domSel.focusNode?.nodeType === Node.ELEMENT_NODE
+      ? (domSel.focusNode as Element)
+      : domSel.focusNode?.parentElement;
+  if (!anchorEl || !focusEl) return null;
+
+  const anchorCode = anchorEl.closest(".code-block pre code");
+  const focusCode = focusEl.closest(".code-block pre code");
+  if (
+    !anchorCode ||
+    anchorCode !== focusCode ||
+    !view.dom.contains(anchorCode)
+  ) {
+    return null;
+  }
+
+  return domSel.toString().replace(/\r\n?/g, "\n");
+}
+
+function handleCodeBlockCopyOrCut(
+  view: EditorView,
+  event: ClipboardEvent,
+): boolean {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return false;
+
+  const isCut = event.type === "cut";
+  const { selection } = view.state;
+
+  if (
+    !selection.empty &&
+    selection.$from.sameParent(selection.$to) &&
+    selection.$from.parent.type.name === "codeBlock"
+  ) {
+    const text = view.state.doc.textBetween(
+      selection.from,
+      selection.to,
+      "\n",
+      "\n",
+    );
+    event.preventDefault();
+    clipboard.clearData();
+    clipboard.setData("text/plain", text);
+    if (isCut && view.editable) {
+      view.dispatch(
+        view.state.tr
+          .deleteSelection()
+          .scrollIntoView()
+          .setMeta("uiEvent", "cut"),
+      );
+    }
+    return true;
+  }
+
+  if (!isCut) {
+    const domCodeText = extractInCodeBlockDomSelection(view);
+    if (domCodeText !== null) {
+      event.preventDefault();
+      clipboard.clearData();
+      clipboard.setData("text/plain", domCodeText);
+      return true;
+    }
+  }
+
+  return false;
 }
 
 // TableCell/TableHeader schema allows inline* only; flatten pasted blocks into inline nodes.
@@ -96,6 +218,12 @@ export const MarkdownClipboard = Extension.create({
       new Plugin({
         key: new PluginKey("markdownClipboard"),
         props: {
+          handleDOMEvents: {
+            copy: (view, event) =>
+              handleCodeBlockCopyOrCut(view, event as ClipboardEvent),
+            cut: (view, event) =>
+              handleCodeBlockCopyOrCut(view, event as ClipboardEvent),
+          },
           handlePaste: (_view, event) => {
             if (!editor.isEditable) return false;
             const clipboard = event.clipboardData;
@@ -143,32 +271,8 @@ export const MarkdownClipboard = Extension.create({
               return false;
             }
           },
-          clipboardTextSerializer: (slice) => {
-            const rawContent = slice.content.toJSON() as
-              JSONContent[] | null | undefined;
-            if (!rawContent || rawContent.length === 0) {
-              return slice.content.textBetween(0, slice.content.size, "\n\n");
-            }
-            const inlineTypes = new Set([
-              "text",
-              "image",
-              "rawInline",
-              "hardBreak",
-            ]);
-            const normalizedContent: JSONContent[] = rawContent.every((node) =>
-              inlineTypes.has(node.type ?? ""),
-            )
-              ? [{ type: "paragraph", content: rawContent }]
-              : rawContent;
-            try {
-              return serializeMarkdownBody({
-                type: "doc",
-                content: normalizedContent,
-              }).trimEnd();
-            } catch {
-              return slice.content.textBetween(0, slice.content.size, "\n\n");
-            }
-          },
+          clipboardTextSerializer: (slice) =>
+            serializeClipboardSliceText(slice),
         },
       }),
     ];

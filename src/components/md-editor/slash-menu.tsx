@@ -18,6 +18,7 @@ import {
   Table,
   TextQuote,
 } from "lucide-react";
+import { i18n } from "@/i18n";
 import {
   SlashList,
   type SlashCommandItem,
@@ -28,64 +29,56 @@ import {
 const COMMANDS: SlashCommandItem[] = [
   {
     key: "text",
-    label: "Text",
-    keywords: "paragraph plain 正文 文本 zhengwen wenben",
+    keywords: "text paragraph plain 正文 文本 zhengwen wenben",
     icon: Pilcrow,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).setParagraph().run(),
   },
   {
     key: "h1",
-    label: "Heading 1",
-    keywords: "h1 title 一级标题 标题 biaoti yiji",
+    keywords: "heading 1 h1 title 一级标题 标题 biaoti yiji",
     icon: Heading1,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).setHeading({ level: 1 }).run(),
   },
   {
     key: "h2",
-    label: "Heading 2",
-    keywords: "h2 subtitle 二级标题 标题 biaoti erji",
+    keywords: "heading 2 h2 subtitle 二级标题 标题 biaoti erji",
     icon: Heading2,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).setHeading({ level: 2 }).run(),
   },
   {
     key: "h3",
-    label: "Heading 3",
-    keywords: "h3 三级标题 标题 biaoti sanji",
+    keywords: "heading 3 h3 三级标题 标题 biaoti sanji",
     icon: Heading3,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).setHeading({ level: 3 }).run(),
   },
   {
     key: "bulletList",
-    label: "Bullet list",
-    keywords: "ul unordered 无序列表 列表 liebiao wuxu",
+    keywords: "bullet list ul unordered 无序列表 列表 liebiao wuxu",
     icon: List,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).toggleBulletList().run(),
   },
   {
     key: "orderedList",
-    label: "Ordered list",
-    keywords: "ol numbered 有序列表 列表 liebiao youxu",
+    keywords: "ordered list ol numbered 有序列表 列表 liebiao youxu",
     icon: ListOrdered,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).toggleOrderedList().run(),
   },
   {
     key: "taskList",
-    label: "Task list",
-    keywords: "todo checkbox check 任务 待办 清单 renwu daiban",
+    keywords: "task list todo checkbox check 任务 待办 清单 renwu daiban",
     icon: ListTodo,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).toggleTaskList().run(),
   },
   {
     key: "table",
-    label: "Table",
-    keywords: "grid rows columns 表格 biaoge bg",
+    keywords: "table grid rows columns 表格 biaoge bg",
     icon: Table,
     run: (editor, range) =>
       editor
@@ -97,25 +90,22 @@ const COMMANDS: SlashCommandItem[] = [
   },
   {
     key: "quote",
-    label: "Quote",
-    keywords: "blockquote citation 引用 yinyong",
+    keywords: "quote blockquote citation 引用 yinyong",
     icon: TextQuote,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).toggleBlockquote().run(),
   },
   {
     key: "codeBlock",
-    label: "Code block",
-    keywords: "snippet pre fence 代码 代码块 daima",
+    keywords: "code block snippet pre fence 代码 代码块 daima",
     icon: Code,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).toggleCodeBlock().run(),
   },
   {
     key: "callout",
-    label: "Alert / Callout",
     keywords:
-      "note tip important warning caution info admonition 信息块 提示 xinxikuai tishi",
+      "alert callout note tip important warning caution info admonition 信息块 提示 提示块 xinxikuai tishi",
     icon: Info,
     run: (editor, range) =>
       editor
@@ -127,8 +117,8 @@ const COMMANDS: SlashCommandItem[] = [
   },
   {
     key: "divider",
-    label: "Divider",
-    keywords: "hr horizontal rule separator 分割线 分隔线 fengexian fgx",
+    keywords:
+      "divider hr horizontal rule separator 分割线 分隔线 fengexian fgx",
     icon: Minus,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).setHorizontalRule().run(),
@@ -138,9 +128,10 @@ const COMMANDS: SlashCommandItem[] = [
 function filterCommands(query: string): SlashCommandItem[] {
   const q = query.toLowerCase().trim();
   if (!q) return COMMANDS;
-  return COMMANDS.filter(
-    (item) => item.label.toLowerCase().includes(q) || item.keywords.includes(q),
-  );
+  return COMMANDS.filter((item) => {
+    const label = i18n.t(`editor.slashMenu.${item.key}`).toLowerCase();
+    return label.includes(q) || item.keywords.includes(q);
+  });
 }
 
 function positionElement(

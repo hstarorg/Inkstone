@@ -572,12 +572,11 @@ pub struct UpdateCapability {
     pub release_url: String,
 }
 
-/// Windows NSIS and Linux AppImage support verified in-place updates.
-/// Unsigned macOS builds and system-managed Linux packages (e.g. .deb) fall back to release downloads.
-pub fn resolve_update_mode(target_os: &str, has_appimage_env: bool) -> &'static str {
+/// All desktop platforms attempt verified in-place updates first and fall back
+/// to opening GitHub Releases in the browser if download or installation fails.
+pub fn resolve_update_mode(target_os: &str, _has_appimage_env: bool) -> &'static str {
     match target_os {
-        "windows" => "install",
-        "linux" if has_appimage_env => "install",
+        "macos" | "windows" | "linux" => "install",
         _ => "download",
     }
 }
