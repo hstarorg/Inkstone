@@ -14,6 +14,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   ChevronsDownUp,
+  ChevronsUpDown,
   Code2,
   FilePlus,
   Focus,
@@ -34,7 +35,11 @@ import {
   type DeleteTarget,
 } from "@/components/delete-confirm-dialog";
 import { ErrorBoundary } from "@/components/error-boundary";
-import { FileTree, type InlineCreateState } from "@/components/file-tree";
+import {
+  FileTree,
+  type FileTreeHandle,
+  type InlineCreateState,
+} from "@/components/file-tree";
 import { FrontmatterBar } from "@/components/frontmatter-bar";
 import { NoteActionsMenu } from "@/components/note-actions-menu";
 import { OutlinePanel } from "@/components/outline-panel";
@@ -293,7 +298,7 @@ function App() {
   const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [deletingEntry, setDeletingEntry] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [collapseAllRevision, setCollapseAllRevision] = useState(0);
+  const [anyFolderExpanded, setAnyFolderExpanded] = useState(false);
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(
     null,
   );
@@ -314,6 +319,7 @@ function App() {
   const updaterControllerRef = useRef<UpdaterController | null>(null);
 
   const editorRef = useRef<MdEditorHandle>(null);
+  const fileTreeRef = useRef<FileTreeHandle>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabsRef = useRef<Record<string, OpenTabState>>(tabs);
   const tabOrderRef = useRef<string[]>(tabOrder);
@@ -2028,6 +2034,10 @@ function App() {
     () => buildRecentSearchHits(tree, 30),
     [tree],
   );
+  const hasFolders = useMemo(
+    () => tree.some((node) => node.kind === "folder"),
+    [tree],
+  );
 
   // Avoid flashing the welcome screen while initial bootstrap resolves the last opened vault.
   if (!vaultInfo && bootstrapping) {
@@ -2209,11 +2219,30 @@ function App() {
               variant="ghost"
               size="icon"
               className="size-7 shrink-0"
-              aria-label={t("app.collapseAllFolders")}
-              title={t("app.collapseAllFolders")}
-              onClick={() => setCollapseAllRevision((n) => n + 1)}
+              disabled={!hasFolders}
+              aria-label={
+                anyFolderExpanded
+                  ? t("app.collapseAllFolders")
+                  : t("app.expandAllFolders")
+              }
+              title={
+                anyFolderExpanded
+                  ? t("app.collapseAllFolders")
+                  : t("app.expandAllFolders")
+              }
+              onClick={() => {
+                if (anyFolderExpanded) {
+                  fileTreeRef.current?.collapseAll();
+                } else {
+                  fileTreeRef.current?.expandAll();
+                }
+              }}
             >
-              <ChevronsDownUp className="size-3.5" />
+              {anyFolderExpanded ? (
+                <ChevronsDownUp className="size-3.5" />
+              ) : (
+                <ChevronsUpDown className="size-3.5" />
+              )}
             </Button>
           </div>
 
@@ -2232,11 +2261,12 @@ function App() {
           </div>
 
           <FileTree
+            ref={fileTreeRef}
             key={vaultInfo.path}
             nodes={tree}
             activePath={activeDoc?.path ?? null}
             inlineCreate={inlineCreate}
-            collapseAllRevision={collapseAllRevision}
+            onAnyExpandedChange={setAnyFolderExpanded}
             onCancelCreate={() => setInlineCreate(null)}
             onCommitCreate={(parentDir, kind, name) =>
               void handleCommitCreate(parentDir, kind, name)

@@ -37,6 +37,7 @@
     "newNoteShortcut": "新建笔记 (Cmd/Ctrl+N)",
     "newFolder": "新建文件夹",
     "collapseAllFolders": "折叠全部文件夹",
+    "expandAllFolders": "展开全部文件夹",
     "searchNotes": "搜索笔记…",
     "resizeSidebar": "调整侧边栏宽度",
     "resizeSidebarTitle": "拖动调整侧边栏宽度（双击重置）",

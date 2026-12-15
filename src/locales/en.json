@@ -37,6 +37,7 @@
     "newNoteShortcut": "New note (Cmd/Ctrl+N)",
     "newFolder": "New folder",
     "collapseAllFolders": "Collapse all folders",
+    "expandAllFolders": "Expand all folders",
     "searchNotes": "Search notes…",
     "resizeSidebar": "Resize sidebar",
     "resizeSidebarTitle": "Drag to resize sidebar (double-click to reset)",

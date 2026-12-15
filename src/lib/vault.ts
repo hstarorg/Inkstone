@@ -153,3 +153,23 @@ export function buildRecentSearchHits(
     };
   });
 }
+
+export function collectFolderPaths(
+  nodes: TreeNode[],
+  out: string[] = [],
+): string[] {
+  for (const node of nodes) {
+    if (node.kind === "folder") {
+      out.push(node.path);
+      collectFolderPaths(node.children, out);
+    }
+  }
+  return out;
+}
+
+export function hasAnyVisibleExpandedFolder(
+  nodes: TreeNode[],
+  isOpen: (path: string) => boolean,
+): boolean {
+  return nodes.some((node) => node.kind === "folder" && isOpen(node.path));
+}
