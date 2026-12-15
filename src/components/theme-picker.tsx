@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Monitor, Palette } from "lucide-react";
+import { ActionTooltip } from "@/components/action-tooltip";
 import { Button } from "@/components/ui/button";
 import {
   THEME_PRESETS,
@@ -123,17 +124,27 @@ export function ThemePicker({
 
   return (
     <div ref={containerRef} className="relative">
-      <Button
-        variant={open ? "secondary" : "ghost"}
-        size="icon"
-        className="size-7"
-        aria-label={t("theme.buttonAriaLabel", { name: activePresetName })}
-        aria-expanded={open}
-        title={t("theme.buttonTitle", { name: activePresetName })}
-        onClick={() => setOpen((v) => !v)}
+      <ActionTooltip
+        label={t("theme.buttonTitle", { name: activePresetName })}
+        align="end"
+        disabled={open}
       >
-        <Palette className="size-4" />
-      </Button>
+        <Button
+          variant={open ? "secondary" : "ghost"}
+          size="icon"
+          className={cn(
+            "size-7 transition-colors",
+            open
+              ? "text-foreground"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/80",
+          )}
+          aria-label={t("theme.buttonAriaLabel", { name: activePresetName })}
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <Palette className="size-4" />
+        </Button>
+      </ActionTooltip>
 
       {open && (
         <div

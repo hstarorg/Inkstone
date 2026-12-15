@@ -368,9 +368,9 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                   }
                 }}
                 className={cn(
-                  "flex h-7 items-center rounded-md px-1.5 text-sidebar-foreground transition-colors duration-75 hover:bg-sidebar-accent/55",
+                  "flex h-7 items-center rounded-md px-1.5 text-sidebar-foreground transition-colors duration-100 hover:bg-sidebar-accent/85 hover:text-sidebar-accent-foreground",
                   isDropTarget &&
-                    "bg-sidebar-accent/85 ring-1 ring-ring/70 ring-inset",
+                    "bg-sidebar-accent ring-1 ring-ring/70 ring-inset",
                 )}
               >
                 {isRenaming ? (
@@ -451,10 +451,10 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
             }}
             onDragEnd={clearDragState}
             className={cn(
-              "flex h-7 items-center rounded-md pr-2 pl-[26px] transition-colors duration-75",
+              "flex h-7 items-center rounded-md pr-2 pl-[26px] transition-colors duration-100",
               active
-                ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                : "text-sidebar-foreground/85 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground",
+                ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                : "text-sidebar-foreground/85 hover:bg-sidebar-accent/85 hover:text-sidebar-accent-foreground",
             )}
           >
             {isRenaming ? (

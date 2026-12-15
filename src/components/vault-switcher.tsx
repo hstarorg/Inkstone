@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, FolderOpen, FolderSearch } from "lucide-react";
+import { ActionTooltip } from "@/components/action-tooltip";
+import { cn } from "@/lib/utils";
 import type { VaultInfo } from "@/lib/vault";
 
 function folderName(path: string): string {
@@ -54,19 +56,34 @@ export function VaultSwitcher({
 
   return (
     <div ref={containerRef} className="relative min-w-0 flex-1">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        title={current.path}
-        className="flex max-w-full items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-sidebar-accent/70"
+      <ActionTooltip
+        label={t("vault.switchFolder")}
+        subtitle={current.path}
+        side="bottom"
+        align="start"
+        disabled={open}
       >
-        <img src="/logo.svg" alt="" className="size-5 shrink-0 rounded" />
-        <span className="min-w-0 truncate text-sm font-semibold">
-          {current.name}
-        </span>
-        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-      </button>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className={cn(
+            "group flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80",
+            open && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
+        >
+          <img src="/logo.svg" alt="" className="size-5 shrink-0 rounded" />
+          <span className="min-w-0 truncate text-sm font-semibold">
+            {current.name}
+          </span>
+          <ChevronDown
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-sidebar-foreground",
+              open && "text-sidebar-foreground",
+            )}
+          />
+        </button>
+      </ActionTooltip>
 
       {open && (
         <div

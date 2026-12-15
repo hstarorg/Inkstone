@@ -9,7 +9,9 @@ import {
   Printer,
   Sparkles,
 } from "lucide-react";
+import { ActionTooltip } from "@/components/action-tooltip";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 export function NoteActionsMenu({
   canCopyRichText,
@@ -65,17 +67,23 @@ export function NoteActionsMenu({
 
   return (
     <div ref={containerRef} className="relative">
-      <Button
-        variant={open ? "secondary" : "ghost"}
-        size="icon"
-        className="size-7"
-        aria-label={t("noteActions.ariaLabel")}
-        aria-expanded={open}
-        title={t("noteActions.title")}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <MoreHorizontal className="size-4" />
-      </Button>
+      <ActionTooltip label={t("noteActions.title")} align="end" disabled={open}>
+        <Button
+          variant={open ? "secondary" : "ghost"}
+          size="icon"
+          className={cn(
+            "size-7 transition-colors",
+            open
+              ? "text-foreground"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/80",
+          )}
+          aria-label={t("noteActions.ariaLabel")}
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <MoreHorizontal className="size-4" />
+        </Button>
+      </ActionTooltip>
 
       {open && (
         <div

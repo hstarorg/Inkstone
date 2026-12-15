@@ -28,6 +28,128 @@ async function typeIntoContentEditable(
   );
 }
 
+async function dispatchMouseHover(
+  selector: string,
+  action: "enter" | "leave",
+): Promise<boolean> {
+  return browser.execute(
+    (sel: string, mode: "enter" | "leave") => {
+      const el = document.querySelector<HTMLElement>(sel);
+      if (!el) throw new Error(`Hover target not found: ${sel}`);
+      const rect = el.getBoundingClientRect();
+      const clientX = rect.left + rect.width / 2;
+      const clientY = rect.top + rect.height / 2;
+      if (mode === "enter") {
+        // React synthesizes onPointerEnter/onMouseEnter from bubbling pointerover/mouseover at #root.
+        el.dispatchEvent(
+          new PointerEvent("pointerover", {
+            bubbles: true,
+            clientX,
+            clientY,
+            pointerType: "mouse",
+          }),
+        );
+        el.dispatchEvent(
+          new PointerEvent("pointerenter", {
+            bubbles: false,
+            clientX,
+            clientY,
+            pointerType: "mouse",
+          }),
+        );
+        el.dispatchEvent(
+          new MouseEvent("mouseover", {
+            bubbles: true,
+            clientX,
+            clientY,
+          }),
+        );
+        el.dispatchEvent(
+          new MouseEvent("mouseenter", {
+            bubbles: false,
+            clientX,
+            clientY,
+          }),
+        );
+        el.dispatchEvent(
+          new MouseEvent("mousemove", {
+            bubbles: true,
+            clientX,
+            clientY,
+            movementX: 4,
+            movementY: 2,
+          }),
+        );
+      } else {
+        el.dispatchEvent(
+          new PointerEvent("pointerout", {
+            bubbles: true,
+            clientX: 0,
+            clientY: 0,
+            pointerType: "mouse",
+          }),
+        );
+        el.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            clientX: 0,
+            clientY: 0,
+          }),
+        );
+        el.dispatchEvent(
+          new MouseEvent("mouseleave", {
+            bubbles: false,
+            clientX: 0,
+            clientY: 0,
+          }),
+        );
+      }
+      return el.hasAttribute("data-base-ui-tooltip-trigger");
+    },
+    selector,
+    action,
+  );
+}
+
+async function waitForVisibleTooltipText(expected: string): Promise<string> {
+  let matchedText = "";
+  await browser.waitUntil(
+    async () => {
+      const found = await browser.execute((needle: string) => {
+        const tips = document.querySelectorAll<HTMLElement>(
+          '[data-slot="action-tooltip"][data-open]',
+        );
+        for (const tip of tips) {
+          const style = window.getComputedStyle(tip);
+          const rect = tip.getBoundingClientRect();
+          const content = tip.textContent ?? "";
+          if (
+            style.visibility !== "hidden" &&
+            style.display !== "none" &&
+            Number(style.opacity) >= 0.9 &&
+            rect.width > 0 &&
+            rect.height > 0 &&
+            content.includes(needle)
+          ) {
+            return content;
+          }
+        }
+        return null;
+      }, expected);
+      if (found !== null) {
+        matchedText = found;
+        return true;
+      }
+      return false;
+    },
+    {
+      timeout: 3000,
+      timeoutMsg: `expected visible ActionTooltip containing "${expected}"`,
+    },
+  );
+  return matchedText;
+}
+
 describe("Inkstone native desktop E2E workflows", () => {
   before(async () => {
     // Pin English locale so selectors stay deterministic regardless of host OS language.
@@ -63,8 +185,16 @@ describe("Inkstone native desktop E2E workflows", () => {
 
   it("creates a new note from the sidebar, edits across Edit / Source views, toggles Read-only Lock, and saves atomically to disk", async () => {
     const vaultDir = getVaultDir();
+    const hasTrigger = await dispatchMouseHover(
+      'button[aria-label="New note"]',
+      "enter",
+    );
+    expect(hasTrigger).toBe(true);
+    const newNoteTip = await waitForVisibleTooltipText("New note");
+    expect(newNoteTip).toContain("New note");
     const newNoteBtn = await $('button[aria-label="New note"]');
     await newNoteBtn.click();
+    await dispatchMouseHover('button[aria-label="New note"]', "leave");
 
     const nameInput = await $('input[placeholder="Note name…"]');
     await nameInput.waitForDisplayed();
@@ -268,5 +398,11 @@ describe("Inkstone native desktop E2E workflows", () => {
     await enHeading.waitForDisplayed();
     const closeEnPrefs = await $('button[aria-label="Close preferences"]');
     await closeEnPrefs.click();
+
+    // Verify sidebar button hover displays localized ActionTooltip cleanly.
+    await dispatchMouseHover('button[aria-label="New folder"]', "enter");
+    const folderTip = await waitForVisibleTooltipText("New folder");
+    expect(folderTip).toContain("New folder");
+    await dispatchMouseHover('button[aria-label="New folder"]', "leave");
   });
 });
