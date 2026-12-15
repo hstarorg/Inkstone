@@ -97,6 +97,7 @@
     "folderNamePlaceholder": "文件夹名称…",
     "noteNamePlaceholder": "笔记名称…",
     "empty": "暂无 Markdown 笔记",
+    "openInNewTab": "在新标签页中打开",
     "newNote": "新建笔记",
     "newFolder": "新建文件夹",
     "newSubfolder": "新建子文件夹",
@@ -107,6 +108,8 @@
   },
   "tabs": {
     "openNotes": "已打开的笔记",
+    "newTab": "新标签页",
+    "newTabTooltip": "新建标签页",
     "externalConflict": "外部修改冲突",
     "unsavedChanges": "未保存的更改",
     "closeTab": "关闭 {{name}}"

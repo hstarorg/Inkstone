@@ -64,6 +64,7 @@ export function ActionTooltip({
   label,
   shortcut,
   subtitle,
+  variant = "default",
   side = "bottom",
   align = "center",
   sideOffset = 6,
@@ -73,6 +74,7 @@ export function ActionTooltip({
   label: string;
   shortcut?: string;
   subtitle?: string;
+  variant?: "default" | "compact";
   side?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end";
   sideOffset?: number;
@@ -185,22 +187,47 @@ export function ActionTooltip({
         >
           <Tooltip.Popup
             data-slot="action-tooltip"
+            data-variant={variant}
             className={cn(
-              "max-w-64 rounded-lg border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-lg",
+              variant === "compact"
+                ? "relative max-w-72 rounded-md bg-[#161514] px-2.5 py-1 text-xs leading-snug font-medium text-[#faf8f4] shadow-md dark:bg-[#09090b] dark:text-[#f4f4f5] dark:ring-1 dark:ring-white/10"
+                : "max-w-64 rounded-lg border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-lg",
             )}
           >
-            <div className="flex items-center gap-2">
-              <span className="font-medium whitespace-nowrap">{label}</span>
-              {shortcut && (
-                <kbd className="rounded border bg-muted px-1 py-0.5 font-sans text-[10px] leading-none font-medium text-muted-foreground">
-                  {shortcut}
-                </kbd>
-              )}
-            </div>
-            {subtitle && (
-              <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
-                {subtitle}
-              </div>
+            {variant === "compact" ? (
+              <>
+                <Tooltip.Arrow
+                  data-slot="action-tooltip-arrow"
+                  className="flex data-[side=bottom]:-top-1 data-[side=left]:-right-1 data-[side=left]:rotate-90 data-[side=right]:-left-1 data-[side=right]:-rotate-90 data-[side=top]:-bottom-1 data-[side=top]:rotate-180"
+                >
+                  <svg
+                    aria-hidden="true"
+                    width="10"
+                    height="5"
+                    viewBox="0 0 10 5"
+                    className="fill-[#161514] dark:fill-[#09090b]"
+                  >
+                    <path d="M0 5L5 0L10 5H0Z" />
+                  </svg>
+                </Tooltip.Arrow>
+                <div className="truncate">{label}</div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-2">
+                  <span className="font-medium whitespace-nowrap">{label}</span>
+                  {shortcut && (
+                    <kbd className="rounded border bg-muted px-1 py-0.5 font-sans text-[10px] leading-none font-medium text-muted-foreground">
+                      {shortcut}
+                    </kbd>
+                  )}
+                </div>
+                {subtitle && (
+                  <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+                    {subtitle}
+                  </div>
+                )}
+              </>
             )}
           </Tooltip.Popup>
         </Tooltip.Positioner>

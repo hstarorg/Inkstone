@@ -97,6 +97,7 @@
     "folderNamePlaceholder": "Folder name…",
     "noteNamePlaceholder": "Note name…",
     "empty": "No Markdown notes yet",
+    "openInNewTab": "Open in new tab",
     "newNote": "New note",
     "newFolder": "New folder",
     "newSubfolder": "New subfolder",
@@ -107,6 +108,8 @@
   },
   "tabs": {
     "openNotes": "Open notes",
+    "newTab": "New tab",
+    "newTabTooltip": "New tab",
     "externalConflict": "External conflict",
     "unsavedChanges": "Unsaved changes",
     "closeTab": "Close {{name}}"

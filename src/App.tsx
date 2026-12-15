@@ -27,6 +27,7 @@ import {
   Minimize2,
   PanelLeft,
   Pencil,
+  Plus,
   Search,
   Settings,
 } from "lucide-react";
@@ -51,6 +52,13 @@ import type { JSONContent, MdEditorHandle } from "@/components/md-editor";
 import { SearchPalette } from "@/components/search-palette";
 import { SettingsModal } from "@/components/settings-modal";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
+import {
+  createDraftTabId,
+  filterPersistedTabPaths,
+  isDraftTabId,
+  resolveTabOrderOnNewDraftTab,
+  resolveTabOrderOnOpen,
+} from "@/lib/tabs";
 import { ThemePicker } from "@/components/theme-picker";
 import { UpdateBanner } from "@/components/update-banner";
 import { VaultSwitcher } from "@/components/vault-switcher";
@@ -357,7 +365,7 @@ function App() {
     tabOrderRef.current = tabOrder;
     const vaultPath = vaultRef.current;
     if (vaultPath && !vaultHydratingRef.current) {
-      void vaultApi.setOpenTabs(vaultPath, tabOrder);
+      void vaultApi.setOpenTabs(vaultPath, filterPersistedTabPaths(tabOrder));
     }
   }, [tabOrder]);
 
@@ -860,16 +868,53 @@ function App() {
     });
   }, []);
 
+  const draftTabSeqRef = useRef(0);
+
+  const openNewBlankTab = useCallback(async () => {
+    if (!vaultRef.current) return;
+    const currentActive = activeTabPathRef.current;
+    if (currentActive && !isDraftTabId(currentActive)) {
+      syncSourceTabBeforeLeaving(currentActive);
+      await flushTabSave(currentActive);
+    }
+    if (zenModeRef.current) {
+      zenModeRef.current = false;
+      setZenMode(false);
+    }
+    const draftId = createDraftTabId(++draftTabSeqRef.current);
+    const { nextOrder, nextActive } = resolveTabOrderOnNewDraftTab(
+      tabOrderRef.current,
+      draftId,
+    );
+    tabOrderRef.current = nextOrder;
+    activeTabPathRef.current = nextActive;
+    setTabOrder(nextOrder);
+    setActiveTabPath(nextActive);
+    setActiveHeadingIdx(0);
+  }, [flushTabSave, syncSourceTabBeforeLeaving]);
+
   const openDocument = useCallback(
-    async (vaultPath: string, relPath: string) => {
-      if (tabsRef.current[relPath]) {
-        const currentActive = activeTabPathRef.current;
+    async (
+      vaultPath: string,
+      relPath: string,
+      options?: { newTab?: boolean },
+    ) => {
+      const currentActive = activeTabPathRef.current;
+      if (tabsRef.current[relPath] && tabOrderRef.current.includes(relPath)) {
         if (currentActive === relPath) return;
-        if (currentActive) {
+        if (currentActive && !isDraftTabId(currentActive)) {
           syncSourceTabBeforeLeaving(currentActive);
           await flushTabSave(currentActive);
         }
+        const { nextOrder } = resolveTabOrderOnOpen(
+          tabOrderRef.current,
+          activeTabPathRef.current,
+          relPath,
+          { newTab: options?.newTab },
+        );
+        tabOrderRef.current = nextOrder;
         activeTabPathRef.current = relPath;
+        setTabOrder(nextOrder);
         setActiveTabPath(relPath);
         setActiveHeadingIdx(0);
         void vaultApi.setLastDoc(vaultPath, relPath);
@@ -877,8 +922,11 @@ function App() {
       }
 
       const docGen = ++openDocGenRef.current;
-      const currentActive = activeTabPathRef.current;
-      if (currentActive && currentActive !== relPath) {
+      if (
+        currentActive &&
+        currentActive !== relPath &&
+        !isDraftTabId(currentActive)
+      ) {
         syncSourceTabBeforeLeaving(currentActive);
         await flushTabSave(currentActive);
       }
@@ -893,14 +941,34 @@ function App() {
           payload.content,
           payload.contentHash,
         );
-        tabsRef.current = { ...tabsRef.current, [payload.path]: tabState };
-        if (!tabOrderRef.current.includes(payload.path)) {
-          tabOrderRef.current = [...tabOrderRef.current, payload.path];
-        }
-        setTabs((prev) => ({ ...prev, [payload.path]: tabState }));
-        setTabOrder((prev) =>
-          prev.includes(payload.path) ? prev : [...prev, payload.path],
+        const latestActive = activeTabPathRef.current;
+        const activeState =
+          latestActive && !isDraftTabId(latestActive)
+            ? tabsRef.current[latestActive]
+            : undefined;
+        const preserveActive = Boolean(
+          activeState?.conflict || activeState?.dirty,
         );
+        const { nextOrder, evictedPath } = resolveTabOrderOnOpen(
+          tabOrderRef.current,
+          latestActive,
+          payload.path,
+          {
+            newTab: options?.newTab,
+            preserveActive,
+          },
+        );
+
+        const nextTabs = { ...tabsRef.current, [payload.path]: tabState };
+        if (evictedPath && evictedPath !== payload.path) {
+          cancelPendingSave(evictedPath);
+          delete nextTabs[evictedPath];
+        }
+        tabsRef.current = nextTabs;
+        tabOrderRef.current = nextOrder;
+        setTabs(nextTabs);
+        setTabOrder(nextOrder);
+
         if (docGen === openDocGenRef.current) {
           activeTabPathRef.current = payload.path;
           setActiveTabPath(payload.path);
@@ -913,21 +981,32 @@ function App() {
         }
       }
     },
-    [flushTabSave, syncSourceTabBeforeLeaving],
+    [cancelPendingSave, flushTabSave, syncSourceTabBeforeLeaving],
   );
 
   const activateTab = useCallback(
     async (path: string) => {
       const vault = vaultRef.current;
+      const currentActive = activeTabPathRef.current;
+      if (isDraftTabId(path)) {
+        if (currentActive === path) return;
+        if (currentActive && !isDraftTabId(currentActive)) {
+          syncSourceTabBeforeLeaving(currentActive);
+          await flushTabSave(currentActive);
+        }
+        activeTabPathRef.current = path;
+        setActiveTabPath(path);
+        setActiveHeadingIdx(0);
+        return;
+      }
       if (!tabsRef.current[path]) {
         if (vault) {
           await openDocument(vault, path);
         }
         return;
       }
-      const currentActive = activeTabPathRef.current;
       if (currentActive === path) return;
-      if (currentActive) {
+      if (currentActive && !isDraftTabId(currentActive)) {
         syncSourceTabBeforeLeaving(currentActive);
         await flushTabSave(currentActive);
       }
@@ -943,22 +1022,25 @@ function App() {
 
   const closeTab = useCallback(
     async (path: string, skipConflictPrompt = false) => {
-      await flushTabSave(path);
-      const tab = tabsRef.current[path];
-      if (!skipConflictPrompt && (tab?.conflict || tab?.dirty)) {
-        const message = tab.conflict
-          ? i18n.t("app.confirmCloseTabConflict", {
-              name: noteDisplayName(path),
-            })
-          : i18n.t("app.confirmCloseTabSaveFailed", {
-              name: noteDisplayName(path),
-            });
-        const confirmed = window.confirm(message);
-        if (!confirmed) {
-          setActiveTabPath(path);
-          return;
+      const closingDraft = isDraftTabId(path);
+      if (!closingDraft) {
+        await flushTabSave(path);
+        const tab = tabsRef.current[path];
+        if (!skipConflictPrompt && (tab?.conflict || tab?.dirty)) {
+          const message = tab.conflict
+            ? i18n.t("app.confirmCloseTabConflict", {
+                name: noteDisplayName(path),
+              })
+            : i18n.t("app.confirmCloseTabSaveFailed", {
+                name: noteDisplayName(path),
+              });
+          const confirmed = window.confirm(message);
+          if (!confirmed) {
+            setActiveTabPath(path);
+            return;
+          }
+          cancelPendingSave(path);
         }
-        cancelPendingSave(path);
       }
 
       const order = tabOrderRef.current;
@@ -967,16 +1049,18 @@ function App() {
 
       const nextOrder = order.filter((p) => p !== path);
       tabOrderRef.current = nextOrder;
-      const nextTabsRef = { ...tabsRef.current };
-      delete nextTabsRef[path];
-      tabsRef.current = nextTabsRef;
+      if (!closingDraft) {
+        const nextTabsRef = { ...tabsRef.current };
+        delete nextTabsRef[path];
+        tabsRef.current = nextTabsRef;
+        setTabs((prev) => {
+          const next = { ...prev };
+          delete next[path];
+          return next;
+        });
+      }
 
       setTabOrder(nextOrder);
-      setTabs((prev) => {
-        const next = { ...prev };
-        delete next[path];
-        return next;
-      });
 
       if (activeTabPathRef.current === path) {
         const nextActive =
@@ -985,12 +1069,16 @@ function App() {
         setActiveTabPath(nextActive);
         setActiveHeadingIdx(0);
         if (vaultRef.current) {
-          void vaultApi.setLastDoc(vaultRef.current, nextActive);
-          if (nextActive && !tabsRef.current[nextActive]) {
-            void openDocument(vaultRef.current, nextActive);
+          if (nextActive && !isDraftTabId(nextActive)) {
+            void vaultApi.setLastDoc(vaultRef.current, nextActive);
+            if (!tabsRef.current[nextActive]) {
+              void openDocument(vaultRef.current, nextActive);
+            }
+          } else if (!nextActive) {
+            void vaultApi.setLastDoc(vaultRef.current, null);
           }
         }
-        if (!nextActive && zenModeRef.current) {
+        if ((!nextActive || isDraftTabId(nextActive)) && zenModeRef.current) {
           zenModeRef.current = false;
           setZenMode(false);
         }
@@ -1448,13 +1536,19 @@ function App() {
 
       const key = event.key.toLowerCase();
 
-      if (key === "enter" && event.shiftKey && activeTabPathRef.current) {
+      const hasActiveDoc = Boolean(
+        activeTabPathRef.current &&
+        !isDraftTabId(activeTabPathRef.current) &&
+        tabsRef.current[activeTabPathRef.current],
+      );
+
+      if (key === "enter" && event.shiftKey && hasActiveDoc) {
         event.preventDefault();
         toggleZenMode();
       } else if (
         key === "o" &&
         event.shiftKey &&
-        activeTabPathRef.current &&
+        hasActiveDoc &&
         !zenModeRef.current
       ) {
         event.preventDefault();
@@ -1462,7 +1556,7 @@ function App() {
       } else if (
         key === "t" &&
         event.shiftKey &&
-        activeTabPathRef.current &&
+        hasActiveDoc &&
         viewModeRef.current === "edit" &&
         !noteLockedRef.current
       ) {
@@ -1471,21 +1565,24 @@ function App() {
           ...prev,
           typewriterFocus: !prev.typewriterFocus,
         }));
-      } else if (key === "l" && event.shiftKey && activeTabPathRef.current) {
+      } else if (key === "l" && event.shiftKey && hasActiveDoc) {
         event.preventDefault();
         setNoteLocked((locked) => !locked);
       } else if (event.shiftKey) {
         return;
       } else if (
         (event.key === "/" || event.code === "Slash") &&
-        activeTabPathRef.current
+        hasActiveDoc
       ) {
         event.preventDefault();
         switchMode(viewModeRef.current === "source" ? "edit" : "source");
       } else if (key === "k" && vaultRef.current) {
         event.preventDefault();
         setSearchOpen((open) => !open);
-      } else if (key === "e" && activeTabPathRef.current) {
+      } else if (key === "t" && vaultRef.current) {
+        event.preventDefault();
+        void openNewBlankTab();
+      } else if (key === "e" && hasActiveDoc) {
         event.preventDefault();
         setNoteLocked((locked) => !locked);
       } else if (key === "\\" && vaultRef.current && !zenModeRef.current) {
@@ -1502,7 +1599,7 @@ function App() {
       } else if (key === "w" && activeTabPathRef.current) {
         event.preventDefault();
         void closeTab(activeTabPathRef.current);
-      } else if (key === "s" && activeTabPathRef.current) {
+      } else if (key === "s" && hasActiveDoc && activeTabPathRef.current) {
         event.preventDefault();
         void flushTabSave(activeTabPathRef.current);
       } else if (/^[1-9]$/.test(key) && tabOrderRef.current.length > 0) {
@@ -1516,7 +1613,14 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activateTab, closeTab, flushTabSave, switchMode, toggleZenMode]);
+  }, [
+    activateTab,
+    closeTab,
+    flushTabSave,
+    openNewBlankTab,
+    switchMode,
+    toggleZenMode,
+  ]);
 
   const pickFolder = async () => {
     setError(null);
@@ -1922,9 +2026,13 @@ function App() {
           const nextActive = remaining[0] ?? null;
           activeTabPathRef.current = nextActive;
           setActiveTabPath(nextActive);
-          void vaultApi.setLastDoc(vault, nextActive);
-          if (nextActive && !tabsRef.current[nextActive]) {
-            void openDocument(vault, nextActive);
+          if (nextActive && !isDraftTabId(nextActive)) {
+            void vaultApi.setLastDoc(vault, nextActive);
+            if (!tabsRef.current[nextActive]) {
+              void openDocument(vault, nextActive);
+            }
+          } else if (!nextActive) {
+            void vaultApi.setLastDoc(vault, null);
           }
         }
       }
@@ -2028,6 +2136,15 @@ function App() {
   const tabBarItems: TabBarItem[] = useMemo(
     () =>
       tabOrder.map((path) => {
+        if (isDraftTabId(path)) {
+          return {
+            path,
+            displayName: t("tabs.newTab"),
+            dirty: false,
+            conflict: false,
+            isDraft: true,
+          };
+        }
         const tab = tabs[path];
         return {
           path,
@@ -2036,7 +2153,7 @@ function App() {
           conflict: tab?.conflict ?? false,
         };
       }),
-    [tabOrder, tabs],
+    [t, tabOrder, tabs],
   );
 
   const recentSearchHits = useMemo(
@@ -2155,7 +2272,9 @@ function App() {
         {searchOpen && (
           <SearchPalette
             initialHits={recentSearchHits}
-            onOpen={(path) => void openDocument(vaultInfo.path, path)}
+            onOpen={(path, options) =>
+              void openDocument(vaultInfo.path, path, options)
+            }
             onClose={() => setSearchOpen(false)}
           />
         )}
@@ -2308,7 +2427,9 @@ function App() {
               onCommitCreate={(parentDir, kind, name) =>
                 void handleCommitCreate(parentDir, kind, name)
               }
-              onSelectFile={(path) => void openDocument(vaultInfo.path, path)}
+              onSelectFile={(path, options) =>
+                void openDocument(vaultInfo.path, path, options)
+              }
               onStartCreateInFolder={(parentDir, kind) =>
                 setInlineCreate({ parentDir, kind })
               }
@@ -2375,13 +2496,31 @@ function App() {
                   <TabBar
                     tabs={tabBarItems}
                     activePath={activeTabPath}
+                    isMac={IS_MAC}
                     onSelect={(path) => void activateTab(path)}
                     onClose={(path) => void closeTab(path)}
+                    onNewTab={() => void openNewBlankTab()}
                   />
                 ) : (
-                  <span className="relative z-20 truncate px-2 text-xs text-muted-foreground">
-                    {vaultInfo.name}
-                  </span>
+                  <div className="relative z-20 flex items-center gap-1 pl-2">
+                    <span className="truncate text-xs text-muted-foreground">
+                      {vaultInfo.name}
+                    </span>
+                    <ActionTooltip
+                      label={t("tabs.newTabTooltip")}
+                      shortcut={IS_MAC ? "⌘T" : "Ctrl+T"}
+                    >
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className={HEADER_ICON_BTN_CLASS}
+                        aria-label={t("tabs.newTabTooltip")}
+                        onClick={() => void openNewBlankTab()}
+                      >
+                        <Plus className="size-4" />
+                      </Button>
+                    </ActionTooltip>
+                  </div>
                 )}
               </div>
 

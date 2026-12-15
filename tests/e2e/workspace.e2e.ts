@@ -396,6 +396,55 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(folderTip).toContain("New folder");
     await dispatchMouseHover('button[aria-label="New folder"]', "leave");
 
+    // Verify normal navigation reused the single active tab in place rather than multiplying tabs.
+    const initialTabCount = await browser.execute(
+      () =>
+        document
+          .querySelector('header [role="tablist"][aria-label="Open notes"]')
+          ?.querySelectorAll('[role="tab"]').length ?? 0,
+    );
+    expect(initialTabCount).toBe(1);
+
+    // Verify hovering a tab renders the lightweight single-line compact tooltip with a centered arrow.
+    const activeTabSelector =
+      'header [role="tablist"][aria-label="Open notes"] [role="tab"][aria-selected="true"]';
+    await dispatchMouseHover(activeTabSelector, "enter");
+    const tabTipText = await waitForVisibleTooltipText("architecture");
+    expect(tabTipText.trim()).toBe("architecture");
+    const compactTooltipMeta = await browser.execute(() => {
+      const tip = document.querySelector<HTMLElement>(
+        '[data-slot="action-tooltip"][data-open]',
+      );
+      return tip
+        ? {
+            variant: tip.getAttribute("data-variant"),
+            hasArrow: Boolean(
+              tip.querySelector('[data-slot="action-tooltip-arrow"]'),
+            ),
+          }
+        : null;
+    });
+    expect(compactTooltipMeta).toEqual({
+      variant: "compact",
+      hasArrow: true,
+    });
+    await dispatchMouseHover(activeTabSelector, "leave");
+
+    // Create a second tab explicitly via the "+" New tab button, load daily-journal into it, then switch back.
+    const newTabBtn = await $('button[aria-label="New tab"]');
+    await newTabBtn.click();
+
+    const emptyStateTitle = await $("p=Select a note or create a new one");
+    await emptyStateTitle.waitForDisplayed();
+
+    const sidebarJournalBtn = await $("button=daily-journal");
+    await sidebarJournalBtn.click();
+    await $("h1*=daily-journal").waitForDisplayed();
+
+    const archTab = await $('[role="tab"]*=architecture');
+    await archTab.click();
+    await $("h1*=Live External Reload").waitForDisplayed();
+
     // Verify unified single-tier header embeds outward-curved active tabs flush with the paper canvas
     // and keeps active/inactive tab labels strictly aligned with left/right header buttons.
     const curvedTabState = await browser.execute(() => {

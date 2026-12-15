@@ -15,6 +15,7 @@ import {
   FolderPlus,
   FolderSearch,
   Pencil,
+  Plus,
   Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -74,7 +75,7 @@ export interface FileTreeProps {
     kind: "file" | "folder",
     name: string,
   ) => void;
-  onSelectFile: (path: string) => void;
+  onSelectFile: (path: string, options?: { newTab?: boolean }) => void;
   onStartCreateInFolder: (parentDir: string, kind: "file" | "folder") => void;
   onRename: (oldPath: string, newName: string, isFolder: boolean) => void;
   onMove: (oldPath: string, targetFolder: string) => void;
@@ -167,7 +168,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       event.stopPropagation();
       const menuWidth = 208;
       const menuHeight =
-        target.kind === "folder" ? 260 : target.kind === "file" ? 196 : 140;
+        target.kind === "folder" ? 260 : target.kind === "file" ? 232 : 140;
       const x = Math.min(event.clientX, window.innerWidth - menuWidth - 8);
       const y = Math.min(event.clientY, window.innerHeight - menuHeight - 8);
       setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), target });
@@ -480,7 +481,22 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
             ) : (
               <button
                 type="button"
-                onClick={() => onSelectFile(node.path)}
+                onClick={(event) =>
+                  onSelectFile(node.path, {
+                    newTab: event.metaKey || event.ctrlKey,
+                  })
+                }
+                onMouseDown={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault();
+                  }
+                }}
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault();
+                    onSelectFile(node.path, { newTab: true });
+                  }
+                }}
                 onDoubleClick={() => startRename(node.path, node.displayName)}
                 className="flex h-full min-w-0 flex-1 items-center text-left focus:outline-none"
               >
@@ -587,6 +603,27 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
               </>
             )}
 
+            {contextMenu.target.kind === "file" && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = contextMenu.target;
+                    setContextMenu(null);
+                    if (target.kind === "file") {
+                      onSelectFile(target.path, { newTab: true });
+                    }
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
+                >
+                  <Plus className="size-3.5 text-muted-foreground" />
+                  <span>{t("fileTree.openInNewTab")}</span>
+                </button>
+                <div className="my-1 h-px bg-border" />
+              </>
+            )}
+
             {contextMenu.target.kind !== "root" && (
               <>
                 <button
@@ -637,6 +674,27 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
               <FolderSearch className="size-3.5 text-muted-foreground" />
               <span>{t(revealLabelKey())}</span>
             </button>
+
+            {contextMenu.target.kind === "file" && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = contextMenu.target;
+                    setContextMenu(null);
+                    if (target.kind === "file") {
+                      onSelectFile(target.path, { newTab: true });
+                    }
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
+                >
+                  <Plus className="size-3.5 text-muted-foreground" />
+                  <span>{t("fileTree.openInNewTab")}</span>
+                </button>
+                <div className="my-1 h-px bg-border" />
+              </>
+            )}
 
             {contextMenu.target.kind !== "root" && (
               <>
