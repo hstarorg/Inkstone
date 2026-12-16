@@ -7,7 +7,7 @@
 
 1. **磁盘目录 + 纯 `.md` 文档作为唯一基础**：零侵入打开电脑上任意文件夹，人类、Git 与外部 AI 工具均可直接无障碍读写。
 2. **极佳的编辑体验与阅读体验**：Typora 风格的所见即所得写作体验 + 干净专注的阅读模式，同时以工程级约束把 Markdown 作为真正的一等公民。
-3. **原生面向 Git 的版本控制与备份机制**：目录天然即 Git 仓库，提供内建历史版本、Diff 对比、快照提交与远端仓库备份能力。
+3. **零依赖本地版本历史与原生 Git / AI 协作友好**：内置开箱即用的单文档历史快照、行级/词级 Diff 对比与防误改/防误删一键回滚（外部 AI 改盘未 commit 亦可随时比对撤回），同时保持目录零隐藏文件污染，无缝融入用户现有的 Git 终端、AI Agent 与云盘同步工作流。
 
 平台策略：**macOS 一等公民**（深度测试、体验打磨），Windows / Linux 保证可用（CI 构建 + 发布安装包 + 基础冒烟）。
 
@@ -17,7 +17,8 @@
 - 移动端 / Web 端（架构不排斥，但不做额外预留）
 - 内置 AI 功能（不内嵌 LLM/聊天面板；转而做到对外部 AI 工具极致友好）
 - 插件系统
-- 静态加密与私有同步协议（纯明文 `.md` 交由磁盘加密 / Git 远端处理）
+- 静态加密与私有同步协议（纯明文 `.md` 交由磁盘加密 / Git 远端 / 系统云盘处理）
+- 内置重型 Git 客户端（不在应用内维护分支、SSH/Token 凭据或远端 Push/Pull 合并冲突，交由用户原生 Git 工具链处理）
 - 内置白板/自由画布（图表需求由 Markdown 内 Mermaid 承担）
 - 复杂数据库 / 多维表 / Dataview 查询语言
 
@@ -25,7 +26,7 @@
 
 - **框架**：Tauri 2 + React 19 + TypeScript + Vite，包管理 pnpm；UI 组件 shadcn/ui + Tailwind v4
 - **License**：MIT
-- **后端（Rust）**：文件 IO、目录树操作、OS 回收站、文件系统监听（实时感知外部/AI 改动）、**纯内存检索索引**（无 SQLite / 无 C 原生编译依赖）、Git 集成；前端绝不直接碰文件系统
+- **后端（Rust）**：文件 IO、目录树操作、OS 回收站、文件系统监听（实时感知外部/AI 改动）、**纯内存检索索引**与**零侵入本地版本历史 & Diff 引擎**（无 SQLite / 无 C 原生编译依赖）；前端绝不直接碰文件系统
 - **编辑器（前端）**：Tiptap v3（负责交互与渲染）+ **自研 `remark`（`mdast`）双向转换层**（负责 `.md` 读写）
 - **跨平台约束**：路径处理全走 Rust 侧统一 API；快捷键用 Cmd/Ctrl 抽象
 
@@ -102,37 +103,37 @@
 
 **验收**：把 10 篇真实长篇技术/个人笔记目录直接打开，在所见即所得视图、源码视图与只读锁定间自由切换，排版清晰、零位移无格式抖动、外部 AI 改写文件后无缝刷新。
 
-### R6 · Git 版本控制与备份机制
+### R6 · 零依赖本地版本历史与 Diff 回溯
 
-> 目标：让知识库拥有可靠的历史回溯与跨设备备份能力，同时完全基于标准 Git（零私有锁定）。
+> 目标：在不依赖本机安装 Git、且不在 Vault 内产生任何隐藏文件的前提下，提供开箱即用的单文档时光机、AI 改写前后 Diff 对比与抗改名/防误删恢复能力。
 
-- [ ] **仓库状态感知**：自动检测 Vault 是否为 Git 仓库；非 Git 仓库时支持一键初始化（含合理默认 `.gitignore`）
-- [ ] **快照与自动提交**：展示当前未提交变更数与变更文件列表；支持一键手动提交与可配置间隔的自动本地提交（防误删/误改兜底）
-- [ ] **单文档历史与 Diff**：查看当前 `.md` 的提交时间线、逐版本 Diff 对比、一键恢复到指定历史版本
-- [ ] **远端备份与同步**：配置 Git Remote（SSH / HTTPS Token），一键 Push / Pull 备份；发生合并冲突时清晰展示冲突状态与文件，永不静默丢数据
+- [ ] **零侵入快照存储与抗改名追踪（Rust）**：在 OS `app_data_dir/history/<vault_id>/` 下以纯文件 + 轻量 JSON 索引存储快照（无 SQLite / 无 C 依赖）；通过文件系统目录唯一 ID（`inode` / NTFS `FileID`）与目录内容指纹识别整个 Vault 根目录的外部改名/搬家，支持应用内重命名同步迁移、外部子目录/文件重命名按内容 SHA-256 自动认亲，以及已删除/孤儿文档历史的全局检索找回
+- [ ] **智能去重采样与 AI 改写前保护**：严格按内容 SHA-256 去重并保留原始行尾；覆盖打开基线、编辑时间窗口合并采样与切换归档、手动打快照、**外部程序 / AI Agent 改盘触发热重载前自动留存旧版**、以及历史恢复/冲突覆盖前自动兜底备份；内置单文档条数上限淘汰与偏好设置历史空间查看/一键清理
+- [ ] **纯 Rust 文本 Diff 引擎**：基于纯 Rust `similar` 计算任意历史快照与当前文档的行级增删统计（`+N / -M`）及行内词级高亮 Unified Diff
+- [ ] **单文档历史时间线、Diff 视图与已删恢复 UI**：提供顶栏历史入口与快捷键（`Cmd/Ctrl+Shift+H`），展示带触发来源徽标（自动/手动/外部修改前/恢复前备份）的时间线、红绿行内 Diff 与该版原文预览切换、一键无损恢复到指定历史版本，并支持搜索恢复当前 Vault 内已被删除或外部改名的历史笔记
 
-**验收**：修改文档 → 自动/手动快照 → 查看历史 Diff → 恢复旧版本全流程跑通；推送至远端私有 Git 仓库并在另一目录拉取完整还原。
+**验收**：在未安装 Git 或非 Git 普通目录下，完成编辑文档 → 手动/自动快照 → 外部 AI 直接改写文件（无 commit） → Finder 改名目录 → 外部删除文件的全链路测试，均可准确查看红绿 Diff 并一键无损恢复，且 Vault 目录内始终零新增隐藏文件。
 
 ### R7 · 打磨与发布
 
 **R7.1 · 三平台打包与 Release 流水线**
 
-- [ ] 新增 `.github/workflows/release.yml`：push `v*` tag 触发三平台矩阵构建并发布至 GitHub Release
-- [ ] 产物范围：macOS dmg（无 Apple Developer 账号前暂未签名/公证，后续补齐）、Windows NSIS（暂不买代码签名证书，接受 SmartScreen "未知发布者" 提示先上线）、Linux AppImage + deb
-- [ ] 开启 `bundle.createUpdaterArtifacts: true`，使用官方 `tauri-apps/tauri-action` 自动执行 minisign 签名并汇总生成 `latest.json` 上传至 GitHub Release
+- [x] 新增 `.github/workflows/release.yml`：`workflow_dispatch` 手动触发三平台矩阵构建并发布 Draft GitHub Release（避免 Publish Release 创建 tag 时二次重复触发）
+- [x] 产物范围：macOS dmg（无 Apple Developer 账号前暂未签名/公证，后续补齐）、Windows NSIS（暂不买代码签名证书，接受 SmartScreen "未知发布者" 提示先上线）、Linux AppImage + deb
+- [x] 开启 `bundle.createUpdaterArtifacts: true`，使用官方 `tauri-apps/tauri-action` 自动执行 minisign 签名并汇总生成 `latest.json` 上传至 GitHub Release
 
 **R7.2 · 自动更新（全桌面平台优先就地安装，失败自动降级下载）**
 
-- [ ] **密钥与配置**：生成 minisign 密钥对（私钥仅存 GitHub Actions Secret 绝不入库，公钥写入 `tauri.conf.json` 的 `plugins.updater.pubkey`）；接入 `tauri-plugin-updater` + `tauri-plugin-process`，配置 `plugins.updater.endpoints` 与 `capabilities/default.json` 权限（`updater:default`、`process:default`）
-- [ ] **检查与交互策略**：启动后静默请求一次更新清单（离线/网络失败静默忽略，不弹报错），并在应用内提供手动 "Check for updates" 入口；发现新版本以非侵入提示条展示（不打断阅读或编辑），由用户主动点击触发
-- [ ] **优先安装 + 失败兜底**：macOS / Windows / Linux 统一优先尝试应用内下载、验签并重启安装；若下载、验签或安装因权限/签名/系统限制失败，自动展示错误并降级提供一键跳转 GitHub Release 下载页（同时保留重试按钮）
-- [ ] **重启前数据保护**：点击"更新并重启"后不得绕开数据保护——若当前文档处于外部修改冲突态（`conflict`）则阻止重启并提示先处理冲突；否则必须先执行 `flushPendingSave()` 将防抖中的脏编辑落盘且确认成功后才调用 `relaunch()`
+- [x] **密钥与配置**：生成 minisign 密钥对（私钥仅存 GitHub Actions Secret 绝不入库，公钥写入 `tauri.conf.json` 的 `plugins.updater.pubkey`）；接入 `tauri-plugin-updater` + `tauri-plugin-process`，配置 `plugins.updater.endpoints` 与 `capabilities/default.json` 权限（`updater:default`、`process:default`）
+- [x] **检查与交互策略**：启动后静默请求一次更新清单（离线/网络失败静默忽略，不弹报错），并在应用内提供手动 "Check for updates" 入口；发现新版本以非侵入提示条展示（不打断阅读或编辑），由用户主动点击触发
+- [x] **优先安装 + 失败兜底**：macOS / Windows / Linux 统一优先尝试应用内下载、验签并重启安装；若下载、验签或安装因权限/签名/系统限制失败，自动展示错误并降级提供一键跳转 GitHub Release 下载页（同时保留重试按钮）
+- [x] **重启前数据保护**：点击"更新并重启"后不得绕开数据保护——若当前文档处于外部修改冲突态（`conflict`）则阻止重启并提示先处理冲突；否则必须先执行 `flushPendingSave()` 将防抖中的脏编辑落盘且确认成功后才调用 `relaunch()`
 - [ ] **端到端验证**：跑通一次真实版本跳变（旧版 build 指向真实 GitHub Release，验证检测 → 下载 → 签名校验 → 落盘保护 → 重启全流程）
 
 **R7.3 · 首次启动引导、冒烟与 v0.1.0 发布**
 
 - [ ] 首次启动引导：打开已有 Markdown 文件夹，或一键创建含示例笔记的新目录
-- [ ] 三平台手工冒烟清单：目录树 CRUD、读/写/源码三模式切换、外部/AI 变更重载与冲突保护、搜索、Git 历史与备份、中文输入法
+- [ ] 三平台手工冒烟清单：目录树 CRUD、所见即所得/源码双视图与只读锁切换、外部/AI 变更重载与冲突保护、搜索、本地版本历史与 Diff 恢复、中文输入法
 - [ ] 更新 README 截图、下载链接及 macOS 未签名首次打开说明，打 `v0.1.0` tag
 
 **验收**：macOS 干净机器从下载 dmg 到打开已有 Markdown 文件夹开始阅读/写作 ≤ 1 分钟、无终端操作；Windows / Linux 安装包可用，且自动更新完成一次真实版本跳变验证。
@@ -166,10 +167,10 @@
 2. 零侵入：任意目录即 Vault，不往 Vault 内写任何隐藏文件；删除走系统回收站；索引走 Rust 纯内存（无 SQLite）
 3. 编辑器路线：保留 Tiptap v3 + 自研 `remark` 双向转换层 + 严格遵守 4 条 Markdown 一等公民工程铁律
 4. 裁剪范围：彻底移除静态加密（M5）与 Plait 画布（M3）
-5. 版本控制与备份：基于标准 Git（历史、Diff、自动快照、远端仓库备份）
+5. 版本历史与同步边界：内置零依赖本地版本历史与纯 Rust Diff 引擎（存 OS `app_data_dir`，支持 `inode`/内容哈希抗改名追踪与 AI 外部改盘前自动留档），不在应用内做重型 Git 客户端，远端同步交由用户原生 Git 工具链或云盘
 6. 技术底座：Tauri 2 + React 19 + TS + Vite + Tailwind v4 + shadcn/ui，MIT License，macOS 一等公民
 7. 自动更新与签名策略：基于 GitHub Release + Tauri updater（minisign）；macOS / Windows / Linux 全桌面平台统一优先尝试应用内下载验签并重启安装，遇到权限或未公证拦截等失败时自动降级展示错误并提供一键跳转 GitHub Release 下载页；Windows 暂不采购代码签名证书
-8. 优先级收敛：双链/标签/Mermaid/KaTeX（原 R5）后移至低优先级可选扩展，主线优先推进 Git 版本控制与发布打磨
+8. 优先级收敛：双链/标签/Mermaid/KaTeX（原 R5）后移至低优先级可选扩展，主线优先推进本地版本历史 Diff（R6）与发布打磨（R7）
 
 ## 待决策
 
