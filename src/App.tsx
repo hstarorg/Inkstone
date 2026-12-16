@@ -344,7 +344,6 @@ function App() {
   const activeTabPathRef = useRef<string | null>(activeTabPath);
   const vaultRef = useRef<string | null>(vaultInfo?.path ?? null);
   const viewModeRef = useRef<ViewMode>(viewMode);
-  const noteLockedRef = useRef<boolean>(noteLocked);
   const zenModeRef = useRef<boolean>(zenMode);
   const searchOpenRef = useRef<boolean>(searchOpen);
   const settingsOpenRef = useRef<boolean>(settingsOpen);
@@ -381,10 +380,6 @@ function App() {
   useEffect(() => {
     viewModeRef.current = viewMode;
   }, [viewMode]);
-
-  useEffect(() => {
-    noteLockedRef.current = noteLocked;
-  }, [noteLocked]);
 
   useEffect(() => {
     zenModeRef.current = zenMode;
@@ -1585,6 +1580,10 @@ function App() {
         return;
       }
 
+      if (event.shiftKey) {
+        return;
+      }
+
       const key = event.key.toLowerCase();
 
       const hasActiveDoc = Boolean(
@@ -1593,38 +1592,7 @@ function App() {
         tabsRef.current[activeTabPathRef.current],
       );
 
-      if (key === "enter" && event.shiftKey && hasActiveDoc) {
-        event.preventDefault();
-        toggleZenMode();
-      } else if (
-        key === "o" &&
-        event.shiftKey &&
-        hasActiveDoc &&
-        !zenModeRef.current
-      ) {
-        event.preventDefault();
-        setOutlineOpen((open) => !open);
-      } else if (
-        key === "t" &&
-        event.shiftKey &&
-        hasActiveDoc &&
-        viewModeRef.current === "edit" &&
-        !noteLockedRef.current
-      ) {
-        event.preventDefault();
-        setPreferences((prev) => ({
-          ...prev,
-          typewriterFocus: !prev.typewriterFocus,
-        }));
-      } else if (key === "l" && event.shiftKey && hasActiveDoc) {
-        event.preventDefault();
-        setNoteLocked((locked) => !locked);
-      } else if (event.shiftKey) {
-        return;
-      } else if (
-        (event.key === "/" || event.code === "Slash") &&
-        hasActiveDoc
-      ) {
+      if ((event.key === "/" || event.code === "Slash") && hasActiveDoc) {
         event.preventDefault();
         switchMode(viewModeRef.current === "source" ? "edit" : "source");
       } else if (key === "k" && vaultRef.current) {
@@ -1633,9 +1601,6 @@ function App() {
       } else if (key === "t" && vaultRef.current) {
         event.preventDefault();
         void openNewBlankTab();
-      } else if (key === "e" && hasActiveDoc) {
-        event.preventDefault();
-        setNoteLocked((locked) => !locked);
       } else if (key === "\\" && vaultRef.current && !zenModeRef.current) {
         event.preventDefault();
         setSidebarOpen((open) => !open);
@@ -2560,7 +2525,6 @@ function App() {
                           ? t("app.unlockNoteTooltip")
                           : t("app.lockNoteTooltip")
                       }
-                      shortcut={IS_MAC ? "⇧⌘L" : "Ctrl+Shift+L"}
                     >
                       <Button
                         variant={noteLocked ? "secondary" : "ghost"}
@@ -2584,10 +2548,7 @@ function App() {
                         )}
                       </Button>
                     </ActionTooltip>
-                    <ActionTooltip
-                      label={t("app.toggleOutline")}
-                      shortcut={IS_MAC ? "⇧⌘O" : "Ctrl+Shift+O"}
-                    >
+                    <ActionTooltip label={t("app.toggleOutline")}>
                       <Button
                         variant={outlineOpen ? "secondary" : "ghost"}
                         size="icon"
@@ -2603,10 +2564,7 @@ function App() {
                         <ListTree className="size-4" />
                       </Button>
                     </ActionTooltip>
-                    <ActionTooltip
-                      label={t("app.expandEditor")}
-                      shortcut={IS_MAC ? "⇧⌘↵" : "Ctrl+Shift+Enter"}
-                    >
+                    <ActionTooltip label={t("app.expandEditor")}>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -2666,7 +2624,6 @@ function App() {
                       ? t("app.unlockNoteTooltip")
                       : t("app.lockNoteTooltip")
                   }
-                  shortcut={IS_MAC ? "⇧⌘L" : "Ctrl+Shift+L"}
                 >
                   <button
                     type="button"
@@ -2693,10 +2650,7 @@ function App() {
                 {viewMode === "edit" && !noteLocked && (
                   <>
                     <div className="h-3.5 w-px bg-border" />
-                    <ActionTooltip
-                      label={t("app.focusTooltip")}
-                      shortcut={IS_MAC ? "⇧⌘T" : "Ctrl+Shift+T"}
-                    >
+                    <ActionTooltip label={t("app.focusTooltip")}>
                       <button
                         type="button"
                         aria-pressed={preferences.typewriterFocus}
