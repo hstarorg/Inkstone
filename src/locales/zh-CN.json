@@ -122,18 +122,6 @@
     "invalidYamlDescription": "无法解析 YAML Frontmatter（{{error}}）。磁盘上的原始内容已完整保留，可切换到源码模式直接编辑。",
     "emptyBlock": "空的 YAML Frontmatter 区块。"
   },
-  "noteActions": {
-    "ariaLabel": "笔记操作",
-    "title": "复制、排版与导出",
-    "typewriterFocus": "打字机与专注模式",
-    "copyRichText": "复制为富文本",
-    "copiedRichText": "已复制富文本",
-    "copyMarkdown": "复制为 Markdown",
-    "copiedMarkdown": "已复制 Markdown",
-    "formatCjkSpacing": "中英文自动加空格",
-    "formattedCjkSpacing": "已优化中英文间距",
-    "printPdf": "打印 / 导出 PDF…"
-  },
   "outline": {
     "title": "大纲",
     "empty": "此笔记暂无标题"

@@ -122,18 +122,6 @@
     "invalidYamlDescription": "YAML frontmatter could not be parsed ({{error}}). It is preserved untouched on disk; switch to Source mode to edit it directly.",
     "emptyBlock": "Empty YAML frontmatter block."
   },
-  "noteActions": {
-    "ariaLabel": "Note actions",
-    "title": "Copy, format & export",
-    "typewriterFocus": "Typewriter & focus",
-    "copyRichText": "Copy as Rich Text",
-    "copiedRichText": "Copied rich text",
-    "copyMarkdown": "Copy as Markdown",
-    "copiedMarkdown": "Copied Markdown",
-    "formatCjkSpacing": "Format CJK & Latin spacing",
-    "formattedCjkSpacing": "Formatted CJK spacing",
-    "printPdf": "Print / Export PDF…"
-  },
   "outline": {
     "title": "Outline",
     "empty": "No headings in this note"

@@ -46,7 +46,6 @@ import {
   type InlineCreateState,
 } from "@/components/file-tree";
 import { FrontmatterBar } from "@/components/frontmatter-bar";
-import { NoteActionsMenu } from "@/components/note-actions-menu";
 import { OutlinePanel } from "@/components/outline-panel";
 import {
   MdEditor,
@@ -73,7 +72,6 @@ const SourceEditor = lazy(() =>
   })),
 );
 import { Button } from "@/components/ui/button";
-import { applyCjkSpacingToDoc } from "@/lib/cjk-spacing";
 import {
   computeReadingStats,
   extractOutline,
@@ -1764,116 +1762,6 @@ function App() {
     [bumpEditSeq, scheduleSave],
   );
 
-  const handleCopyRichText = useCallback(async () => {
-    const html = editorRef.current?.getHTML();
-    const path = activeTabPathRef.current;
-    const current = path ? tabsRef.current[path] : null;
-    if (!html || !current) return;
-
-    if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
-      try {
-        const item = new ClipboardItem({
-          "text/html": new Blob([html], { type: "text/html" }),
-          "text/plain": new Blob([current.rawMarkdown], { type: "text/plain" }),
-        });
-        await navigator.clipboard.write([item]);
-        return;
-      } catch {
-        // Fallback to plain text if ClipboardItem HTML write is restricted.
-      }
-    }
-    await navigator.clipboard.writeText(current.rawMarkdown);
-  }, []);
-
-  const handleCopyMarkdown = useCallback(async () => {
-    const path = activeTabPathRef.current;
-    const current = path ? tabsRef.current[path] : null;
-    if (!current) return;
-    await navigator.clipboard.writeText(current.rawMarkdown);
-  }, []);
-
-  const handleFormatCjkSpacing = useCallback(() => {
-    if (noteLockedRef.current) return;
-    const path = activeTabPathRef.current;
-    const current = path ? tabsRef.current[path] : null;
-    if (!current) return;
-
-    const fromSource = viewModeRef.current === "source";
-    const parsedSource = fromSource
-      ? parseMarkdownDocument(current.rawMarkdown)
-      : null;
-    const sourceDoc = parsedSource ? parsedSource.doc : current.doc;
-    const { doc: spacedDoc, changed } = applyCjkSpacingToDoc(sourceDoc);
-    if (!changed) return;
-
-    const rawFrontmatter = parsedSource
-      ? parsedSource.rawFrontmatter
-      : current.rawFrontmatter;
-    const frontmatterData = parsedSource
-      ? parsedSource.frontmatterData
-      : current.frontmatterData;
-    const frontmatterError = parsedSource
-      ? parsedSource.frontmatterError
-      : current.frontmatterError;
-    const lineEnding = parsedSource
-      ? parsedSource.lineEnding
-      : current.lineEnding;
-    const blockMap = parsedSource ? parsedSource.blockMap : current.blockMap;
-
-    const serialized = serializeMarkdownDocument({
-      doc: spacedDoc,
-      rawFrontmatter,
-      lineEnding,
-      blockMap: preferencesRef.current.preserveUntouchedBlocks
-        ? blockMap
-        : null,
-    });
-
-    const seq = bumpEditSeq(current.path);
-    const updatedTab: OpenTabState = {
-      ...current,
-      rawFrontmatter,
-      frontmatterData,
-      frontmatterError,
-      lineEnding,
-      blockMap,
-      doc: spacedDoc,
-      rawMarkdown: serialized,
-      dirty: true,
-      externalRevision: current.externalRevision + 1,
-    };
-    tabsRef.current = { ...tabsRef.current, [current.path]: updatedTab };
-    setTabs((prev) =>
-      prev[current.path]
-        ? {
-            ...prev,
-            [current.path]: {
-              ...prev[current.path],
-              rawFrontmatter,
-              frontmatterData,
-              frontmatterError,
-              lineEnding,
-              blockMap,
-              doc: spacedDoc,
-              rawMarkdown: serialized,
-              dirty: true,
-              externalRevision: prev[current.path].externalRevision + 1,
-            },
-          }
-        : prev,
-    );
-    scheduleSave(current.path, serialized, current.contentHash, seq);
-  }, [bumpEditSeq, scheduleSave]);
-
-  const handlePrintPdf = useCallback(() => {
-    if (viewModeRef.current === "source") {
-      switchMode("edit");
-      setTimeout(() => window.print(), 80);
-    } else {
-      window.print();
-    }
-  }, [switchMode]);
-
   const reloadActiveFromDisk = async () => {
     const vault = vaultRef.current;
     const path = activeTabPathRef.current;
@@ -2729,21 +2617,6 @@ function App() {
                         <Maximize2 className="size-3.5" />
                       </Button>
                     </ActionTooltip>
-                    <NoteActionsMenu
-                      canCopyRichText={viewMode !== "source"}
-                      canToggleFocus={viewMode === "edit" && !noteLocked}
-                      canEditNote={!noteLocked}
-                      typewriterFocus={preferences.typewriterFocus}
-                      onToggleTypewriterFocus={() =>
-                        updatePreferences({
-                          typewriterFocus: !preferences.typewriterFocus,
-                        })
-                      }
-                      onCopyRichText={handleCopyRichText}
-                      onCopyMarkdown={handleCopyMarkdown}
-                      onFormatCjkSpacing={handleFormatCjkSpacing}
-                      onPrintPdf={handlePrintPdf}
-                    />
                   </>
                 )}
 

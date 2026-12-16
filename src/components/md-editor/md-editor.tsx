@@ -111,7 +111,6 @@ const ToggleableTypography = Typography.extend({
 export interface MdEditorHandle {
   scrollToHeading: (index: number) => void;
   focus: () => void;
-  getHTML: () => string;
 }
 
 export interface MdEditorProps {
@@ -529,9 +528,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           if (editor && !editor.isDestroyed) {
             editor.commands.focus();
           }
-        },
-        getHTML() {
-          return editor && !editor.isDestroyed ? editor.getHTML() : "";
         },
       }),
       [editor],
