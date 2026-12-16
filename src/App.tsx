@@ -87,7 +87,6 @@ import {
   DEFAULT_PREFERENCES,
   loadPreferences,
   savePreferences,
-  stepFontSize,
   type EditorPreferences,
 } from "@/lib/preferences";
 import {
@@ -1509,78 +1508,14 @@ function App() {
         return;
       }
 
-      // Ctrl+Tab / Ctrl+Shift+Tab cycles open tabs on every platform.
-      if (
-        event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
-        event.key === "Tab"
-      ) {
-        const order = tabOrderRef.current;
-        if (order.length > 1 && activeTabPathRef.current) {
-          event.preventDefault();
-          const idx = order.indexOf(activeTabPathRef.current);
-          const delta = event.shiftKey ? -1 : 1;
-          const nextIdx = (idx + delta + order.length) % order.length;
-          void activateTab(order[nextIdx]);
-        }
-        return;
-      }
-
       const mod = IS_MAC
-        ? event.metaKey && !event.ctrlKey && !event.altKey
-        : event.ctrlKey && !event.metaKey && !event.altKey;
+        ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+        : event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
       if (!mod) return;
 
-      if (event.key === "," && !event.shiftKey) {
+      if (event.key === ",") {
         event.preventDefault();
         setSettingsOpen((open) => !open);
-        return;
-      }
-
-      if (
-        event.key === "=" ||
-        event.key === "+" ||
-        event.code === "Equal" ||
-        event.code === "NumpadAdd"
-      ) {
-        event.preventDefault();
-        setPreferences((prev) => ({
-          ...prev,
-          fontSize: stepFontSize(prev.fontSize, 1),
-        }));
-        return;
-      }
-
-      if (
-        event.key === "-" ||
-        event.key === "_" ||
-        event.code === "Minus" ||
-        event.code === "NumpadSubtract"
-      ) {
-        event.preventDefault();
-        setPreferences((prev) => ({
-          ...prev,
-          fontSize: stepFontSize(prev.fontSize, -1),
-        }));
-        return;
-      }
-
-      if (
-        !event.shiftKey &&
-        (event.key === "0" ||
-          event.code === "Digit0" ||
-          event.code === "Numpad0")
-      ) {
-        event.preventDefault();
-        setPreferences((prev) => ({
-          ...prev,
-          fontSize: DEFAULT_PREFERENCES.fontSize,
-        }));
-        return;
-      }
-
-      if (event.shiftKey) {
         return;
       }
 
@@ -1592,18 +1527,12 @@ function App() {
         tabsRef.current[activeTabPathRef.current],
       );
 
-      if ((event.key === "/" || event.code === "Slash") && hasActiveDoc) {
-        event.preventDefault();
-        switchMode(viewModeRef.current === "source" ? "edit" : "source");
-      } else if (key === "k" && vaultRef.current) {
+      if (key === "k" && vaultRef.current) {
         event.preventDefault();
         setSearchOpen((open) => !open);
       } else if (key === "t" && vaultRef.current) {
         event.preventDefault();
         void openNewBlankTab();
-      } else if (key === "\\" && vaultRef.current && !zenModeRef.current) {
-        event.preventDefault();
-        setSidebarOpen((open) => !open);
       } else if (key === "n" && vaultRef.current) {
         event.preventDefault();
         if (zenModeRef.current) {
@@ -1618,25 +1547,11 @@ function App() {
       } else if (key === "s" && hasActiveDoc && activeTabPathRef.current) {
         event.preventDefault();
         void flushTabSave(activeTabPathRef.current);
-      } else if (/^[1-9]$/.test(key) && tabOrderRef.current.length > 0) {
-        event.preventDefault();
-        const order = tabOrderRef.current;
-        const idx = key === "9" ? order.length - 1 : Number(key) - 1;
-        if (order[idx]) {
-          void activateTab(order[idx]);
-        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    activateTab,
-    closeTab,
-    flushTabSave,
-    openNewBlankTab,
-    switchMode,
-    toggleZenMode,
-  ]);
+  }, [closeTab, flushTabSave, openNewBlankTab, toggleZenMode]);
 
   const pickFolder = async () => {
     setError(null);
@@ -2419,11 +2334,7 @@ function App() {
               />
 
               <div className="flex h-full min-w-0 flex-1 items-center">
-                <ActionTooltip
-                  label={t("app.toggleSidebar")}
-                  shortcut={IS_MAC ? "⌘\\" : "Ctrl+\\"}
-                  align="start"
-                >
+                <ActionTooltip label={t("app.toggleSidebar")} align="start">
                   <Button
                     variant="ghost"
                     size="icon"
@@ -2474,10 +2385,7 @@ function App() {
                     aria-label={t("app.viewMode")}
                     className="flex items-center rounded-lg border border-[var(--tabbar-border)] bg-background/40 p-0.5 text-xs dark:bg-white/[0.04]"
                   >
-                    <ActionTooltip
-                      label={t("app.editViewTooltip")}
-                      shortcut={IS_MAC ? "⌘/" : "Ctrl+/"}
-                    >
+                    <ActionTooltip label={t("app.editViewTooltip")}>
                       <button
                         type="button"
                         role="tab"
@@ -2494,10 +2402,7 @@ function App() {
                         <span>{t("app.edit")}</span>
                       </button>
                     </ActionTooltip>
-                    <ActionTooltip
-                      label={t("app.sourceViewTooltip")}
-                      shortcut={IS_MAC ? "⌘/" : "Ctrl+/"}
-                    >
+                    <ActionTooltip label={t("app.sourceViewTooltip")}>
                       <button
                         type="button"
                         role="tab"
