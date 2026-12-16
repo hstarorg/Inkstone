@@ -369,7 +369,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                   }
                 }}
                 className={cn(
-                  "flex h-7 items-center rounded-md px-1.5 text-sidebar-foreground transition-colors duration-100 hover:bg-sidebar-accent/85 hover:text-sidebar-accent-foreground",
+                  "flex h-7 items-center rounded-md px-1.5 text-sidebar-foreground transition-colors duration-100 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
                   isDropTarget &&
                     "bg-sidebar-accent ring-1 ring-ring/70 ring-inset",
                 )}
@@ -421,7 +421,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 )}
               </div>
               {isOpen && (
-                <div className="ml-3 border-l border-sidebar-border/75 pl-1.5">
+                <div className="mt-0.5 ml-3 space-y-0.5 border-l border-sidebar-border/75 pl-1.5">
                   {renderInlineCreateInput(node.path)}
                   {renderNodes(node.children)}
                 </div>
@@ -455,7 +455,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
               "flex h-7 items-center rounded-md pr-2 pl-[26px] transition-colors duration-100",
               active
                 ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                : "text-sidebar-foreground/85 hover:bg-sidebar-accent/85 hover:text-sidebar-accent-foreground",
+                : "text-sidebar-foreground/85 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
             )}
           >
             {isRenaming ? (
@@ -497,7 +497,6 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                     onSelectFile(node.path, { newTab: true });
                   }
                 }}
-                onDoubleClick={() => startRename(node.path, node.displayName)}
                 className="flex h-full min-w-0 flex-1 items-center text-left focus:outline-none"
               >
                 <span className="truncate text-[13px]">{node.displayName}</span>
@@ -510,7 +509,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
     return (
       <div
         className={cn(
-          "flex-1 space-y-px overflow-y-auto overscroll-contain px-2 py-1.5 [scrollbar-gutter:stable]",
+          "flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 py-1.5 [scrollbar-gutter:stable]",
           dragOverFolder === "" && "bg-sidebar-accent/30",
         )}
         onContextMenu={(event) => openContextMenu(event, { kind: "root" })}

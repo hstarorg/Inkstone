@@ -48,7 +48,11 @@ import {
 import { FrontmatterBar } from "@/components/frontmatter-bar";
 import { NoteActionsMenu } from "@/components/note-actions-menu";
 import { OutlinePanel } from "@/components/outline-panel";
-import type { JSONContent, MdEditorHandle } from "@/components/md-editor";
+import {
+  MdEditor,
+  type JSONContent,
+  type MdEditorHandle,
+} from "@/components/md-editor";
 import { SearchPalette } from "@/components/search-palette";
 import { SettingsModal } from "@/components/settings-modal";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
@@ -62,12 +66,6 @@ import {
 import { ThemePicker } from "@/components/theme-picker";
 import { UpdateBanner } from "@/components/update-banner";
 import { VaultSwitcher } from "@/components/vault-switcher";
-
-const loadMdEditor = () =>
-  import("@/components/md-editor").then((mod) => ({
-    default: mod.MdEditor,
-  }));
-const MdEditor = lazy(loadMdEditor);
 
 const SourceEditor = lazy(() =>
   import("@/components/source-editor").then((mod) => ({
@@ -305,6 +303,7 @@ function App() {
   const [tabs, setTabs] = useState<Record<string, OpenTabState>>({});
   const [tabOrder, setTabOrder] = useState<string[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
+  const [pendingOpenPath, setPendingOpenPath] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("edit");
   const [noteLocked, setNoteLocked] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -910,6 +909,7 @@ function App() {
 
   const openNewBlankTab = useCallback(async () => {
     if (!vaultRef.current) return;
+    setPendingOpenPath(null);
     const currentActive = activeTabPathRef.current;
     if (currentActive && !isDraftTabId(currentActive)) {
       syncSourceTabBeforeLeaving(currentActive);
@@ -939,6 +939,7 @@ function App() {
     ) => {
       const currentActive = activeTabPathRef.current;
       if (tabsRef.current[relPath] && tabOrderRef.current.includes(relPath)) {
+        setPendingOpenPath(null);
         if (currentActive === relPath) return;
         if (currentActive && !isDraftTabId(currentActive)) {
           syncSourceTabBeforeLeaving(currentActive);
@@ -960,19 +961,30 @@ function App() {
       }
 
       const docGen = ++openDocGenRef.current;
-      if (
+      setPendingOpenPath(relPath);
+      const shouldFlushPrevious = Boolean(
         currentActive &&
         currentActive !== relPath &&
-        !isDraftTabId(currentActive)
-      ) {
+        !isDraftTabId(currentActive),
+      );
+      if (shouldFlushPrevious && currentActive) {
         syncSourceTabBeforeLeaving(currentActive);
-        await flushTabSave(currentActive);
       }
 
       setError(null);
       try {
-        const payload = await vaultApi.readDoc(vaultPath, relPath);
-        if (vaultRef.current !== vaultPath) return;
+        const [, payload] = await Promise.all([
+          shouldFlushPrevious && currentActive
+            ? flushTabSave(currentActive)
+            : Promise.resolve(),
+          vaultApi.readDoc(vaultPath, relPath),
+        ]);
+        if (
+          vaultRef.current !== vaultPath ||
+          docGen !== openDocGenRef.current
+        ) {
+          return;
+        }
 
         const tabState = buildTabState(
           payload.path,
@@ -1004,17 +1016,19 @@ function App() {
         }
         tabsRef.current = nextTabs;
         tabOrderRef.current = nextOrder;
+        activeTabPathRef.current = payload.path;
         setTabs(nextTabs);
         setTabOrder(nextOrder);
-
-        if (docGen === openDocGenRef.current) {
-          activeTabPathRef.current = payload.path;
-          setActiveTabPath(payload.path);
-          setActiveHeadingIdx(0);
-          void vaultApi.setLastDoc(vaultPath, payload.path);
-        }
+        setActiveTabPath(payload.path);
+        setPendingOpenPath(null);
+        setActiveHeadingIdx(0);
+        void vaultApi.setLastDoc(vaultPath, payload.path);
       } catch (readError) {
-        if (vaultRef.current === vaultPath) {
+        if (
+          vaultRef.current === vaultPath &&
+          docGen === openDocGenRef.current
+        ) {
+          setPendingOpenPath(null);
           setError(String(readError));
         }
       }
@@ -1026,6 +1040,7 @@ function App() {
     async (path: string) => {
       const vault = vaultRef.current;
       const currentActive = activeTabPathRef.current;
+      setPendingOpenPath(null);
       if (isDraftTabId(path)) {
         if (currentActive === path) return;
         if (currentActive && !isDraftTabId(currentActive)) {
@@ -1249,10 +1264,8 @@ function App() {
     [cancelPendingSave, flushAllPendingSaves, openDocument],
   );
 
-  // Restore last opened vault on startup via a single prefetched Rust bootstrap IPC,
-  // while preloading the rich-text editor chunk in parallel.
+  // Restore last opened vault on startup via a single prefetched Rust bootstrap IPC.
   useEffect(() => {
-    void loadMdEditor();
     const gen = ++openVaultGenRef.current;
     vaultHydratingRef.current = true;
     vaultApi
@@ -1951,6 +1964,9 @@ function App() {
         await openDocument(vault, created.path);
         setViewMode("edit");
         setNoteLocked(false);
+        requestAnimationFrame(() => {
+          editorRef.current?.focus();
+        });
       }
     } catch (createError) {
       setError(String(createError));
@@ -2486,7 +2502,7 @@ function App() {
               ref={fileTreeRef}
               key={vaultInfo.path}
               nodes={tree}
-              activePath={activeDoc?.path ?? null}
+              activePath={pendingOpenPath ?? activeDoc?.path ?? null}
               inlineCreate={inlineCreate}
               onAnyExpandedChange={setAnyFolderExpanded}
               onCancelCreate={() => setInlineCreate(null)}
@@ -2924,62 +2940,60 @@ function App() {
                       />
                     </Suspense>
                   ) : (
-                    <Suspense fallback={null}>
-                      <MdEditor
-                        key={`${vaultInfo.path}:${activeDoc.path}`}
-                        ref={editorRef}
-                        defaultValue={activeDoc.doc}
-                        externalRevision={activeDoc.externalRevision}
-                        externalValue={activeDoc.doc}
-                        editable={!noteLocked}
-                        autofocus={!noteLocked}
-                        showStats={preferences.showStats}
-                        smartTypography={preferences.smartTypography}
-                        autoCjkSpacing={preferences.autoCjkSpacing}
-                        enableSlashMenu={preferences.enableSlashMenu}
-                        focusMode={preferences.typewriterFocus}
-                        readingMinutes={readingStats?.readingMinutes}
-                        onChange={handleEditorChange}
-                        onActiveHeadingChange={setActiveHeadingIdx}
-                        uploadImage={uploadImage}
-                        resolveAssetSrc={resolveAssetSrc}
-                        onOpenLink={handleOpenRelativeLink}
-                        topSlot={
-                          <>
-                            {!zenMode && breadcrumbs.length > 1 && (
-                              <div
-                                data-slot="note-breadcrumbs"
-                                className={cn(
-                                  "print-hide inkstone-prose-measure mx-auto flex items-center gap-1.5 px-8 pt-6 text-xs text-muted-foreground/80",
-                                  activeDoc.rawFrontmatter === null && "-mb-5",
-                                )}
-                              >
-                                {breadcrumbs.map((segment, index) => (
-                                  <span
-                                    key={`${segment}-${index}`}
-                                    className="flex min-w-0 items-center gap-1.5"
-                                  >
-                                    {index > 0 && (
-                                      <span className="opacity-45">/</span>
-                                    )}
-                                    <span className="truncate">{segment}</span>
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                            <FrontmatterBar
-                              data={activeDoc.frontmatterData}
-                              hasRawFrontmatter={
-                                activeDoc.rawFrontmatter !== null
-                              }
-                              parseError={activeDoc.frontmatterError}
-                              compactTop={!zenMode && breadcrumbs.length > 1}
-                              onEditInSource={() => switchMode("source")}
-                            />
-                          </>
-                        }
-                      />
-                    </Suspense>
+                    <MdEditor
+                      ref={editorRef}
+                      docKey={`${vaultInfo.path}:${activeDoc.path}`}
+                      defaultValue={activeDoc.doc}
+                      externalRevision={activeDoc.externalRevision}
+                      externalValue={activeDoc.doc}
+                      editable={!noteLocked}
+                      showStats={preferences.showStats}
+                      smartTypography={preferences.smartTypography}
+                      autoCjkSpacing={preferences.autoCjkSpacing}
+                      enableSlashMenu={preferences.enableSlashMenu}
+                      focusMode={preferences.typewriterFocus}
+                      readingMinutes={readingStats?.readingMinutes}
+                      onChange={handleEditorChange}
+                      onActiveHeadingChange={setActiveHeadingIdx}
+                      uploadImage={uploadImage}
+                      resolveAssetSrc={resolveAssetSrc}
+                      onOpenLink={handleOpenRelativeLink}
+                      topSlot={
+                        <>
+                          {!zenMode && breadcrumbs.length > 1 && (
+                            <div
+                              data-slot="note-breadcrumbs"
+                              className={cn(
+                                "print-hide inkstone-prose-measure mx-auto flex items-center gap-1.5 px-8 pt-6 text-xs text-muted-foreground/80",
+                                activeDoc.rawFrontmatter === null && "-mb-5",
+                              )}
+                            >
+                              {breadcrumbs.map((segment, index) => (
+                                <span
+                                  key={`${segment}-${index}`}
+                                  className="flex min-w-0 items-center gap-1.5"
+                                >
+                                  {index > 0 && (
+                                    <span className="opacity-45">/</span>
+                                  )}
+                                  <span className="truncate">{segment}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <FrontmatterBar
+                            key={activeDoc.path}
+                            data={activeDoc.frontmatterData}
+                            hasRawFrontmatter={
+                              activeDoc.rawFrontmatter !== null
+                            }
+                            parseError={activeDoc.frontmatterError}
+                            compactTop={!zenMode && breadcrumbs.length > 1}
+                            onEditInSource={() => switchMode("source")}
+                          />
+                        </>
+                      }
+                    />
                   )}
                 </ErrorBoundary>
               ) : (

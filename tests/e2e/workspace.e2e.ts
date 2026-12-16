@@ -560,5 +560,51 @@ describe("Inkstone native desktop E2E workflows", () => {
       expect(collapsedToggleLeft).toBeGreaterThanOrEqual(78);
     }
     await toggleSidebarBtn.click();
+
+    // Verify adjacent file-tree rows (including inside expanded folders) maintain a clean 2px breathing gap.
+    const minTreeRowGapPx = await browser.execute(() => {
+      const rows = Array.from(
+        document.querySelectorAll<HTMLElement>('aside [draggable="true"]'),
+      );
+      if (rows.length < 3) return -1;
+      let minGap = Infinity;
+      for (let i = 0; i < rows.length - 1; i += 1) {
+        const current = rows[i].getBoundingClientRect();
+        const next = rows[i + 1].getBoundingClientRect();
+        minGap = Math.min(minGap, next.top - current.bottom);
+      }
+      return minGap;
+    });
+    expect(minTreeRowGapPx).toBeGreaterThanOrEqual(1.5);
+
+    // Verify single-clicking a sidebar file swaps the document in place without remounting ProseMirror,
+    // and double-clicking a sidebar file never triggers inline rename.
+    await browser.execute(() => {
+      document
+        .querySelector(".ProseMirror")
+        ?.setAttribute("data-e2e-instance", "kept");
+    });
+    const readmeTreeBtn = await $("button=README");
+    await readmeTreeBtn.click();
+    await $("h1*=Welcome to Inkstone").waitForDisplayed();
+
+    const afterSingleClick = await browser.execute(() => {
+      const pm = document.querySelector(".ProseMirror");
+      const buttons = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      );
+      const readmeBtn = buttons.find((b) => b.textContent?.trim() === "README");
+      readmeBtn?.dispatchEvent(
+        new MouseEvent("dblclick", { bubbles: true, cancelable: true }),
+      );
+      return {
+        keptInstance: pm?.getAttribute("data-e2e-instance") === "kept",
+        renameInputs: document.querySelectorAll("aside input").length,
+      };
+    });
+    expect(afterSingleClick).toEqual({
+      keptInstance: true,
+      renameInputs: 0,
+    });
   });
 });
