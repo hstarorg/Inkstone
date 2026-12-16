@@ -1,0 +1,85 @@
+# 更新日志 · Changelog
+
+本文档记录 **砚台（Inkstone）** 的所有重要变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本（Semantic Versioning）](https://semver.org/lang/zh-CN/)。
+
+All notable changes to **Inkstone** are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [0.0.4] - 2026-12-17
+
+### 新增 · Added
+
+- **macOS 原生沉浸式顶栏**：挂载原生 `NSToolbar`（`UnifiedCompact`）实现红黄绿窗口按钮的同心圆原生定位，并随当前纸墨主题实时同步 `Aqua` / `DarkAqua` 原生窗口外观。
+  **Native macOS unified titlebar**: Attached a native `UnifiedCompact` `NSToolbar` for authentic traffic-light positioning and live `Aqua` / `DarkAqua` window appearance synchronization with active paper-and-ink themes.
+- **单层统一顶栏与等宽曲线标签页**：将多标签栏融合进 `40px` 单层顶栏，采用 `160px` 等宽外扩圆角标签设计（空间不足时等比收缩），支持单击目录原位复用当前激活标签、通过 `+` 或 `Cmd/Ctrl+T` 新建空白标签页。
+  **Unified single-tier header & equal-width curved tabs**: Merged the tab bar into a `40px` single-tier header with `160px` equal-width outward-curved active tabs, proportional shrinking, Obsidian-style in-place tab reuse, and `+` / `Cmd/Ctrl+T` blank tab creation.
+- **目录树一键全部折叠 / 展开**：侧栏顶部按钮可根据当前目录展开状态在「全部折叠」与「全部展开」之间动态切换。
+  **Collapse / Expand all folders toggle**: Added a dynamic sidebar toolbar toggle to collapse or expand all folders in one click.
+- **极速紧凑工具提示（`ActionTooltip`）**：顶栏按钮与标签页统一接入 `60ms` 极速触发、支持相邻控件零延迟热传递的紧凑型箭头提示。
+  **Fast compact `ActionTooltip`**: Added `60ms` hover tooltips with instant warm handoff across adjacent toolbar controls and compact single-line arrow pills on document tabs.
+
+### 优化与调整 · Changed
+
+- **目录树单击瞬时切换**：引入 `0ms` 乐观高亮、常驻编辑器实例与 `EditorState` 原位无抖动文档切换，并移除文件行双击重命名以杜绝快速切换时的误触。
+  **Instant single-click note switching**: Added `0ms` optimistic selection highlight and persistent editor instances with in-place `EditorState` swaps, while removing double-click file rename to prevent accidental triggers.
+- **界面与快捷键减法**：移除顶栏冗余的 `•••` 笔记操作菜单，并将全局快捷键收敛至系统级高频默认项（`Cmd/Ctrl + K / F / N / T / W / S / ,`），同步中英双语 README 文档。
+  **Toolbar & shortcut streamlining**: Removed the redundant top-bar `•••` note actions menu, trimmed global shortcuts to essential system defaults (`Cmd/Ctrl + K / F / N / T / W / S / ,`), and synchronized bilingual READMEs.
+- **发布流水线触发收敛**：GitHub Release 工作流调整为仅通过手动 `workflow_dispatch` 触发，默认直接生成 Release 草稿。
+  **Manual release workflow dispatch**: Updated the GitHub Release workflow to trigger exclusively via `workflow_dispatch` and default to publishing a Draft Release.
+
+---
+
+## [0.0.3] - 2026-12-15
+
+### 新增 · Added
+
+- **中英双语界面国际化**：完整支持 **简体中文** 与 **English**，可在偏好设置（`Cmd/Ctrl+,`）中实时切换并自动持久化，编译期严格校验双语词条结构一致。
+  **English & Simplified Chinese localization**: Added full bilingual UI localization (`en` and `zh-CN`) with instant runtime switching in Preferences (`Cmd/Ctrl+,`) and compile-time key parity enforcement.
+
+### 优化与调整 · Changed
+
+- **双视图 + 只读锁架构**：将原有的三模式收敛为「编辑（所见即所得）」与「源码」两套核心视图（`Cmd/Ctrl+/`），配套零排版跳动的「只读锁定（Read-only Lock）」防止阅读误触并支持单击打开链接与图片灯箱。
+  **Edit / Source dual views with Read-only Lock**: Consolidated workspace modes into **Edit (WYSIWYG)** and **Source** (`Cmd/Ctrl+/`), paired with a zero-layout-shift **Read-only Lock** for accidental-edit protection, single-click link opening, and image lightbox preview.
+- **自动更新优先就地安装**：macOS / Windows / Linux 全桌面平台统一优先尝试应用内下载、验签并重启安装；若受系统签名或权限限制失败，自动展示原因并提供一键跳转 GitHub Release 下载页兜底。
+  **Install-first auto-updater with download fallback**: Unified all desktop platforms to attempt in-place verified update installation first and gracefully fall back to opening the GitHub Release download page on failure.
+- **搜索与偏好设置零延迟瞬开**：`Cmd/Ctrl+K` 搜索面板与偏好设置弹窗改为同步渲染打开，首屏零等待直接展示最近笔记列表。
+  **Instant search palette & Preferences**: Made the `Cmd/Ctrl+K` search palette and Preferences modal open synchronously with instant initial recent-note hits.
+
+### 修复 · Fixed
+
+- **代码块编辑与主题高亮精修**：修复所见即所得与源码模式下代码块光标高度跳变、块内复制带入围栏反引号、源码围栏背景断层以及深浅色主题下代码高亮 Token 对比度不一致的问题。
+  **Code block caret, copy & theme polish**: Stabilized code block caret height across Edit and Source modes, stripped triple-backtick fences when copying inside code blocks, rendered contiguous fenced code backgrounds in Source mode, and aligned syntax highlight tokens across light and dark themes.
+- **气泡菜单视口安全锚定**：修复滚动编辑区域时选中文字气泡工具栏超出视口边界或偏移的问题。
+  **Bubble menu viewport anchoring**: Anchored the selection bubble toolbar to the scroll container with safe viewport collision padding.
+
+---
+
+## [0.0.2] - 2026-12-14
+
+### 优化与调整 · Changed
+
+- **冷启动加速与零白屏闪现**：Rust 原生窗口在显示前预先涂上持久化的纸墨主题背景色以彻底消除启动白屏，配合启动期 Vault 异步预取、后台内存索引构建、后台标签懒水合以及代码高亮语法按需加载。
+  **Fast cold start with zero white flash**: Eliminated startup white flash by painting the native window with the persisted paper-and-ink theme color before reveal, paired with async vault bootstrap prefetching, background search indexing, lazy tab hydration, and on-demand syntax highlight grammars.
+- **全新端砚品牌视觉图标**：重新设计雕刻质感的「端砚（Duan Inkstone）」应用 Logo 与三平台桌面图标，修复 macOS 图标圆角白框包裹问题。
+  **Carved Duan inkstone brand icons**: Redesigned the Inkstone logo and cross-platform desktop icons and fixed the macOS squircle border artifact.
+
+---
+
+## [0.0.1] - 2026-12-14
+
+### 新增 · Added
+
+- **零侵入本地目录知识库**：直接打开磁盘上任意文件夹作为 Vault，绝不创建隐藏配置目录或 SQLite 数据库；支持目录树新建、内联重命名、拖拽移动及安全删除至操作系统回收站。
+  **Zero-intrusion local folder vaults**: Open any folder of `.md` files directly without hidden config folders or SQLite databases, complete with file tree CRUD, drag-and-drop move, and safe deletion to the OS Trash.
+- **Markdown 一等公民双向转换与编辑器**：基于 Tiptap v3（所见即所得）+ CodeMirror 6（源码）+ 自研 `remark`（`mdast`）双向转换层，严格锁定标准 CommonMark + GFM Schema，支持 YAML Frontmatter 原样字节隔离、未知语法/HTML 注释无损保真、块级最小 Diff 原子写盘以及 26 篇黄金样本集往返幂等测试门禁。
+  **Markdown-first editor & bidirectional `remark` converter**: Built on Tiptap v3 + CodeMirror 6 + a custom `remark` (`mdast`) converter with a strictly locked CommonMark/GFM schema, verbatim YAML frontmatter isolation, unknown-syntax preservation, minimal block-diff atomic writes, and a 26-document golden round-trip test gate.
+- **外部 AI / Git 改动实时感知与冲突保护**：基于 Rust `notify` 实时监听磁盘文件变更——当前无未保存改动时静默热重载；存在未保存本地编辑时弹出非破坏性冲突保护横幅。
+  **Live external/AI change sync & conflict protection**: Rust `notify` filesystem watcher silently reloads clean documents on external changes and protects unsaved local edits with a non-destructive conflict resolution banner.
+- **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
+  **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
+
+[0.0.4]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.4
+[0.0.3]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.3
+[0.0.2]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.2
+[0.0.1]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.1

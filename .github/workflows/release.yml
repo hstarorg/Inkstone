@@ -1,10 +1,7 @@
 name: Release
-run-name: "Release ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (inputs.version != '' && (startsWith(inputs.version, 'v') && inputs.version || format('v{0}', inputs.version)) || 'default') }} ${{ github.event_name == 'workflow_dispatch' && (inputs.publish_release && '(draft)' || '(dry-run)') || '(tag)' }}"
+run-name: "Release ${{ inputs.version != '' && (startsWith(inputs.version, 'v') && inputs.version || format('v{0}', inputs.version)) || 'default' }} ${{ inputs.publish_release && '(draft)' || '(dry-run)' }}"
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       version:
@@ -14,7 +11,7 @@ on:
       publish_release:
         description: "Publish as a Draft GitHub Release instead of dry-run artifacts"
         required: false
-        default: false
+        default: true
         type: boolean
 
 permissions:
@@ -42,16 +39,11 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            RAW_VERSION="${GITHUB_REF_NAME#v}"
-            SHOULD_PUBLISH="true"
-          else
-            RAW_VERSION="${INPUT_VERSION#v}"
-            if [ -z "$RAW_VERSION" ]; then
-              RAW_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-            fi
-            SHOULD_PUBLISH="${INPUT_PUBLISH_RELEASE:-false}"
+          RAW_VERSION="${INPUT_VERSION#v}"
+          if [ -z "$RAW_VERSION" ]; then
+            RAW_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           fi
+          SHOULD_PUBLISH="${INPUT_PUBLISH_RELEASE:-true}"
 
           if ! [[ "$RAW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid semantic version: '${RAW_VERSION}' (expected e.g. 0.2.0 or 0.2.0-beta.1)" >&2

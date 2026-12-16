@@ -4,7 +4,7 @@
 
 > A minimalist, local-first desktop Markdown knowledge base built for the AI era — plain folders and `.md` files, zero vault intrusion, calm reading & writing, and native Git friendliness.
 
-Inkstone treats a plain folder of `.md` files on your disk as the single source of truth — like a simplified Obsidian with zero hidden vault clutter. Open any existing Markdown directory (including Git repositories or AI agent workspaces), move fluidly between a calm reading view, Typora-style WYSIWYG editing, and raw Markdown source, and let external editors, Git, and AI tools work directly on the exact same files.
+Inkstone treats a plain folder of `.md` files on your disk as the single source of truth — like a simplified Obsidian with zero hidden vault clutter. Open any existing Markdown directory (including Git repositories or AI agent workspaces), move fluidly between Typora-style WYSIWYG editing, raw Markdown source, and a zero-shift read-only lock, and let external editors, Git, and AI tools work directly on the exact same files.
 
 ## Core Principles
 
@@ -15,8 +15,8 @@ Inkstone treats a plain folder of `.md` files on your disk as the single source 
   - **Block-level minimal diffs & strict dirty-only writes**: untouched top-level blocks are sliced back verbatim to keep `git diff` minimal; opening, reading, or switching tabs never touches disk, keeping `git status` clean.
   - **Golden corpus round-trip gate**: enforced by a 26-document real-world Markdown golden suite (`md1 === md2`) in CI.
 - **Focused reading & writing experience**:
-  - Switch effortlessly between **Read** (calm long-form typography, code copy buttons, image lightbox, read-only safety), **Edit** (WYSIWYG, `/` slash menu, bubble toolbar, focus/typewriter mode, CJK auto-spacing, find & replace), and **Source** (CodeMirror 6 raw Markdown editor).
-  - Ships with 4 high-contrast **paper-and-ink themes** (Light: _Xuan Paper_, _Porcelain_; Dark: _Inkstone_, _Sumi Night_) with system appearance sync, multi-tab workspace, live outline panel, distraction-free Zen mode, and instant `Cmd/Ctrl+K` full-text search (English and 1–2 char CJK).
+  - Switch effortlessly between **Edit** (WYSIWYG, `/` slash menu, bubble toolbar, focus/typewriter mode, CJK auto-spacing, find & replace) and **Source** (CodeMirror 6 raw Markdown editor), paired with a zero-layout-shift **Read-only Lock** (accidental-edit protection, single-click link opening, code copy buttons, and image lightbox).
+  - Ships with 4 high-contrast **paper-and-ink themes** (Light: _Xuan Paper_, _Porcelain_; Dark: _Inkstone_, _Sumi Night_) with system appearance sync, English & Simplified Chinese UI localization, multi-tab workspace, live outline panel, distraction-free expanded editor mode, and instant `Cmd/Ctrl+K` full-text search (English and 1–2 char CJK).
 - **AI-tool & Git friendly** — a Rust filesystem watcher detects external edits from AI agents, `git pull`, or other editors in real time, silently reloading clean tabs and surfacing a non-destructive conflict banner whenever you have unsaved local edits.
 
 ## Tech Stack
@@ -74,20 +74,15 @@ pnpm tauri dev
 
 ### Keyboard Shortcuts
 
-| Shortcut                        | Action                                      |
-| ------------------------------- | ------------------------------------------- |
-| `Cmd/Ctrl + K`                  | Quick switcher & full-text search           |
-| `Cmd/Ctrl + E`                  | Toggle Read / Edit mode                     |
-| `Cmd/Ctrl + Shift + Enter`      | Toggle Zen mode (`Esc` to exit)             |
-| `Cmd/Ctrl + N`                  | New Markdown note                           |
-| `Cmd/Ctrl + S`                  | Flush save immediately                      |
-| `Cmd/Ctrl + W`                  | Close active tab                            |
-| `Cmd/Ctrl + 1–9` / `Ctrl + Tab` | Switch open tabs                            |
-| `Cmd/Ctrl + \`                  | Toggle file tree sidebar                    |
-| `Cmd/Ctrl + Shift + O`          | Toggle document outline                     |
-| `Cmd/Ctrl + F`                  | Find & replace in current note              |
-| `Cmd/Ctrl + +` / `-` / `0`      | Zoom in / Zoom out / Reset editor font size |
-| `Cmd/Ctrl + ,`                  | Open Preferences                            |
+| Shortcut       | Action                            |
+| -------------- | --------------------------------- |
+| `Cmd/Ctrl + K` | Quick switcher & full-text search |
+| `Cmd/Ctrl + F` | Find & replace in current note    |
+| `Cmd/Ctrl + N` | New Markdown note                 |
+| `Cmd/Ctrl + T` | Open new blank tab                |
+| `Cmd/Ctrl + W` | Close active tab                  |
+| `Cmd/Ctrl + S` | Flush save immediately            |
+| `Cmd/Ctrl + ,` | Open Preferences                  |
 
 ## Docs & Roadmap
 
