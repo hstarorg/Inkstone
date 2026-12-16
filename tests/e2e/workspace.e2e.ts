@@ -486,6 +486,7 @@ describe("Inkstone native desktop E2E workflows", () => {
       const headerRect = header.getBoundingClientRect();
       const sidebarHeaderRect = sidebarHeader?.getBoundingClientRect();
       const activeRect = activeTab.getBoundingClientRect();
+      const inactiveRect = inactiveTab.getBoundingClientRect();
       const activeLabel =
         activeTab.querySelector<HTMLElement>("span.truncate") ?? activeTab;
       const inactiveLabel =
@@ -493,6 +494,9 @@ describe("Inkstone native desktop E2E workflows", () => {
       const toggleCenterY = centerY(toggleBtn);
       return {
         tabCount: tablist.querySelectorAll('[role="tab"]').length,
+        activeWidthPx: Math.round(activeRect.width),
+        inactiveWidthPx: Math.round(inactiveRect.width),
+        widthDeltaPx: Math.abs(activeRect.width - inactiveRect.width),
         topLeftRadiusPx: Number.parseFloat(style.borderTopLeftRadius),
         bottomLeftRadiusPx: Number.parseFloat(style.borderBottomLeftRadius),
         hasLeftCurve: Boolean(
@@ -513,6 +517,9 @@ describe("Inkstone native desktop E2E workflows", () => {
     });
     expect(curvedTabState).not.toBeNull();
     expect(curvedTabState!.tabCount).toBeGreaterThanOrEqual(2);
+    expect(curvedTabState!.activeWidthPx).toBe(160);
+    expect(curvedTabState!.inactiveWidthPx).toBe(160);
+    expect(curvedTabState!.widthDeltaPx).toBeLessThan(0.5);
     expect(curvedTabState!.topLeftRadiusPx).toBe(10);
     expect(curvedTabState!.bottomLeftRadiusPx).toBe(0);
     expect(curvedTabState!.hasLeftCurve).toBe(true);
