@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Monitor, Palette } from "lucide-react";
+import { ActionTooltip } from "@/components/action-tooltip";
 import { Button } from "@/components/ui/button";
 import {
   THEME_PRESETS,
@@ -123,21 +124,32 @@ export function ThemePicker({
 
   return (
     <div ref={containerRef} className="relative">
-      <Button
-        variant={open ? "secondary" : "ghost"}
-        size="icon"
-        className="size-7"
-        aria-label={t("theme.buttonAriaLabel", { name: activePresetName })}
-        aria-expanded={open}
-        title={t("theme.buttonTitle", { name: activePresetName })}
-        onClick={() => setOpen((v) => !v)}
+      <ActionTooltip
+        label={t("theme.buttonTitle", { name: activePresetName })}
+        align="end"
+        disabled={open}
       >
-        <Palette className="size-4" />
-      </Button>
+        <Button
+          variant={open ? "secondary" : "ghost"}
+          size="icon"
+          className={cn(
+            "size-7 transition-colors",
+            open
+              ? "text-foreground"
+              : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
+          )}
+          aria-label={t("theme.buttonAriaLabel", { name: activePresetName })}
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <Palette className="size-4" />
+        </Button>
+      </ActionTooltip>
 
       {open && (
         <div
           role="dialog"
+          data-tauri-drag-region="false"
           aria-label={t("theme.dialogLabel")}
           className="absolute top-9 right-0 z-50 w-80 rounded-xl border bg-popover p-3 text-popover-foreground shadow-xl"
         >

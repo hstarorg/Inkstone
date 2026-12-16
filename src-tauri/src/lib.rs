@@ -581,15 +581,46 @@ pub fn resolve_update_mode(target_os: &str, _has_appimage_env: bool) -> &'static
     }
 }
 
+#[cfg(target_os = "macos")]
+fn configure_macos_unified_toolbar(window: &tauri::WebviewWindow) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSToolbar, NSWindow, NSWindowToolbarStyle};
+    use objc2_foundation::ns_string;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Ok(ns_win_ptr) = window.ns_window() else {
+        return;
+    };
+    if ns_win_ptr.is_null() {
+        return;
+    }
+    // SAFETY: `window.ns_window()` yields a valid `NSWindow*` on the AppKit main thread.
+    let ns_window = unsafe { &*(ns_win_ptr as *const NSWindow) };
+    let toolbar = NSToolbar::initWithIdentifier(mtm.alloc(), ns_string!("InkstoneUnifiedToolbar"));
+    toolbar.setAllowsUserCustomization(false);
+    toolbar.setAllowsDisplayModeCustomization(false);
+    ns_window.setToolbar(Some(&toolbar));
+    ns_window.setToolbarStyle(NSWindowToolbarStyle::UnifiedCompact);
+}
+
 #[tauri::command]
-async fn app_set_window_theme(app: tauri::AppHandle, theme: String) -> Result<(), String> {
+async fn app_set_window_theme(
+    app: tauri::AppHandle,
+    theme: String,
+    follow_system: Option<bool>,
+) -> Result<(), String> {
+    let follow = follow_system.unwrap_or(false);
     if let Some(window) = app.get_webview_window("main") {
+        let native_theme = config::resolve_native_window_theme(Some(&theme), follow);
+        let _ = window.set_theme(native_theme);
         let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
         let (r, g, b) = config::theme_background_rgb(Some(&theme), system_dark);
         let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
     }
     tauri::async_runtime::spawn_blocking(move || {
-        config::set_window_theme(&app, &theme);
+        config::set_window_theme(&app, &theme, follow);
     })
     .await
     .map_err(|err| err.to_string())
@@ -627,6 +658,14 @@ pub fn run() {
             // so the window appears alongside the Dock icon with zero white flash.
             let cfg = config::load(&handle);
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "macos")]
+                configure_macos_unified_toolbar(&window);
+
+                let native_theme = config::resolve_native_window_theme(
+                    cfg.window_theme.as_deref(),
+                    cfg.window_follow_system,
+                );
+                let _ = window.set_theme(native_theme);
                 let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
                 let (r, g, b) =
                     config::theme_background_rgb(cfg.window_theme.as_deref(), system_dark);

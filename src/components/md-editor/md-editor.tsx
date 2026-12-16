@@ -2,12 +2,14 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { InputRule } from "@tiptap/core";
+import { EditorState } from "@tiptap/pm/state";
 import {
   EditorContent,
   ReactNodeViewRenderer,
@@ -109,10 +111,11 @@ const ToggleableTypography = Typography.extend({
 export interface MdEditorHandle {
   scrollToHeading: (index: number) => void;
   focus: () => void;
-  getHTML: () => string;
 }
 
 export interface MdEditorProps {
+  /** Stable document identity key; changing it swaps the document in place with a fresh undo history. */
+  docKey?: string;
   defaultValue?: JSONContent;
   /** Increment whenever external disk content or an explicit transform replaces the document. */
   externalRevision?: number;
@@ -171,6 +174,7 @@ function StatsBadge({
 export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
   function MdEditor(
     {
+      docKey = "__default__",
       defaultValue,
       externalRevision = 0,
       externalValue,
@@ -195,19 +199,29 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     ref,
   ) {
     const { t, i18n: activeI18n } = useTranslation();
-    const [searchOpen, setSearchOpen] = useState(false);
+    const [searchDocKey, setSearchDocKey] = useState<string | null>(null);
     const [lightbox, setLightbox] = useState<{
+      docKey: string;
       src: string;
       alt: string;
     } | null>(null);
+    const searchOpen = searchDocKey === docKey;
+    const activeLightbox =
+      lightbox && lightbox.docKey === docKey ? lightbox : null;
     const [scrollContainer, setScrollContainer] =
       useState<HTMLDivElement | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+    const lastDocKeyRef = useRef(docKey);
     const lastExternalRevisionRef = useRef(externalRevision);
     const suppressingUpdateRef = useRef(false);
     const onChangeRef = useRef(onChange);
     const editableRef = useRef(editable);
     const onOpenLinkRef = useRef(onOpenLink);
+    const docKeyRef = useRef(docKey);
+
+    useLayoutEffect(() => {
+      docKeyRef.current = docKey;
+    }, [docKey]);
 
     useEffect(() => {
       onChangeRef.current = onChange;
@@ -222,8 +236,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     }, [onOpenLink]);
 
     const rawEditor = useEditor({
-      // Avoid Tiptap v3's 1ms pre-mount scheduleDestroy race when MdEditor mounts inside React Suspense.
-      immediatelyRender: false,
+      immediatelyRender: true,
       extensions: [
         createAssetImage(resolveAssetSrc),
         createImageDropPaste(uploadImage),
@@ -291,7 +304,11 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           if (!editableRef.current && target.tagName === "IMG") {
             const img = target as HTMLImageElement;
             if (img.src) {
-              setLightbox({ src: img.src, alt: img.alt ?? "" });
+              setLightbox({
+                docKey: docKeyRef.current,
+                src: img.src,
+                alt: img.alt ?? "",
+              });
               return true;
             }
           }
@@ -305,7 +322,63 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     });
     const editor = rawEditor && !rawEditor.isDestroyed ? rawEditor : null;
 
-    // Only autofocus when no other input (e.g. inline rename in FileTree) owns focus.
+    useLayoutEffect(() => {
+      if (!editor || editor.isDestroyed) return;
+      editor.commands.setAssetSrcResolver(resolveAssetSrc);
+      editor.commands.setImageUploadHandler(uploadImage);
+    }, [editor, resolveAssetSrc, uploadImage]);
+
+    // Swap documents in place with a fresh ProseMirror EditorState so switching files
+    // avoids destroying/recreating Tiptap while isolating each note's undo history.
+    useLayoutEffect(() => {
+      if (!editor || editor.isDestroyed) return;
+      if (lastDocKeyRef.current === docKey) return;
+      lastDocKeyRef.current = docKey;
+      lastExternalRevisionRef.current = externalRevision;
+      editor.commands.setAssetSrcResolver(resolveAssetSrc);
+      editor.commands.setImageUploadHandler(uploadImage);
+
+      suppressingUpdateRef.current = true;
+      try {
+        const content = defaultValue ?? {
+          type: "doc",
+          content: [{ type: "paragraph" }],
+        };
+        const nextDoc = editor.schema.nodeFromJSON(content);
+        const freshState = EditorState.create({
+          doc: nextDoc,
+          plugins: editor.state.plugins,
+        });
+        editor.view.updateState(freshState);
+        const activeFocus = editable && focusMode;
+        if (activeFocus) {
+          editor.commands.setFocusMode(true);
+        }
+        editor.view.dom.classList.toggle("focus-typewriter", activeFocus);
+        editor.view.dispatch(
+          editor.state.tr
+            .setMeta("externalReload", true)
+            .setMeta("addToHistory", false),
+        );
+      } finally {
+        suppressingUpdateRef.current = false;
+      }
+
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+    }, [
+      defaultValue,
+      docKey,
+      editable,
+      editor,
+      externalRevision,
+      focusMode,
+      resolveAssetSrc,
+      uploadImage,
+    ]);
+
+    // Only autofocus when explicitly requested and no other input owns focus.
     const didAutofocusRef = useRef(false);
     useEffect(() => {
       if (!editor || editor.isDestroyed || didAutofocusRef.current) return;
@@ -374,15 +447,15 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           event.key.toLowerCase() === "f"
         ) {
           event.preventDefault();
-          setSearchOpen(true);
-        } else if (event.key === "Escape" && lightbox) {
+          setSearchDocKey(docKey);
+        } else if (event.key === "Escape" && activeLightbox) {
           event.preventDefault();
           setLightbox(null);
         }
       };
       window.addEventListener("keydown", onWindowKeyDown);
       return () => window.removeEventListener("keydown", onWindowKeyDown);
-    }, [lightbox]);
+    }, [activeLightbox, docKey]);
 
     useEffect(() => {
       if (!editor || editor.isDestroyed) return;
@@ -435,7 +508,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       container.addEventListener("scroll", handleScroll, { passive: true });
       handleScroll();
       return () => container.removeEventListener("scroll", handleScroll);
-    }, [onActiveHeadingChange, editor]);
+    }, [onActiveHeadingChange, editor, docKey]);
 
     useImperativeHandle(
       ref,
@@ -455,9 +528,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           if (editor && !editor.isDestroyed) {
             editor.commands.focus();
           }
-        },
-        getHTML() {
-          return editor && !editor.isDestroyed ? editor.getHTML() : "";
         },
       }),
       [editor],
@@ -486,7 +556,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             editor={editor}
             editable={editable}
             onClose={() => {
-              setSearchOpen(false);
+              setSearchDocKey(null);
               if (editable) editor.commands.focus();
             }}
           />
@@ -506,7 +576,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         {editor && showStats && (
           <StatsBadge editor={editor} readingMinutes={readingMinutes} />
         )}
-        {lightbox && (
+        {activeLightbox && (
           <div
             className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
             onClick={() => setLightbox(null)}
@@ -520,8 +590,8 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
               <X className="size-5" />
             </button>
             <img
-              src={lightbox.src}
-              alt={lightbox.alt}
+              src={activeLightbox.src}
+              alt={activeLightbox.alt}
               className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
               onClick={(event) => event.stopPropagation()}
             />

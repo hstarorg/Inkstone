@@ -29,6 +29,22 @@ pub struct AppConfig {
     pub open_tabs: HashMap<String, Vec<String>>,
     #[serde(default)]
     pub window_theme: Option<String>,
+    #[serde(default)]
+    pub window_follow_system: bool,
+}
+
+pub fn resolve_native_window_theme(
+    theme_id: Option<&str>,
+    follow_system: bool,
+) -> Option<tauri::Theme> {
+    if follow_system {
+        return None;
+    }
+    match theme_id {
+        Some("xuan") | Some("porcelain") => Some(tauri::Theme::Light),
+        Some("slate") | Some("sumi") => Some(tauri::Theme::Dark),
+        _ => None,
+    }
 }
 
 pub fn theme_background_rgb(theme_id: Option<&str>, system_dark: bool) -> (u8, u8, u8) {
@@ -145,17 +161,20 @@ impl ConfigStore {
         }
     }
 
-    pub fn set_window_theme(&self, theme: &str) {
+    pub fn set_window_theme(&self, theme: &str, follow_system: bool) {
         let Ok(mut cache) = self.cache.lock() else {
             return;
         };
         let _ = self.ensure_loaded(&mut cache);
         let unreadable = cache.unreadable;
         if let Some(config) = cache.config.as_mut() {
-            if config.window_theme.as_deref() == Some(theme) {
+            if config.window_theme.as_deref() == Some(theme)
+                && config.window_follow_system == follow_system
+            {
                 return;
             }
             config.window_theme = Some(theme.to_string());
+            config.window_follow_system = follow_system;
             self.save_unlocked(config, unreadable);
         }
     }
@@ -334,17 +353,20 @@ pub fn set_open_tabs(app: &tauri::AppHandle, vault_path: &str, paths: Vec<String
     }
 }
 
-pub fn set_window_theme(app: &tauri::AppHandle, theme: &str) {
+pub fn set_window_theme(app: &tauri::AppHandle, theme: &str, follow_system: bool) {
     let Ok(mut cache) = CONFIG_CACHE.lock() else {
         return;
     };
     let _ = ensure_loaded(&mut cache, app);
     let unreadable = cache.unreadable;
     if let Some(config) = cache.config.as_mut() {
-        if config.window_theme.as_deref() == Some(theme) {
+        if config.window_theme.as_deref() == Some(theme)
+            && config.window_follow_system == follow_system
+        {
             return;
         }
         config.window_theme = Some(theme.to_string());
+        config.window_follow_system = follow_system;
         save_unlocked(app, config, unreadable);
     }
 }

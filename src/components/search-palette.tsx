@@ -10,7 +10,7 @@ export function SearchPalette({
   onClose,
 }: {
   initialHits: SearchHit[];
-  onOpen: (path: string) => void;
+  onOpen: (path: string, options?: { newTab?: boolean }) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -54,9 +54,9 @@ export function SearchPalette({
     };
   }, [query, trimmedQuery]);
 
-  const openHit = (hit: SearchHit | undefined) => {
+  const openHit = (hit: SearchHit | undefined, newTab = false) => {
     if (!hit) return;
-    onOpen(hit.path);
+    onOpen(hit.path, { newTab });
     onClose();
   };
 
@@ -78,7 +78,7 @@ export function SearchPalette({
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      openHit(hits[selected]);
+      openHit(hits[selected], event.metaKey || event.ctrlKey);
     }
   };
 
@@ -124,7 +124,20 @@ export function SearchPalette({
                   itemRefs.current[index] = el;
                 }}
                 type="button"
-                onClick={() => openHit(hit)}
+                onClick={(event) =>
+                  openHit(hit, event.metaKey || event.ctrlKey)
+                }
+                onMouseDown={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault();
+                  }
+                }}
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault();
+                    openHit(hit, true);
+                  }
+                }}
                 onMouseEnter={() => setSelected(index)}
                 className={cn(
                   "flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors",

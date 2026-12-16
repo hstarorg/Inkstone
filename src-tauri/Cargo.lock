@@ -1993,6 +1993,9 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "notify-debouncer-mini",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "sha2 0.11.3",

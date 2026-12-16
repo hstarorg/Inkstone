@@ -106,8 +106,8 @@ export const vaultApi = {
     invoke<string>("asset_save", { vault, docPath, data, ext }),
   searchDocs: (query: string, limit = 30) =>
     invoke<SearchHit[]>("search_docs", { query, limit }),
-  setWindowTheme: (theme: string) =>
-    invoke<void>("app_set_window_theme", { theme }),
+  setWindowTheme: (theme: string, followSystem = false) =>
+    invoke<void>("app_set_window_theme", { theme, followSystem }),
   onFsChanged: (
     handler: (event: FsChangedEvent) => void,
   ): Promise<UnlistenFn> =>
@@ -152,4 +152,24 @@ export function buildRecentSearchHits(
       mtimeMs: file.mtimeMs,
     };
   });
+}
+
+export function collectFolderPaths(
+  nodes: TreeNode[],
+  out: string[] = [],
+): string[] {
+  for (const node of nodes) {
+    if (node.kind === "folder") {
+      out.push(node.path);
+      collectFolderPaths(node.children, out);
+    }
+  }
+  return out;
+}
+
+export function hasAnyVisibleExpandedFolder(
+  nodes: TreeNode[],
+  isOpen: (path: string) => boolean,
+): boolean {
+  return nodes.some((node) => node.kind === "folder" && isOpen(node.path));
 }

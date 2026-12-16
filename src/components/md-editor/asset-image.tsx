@@ -5,9 +5,48 @@ import Image from "@tiptap/extension-image";
 export type ResolveAssetSrc = (src: string) => string;
 export type UploadImage = (file: File) => Promise<string>;
 
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    assetImage: {
+      setAssetSrcResolver: (resolveSrc: ResolveAssetSrc) => ReturnType;
+    };
+    imageDropPaste: {
+      setImageUploadHandler: (upload: UploadImage | undefined) => ReturnType;
+    };
+  }
+}
+
+export interface AssetImageStorage {
+  resolveSrc: ResolveAssetSrc;
+}
+
+export interface ImageDropPasteStorage {
+  upload: UploadImage | undefined;
+}
+
 export function createAssetImage(resolveSrc: ResolveAssetSrc) {
-  return Image.extend({
+  return Image.extend<
+    {
+      inline: boolean;
+      allowBase64: boolean;
+      HTMLAttributes: Record<string, unknown>;
+    },
+    AssetImageStorage
+  >({
+    addStorage() {
+      return { resolveSrc };
+    },
+    addCommands() {
+      return {
+        ...this.parent?.(),
+        setAssetSrcResolver: (nextResolver: ResolveAssetSrc) => () => {
+          this.storage.resolveSrc = nextResolver;
+          return true;
+        },
+      };
+    },
     addAttributes() {
+      const storage = this.storage;
       return {
         ...this.parent?.(),
         src: {
@@ -18,7 +57,7 @@ export function createAssetImage(resolveSrc: ResolveAssetSrc) {
           renderHTML: (attributes) =>
             attributes.src
               ? {
-                  src: resolveSrc(attributes.src as string),
+                  src: storage.resolveSrc(attributes.src as string),
                   "data-canonical-src": attributes.src,
                 }
               : {},
@@ -32,24 +71,39 @@ export function createAssetImage(resolveSrc: ResolveAssetSrc) {
 }
 
 export function createImageDropPaste(upload: UploadImage | undefined) {
-  return Extension.create({
+  return Extension.create<Record<string, never>, ImageDropPasteStorage>({
     name: "imageDropPaste",
 
+    addStorage() {
+      return { upload };
+    },
+
+    addCommands() {
+      return {
+        setImageUploadHandler: (nextUpload: UploadImage | undefined) => () => {
+          this.storage.upload = nextUpload;
+          return true;
+        },
+      };
+    },
+
     addProseMirrorPlugins() {
-      if (!upload) return [];
       const editor = this.editor;
+      const storage = this.storage;
 
       const insertImages = (
         files: FileList | null | undefined,
         dropPos?: number,
       ): boolean => {
         if (!editor.isEditable) return false;
+        const activeUpload = storage.upload;
+        if (!activeUpload) return false;
         const images = Array.from(files ?? []).filter((file) =>
           file.type.startsWith("image/"),
         );
         if (images.length === 0) return false;
         for (const file of images) {
-          void upload(file)
+          void activeUpload(file)
             .then((src) => {
               if (editor.isDestroyed || !editor.isEditable) return;
               if (typeof dropPos === "number") {

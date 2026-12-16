@@ -28,6 +28,119 @@ async function typeIntoContentEditable(
   );
 }
 
+async function dispatchMouseHover(
+  selector: string,
+  action: "enter" | "leave",
+): Promise<boolean> {
+  return browser.execute(
+    (sel: string, mode: "enter" | "leave") => {
+      const el = document.querySelector<HTMLElement>(sel);
+      if (!el) throw new Error(`Hover target not found: ${sel}`);
+      const rect = el.getBoundingClientRect();
+      const clientX = rect.left + rect.width / 2;
+      const clientY = rect.top + rect.height / 2;
+      if (mode === "enter") {
+        // React synthesizes onPointerEnter/onMouseEnter from bubbling pointerover/mouseover at #root.
+        el.dispatchEvent(
+          new PointerEvent("pointerover", {
+            bubbles: true,
+            clientX,
+            clientY,
+            pointerType: "mouse",
+          }),
+        );
+        el.dispatchEvent(
+          new PointerEvent("pointerenter", {
+            bubbles: false,
+            clientX,
+            clientY,
+            pointerType: "mouse",
+          }),
+        );
+        el.dispatchEvent(
+          new MouseEvent("mouseover", {
+            bubbles: true,
+            clientX,
+            clientY,
+          }),
+        );
+        el.dispatchEvent(
+          new MouseEvent("mouseenter", {
+            bubbles: false,
+            clientX,
+            clientY,
+          }),
+        );
+      } else {
+        el.dispatchEvent(
+          new PointerEvent("pointerout", {
+            bubbles: true,
+            clientX: 0,
+            clientY: 0,
+            pointerType: "mouse",
+          }),
+        );
+        el.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            clientX: 0,
+            clientY: 0,
+          }),
+        );
+        el.dispatchEvent(
+          new MouseEvent("mouseleave", {
+            bubbles: false,
+            clientX: 0,
+            clientY: 0,
+          }),
+        );
+      }
+      return el.hasAttribute("data-base-ui-tooltip-trigger");
+    },
+    selector,
+    action,
+  );
+}
+
+async function waitForVisibleTooltipText(expected: string): Promise<string> {
+  let matchedText = "";
+  await browser.waitUntil(
+    async () => {
+      const found = await browser.execute((needle: string) => {
+        const tips = document.querySelectorAll<HTMLElement>(
+          '[data-slot="action-tooltip"][data-open]',
+        );
+        for (const tip of tips) {
+          const style = window.getComputedStyle(tip);
+          const rect = tip.getBoundingClientRect();
+          const content = tip.textContent ?? "";
+          if (
+            style.visibility !== "hidden" &&
+            style.display !== "none" &&
+            Number(style.opacity) >= 0.9 &&
+            rect.width > 0 &&
+            rect.height > 0 &&
+            content.includes(needle)
+          ) {
+            return content;
+          }
+        }
+        return null;
+      }, expected);
+      if (found !== null) {
+        matchedText = found;
+        return true;
+      }
+      return false;
+    },
+    {
+      timeout: 3000,
+      timeoutMsg: `expected visible ActionTooltip containing "${expected}"`,
+    },
+  );
+  return matchedText;
+}
+
 describe("Inkstone native desktop E2E workflows", () => {
   before(async () => {
     // Pin English locale so selectors stay deterministic regardless of host OS language.
@@ -63,8 +176,16 @@ describe("Inkstone native desktop E2E workflows", () => {
 
   it("creates a new note from the sidebar, edits across Edit / Source views, toggles Read-only Lock, and saves atomically to disk", async () => {
     const vaultDir = getVaultDir();
+    const hasTrigger = await dispatchMouseHover(
+      'button[aria-label="New note"]',
+      "enter",
+    );
+    expect(hasTrigger).toBe(true);
+    const newNoteTip = await waitForVisibleTooltipText("New note");
+    expect(newNoteTip).toContain("New note");
     const newNoteBtn = await $('button[aria-label="New note"]');
     await newNoteBtn.click();
+    await dispatchMouseHover('button[aria-label="New note"]', "leave");
 
     const nameInput = await $('input[placeholder="Note name…"]');
     await nameInput.waitForDisplayed();
@@ -268,5 +389,231 @@ describe("Inkstone native desktop E2E workflows", () => {
     await enHeading.waitForDisplayed();
     const closeEnPrefs = await $('button[aria-label="Close preferences"]');
     await closeEnPrefs.click();
+
+    // Verify sidebar button hover displays localized ActionTooltip cleanly.
+    await dispatchMouseHover('button[aria-label="New folder"]', "enter");
+    const folderTip = await waitForVisibleTooltipText("New folder");
+    expect(folderTip).toContain("New folder");
+    await dispatchMouseHover('button[aria-label="New folder"]', "leave");
+
+    // Verify normal navigation reused the single active tab in place rather than multiplying tabs.
+    const initialTabCount = await browser.execute(
+      () =>
+        document
+          .querySelector('header [role="tablist"][aria-label="Open notes"]')
+          ?.querySelectorAll('[role="tab"]').length ?? 0,
+    );
+    expect(initialTabCount).toBe(1);
+
+    // Verify hovering a tab renders the lightweight single-line compact tooltip with a centered arrow.
+    const activeTabSelector =
+      'header [role="tablist"][aria-label="Open notes"] [role="tab"][aria-selected="true"]';
+    await dispatchMouseHover(activeTabSelector, "enter");
+    const tabTipText = await waitForVisibleTooltipText("architecture");
+    expect(tabTipText.trim()).toBe("architecture");
+    const compactTooltipMeta = await browser.execute(() => {
+      const tip = document.querySelector<HTMLElement>(
+        '[data-slot="action-tooltip"][data-open]',
+      );
+      return tip
+        ? {
+            variant: tip.getAttribute("data-variant"),
+            hasArrow: Boolean(
+              tip.querySelector('[data-slot="action-tooltip-arrow"]'),
+            ),
+          }
+        : null;
+    });
+    expect(compactTooltipMeta).toEqual({
+      variant: "compact",
+      hasArrow: true,
+    });
+    await dispatchMouseHover(activeTabSelector, "leave");
+
+    // Create a second tab explicitly via the "+" New tab button, load daily-journal into it, then switch back.
+    const newTabBtn = await $('button[aria-label="New tab"]');
+    await newTabBtn.click();
+
+    const emptyStateTitle = await $("p=Select a note or create a new one");
+    await emptyStateTitle.waitForDisplayed();
+
+    const sidebarJournalBtn = await $("button=daily-journal");
+    await sidebarJournalBtn.click();
+    await $("h1*=daily-journal").waitForDisplayed();
+
+    const archTab = await $('[role="tab"]*=architecture');
+    await archTab.click();
+    await $("h1*=Live External Reload").waitForDisplayed();
+
+    // Verify unified single-tier header embeds outward-curved active tabs flush with the paper canvas
+    // and keeps active/inactive tab labels strictly aligned with left/right header buttons.
+    const curvedTabState = await browser.execute(() => {
+      const header = document.querySelector("header");
+      const sidebarHeader = document.querySelector("aside > div");
+      const toggleBtn = header?.querySelector<HTMLElement>(
+        'button[aria-label="Toggle sidebar"]',
+      );
+      const prefsBtn = header?.querySelector<HTMLElement>(
+        'button[aria-label="Preferences"]',
+      );
+      const tablist = header?.querySelector(
+        '[role="tablist"][aria-label="Open notes"]',
+      );
+      const activeTab = tablist?.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="true"]',
+      );
+      const inactiveTab = tablist?.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="false"]',
+      );
+      const breadcrumbs = document.querySelector<HTMLElement>(
+        '[data-slot="note-breadcrumbs"]',
+      );
+      if (
+        !header ||
+        !tablist ||
+        !activeTab ||
+        !inactiveTab ||
+        !toggleBtn ||
+        !prefsBtn
+      ) {
+        return null;
+      }
+      const centerY = (el: HTMLElement) => {
+        const r = el.getBoundingClientRect();
+        return r.top + r.height / 2;
+      };
+      const style = window.getComputedStyle(activeTab);
+      const headerRect = header.getBoundingClientRect();
+      const sidebarHeaderRect = sidebarHeader?.getBoundingClientRect();
+      const activeRect = activeTab.getBoundingClientRect();
+      const inactiveRect = inactiveTab.getBoundingClientRect();
+      const activeLabel =
+        activeTab.querySelector<HTMLElement>("span.truncate") ?? activeTab;
+      const inactiveLabel =
+        inactiveTab.querySelector<HTMLElement>("span.truncate") ?? inactiveTab;
+      const toggleCenterY = centerY(toggleBtn);
+      return {
+        tabCount: tablist.querySelectorAll('[role="tab"]').length,
+        activeWidthPx: Math.round(activeRect.width),
+        inactiveWidthPx: Math.round(inactiveRect.width),
+        widthDeltaPx: Math.abs(activeRect.width - inactiveRect.width),
+        topLeftRadiusPx: Number.parseFloat(style.borderTopLeftRadius),
+        bottomLeftRadiusPx: Number.parseFloat(style.borderBottomLeftRadius),
+        hasLeftCurve: Boolean(
+          activeTab.querySelector('[data-slot="tab-curve-left"]'),
+        ),
+        hasRightCurve: Boolean(
+          activeTab.querySelector('[data-slot="tab-curve-right"]'),
+        ),
+        bottomDeltaPx: Math.abs(headerRect.bottom - activeRect.bottom),
+        headerAlignDeltaPx: sidebarHeaderRect
+          ? Math.abs(headerRect.height - sidebarHeaderRect.height)
+          : 0,
+        activeCenterDeltaPx: Math.abs(centerY(activeLabel) - toggleCenterY),
+        inactiveCenterDeltaPx: Math.abs(centerY(inactiveLabel) - toggleCenterY),
+        toolbarCenterDeltaPx: Math.abs(centerY(prefsBtn) - toggleCenterY),
+        breadcrumbText: breadcrumbs?.textContent ?? "",
+      };
+    });
+    expect(curvedTabState).not.toBeNull();
+    expect(curvedTabState!.tabCount).toBeGreaterThanOrEqual(2);
+    expect(curvedTabState!.activeWidthPx).toBe(160);
+    expect(curvedTabState!.inactiveWidthPx).toBe(160);
+    expect(curvedTabState!.widthDeltaPx).toBeLessThan(0.5);
+    expect(curvedTabState!.topLeftRadiusPx).toBe(10);
+    expect(curvedTabState!.bottomLeftRadiusPx).toBe(0);
+    expect(curvedTabState!.hasLeftCurve).toBe(true);
+    expect(curvedTabState!.hasRightCurve).toBe(true);
+    expect(curvedTabState!.bottomDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.headerAlignDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.activeCenterDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.inactiveCenterDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.toolbarCenterDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.breadcrumbText).toContain("projects");
+    expect(curvedTabState!.breadcrumbText).toContain("architecture.md");
+
+    // Verify macOS overlay titlebar drag region and dynamic traffic-light safe inset when sidebar collapses.
+    const isMacPlatform = await browser.execute(() =>
+      /mac/i.test(navigator.platform || navigator.userAgent),
+    );
+    const openSidebarInset = await browser.execute(() => {
+      const header = document.querySelector("header");
+      const sidebarHeader = document.querySelector<HTMLElement>("aside > div");
+      return {
+        headerTop: header?.getBoundingClientRect().top ?? -1,
+        headerHeight: header?.getBoundingClientRect().height ?? -1,
+        headerDragAttr: header?.getAttribute("data-tauri-drag-region"),
+        sidebarPaddingLeft: sidebarHeader
+          ? Number.parseFloat(
+              window.getComputedStyle(sidebarHeader).paddingLeft,
+            )
+          : 0,
+      };
+    });
+    expect(openSidebarInset.headerTop).toBe(0);
+    expect(openSidebarInset.headerHeight).toBe(40);
+    expect(openSidebarInset.headerDragAttr).toBe("deep");
+    if (isMacPlatform) {
+      expect(openSidebarInset.sidebarPaddingLeft).toBe(80);
+    }
+
+    const toggleSidebarBtn = await $('button[aria-label="Toggle sidebar"]');
+    await toggleSidebarBtn.click();
+    const collapsedToggleLeft = await browser.execute(
+      () =>
+        document
+          .querySelector('header button[aria-label="Toggle sidebar"]')
+          ?.getBoundingClientRect().left ?? 0,
+    );
+    if (isMacPlatform) {
+      expect(collapsedToggleLeft).toBeGreaterThanOrEqual(80);
+    }
+    await toggleSidebarBtn.click();
+
+    // Verify adjacent file-tree rows (including inside expanded folders) maintain a clean 2px breathing gap.
+    const minTreeRowGapPx = await browser.execute(() => {
+      const rows = Array.from(
+        document.querySelectorAll<HTMLElement>('aside [draggable="true"]'),
+      );
+      if (rows.length < 3) return -1;
+      let minGap = Infinity;
+      for (let i = 0; i < rows.length - 1; i += 1) {
+        const current = rows[i].getBoundingClientRect();
+        const next = rows[i + 1].getBoundingClientRect();
+        minGap = Math.min(minGap, next.top - current.bottom);
+      }
+      return minGap;
+    });
+    expect(minTreeRowGapPx).toBeGreaterThanOrEqual(1.5);
+
+    // Verify single-clicking a sidebar file swaps the document in place without remounting ProseMirror,
+    // and double-clicking a sidebar file never triggers inline rename.
+    await browser.execute(() => {
+      document
+        .querySelector(".ProseMirror")
+        ?.setAttribute("data-e2e-instance", "kept");
+    });
+    const readmeTreeBtn = await $("button=README");
+    await readmeTreeBtn.click();
+    await $("h1*=Welcome to Inkstone").waitForDisplayed();
+
+    const afterSingleClick = await browser.execute(() => {
+      const pm = document.querySelector(".ProseMirror");
+      const buttons = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      );
+      const readmeBtn = buttons.find((b) => b.textContent?.trim() === "README");
+      readmeBtn?.dispatchEvent(
+        new MouseEvent("dblclick", { bubbles: true, cancelable: true }),
+      );
+      return {
+        keptInstance: pm?.getAttribute("data-e2e-instance") === "kept",
+        renameInputs: document.querySelectorAll("aside input").length,
+      };
+    });
+    expect(afterSingleClick).toEqual({
+      keptInstance: true,
+      renameInputs: 0,
+    });
   });
 });

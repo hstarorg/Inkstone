@@ -1,4 +1,4 @@
-use inkstone_lib::config::ConfigStore;
+use inkstone_lib::config::{resolve_native_window_theme, ConfigStore};
 use std::fs;
 
 #[test]
@@ -77,4 +77,26 @@ fn caps_recent_vaults_at_ten_and_never_overwrites_corrupted_config_file() {
     assert!(safe_store.load().recent_vaults.is_empty());
     safe_store.record_recent_vault("/tmp/new-vault");
     assert_eq!(fs::read(&corrupted_path).unwrap(), raw_corrupted);
+}
+
+#[test]
+fn resolves_native_window_theme_appearance_for_pinned_and_follow_system_modes() {
+    assert_eq!(
+        resolve_native_window_theme(Some("xuan"), false),
+        Some(tauri::Theme::Light)
+    );
+    assert_eq!(
+        resolve_native_window_theme(Some("porcelain"), false),
+        Some(tauri::Theme::Light)
+    );
+    assert_eq!(
+        resolve_native_window_theme(Some("slate"), false),
+        Some(tauri::Theme::Dark)
+    );
+    assert_eq!(
+        resolve_native_window_theme(Some("sumi"), false),
+        Some(tauri::Theme::Dark)
+    );
+    assert_eq!(resolve_native_window_theme(Some("xuan"), true), None);
+    assert_eq!(resolve_native_window_theme(Some("sumi"), true), None);
 }
