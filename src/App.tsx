@@ -521,7 +521,9 @@ function App() {
     applyThemeToDocument(activeTheme);
     saveThemePreference(themePref);
     if ("__TAURI_INTERNALS__" in window) {
-      void vaultApi.setWindowTheme(activeTheme.id).catch(() => {});
+      void vaultApi
+        .setWindowTheme(activeTheme.id, themePref.followSystem)
+        .catch(() => {});
     }
   }, [activeTheme, themePref]);
 
@@ -2244,10 +2246,10 @@ function App() {
           {IS_MAC_OVERLAY && (
             <div
               data-tauri-drag-region
-              className="print-hide fixed inset-x-0 top-0 z-10 h-11"
+              className="print-hide fixed inset-x-0 top-0 z-10 h-10"
             />
           )}
-          <div className="absolute top-2 right-3 z-20 flex items-center gap-1">
+          <div className="absolute top-1.5 right-3 z-20 flex items-center gap-1">
             <ThemePicker
               preference={themePref}
               activePreset={activeTheme}
@@ -2382,8 +2384,8 @@ function App() {
             <div
               data-tauri-drag-region="deep"
               className={cn(
-                "flex h-11 items-center gap-1 border-b pr-2",
-                hasTrafficLightInset ? "justify-end pl-[78px]" : "pl-2",
+                "flex h-10 items-center gap-1 border-b pr-2",
+                hasTrafficLightInset ? "justify-end pl-20" : "pl-2",
               )}
             >
               {!hasTrafficLightInset && (
@@ -2554,8 +2556,8 @@ function App() {
             <header
               data-tauri-drag-region="deep"
               className={cn(
-                "relative z-50 flex h-11 shrink-0 items-center justify-between gap-2 bg-[var(--tabbar)] pr-3",
-                hasTrafficLightInset && !sidebarOpen ? "pl-[78px]" : "pl-2",
+                "relative z-50 flex h-10 shrink-0 items-center justify-between gap-2 bg-[var(--tabbar)] pr-3",
+                hasTrafficLightInset && !sidebarOpen ? "pl-20" : "pl-2",
               )}
             >
               <div

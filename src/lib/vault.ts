@@ -106,8 +106,8 @@ export const vaultApi = {
     invoke<string>("asset_save", { vault, docPath, data, ext }),
   searchDocs: (query: string, limit = 30) =>
     invoke<SearchHit[]>("search_docs", { query, limit }),
-  setWindowTheme: (theme: string) =>
-    invoke<void>("app_set_window_theme", { theme }),
+  setWindowTheme: (theme: string, followSystem = false) =>
+    invoke<void>("app_set_window_theme", { theme, followSystem }),
   onFsChanged: (
     handler: (event: FsChangedEvent) => void,
   ): Promise<UnlistenFn> =>

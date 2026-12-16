@@ -534,6 +534,7 @@ describe("Inkstone native desktop E2E workflows", () => {
       const sidebarHeader = document.querySelector<HTMLElement>("aside > div");
       return {
         headerTop: header?.getBoundingClientRect().top ?? -1,
+        headerHeight: header?.getBoundingClientRect().height ?? -1,
         headerDragAttr: header?.getAttribute("data-tauri-drag-region"),
         sidebarPaddingLeft: sidebarHeader
           ? Number.parseFloat(
@@ -543,9 +544,10 @@ describe("Inkstone native desktop E2E workflows", () => {
       };
     });
     expect(openSidebarInset.headerTop).toBe(0);
+    expect(openSidebarInset.headerHeight).toBe(40);
     expect(openSidebarInset.headerDragAttr).toBe("deep");
     if (isMacPlatform) {
-      expect(openSidebarInset.sidebarPaddingLeft).toBe(78);
+      expect(openSidebarInset.sidebarPaddingLeft).toBe(80);
     }
 
     const toggleSidebarBtn = await $('button[aria-label="Toggle sidebar"]');
@@ -557,7 +559,7 @@ describe("Inkstone native desktop E2E workflows", () => {
           ?.getBoundingClientRect().left ?? 0,
     );
     if (isMacPlatform) {
-      expect(collapsedToggleLeft).toBeGreaterThanOrEqual(78);
+      expect(collapsedToggleLeft).toBeGreaterThanOrEqual(80);
     }
     await toggleSidebarBtn.click();
 
