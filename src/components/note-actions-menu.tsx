@@ -88,6 +88,7 @@ export function NoteActionsMenu({
       {open && (
         <div
           role="menu"
+          data-tauri-drag-region="false"
           className="absolute top-9 right-0 z-50 w-56 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
         >
           {canToggleFocus && (

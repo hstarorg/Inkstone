@@ -149,6 +149,7 @@ export function ThemePicker({
       {open && (
         <div
           role="dialog"
+          data-tauri-drag-region="false"
           aria-label={t("theme.dialogLabel")}
           className="absolute top-9 right-0 z-50 w-80 rounded-xl border bg-popover p-3 text-popover-foreground shadow-xl"
         >

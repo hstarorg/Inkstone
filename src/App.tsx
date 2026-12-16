@@ -256,6 +256,9 @@ function buildTabState(
 const IS_MAC =
   typeof navigator !== "undefined" &&
   /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+const IS_TAURI =
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const IS_MAC_OVERLAY = IS_MAC && IS_TAURI;
 
 const SIDEBAR_WIDTH_KEY = "inkstone:sidebar-width";
 const DEFAULT_SIDEBAR_WIDTH = 256;
@@ -328,6 +331,7 @@ function App() {
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
+  const [isWindowFullscreen, setIsWindowFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [updaterState, setUpdaterState] = useState<UpdaterState>(
     INITIAL_UPDATER_STATE,
@@ -474,6 +478,40 @@ function App() {
     media.addEventListener("change", handleChange);
     return () => media.removeEventListener("change", handleChange);
   }, []);
+
+  useEffect(() => {
+    if (!IS_MAC_OVERLAY) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    const win = getCurrentWindow();
+    const syncFullscreen = () => {
+      void win
+        .isFullscreen()
+        .then((full) => {
+          if (!disposed) setIsWindowFullscreen(full);
+        })
+        .catch(() => {});
+    };
+    syncFullscreen();
+    void win
+      .onResized(() => {
+        syncFullscreen();
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const hasTrafficLightInset = IS_MAC_OVERLAY && !isWindowFullscreen;
 
   const activeTheme = useMemo(
     () => resolveTheme(themePref, systemDark),
@@ -2187,7 +2225,13 @@ function App() {
               onClose={() => setSettingsOpen(false)}
             />
           )}
-          <div className="absolute top-3 right-3 flex items-center gap-1">
+          {IS_MAC_OVERLAY && (
+            <div
+              data-tauri-drag-region
+              className="print-hide fixed inset-x-0 top-0 z-10 h-11"
+            />
+          )}
+          <div className="absolute top-2 right-3 z-20 flex items-center gap-1">
             <ThemePicker
               preference={themePref}
               activePreset={activeTheme}
@@ -2319,18 +2363,26 @@ function App() {
             style={{ width: sidebarWidth }}
             className="relative z-40 flex shrink-0 flex-col border-r bg-sidebar select-none"
           >
-            <div className="flex h-11 items-center gap-1 border-b px-2">
-              <VaultSwitcher
-                current={vaultInfo}
-                recentVaults={recentVaults}
-                onSwitchVault={(targetPath) => void openVault(targetPath)}
-                onPickFolder={() => void pickFolder()}
-                onRevealCurrent={() => {
-                  void vaultApi
-                    .revealEntry(vaultInfo.path)
-                    .catch((err) => setError(String(err)));
-                }}
-              />
+            <div
+              data-tauri-drag-region="deep"
+              className={cn(
+                "flex h-11 items-center gap-1 border-b pr-2",
+                hasTrafficLightInset ? "justify-end pl-[78px]" : "pl-2",
+              )}
+            >
+              {!hasTrafficLightInset && (
+                <VaultSwitcher
+                  current={vaultInfo}
+                  recentVaults={recentVaults}
+                  onSwitchVault={(targetPath) => void openVault(targetPath)}
+                  onPickFolder={() => void pickFolder()}
+                  onRevealCurrent={() => {
+                    void vaultApi
+                      .revealEntry(vaultInfo.path)
+                      .catch((err) => setError(String(err)));
+                  }}
+                />
+              )}
               <ActionTooltip
                 label={t("app.newNote")}
                 shortcut={IS_MAC ? "⌘N" : "Ctrl+N"}
@@ -2395,7 +2447,21 @@ function App() {
               </ActionTooltip>
             </div>
 
-            <div className="px-2 pt-2 pb-1">
+            <div className="space-y-1.5 px-2 pt-2 pb-1">
+              {hasTrafficLightInset && (
+                <VaultSwitcher
+                  current={vaultInfo}
+                  recentVaults={recentVaults}
+                  fullWidth
+                  onSwitchVault={(targetPath) => void openVault(targetPath)}
+                  onPickFolder={() => void pickFolder()}
+                  onRevealCurrent={() => {
+                    void vaultApi
+                      .revealEntry(vaultInfo.path)
+                      .catch((err) => setError(String(err)));
+                  }}
+                />
+              )}
               <ActionTooltip
                 label={t("app.searchNotesTooltip")}
                 shortcut={IS_MAC ? "⌘K" : "Ctrl+K"}
@@ -2469,7 +2535,13 @@ function App() {
 
         <div className="flex min-w-0 flex-1 flex-col">
           {!zenMode && (
-            <header className="relative z-50 flex h-11 shrink-0 items-center justify-between gap-2 bg-[var(--tabbar)] pr-3 pl-2">
+            <header
+              data-tauri-drag-region="deep"
+              className={cn(
+                "relative z-50 flex h-11 shrink-0 items-center justify-between gap-2 bg-[var(--tabbar)] pr-3",
+                hasTrafficLightInset && !sidebarOpen ? "pl-[78px]" : "pl-2",
+              )}
+            >
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px bg-[var(--tabbar-border)]"
@@ -2689,80 +2761,88 @@ function App() {
           )}
 
           {zenMode && activeDoc && (
-            <div className="print-hide fixed top-3 right-4 z-40 flex items-center gap-1.5 rounded-lg border bg-popover/90 px-2 py-1 text-xs opacity-25 shadow-sm backdrop-blur-xs transition-opacity hover:opacity-100 focus-within:opacity-100">
-              <ActionTooltip
-                label={
-                  noteLocked
-                    ? t("app.unlockNoteTooltip")
-                    : t("app.lockNoteTooltip")
-                }
-                shortcut={IS_MAC ? "⇧⌘L" : "Ctrl+Shift+L"}
-              >
-                <button
-                  type="button"
-                  aria-pressed={noteLocked}
-                  onClick={() => setNoteLocked((locked) => !locked)}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-                    noteLocked && "bg-accent text-accent-foreground",
-                  )}
-                >
-                  {noteLocked ? (
-                    <>
-                      <Lock className="size-3" />
-                      <span>{t("app.locked")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <LockOpen className="size-3" />
-                      <span>{t("app.unlocked")}</span>
-                    </>
-                  )}
-                </button>
-              </ActionTooltip>
-              {viewMode === "edit" && !noteLocked && (
-                <>
-                  <div className="h-3.5 w-px bg-border" />
-                  <ActionTooltip
-                    label={t("app.focusTooltip")}
-                    shortcut={IS_MAC ? "⇧⌘T" : "Ctrl+Shift+T"}
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={preferences.typewriterFocus}
-                      onClick={() =>
-                        updatePreferences({
-                          typewriterFocus: !preferences.typewriterFocus,
-                        })
-                      }
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-                        preferences.typewriterFocus &&
-                          "bg-accent text-accent-foreground",
-                      )}
-                    >
-                      <Focus className="size-3" />
-                      <span>{t("app.focus")}</span>
-                    </button>
-                  </ActionTooltip>
-                </>
+            <>
+              {IS_MAC_OVERLAY && (
+                <div
+                  data-tauri-drag-region
+                  className="print-hide fixed top-0 right-56 left-0 z-30 h-9"
+                />
               )}
-              <div className="h-3.5 w-px bg-border" />
-              <ActionTooltip
-                label={t("app.exitExpandedTooltip")}
-                shortcut="Esc"
-                align="end"
-              >
-                <button
-                  type="button"
-                  onClick={toggleZenMode}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              <div className="print-hide fixed top-3 right-4 z-40 flex items-center gap-1.5 rounded-lg border bg-popover/90 px-2 py-1 text-xs opacity-25 shadow-sm backdrop-blur-xs transition-opacity hover:opacity-100 focus-within:opacity-100">
+                <ActionTooltip
+                  label={
+                    noteLocked
+                      ? t("app.unlockNoteTooltip")
+                      : t("app.lockNoteTooltip")
+                  }
+                  shortcut={IS_MAC ? "⇧⌘L" : "Ctrl+Shift+L"}
                 >
-                  <Minimize2 className="size-3" />
-                  <span>{t("app.exit")}</span>
-                </button>
-              </ActionTooltip>
-            </div>
+                  <button
+                    type="button"
+                    aria-pressed={noteLocked}
+                    onClick={() => setNoteLocked((locked) => !locked)}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                      noteLocked && "bg-accent text-accent-foreground",
+                    )}
+                  >
+                    {noteLocked ? (
+                      <>
+                        <Lock className="size-3" />
+                        <span>{t("app.locked")}</span>
+                      </>
+                    ) : (
+                      <>
+                        <LockOpen className="size-3" />
+                        <span>{t("app.unlocked")}</span>
+                      </>
+                    )}
+                  </button>
+                </ActionTooltip>
+                {viewMode === "edit" && !noteLocked && (
+                  <>
+                    <div className="h-3.5 w-px bg-border" />
+                    <ActionTooltip
+                      label={t("app.focusTooltip")}
+                      shortcut={IS_MAC ? "⇧⌘T" : "Ctrl+Shift+T"}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={preferences.typewriterFocus}
+                        onClick={() =>
+                          updatePreferences({
+                            typewriterFocus: !preferences.typewriterFocus,
+                          })
+                        }
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                          preferences.typewriterFocus &&
+                            "bg-accent text-accent-foreground",
+                        )}
+                      >
+                        <Focus className="size-3" />
+                        <span>{t("app.focus")}</span>
+                      </button>
+                    </ActionTooltip>
+                  </>
+                )}
+                <div className="h-3.5 w-px bg-border" />
+                <ActionTooltip
+                  label={t("app.exitExpandedTooltip")}
+                  shortcut="Esc"
+                  align="end"
+                >
+                  <button
+                    type="button"
+                    onClick={toggleZenMode}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <Minimize2 className="size-3" />
+                    <span>{t("app.exit")}</span>
+                  </button>
+                </ActionTooltip>
+              </div>
+            </>
           )}
 
           {!zenMode && (

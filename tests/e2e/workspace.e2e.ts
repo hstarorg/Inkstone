@@ -524,5 +524,41 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(curvedTabState!.toolbarCenterDeltaPx).toBeLessThan(1);
     expect(curvedTabState!.breadcrumbText).toContain("projects");
     expect(curvedTabState!.breadcrumbText).toContain("architecture.md");
+
+    // Verify macOS overlay titlebar drag region and dynamic traffic-light safe inset when sidebar collapses.
+    const isMacPlatform = await browser.execute(() =>
+      /mac/i.test(navigator.platform || navigator.userAgent),
+    );
+    const openSidebarInset = await browser.execute(() => {
+      const header = document.querySelector("header");
+      const sidebarHeader = document.querySelector<HTMLElement>("aside > div");
+      return {
+        headerTop: header?.getBoundingClientRect().top ?? -1,
+        headerDragAttr: header?.getAttribute("data-tauri-drag-region"),
+        sidebarPaddingLeft: sidebarHeader
+          ? Number.parseFloat(
+              window.getComputedStyle(sidebarHeader).paddingLeft,
+            )
+          : 0,
+      };
+    });
+    expect(openSidebarInset.headerTop).toBe(0);
+    expect(openSidebarInset.headerDragAttr).toBe("deep");
+    if (isMacPlatform) {
+      expect(openSidebarInset.sidebarPaddingLeft).toBe(78);
+    }
+
+    const toggleSidebarBtn = await $('button[aria-label="Toggle sidebar"]');
+    await toggleSidebarBtn.click();
+    const collapsedToggleLeft = await browser.execute(
+      () =>
+        document
+          .querySelector('header button[aria-label="Toggle sidebar"]')
+          ?.getBoundingClientRect().left ?? 0,
+    );
+    if (isMacPlatform) {
+      expect(collapsedToggleLeft).toBeGreaterThanOrEqual(78);
+    }
+    await toggleSidebarBtn.click();
   });
 });
