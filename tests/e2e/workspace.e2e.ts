@@ -875,4 +875,247 @@ describe("Inkstone native desktop E2E workflows", () => {
       renameInputs: 0,
     });
   });
+
+  it("navigates via Outline across Source/Edit, restores panels around Zen mode, reloads disk conflicts, remaps tabs on folder rename/trash, closes tabs, and switches vaults", async () => {
+    const vaultDir = getVaultDir();
+
+    // 1. Open daily-journal (which has H1 + H2 "Source Section"), toggle Outline, and verify Source -> Edit jump.
+    const journalBtn = await $("aside").$("button=daily-journal");
+    await journalBtn.click();
+    await $("h1*=daily-journal").waitForDisplayed();
+
+    const outlineToggleBtn = await $('button[aria-label="Toggle outline"]');
+    await outlineToggleBtn.click();
+    const outlineHeadingBtn = await $("nav").$("button=Source Section");
+    await outlineHeadingBtn.waitForDisplayed();
+
+    const sourceTab = await $('button[role="tab"]*=Source');
+    await sourceTab.click();
+    await $('.cm-content[contenteditable="true"]').waitForDisplayed();
+
+    // Clicking an outline item while in Source mode switches back to Edit mode and focuses the heading.
+    await outlineHeadingBtn.click();
+    await $("h2*=Source Section").waitForDisplayed();
+
+    // 2. Enter Zen (Expand editor) mode while both Sidebar and Outline are open, then exit via Escape and verify both panels restore.
+    const expandBtn = await $('button[aria-label="Expand editor"]');
+    await expandBtn.click();
+
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(() => ({
+            headerCount: document.querySelectorAll("header").length,
+            asideCount: document.querySelectorAll("aside").length,
+          }))
+        ).headerCount === 0,
+      { timeout: 3000, timeoutMsg: "expected Zen mode to hide header" },
+    );
+
+    const zenPanelsCount = await browser.execute(
+      () => document.querySelectorAll("aside").length,
+    );
+    expect(zenPanelsCount).toBe(0);
+
+    // Toggle Lock on and off inside the Zen floating toolbar to verify Zen controls work.
+    const zenLockBtn = await $("button*=Lock");
+    await zenLockBtn.click();
+    const lockedLabel = await $("button*=Locked");
+    await lockedLabel.waitForDisplayed();
+    await lockedLabel.click();
+
+    // Press Escape to exit Zen mode and verify both left sidebar and right outline panel are restored.
+    await browser.keys("Escape");
+    await $("header").waitForDisplayed();
+    const restoredAsideCount = await browser.execute(
+      () => document.querySelectorAll("aside").length,
+    );
+    expect(restoredAsideCount).toBe(2);
+
+    // Close outline panel to keep viewport clean for subsequent checks.
+    await $('button[aria-label="Toggle outline"]').click();
+
+    // 3. Expand all folders via sidebar header action, open `architecture` in a new tab via context menu
+    // (keeping `daily-journal` open), and verify the "Reload from disk" branch of the conflict banner.
+    const expandAllBtn = await $('button[aria-label="Expand all folders"]');
+    if (await expandAllBtn.isExisting()) {
+      await expandAllBtn.click();
+    }
+    await $("aside").$("button=architecture").waitForDisplayed();
+    await browser.execute(() => {
+      const fileBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      ).find((b) => b.textContent?.trim() === "architecture");
+      if (!fileBtn) throw new Error("architecture file button not found");
+      const rect = fileBtn.getBoundingClientRect();
+      fileBtn.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + 12,
+          clientY: rect.top + 12,
+        }),
+      );
+    });
+    const openNewTabItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=Open in new tab',
+    );
+    await openNewTabItem.waitForDisplayed();
+    await openNewTabItem.click();
+    await $("h1*=Live External Reload").waitForDisplayed();
+
+    const archPath = path.join(vaultDir, "projects", "architecture.md");
+    await typeIntoContentEditable(
+      '.ProseMirror[contenteditable="true"]',
+      " [discarded local draft]",
+    );
+    fs.writeFileSync(
+      archPath,
+      "# Reloaded Disk Winner\n\nDisk version chosen over local draft.\n",
+      "utf8",
+    );
+
+    const conflictBanner = await $(
+      "span*=This file changed on disk outside Inkstone while you had unsaved edits.",
+    );
+    await conflictBanner.waitForDisplayed({ timeout: 10000 });
+
+    const reloadBtn = await $("button*=Reload from disk");
+    await reloadBtn.click();
+    await conflictBanner.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await $("h1*=Reloaded Disk Winner").waitForDisplayed();
+
+    // 4. Rename parent folder `projects` -> ` specs ` via context menu and verify open child tab & breadcrumbs remap automatically.
+    await browser.execute(() => {
+      const folderBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      ).find((b) => b.textContent?.trim() === "projects");
+      if (!folderBtn) throw new Error("projects folder button not found");
+      const rect = folderBtn.getBoundingClientRect();
+      folderBtn.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + 12,
+          clientY: rect.top + 12,
+        }),
+      );
+    });
+
+    const renameMenuItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=Rename',
+    );
+    await renameMenuItem.waitForDisplayed();
+    await renameMenuItem.click();
+
+    const renameInput = await $("aside input");
+    await renameInput.waitForDisplayed();
+    await renameInput.setValue("specs");
+    await browser.keys("Enter");
+
+    await browser.waitUntil(
+      () =>
+        fs.existsSync(path.join(vaultDir, "specs", "architecture.md")) &&
+        !fs.existsSync(path.join(vaultDir, "projects")),
+      {
+        timeout: 10000,
+        timeoutMsg: "expected projects folder to be renamed to specs on disk",
+      },
+    );
+
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(
+            () =>
+              document.querySelector('[data-slot="note-breadcrumbs"]')
+                ?.textContent ?? "",
+          )
+        ).includes("specs"),
+      {
+        timeout: 5000,
+        timeoutMsg: "expected active note breadcrumbs to remap to specs/",
+      },
+    );
+
+    // 5. Move non-empty folder `specs` to Trash via DeleteConfirmDialog (type-to-confirm) and verify affected open tab closes + toast appears.
+    await browser.execute(() => {
+      const folderBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      ).find((b) => b.textContent?.trim() === "specs");
+      if (!folderBtn) throw new Error("specs folder button not found");
+      const rect = folderBtn.getBoundingClientRect();
+      folderBtn.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + 12,
+          clientY: rect.top + 12,
+        }),
+      );
+    });
+
+    const trashMenuItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=Move to Trash',
+    );
+    await trashMenuItem.waitForDisplayed();
+    await trashMenuItem.click();
+
+    const confirmInput = await $("#delete-confirm-folder-input");
+    await confirmInput.waitForDisplayed();
+
+    const confirmTrashBtn = await $('[role="alertdialog"]').$(
+      "button*=Move to Trash",
+    );
+    expect(await confirmTrashBtn.isEnabled()).toBe(false);
+
+    await confirmInput.setValue("specs");
+    await browser.waitUntil(async () => confirmTrashBtn.isEnabled(), {
+      timeout: 3000,
+      timeoutMsg:
+        "expected Move to Trash button to enable once folder name matches",
+    });
+    await confirmTrashBtn.click();
+
+    const toast = await $('[role="status"]');
+    await toast.waitForDisplayed({ timeout: 10000 });
+    await expect(toast).toHaveText('Moved "specs" to Trash');
+    expect(fs.existsSync(path.join(vaultDir, "specs"))).toBe(false);
+
+    // Confirm `architecture` tab was evicted and `daily-journal` remains open.
+    const remainingTabLabels = await browser.execute(() =>
+      Array.from(
+        document.querySelectorAll(
+          'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+        ),
+      ).map((el) => el.textContent?.trim() ?? ""),
+    );
+    expect(remainingTabLabels.some((t) => t.includes("architecture"))).toBe(
+      false,
+    );
+    expect(remainingTabLabels.some((t) => t.includes("daily-journal"))).toBe(
+      true,
+    );
+
+    // 6. Explicitly close all remaining open tabs via their Close buttons and verify the empty editor state renders.
+    for (const label of ["Close README", "Close daily-journal"]) {
+      const btn = await $(`button[aria-label="${label}"]`);
+      if (await btn.isExisting()) {
+        await btn.click();
+      }
+    }
+    await $("p=Select a note or create a new one").waitForDisplayed();
+
+    // 7. Switch to the secondary vault via VaultSwitcher in the sidebar footer and back.
+    const vaultSwitcherBtn = await $("aside").$("button*=sample-vault");
+    await vaultSwitcherBtn.click();
+
+    const secondaryVaultItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=secondary-vault',
+    );
+    await secondaryVaultItem.waitForDisplayed();
+    await secondaryVaultItem.click();
+
+    await $("h1*=Secondary Vault Note").waitForDisplayed({ timeout: 10000 });
+  });
 });
