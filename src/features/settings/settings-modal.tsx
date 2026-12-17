@@ -1,11 +1,18 @@
-import { useEffect } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check,
+  Code2,
+  DownloadCloud,
   ExternalLink,
   Loader2,
+  Minus,
+  Palette,
+  PenLine,
+  Plus,
   RefreshCw,
   RotateCcw,
+  Type,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,6 +21,7 @@ import {
   DEFAULT_PREFERENCES,
   MAX_FONT_SIZE,
   MIN_FONT_SIZE,
+  stepFontSize,
   type EditorPreferences,
   type LineHeightPreset,
   type PageWidthPreset,
@@ -26,6 +34,50 @@ import {
 } from "@/lib/theme";
 import type { UpdaterState } from "@/lib/updater";
 import { cn } from "@/lib/utils";
+
+type SettingsSectionId =
+  "general" | "typography" | "writing" | "codeAndMarkdown" | "updates";
+
+const SETTINGS_SECTIONS: readonly {
+  id: SettingsSectionId;
+  labelKey:
+    | "settings.general.section"
+    | "settings.typography.section"
+    | "settings.writing.section"
+    | "settings.codeAndMarkdown.section"
+    | "settings.updates.section";
+  icon: ComponentType<{ className?: string }>;
+}[] = [
+  { id: "general", labelKey: "settings.general.section", icon: Palette },
+  { id: "typography", labelKey: "settings.typography.section", icon: Type },
+  { id: "writing", labelKey: "settings.writing.section", icon: PenLine },
+  {
+    id: "codeAndMarkdown",
+    labelKey: "settings.codeAndMarkdown.section",
+    icon: Code2,
+  },
+  { id: "updates", labelKey: "settings.updates.section", icon: DownloadCloud },
+];
+
+function SwitchThumb({ checked }: { checked: boolean }) {
+  return (
+    <span
+      className={cn(
+        "flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition-colors",
+        checked
+          ? "border-primary bg-primary"
+          : "border-border bg-muted-foreground/25",
+      )}
+    >
+      <span
+        className={cn(
+          "size-3.5 rounded-full bg-background shadow-xs transition-transform",
+          checked && "translate-x-4",
+        )}
+      />
+    </span>
+  );
+}
 
 function ToggleRow({
   label,
@@ -44,31 +96,17 @@ function ToggleRow({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-4 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent/50"
+      className="flex w-full items-center justify-between gap-6 px-4 py-3.5 text-left transition-colors hover:bg-accent/40"
     >
-      <span className="min-w-0 flex-1">
-        <span className="block text-xs font-medium text-foreground">
+      <span className="min-w-0 flex-1 space-y-0.5">
+        <span className="block text-sm font-medium text-foreground">
           {label}
         </span>
-        <span className="block text-[11px] text-muted-foreground">
+        <span className="block text-xs leading-relaxed text-muted-foreground">
           {description}
         </span>
       </span>
-      <span
-        className={cn(
-          "flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 transition-colors",
-          checked
-            ? "border-primary bg-primary"
-            : "border-border bg-muted-foreground/25",
-        )}
-      >
-        <span
-          className={cn(
-            "size-3 rounded-full bg-background shadow-xs transition-transform",
-            checked && "translate-x-3",
-          )}
-        />
-      </span>
+      <SwitchThumb checked={checked} />
     </button>
   );
 }
@@ -85,16 +123,16 @@ function SegmentedRow<T extends string>({
   onChange: (next: T) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-2 py-1.5">
-      <span className="text-xs font-medium text-foreground">{label}</span>
-      <div className="flex items-center rounded-lg border bg-muted/50 p-0.5 text-[11px]">
+    <div className="flex items-center justify-between gap-4 px-4 py-3">
+      <span className="text-sm font-medium text-foreground">{label}</span>
+      <div className="flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs">
         {options.map((opt) => (
           <button
             key={opt.value}
             type="button"
             onClick={() => onChange(opt.value)}
             className={cn(
-              "rounded-md px-2 py-1 transition-colors",
+              "rounded-md px-3 py-1.5 transition-colors",
               value === opt.value
                 ? "bg-background font-medium text-foreground shadow-xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -140,42 +178,50 @@ function ThemeSwatchCard({
       onClick={onSelect}
       aria-pressed={selected}
       className={cn(
-        "group relative flex flex-col gap-1.5 rounded-lg border p-2 text-left transition-colors",
+        "group relative flex flex-col gap-2.5 rounded-xl border p-3 text-left transition-colors",
         selected
-          ? "border-primary bg-accent/65"
-          : "border-border/80 hover:border-foreground/25 hover:bg-accent/40",
+          ? "border-primary bg-accent/60 ring-1 ring-primary/25"
+          : "border-border/80 bg-card/35 hover:border-foreground/25 hover:bg-accent/35",
       )}
     >
       <div
-        className="flex h-10 w-full overflow-hidden rounded-md border border-black/10 dark:border-white/10"
+        className="flex h-16 w-full overflow-hidden rounded-lg border border-black/10 dark:border-white/10"
         style={{ backgroundColor: preset.swatches.paper }}
       >
         <div
-          className="w-5 shrink-0 border-r border-black/8 dark:border-white/8"
+          className="w-8 shrink-0 border-r border-black/8 dark:border-white/8"
           style={{ backgroundColor: preset.swatches.sidebar }}
         />
-        <div className="flex flex-1 flex-col justify-center gap-1 px-2">
+        <div className="flex flex-1 flex-col justify-center gap-1.5 px-3">
           <div
-            className="h-1 w-9 rounded-full"
+            className="h-1.5 w-11 rounded-full"
+            style={{ backgroundColor: preset.swatches.accent }}
+          />
+          <div
+            className="h-1.5 w-16 rounded-full opacity-75"
             style={{ backgroundColor: preset.swatches.ink }}
           />
           <div
-            className="h-1 w-12 rounded-full opacity-40"
+            className="h-1.5 w-12 rounded-full opacity-35"
             style={{ backgroundColor: preset.swatches.ink }}
           />
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-1 px-0.5">
-        <div className="flex min-w-0 items-baseline gap-1.5">
-          <span className="truncate text-xs font-medium text-foreground">
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <div className="min-w-0">
+          <span className="block truncate text-sm font-medium text-foreground">
             {name}
           </span>
-          <span className="truncate text-[10px] text-muted-foreground">
+          <span className="block truncate text-xs text-muted-foreground">
             {subtitle}
           </span>
         </div>
-        {selected && <Check className="size-3.5 shrink-0 text-primary" />}
+        {selected && (
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/12 text-primary">
+            <Check className="size-3.5" />
+          </span>
+        )}
       </div>
     </button>
   );
@@ -209,6 +255,8 @@ export function SettingsModal({
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const [activeSection, setActiveSection] =
+    useState<SettingsSectionId>("general");
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -241,318 +289,396 @@ export function SettingsModal({
   const updaterErrorText = updater.errorKey
     ? t(`updater.errors.${updater.errorKey}`)
     : updater.error;
+  const hasUpdateBadge = Boolean(
+    updater.status === "available" && updater.available,
+  );
+  const activeSectionMeta =
+    SETTINGS_SECTIONS.find((s) => s.id === activeSection) ??
+    SETTINGS_SECTIONS[0];
 
   return (
     <div
-      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/25 p-4"
+      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-6 backdrop-blur-[1px]"
       onMouseDown={onClose}
     >
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={t("settings.title")}
         onMouseDown={(event) => event.stopPropagation()}
-        className="flex max-h-[82vh] w-full max-w-md flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
+        className="flex h-[min(560px,84vh)] w-full max-w-[760px] overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b px-4 py-3">
-          <h2 className="text-sm font-semibold">{t("settings.title")}</h2>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7"
-            aria-label={t("settings.closeAriaLabel")}
-            onClick={onClose}
-          >
-            <X className="size-4" />
-          </Button>
-        </div>
+        <aside className="flex w-52 shrink-0 flex-col justify-between border-r bg-sidebar/65 p-3 select-none">
+          <div className="space-y-3">
+            <div className="px-2.5 pt-1.5 pb-0.5">
+              <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                {t("settings.title")}
+              </h2>
+            </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
-          <section className="space-y-2">
-            <h3 className="px-2 pb-0.5 text-[11px] font-medium text-muted-foreground">
-              {t("settings.general.section")}
-            </h3>
-            <SegmentedRow
-              label={t("settings.general.language")}
-              value={currentLanguage}
-              options={languageOptions}
-              onChange={(language) => void changeLanguage(language)}
-            />
-
-            <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between gap-3 px-2 py-0.5">
-                <span className="text-xs font-medium text-foreground">
-                  {t("theme.heading")}
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={themePreference.followSystem}
-                  onClick={() =>
-                    onToggleFollowSystem(!themePreference.followSystem)
-                  }
-                  className="inline-flex items-center gap-2 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
-                >
-                  <span>{t("theme.followSystem")}</span>
-                  <span
+            <nav
+              role="tablist"
+              aria-orientation="vertical"
+              aria-label={t("settings.title")}
+              className="space-y-1"
+            >
+              {SETTINGS_SECTIONS.map((section) => {
+                const Icon = section.icon;
+                const selected = activeSection === section.id;
+                return (
+                  <button
+                    key={section.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setActiveSection(section.id)}
                     className={cn(
-                      "flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 transition-colors",
-                      themePreference.followSystem
-                        ? "border-primary bg-primary"
-                        : "border-border bg-muted-foreground/25",
+                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
+                      selected
+                        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground shadow-2xs"
+                        : "text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
                     )}
                   >
-                    <span
+                    <Icon
                       className={cn(
-                        "size-3 rounded-full bg-background shadow-xs transition-transform",
-                        themePreference.followSystem && "translate-x-3",
+                        "size-4 shrink-0",
+                        selected ? "text-primary" : "text-muted-foreground",
                       )}
                     />
-                  </span>
-                </button>
-              </div>
+                    <span className="min-w-0 flex-1 truncate">
+                      {t(section.labelKey)}
+                    </span>
+                    {section.id === "updates" && hasUpdateBadge && (
+                      <span className="size-2 shrink-0 rounded-full bg-primary" />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
 
-              <div className="grid grid-cols-2 gap-2 px-1">
-                {THEME_PRESETS.map((preset) => (
-                  <ThemeSwatchCard
-                    key={preset.id}
-                    preset={preset}
-                    name={t(`theme.presets.${preset.id}.name`)}
-                    subtitle={t(`theme.presets.${preset.id}.subtitle`)}
-                    selected={activeTheme.id === preset.id}
-                    onSelect={() => onSelectTheme(preset.id)}
+          <div className="space-y-2 border-t pt-3">
+            <button
+              type="button"
+              disabled={isDefault}
+              onClick={onReset}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-40"
+            >
+              <RotateCcw className="size-3.5 shrink-0" />
+              <span className="truncate">{t("settings.resetDefaults")}</span>
+            </button>
+            <p className="px-2.5 text-[11px] text-muted-foreground/80">
+              {t("settings.savedAutomatically")}
+            </p>
+          </div>
+        </aside>
+
+        <div className="flex min-w-0 flex-1 flex-col bg-popover">
+          <div className="flex h-14 shrink-0 items-center justify-between border-b px-6">
+            <h3 className="text-[15px] font-semibold tracking-tight text-foreground">
+              {t(activeSectionMeta.labelKey)}
+            </h3>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 text-muted-foreground hover:text-foreground"
+              aria-label={t("settings.closeAriaLabel")}
+              onClick={onClose}
+            >
+              <X className="size-4" />
+            </Button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-6 py-5">
+            {activeSection === "general" && (
+              <div className="space-y-5">
+                <div className="overflow-hidden rounded-xl border bg-card/40">
+                  <SegmentedRow
+                    label={t("settings.general.language")}
+                    value={currentLanguage}
+                    options={languageOptions}
+                    onChange={(language) => void changeLanguage(language)}
                   />
-                ))}
+                </div>
+
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-4 px-1">
+                    <span className="text-sm font-medium text-foreground">
+                      {t("theme.heading")}
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={themePreference.followSystem}
+                      onClick={() =>
+                        onToggleFollowSystem(!themePreference.followSystem)
+                      }
+                      className="inline-flex items-center gap-2.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+                    >
+                      <span>{t("theme.followSystem")}</span>
+                      <SwitchThumb checked={themePreference.followSystem} />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    {THEME_PRESETS.map((preset) => (
+                      <ThemeSwatchCard
+                        key={preset.id}
+                        preset={preset}
+                        name={t(`theme.presets.${preset.id}.name`)}
+                        subtitle={t(`theme.presets.${preset.id}.subtitle`)}
+                        selected={activeTheme.id === preset.id}
+                        onSelect={() => onSelectTheme(preset.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
-          </section>
+            )}
 
-          <section className="space-y-1 border-t pt-4">
-            <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
-              {t("settings.typography.section")}
-            </h3>
-            <div className="flex items-center justify-between gap-3 px-2 py-1.5">
-              <span className="text-xs font-medium text-foreground">
-                {t("settings.typography.fontSize")}
-              </span>
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={MIN_FONT_SIZE}
-                  max={MAX_FONT_SIZE}
-                  step={1}
-                  value={preferences.fontSize}
-                  onChange={(event) =>
-                    onUpdate({ fontSize: Number(event.target.value) })
-                  }
-                  aria-label={t("settings.typography.fontSize")}
-                  className="w-28 accent-primary"
-                />
-                <span className="w-9 text-right font-mono text-xs text-muted-foreground">
-                  {preferences.fontSize}px
-                </span>
-              </div>
-            </div>
-
-            <SegmentedRow
-              label={t("settings.typography.lineSpacing")}
-              value={preferences.lineHeight}
-              options={lineHeightOptions}
-              onChange={(lineHeight) => onUpdate({ lineHeight })}
-            />
-
-            <SegmentedRow
-              label={t("settings.typography.pageWidth")}
-              value={preferences.pageWidth}
-              options={pageWidthOptions}
-              onChange={(pageWidth) => onUpdate({ pageWidth })}
-            />
-          </section>
-
-          <section className="space-y-0.5 border-t pt-4">
-            <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
-              {t("settings.writing.section")}
-            </h3>
-            <ToggleRow
-              label={t("settings.writing.smartTypography")}
-              description={t("settings.writing.smartTypographyDesc")}
-              checked={preferences.smartTypography}
-              onChange={(smartTypography) => onUpdate({ smartTypography })}
-            />
-            <ToggleRow
-              label={t("settings.writing.autoCjkSpacing")}
-              description={t("settings.writing.autoCjkSpacingDesc")}
-              checked={preferences.autoCjkSpacing}
-              onChange={(autoCjkSpacing) => onUpdate({ autoCjkSpacing })}
-            />
-            <ToggleRow
-              label={t("settings.writing.slashMenu")}
-              description={t("settings.writing.slashMenuDesc")}
-              checked={preferences.enableSlashMenu}
-              onChange={(enableSlashMenu) => onUpdate({ enableSlashMenu })}
-            />
-            <ToggleRow
-              label={t("settings.writing.typewriterFocus")}
-              description={t("settings.writing.typewriterFocusDesc")}
-              checked={preferences.typewriterFocus}
-              onChange={(typewriterFocus) => onUpdate({ typewriterFocus })}
-            />
-            <ToggleRow
-              label={t("settings.writing.showStats")}
-              description={t("settings.writing.showStatsDesc")}
-              checked={preferences.showStats}
-              onChange={(showStats) => onUpdate({ showStats })}
-            />
-          </section>
-
-          <section className="space-y-0.5 border-t pt-4">
-            <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
-              {t("settings.codeAndMarkdown.section")}
-            </h3>
-            <ToggleRow
-              label={t("settings.codeAndMarkdown.codeLineNumbers")}
-              description={t("settings.codeAndMarkdown.codeLineNumbersDesc")}
-              checked={preferences.showCodeLineNumbers}
-              onChange={(showCodeLineNumbers) =>
-                onUpdate({ showCodeLineNumbers })
-              }
-            />
-            <ToggleRow
-              label={t("settings.codeAndMarkdown.collapsibleCodeBlocks")}
-              description={t(
-                "settings.codeAndMarkdown.collapsibleCodeBlocksDesc",
-              )}
-              checked={preferences.collapsibleCodeBlocks}
-              onChange={(collapsibleCodeBlocks) =>
-                onUpdate({ collapsibleCodeBlocks })
-              }
-            />
-            <ToggleRow
-              label={t("settings.codeAndMarkdown.preserveUntouchedBlocks")}
-              description={t(
-                "settings.codeAndMarkdown.preserveUntouchedBlocksDesc",
-              )}
-              checked={preferences.preserveUntouchedBlocks}
-              onChange={(preserveUntouchedBlocks) =>
-                onUpdate({ preserveUntouchedBlocks })
-              }
-            />
-          </section>
-
-          <section className="space-y-2 border-t pt-4">
-            <h3 className="px-2 text-[11px] font-medium text-muted-foreground">
-              {t("settings.updates.section")}
-            </h3>
-            <div className="flex items-center justify-between gap-3 px-2 py-1">
-              <div className="min-w-0 flex-1">
-                <span className="block text-xs font-medium text-foreground">
-                  {t("app.brand")}
-                  {updater.currentVersion ? ` v${updater.currentVersion}` : ""}
-                </span>
-                <span className="block text-[11px] text-muted-foreground">
-                  {updater.status === "checking"
-                    ? t("settings.updates.checking")
-                    : updater.status === "downloading"
-                      ? t("settings.updates.downloading", {
-                          version: updater.available?.version ?? "",
+            {activeSection === "typography" && (
+              <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
+                <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                  <span className="text-sm font-medium text-foreground">
+                    {t("settings.typography.fontSize")}
+                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="size-7"
+                      disabled={preferences.fontSize <= MIN_FONT_SIZE}
+                      onClick={() =>
+                        onUpdate({
+                          fontSize: stepFontSize(preferences.fontSize, -1),
                         })
-                      : updater.status === "installing"
-                        ? t("settings.updates.installing")
-                        : updater.status === "up-to-date"
-                          ? t("settings.updates.upToDate")
-                          : updater.status === "available" && updater.available
-                            ? updater.available.mode === "install"
-                              ? t("settings.updates.readyToInstall", {
-                                  version: updater.available.version,
-                                })
-                              : t("settings.updates.availableDownload", {
-                                  version: updater.available.version,
-                                })
-                            : updater.status === "error"
-                              ? t("settings.updates.checkError")
-                              : t("settings.updates.idle")}
-                </span>
-              </div>
+                      }
+                    >
+                      <Minus className="size-3.5" />
+                    </Button>
+                    <input
+                      type="range"
+                      min={MIN_FONT_SIZE}
+                      max={MAX_FONT_SIZE}
+                      step={1}
+                      value={preferences.fontSize}
+                      onChange={(event) =>
+                        onUpdate({ fontSize: Number(event.target.value) })
+                      }
+                      aria-label={t("settings.typography.fontSize")}
+                      className="w-36 accent-primary"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="size-7"
+                      disabled={preferences.fontSize >= MAX_FONT_SIZE}
+                      onClick={() =>
+                        onUpdate({
+                          fontSize: stepFontSize(preferences.fontSize, 1),
+                        })
+                      }
+                    >
+                      <Plus className="size-3.5" />
+                    </Button>
+                    <span className="w-11 text-right font-mono text-sm font-medium text-foreground">
+                      {preferences.fontSize}px
+                    </span>
+                  </div>
+                </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
-                {updater.status === "available" &&
-                updater.available &&
-                updater.available.mode === "install" &&
-                !updater.fallbackToDownload ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-7 px-2.5 text-xs"
-                    onClick={onInstallUpdate}
-                  >
-                    {t("settings.updates.updateAndRestart")}
-                  </Button>
-                ) : updater.status === "available" && updater.available ? (
-                  <>
-                    {updater.available.mode === "install" && (
+                <SegmentedRow
+                  label={t("settings.typography.lineSpacing")}
+                  value={preferences.lineHeight}
+                  options={lineHeightOptions}
+                  onChange={(lineHeight) => onUpdate({ lineHeight })}
+                />
+
+                <SegmentedRow
+                  label={t("settings.typography.pageWidth")}
+                  value={preferences.pageWidth}
+                  options={pageWidthOptions}
+                  onChange={(pageWidth) => onUpdate({ pageWidth })}
+                />
+              </div>
+            )}
+
+            {activeSection === "writing" && (
+              <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
+                <ToggleRow
+                  label={t("settings.writing.smartTypography")}
+                  description={t("settings.writing.smartTypographyDesc")}
+                  checked={preferences.smartTypography}
+                  onChange={(smartTypography) => onUpdate({ smartTypography })}
+                />
+                <ToggleRow
+                  label={t("settings.writing.autoCjkSpacing")}
+                  description={t("settings.writing.autoCjkSpacingDesc")}
+                  checked={preferences.autoCjkSpacing}
+                  onChange={(autoCjkSpacing) => onUpdate({ autoCjkSpacing })}
+                />
+                <ToggleRow
+                  label={t("settings.writing.slashMenu")}
+                  description={t("settings.writing.slashMenuDesc")}
+                  checked={preferences.enableSlashMenu}
+                  onChange={(enableSlashMenu) => onUpdate({ enableSlashMenu })}
+                />
+                <ToggleRow
+                  label={t("settings.writing.typewriterFocus")}
+                  description={t("settings.writing.typewriterFocusDesc")}
+                  checked={preferences.typewriterFocus}
+                  onChange={(typewriterFocus) => onUpdate({ typewriterFocus })}
+                />
+                <ToggleRow
+                  label={t("settings.writing.showStats")}
+                  description={t("settings.writing.showStatsDesc")}
+                  checked={preferences.showStats}
+                  onChange={(showStats) => onUpdate({ showStats })}
+                />
+              </div>
+            )}
+
+            {activeSection === "codeAndMarkdown" && (
+              <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
+                <ToggleRow
+                  label={t("settings.codeAndMarkdown.codeLineNumbers")}
+                  description={t(
+                    "settings.codeAndMarkdown.codeLineNumbersDesc",
+                  )}
+                  checked={preferences.showCodeLineNumbers}
+                  onChange={(showCodeLineNumbers) =>
+                    onUpdate({ showCodeLineNumbers })
+                  }
+                />
+                <ToggleRow
+                  label={t("settings.codeAndMarkdown.collapsibleCodeBlocks")}
+                  description={t(
+                    "settings.codeAndMarkdown.collapsibleCodeBlocksDesc",
+                  )}
+                  checked={preferences.collapsibleCodeBlocks}
+                  onChange={(collapsibleCodeBlocks) =>
+                    onUpdate({ collapsibleCodeBlocks })
+                  }
+                />
+                <ToggleRow
+                  label={t("settings.codeAndMarkdown.preserveUntouchedBlocks")}
+                  description={t(
+                    "settings.codeAndMarkdown.preserveUntouchedBlocksDesc",
+                  )}
+                  checked={preferences.preserveUntouchedBlocks}
+                  onChange={(preserveUntouchedBlocks) =>
+                    onUpdate({ preserveUntouchedBlocks })
+                  }
+                />
+              </div>
+            )}
+
+            {activeSection === "updates" && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-4 rounded-xl border bg-card/40 px-4 py-4">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <span className="block text-sm font-medium text-foreground">
+                      {t("app.brand")}
+                      {updater.currentVersion
+                        ? ` v${updater.currentVersion}`
+                        : ""}
+                    </span>
+                    <span className="block text-xs leading-relaxed text-muted-foreground">
+                      {updater.status === "checking"
+                        ? t("settings.updates.checking")
+                        : updater.status === "downloading"
+                          ? t("settings.updates.downloading", {
+                              version: updater.available?.version ?? "",
+                            })
+                          : updater.status === "installing"
+                            ? t("settings.updates.installing")
+                            : updater.status === "up-to-date"
+                              ? t("settings.updates.upToDate")
+                              : updater.status === "available" &&
+                                  updater.available
+                                ? updater.available.mode === "install"
+                                  ? t("settings.updates.readyToInstall", {
+                                      version: updater.available.version,
+                                    })
+                                  : t("settings.updates.availableDownload", {
+                                      version: updater.available.version,
+                                    })
+                                : updater.status === "error"
+                                  ? t("settings.updates.checkError")
+                                  : t("settings.updates.idle")}
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    {updater.status === "available" &&
+                    updater.available &&
+                    updater.available.mode === "install" &&
+                    !updater.fallbackToDownload ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="h-8 px-3 text-xs"
+                        onClick={onInstallUpdate}
+                      >
+                        {t("settings.updates.updateAndRestart")}
+                      </Button>
+                    ) : updater.status === "available" && updater.available ? (
+                      <>
+                        {updater.available.mode === "install" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-3 text-xs"
+                            onClick={onInstallUpdate}
+                          >
+                            {t("common.retry")}
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-8 gap-1.5 px-3 text-xs"
+                          onClick={onOpenReleasePage}
+                        >
+                          <span>{t("common.download")}</span>
+                          <ExternalLink className="size-3.5" />
+                        </Button>
+                      </>
+                    ) : (
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-7 px-2.5 text-xs"
-                        onClick={onInstallUpdate}
+                        className="h-8 gap-1.5 px-3 text-xs"
+                        disabled={
+                          updater.status === "checking" ||
+                          updater.status === "downloading" ||
+                          updater.status === "installing"
+                        }
+                        onClick={onCheckForUpdates}
                       >
-                        {t("common.retry")}
+                        {updater.status === "checking" ||
+                        updater.status === "downloading" ||
+                        updater.status === "installing" ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="size-3.5" />
+                        )}
+                        <span>{t("settings.updates.checkForUpdates")}</span>
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="h-7 gap-1 px-2.5 text-xs"
-                      onClick={onOpenReleasePage}
-                    >
-                      <span>{t("common.download")}</span>
-                      <ExternalLink className="size-3" />
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 gap-1.5 px-2.5 text-xs"
-                    disabled={
-                      updater.status === "checking" ||
-                      updater.status === "downloading" ||
-                      updater.status === "installing"
-                    }
-                    onClick={onCheckForUpdates}
-                  >
-                    {updater.status === "checking" ||
-                    updater.status === "downloading" ||
-                    updater.status === "installing" ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <RefreshCw className="size-3" />
-                    )}
-                    <span>{t("settings.updates.checkForUpdates")}</span>
-                  </Button>
+                  </div>
+                </div>
+
+                {updaterErrorText && (
+                  <p className="rounded-lg border border-destructive/25 bg-destructive/10 px-3.5 py-2.5 text-xs break-words text-destructive">
+                    {updaterErrorText}
+                  </p>
                 )}
               </div>
-            </div>
-            {updaterErrorText && (
-              <p className="px-2 text-[11px] break-words text-destructive">
-                {updaterErrorText}
-              </p>
             )}
-          </section>
-        </div>
-
-        <div className="flex items-center justify-between border-t px-4 py-2.5 text-xs">
-          <button
-            type="button"
-            disabled={isDefault}
-            onClick={onReset}
-            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-          >
-            <RotateCcw className="size-3.5" />
-            {t("settings.resetDefaults")}
-          </button>
-          <span className="text-[11px] text-muted-foreground">
-            {t("settings.savedAutomatically")}
-          </span>
+          </div>
         </div>
       </div>
     </div>

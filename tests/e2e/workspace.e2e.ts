@@ -303,12 +303,26 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     const sumiCard = await $("button*=Sumi Night");
     await sumiCard.waitForDisplayed();
+
+    const dialogRect = await browser.execute(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      const rect = dialog?.getBoundingClientRect();
+      return rect
+        ? { width: Math.round(rect.width), height: Math.round(rect.height) }
+        : { width: 0, height: 0 };
+    });
+    expect(dialogRect.width).toBeGreaterThanOrEqual(700);
+    expect(dialogRect.height).toBeGreaterThanOrEqual(450);
+
     await sumiCard.click();
 
     const appliedTheme = await browser.execute(
       () => document.documentElement.dataset.theme,
     );
     expect(appliedTheme).toBe("sumi");
+
+    const writingTab = await $('[role="dialog"]').$('[role="tab"]*=Writing');
+    await writingTab.click();
 
     // Verify enabling Typewriter & focus mode:
     // 1) keeps short notes top-aligned (zero 40vh drop),
@@ -544,6 +558,10 @@ describe("Inkstone native desktop E2E workflows", () => {
       if (!(await dialogOpen.isDisplayed())) {
         await prefsBtn.click();
       }
+      const resetWritingTab = await $('[role="dialog"]').$(
+        '[role="tab"]*=Writing',
+      );
+      await resetWritingTab.click();
       const resetFocusSwitch = await $(
         'button[role="switch"]*=Typewriter & focus mode',
       );
