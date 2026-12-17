@@ -20,6 +20,11 @@ function createFakeBackupHarness(overrides: Partial<BackupDeps> = {}) {
   };
   let lastRecord: VaultBackupRecord | null = null;
   let archiveCount = 0;
+  let currentNowMs = 1_765_980_000_000;
+
+  const advanceClock = (deltaMs: number) => {
+    currentNowMs += deltaMs;
+  };
 
   const getSettings = vi.fn(async () => storedSettings);
   const setSettings = vi.fn(async (next: BackupSettings) => {
@@ -34,18 +39,28 @@ function createFakeBackupHarness(overrides: Partial<BackupDeps> = {}) {
     };
     return storedSettings;
   });
-  const getVaultStatus = vi.fn(async (vault: string) => ({
-    resolvedDirectory: storedSettings.customDirectory
-      ? `${storedSettings.customDirectory}/notes`
-      : `/app-data/backups/notes-12345678`,
-    isCustomDirectory: Boolean(storedSettings.customDirectory),
-    archiveCount,
-    lastRecord: vault ? lastRecord : null,
-  }));
+  const getVaultStatus = vi.fn(async (vault: string) => {
+    if (
+      storedSettings.customDirectory &&
+      storedSettings.customDirectory.startsWith(vault)
+    ) {
+      throw new Error(
+        "backup directory cannot be inside the active vault folder",
+      );
+    }
+    return {
+      resolvedDirectory: storedSettings.customDirectory
+        ? `${storedSettings.customDirectory}/notes`
+        : `/app-data/backups/notes-12345678`,
+      isCustomDirectory: Boolean(storedSettings.customDirectory),
+      archiveCount,
+      lastRecord: vault ? lastRecord : null,
+    };
+  });
   const runBackup = vi.fn<BackupDeps["runBackup"]>(async () => {
     archiveCount += 1;
     lastRecord = {
-      lastBackupAtMs: 1_765_980_000_000 + archiveCount * 1000,
+      lastBackupAtMs: currentNowMs,
       lastManifestHash: `hash-${archiveCount}`,
       lastArchivePath: `/app-data/backups/notes-12345678/notes-20261217-00000${archiveCount}.zip`,
       lastSizeBytes: 245_760,
@@ -70,6 +85,7 @@ function createFakeBackupHarness(overrides: Partial<BackupDeps> = {}) {
     runBackup,
     revealBackupDir,
     pickFolderDialog,
+    nowMs: () => currentNowMs,
     openCatchUpDelayMs: null,
     pollIntervalMs: null,
     ...overrides,
@@ -77,6 +93,7 @@ function createFakeBackupHarness(overrides: Partial<BackupDeps> = {}) {
 
   return {
     backup,
+    advanceClock,
     getSettings,
     setSettings,
     getVaultStatus,
@@ -207,13 +224,20 @@ describe("Vault backup helpers and BackupController", () => {
     await backup.revealBackupDirectory();
     expect(revealBackupDir).toHaveBeenCalledWith("/vaults/notes");
 
+    // If the user configured `/external/Backups` earlier and later opens `/external` itself as a vault,
+    // refreshing vault status immediately surfaces `directoryInsideVault` so Settings displays a clear warning.
+    await backup.pickCustomDirectory();
+    backup.setActiveVault("/external");
+    await backup.refreshVaultStatus("/external");
+    expect(backup.getState().errorKey).toBe("directoryInsideVault");
+
     backup.dispose();
   });
 
-  it("runs open catch-up, periodic runtime checks, and exit/switch backups via SettingsController", async () => {
+  it("skips flush & IPC when scheduled check is not due, and runs due/exit backups via SettingsController", async () => {
     vi.useFakeTimers();
     try {
-      const { backup, runBackup } = createFakeBackupHarness({
+      const { backup, advanceClock, runBackup } = createFakeBackupHarness({
         openCatchUpDelayMs: 2500,
         pollIntervalMs: 60_000,
       });
@@ -231,23 +255,32 @@ describe("Vault backup helpers and BackupController", () => {
       settings.start();
       settings.setActiveVaultForBackup("/vaults/notes", flushSaves);
 
-      // Catch-up check triggers after openCatchUpDelayMs without blocking startup.
+      // 1. Initial catch-up check runs (no previous backup exists) after openCatchUpDelayMs.
       expect(runBackup).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(2500);
       expect(flushSaves).toHaveBeenCalledTimes(1);
       expect(runBackup).toHaveBeenLastCalledWith("/vaults/notes", "scheduled");
 
-      // Periodic runtime timer triggers on schedule.
+      // 2. Next 60s poll while daily interval is NOT due yet must NOT flush editor debounce or invoke Rust IPC.
+      advanceClock(60_000);
       await vi.advanceTimersByTimeAsync(60_000);
+      expect(flushSaves).toHaveBeenCalledTimes(1);
+      expect(runBackup).toHaveBeenCalledTimes(1);
+
+      // 3. Once 24 hours have elapsed, the next poll flushes clean saves and runs scheduled backup.
+      advanceClock(24 * 60 * 60 * 1000);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(flushSaves).toHaveBeenCalledTimes(2);
       expect(runBackup).toHaveBeenCalledTimes(2);
 
-      // Exit / vault-switch backup runs when automatic backups are enabled.
+      // 4. Exit / vault-switch backup runs when automatic backups are enabled.
       await settings.runExitOrSwitchBackup("/vaults/notes");
       expect(runBackup).toHaveBeenLastCalledWith("/vaults/notes", "exit");
       expect(runBackup).toHaveBeenCalledTimes(3);
 
-      // Turning interval to "off" disables both periodic and exit backups.
+      // 5. Turning interval to "off" disables both periodic and exit backups.
       await settings.updateBackupSettings({ interval: "off" });
+      advanceClock(48 * 60 * 60 * 1000);
       await vi.advanceTimersByTimeAsync(120_000);
       await settings.runExitOrSwitchBackup("/vaults/notes");
       expect(runBackup).toHaveBeenCalledTimes(3);

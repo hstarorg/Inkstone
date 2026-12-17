@@ -296,3 +296,73 @@ fn skips_scheduled_backups_when_not_due_or_unchanged_and_prunes_by_retention() {
     assert_eq!(status.archive_count, 5);
     assert_eq!(status.last_record, Some(latest_rec));
 }
+
+#[test]
+fn switching_to_new_custom_directory_ignores_old_dir_baseline_and_sanitizes_windows_names() {
+    let tmp = TempDir::new().expect("tempdir");
+    let vault_dir = tmp.path().join("Research");
+    let default_root = tmp.path().join("default-backups");
+    let new_usb_root = tmp.path().join("usb-backups");
+
+    fs::create_dir_all(&vault_dir).unwrap();
+    fs::write(vault_dir.join("paper.md"), "immutable body").unwrap();
+
+    let t0 = 1_765_950_000_000u64;
+    let default_settings = BackupSettings {
+        interval: BackupInterval::Daily,
+        ..BackupSettings::default()
+    };
+
+    // 1. Create initial backup in default directory.
+    let initial = execute_vault_backup(
+        vault_dir.to_str().unwrap(),
+        &default_root,
+        &default_settings,
+        None,
+        BackupTrigger::Scheduled,
+        Some(t0),
+    )
+    .unwrap();
+    assert!(initial.performed);
+    let old_record = initial.record.unwrap();
+
+    // 2. User switches custom_directory to a brand-new empty USB drive folder.
+    let usb_settings = BackupSettings {
+        custom_directory: Some(new_usb_root.to_string_lossy().to_string()),
+        ..default_settings
+    };
+
+    // Status in the new empty folder must report 0 archives and None for last_record.
+    let status_before = inspect_vault_backup_status(
+        vault_dir.to_str().unwrap(),
+        &default_root,
+        &usb_settings,
+        Some(old_record.clone()),
+    )
+    .unwrap();
+    assert_eq!(status_before.archive_count, 0);
+    assert_eq!(status_before.last_record, None);
+
+    // Scheduled backup 5 minutes later must NOT treat the old directory's archive as current;
+    // it must create a fresh baseline archive in the new USB folder even with zero file edits.
+    let usb_run = execute_vault_backup(
+        vault_dir.to_str().unwrap(),
+        &default_root,
+        &usb_settings,
+        Some(&old_record),
+        BackupTrigger::Scheduled,
+        Some(t0 + 5 * 60 * 1000),
+    )
+    .unwrap();
+    assert!(usb_run.performed);
+    let usb_rec = usb_run.record.unwrap();
+    assert!(Path::new(&usb_rec.last_archive_path).is_file());
+
+    // Verify Windows reserved device names and trailing dots/spaces are sanitized safely.
+    assert_eq!(safe_vault_archive_name(Path::new("/tmp/CON")), "_CON");
+    assert_eq!(
+        safe_vault_archive_name(Path::new("/tmp/aux.notes")),
+        "_aux.notes"
+    );
+    assert_eq!(safe_vault_archive_name(Path::new("/tmp/..   ..")), "vault");
+}

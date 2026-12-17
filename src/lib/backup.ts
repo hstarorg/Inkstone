@@ -103,6 +103,7 @@ export interface BackupDeps {
   ) => Promise<BackupRunResult>;
   revealBackupDir: (vault: string | null) => Promise<void>;
   pickFolderDialog: () => Promise<string | null>;
+  nowMs?: () => number;
   openCatchUpDelayMs?: number | null;
   pollIntervalMs?: number | null;
 }
@@ -177,6 +178,21 @@ export function formatArchiveSize(bytes: number): string {
   return `${gb.toFixed(2)} GB`;
 }
 
+export function backupIntervalDurationMs(
+  interval: BackupInterval,
+): number | null {
+  switch (interval) {
+    case "off":
+      return null;
+    case "hourly":
+      return 60 * 60 * 1_000;
+    case "every_6_hours":
+      return 6 * 60 * 60 * 1_000;
+    case "daily":
+      return 24 * 60 * 60 * 1_000;
+  }
+}
+
 function classifyBackupError(err: unknown): {
   error: string;
   errorKey: BackupErrorKey | null;
@@ -202,12 +218,14 @@ const DEFAULT_POLL_INTERVAL_MS = 5 * 60 * 1_000;
 
 export class BackupController extends ExternalStore<BackupState> {
   readonly #deps: BackupDeps;
+  readonly #nowMs: () => number;
   readonly #openCatchUpDelayMs: number | null;
   readonly #pollIntervalMs: number | null;
 
   #active = false;
   #catchUpTimer: ReturnType<typeof setTimeout> | null = null;
   #pollTimer: ReturnType<typeof setInterval> | null = null;
+  #scheduledInFlight: Promise<BackupRunResult | null> | null = null;
   #flushCleanSaves?: () => Promise<void>;
   #vaultGen = 0;
 
@@ -224,6 +242,7 @@ export class BackupController extends ExternalStore<BackupState> {
       errorKey: null,
     });
     this.#deps = { ...defaultBackupDeps, ...deps };
+    this.#nowMs = deps.nowMs ?? (() => Date.now());
     this.#openCatchUpDelayMs =
       deps.openCatchUpDelayMs === undefined
         ? DEFAULT_OPEN_CATCH_UP_DELAY_MS
@@ -312,8 +331,20 @@ export class BackupController extends ExternalStore<BackupState> {
       ) {
         this.setState({ vaultStatus: status });
       }
-    } catch {
-      // Status inspection failure should not disrupt normal editing.
+    } catch (err) {
+      if (
+        gen === this.#vaultGen &&
+        this.getState().activeVaultPath === target
+      ) {
+        const classified = classifyBackupError(err);
+        if (classified.errorKey === "directoryInsideVault") {
+          this.setState({
+            vaultStatus: null,
+            error: classified.error,
+            errorKey: classified.errorKey,
+          });
+        }
+      }
     }
   };
 
@@ -382,6 +413,9 @@ export class BackupController extends ExternalStore<BackupState> {
     if (!this.#deps.isTauriRuntime() || this.getState().running) {
       return null;
     }
+    if (this.#scheduledInFlight) {
+      await this.#scheduledInFlight;
+    }
     const vault = this.getState().activeVaultPath;
     if (!vault) {
       this.setState({
@@ -438,22 +472,54 @@ export class BackupController extends ExternalStore<BackupState> {
     if (!this.#deps.isTauriRuntime() || this.getState().running) {
       return null;
     }
-    const { activeVaultPath, settings } = this.getState();
-    if (!activeVaultPath || settings.interval === "off") {
-      return null;
+    if (this.#scheduledInFlight) {
+      return this.#scheduledInFlight;
     }
-    const flush = flushCleanSaves ?? this.#flushCleanSaves;
-    try {
-      if (flush) {
-        await flush();
+
+    const task = (async (): Promise<BackupRunResult | null> => {
+      const { activeVaultPath, settings } = this.getState();
+      const intervalMs = backupIntervalDurationMs(settings.interval);
+      if (!activeVaultPath || intervalMs === null) {
+        return null;
       }
-      const result = await this.#deps.runBackup(activeVaultPath, "scheduled");
-      if (result.performed) {
+
+      if (!this.getState().vaultStatus) {
         await this.refreshVaultStatus(activeVaultPath);
       }
-      return result;
-    } catch {
-      return null;
+      if (this.getState().activeVaultPath !== activeVaultPath) {
+        return null;
+      }
+
+      const lastRecord = this.getState().vaultStatus?.lastRecord ?? null;
+      if (lastRecord) {
+        const elapsed = Math.max(0, this.#nowMs() - lastRecord.lastBackupAtMs);
+        if (elapsed < intervalMs) {
+          return null;
+        }
+      }
+
+      const flush = flushCleanSaves ?? this.#flushCleanSaves;
+      try {
+        if (flush) {
+          await flush();
+        }
+        const result = await this.#deps.runBackup(activeVaultPath, "scheduled");
+        if (result.performed) {
+          await this.refreshVaultStatus(activeVaultPath);
+        }
+        return result;
+      } catch {
+        return null;
+      }
+    })();
+
+    this.#scheduledInFlight = task;
+    try {
+      return await task;
+    } finally {
+      if (this.#scheduledInFlight === task) {
+        this.#scheduledInFlight = null;
+      }
     }
   };
 

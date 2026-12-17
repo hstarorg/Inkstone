@@ -13,6 +13,11 @@ const ZIP_TEMP_SUFFIX: &str = ".zip.inkstone-tmp";
 pub const DEFAULT_RETENTION_COUNT: usize = 10;
 pub const ALLOWED_RETENTION_COUNTS: &[usize] = &[5, 10, 20, 50];
 
+const WINDOWS_RESERVED_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
 pub const DEFAULT_EXCLUDE_PATTERNS: &[&str] = &[
     ".git",
     ".DS_Store",
@@ -171,9 +176,16 @@ pub fn safe_vault_archive_name(vault_root: &Path) -> String {
             sanitized.push(ch);
         }
     }
-    let trimmed = sanitized.trim().trim_matches('.');
+    let trimmed = sanitized.trim_matches(|c: char| c.is_whitespace() || c == '.');
     if trimmed.is_empty() {
-        "vault".to_string()
+        return "vault".to_string();
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    if WINDOWS_RESERVED_NAMES
+        .iter()
+        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+    {
+        format!("_{trimmed}")
     } else {
         trimmed.to_string()
     }
@@ -364,8 +376,18 @@ fn walk_candidates(
     rules: &[CompiledRule],
     out: &mut Vec<CandidateFile>,
 ) -> Result<(), String> {
-    let entries = fs::read_dir(current_dir)
-        .map_err(|err| format!("failed to read directory {}: {err}", current_dir.display()))?;
+    let entries = match fs::read_dir(current_dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound && !rel_prefix.is_empty() => {
+            return Ok(());
+        }
+        Err(err) => {
+            return Err(format!(
+                "failed to read directory {}: {err}",
+                current_dir.display()
+            ));
+        }
+    };
 
     for entry in entries {
         let entry = entry.map_err(|err| err.to_string())?;
@@ -613,6 +635,14 @@ fn write_zip_archive_atomic(
             .map_err(|err| format!("failed to write zip root folder: {err}"))?;
 
         for item in candidates {
+            let mut src = match File::open(&item.abs_path) {
+                Ok(file) => file,
+                // Skip ephemeral files deleted concurrently by external tools mid-backup.
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => {
+                    return Err(format!("failed to read {}: {err}", item.rel_posix));
+                }
+            };
             let options = SimpleFileOptions::default()
                 .compression_method(CompressionMethod::Deflated)
                 .last_modified_time(zip_datetime_from_ms(item.mtime_ms))
@@ -620,8 +650,6 @@ fn write_zip_archive_atomic(
             let entry_name = format!("{top_folder}/{}", item.rel_posix);
             zip.start_file(entry_name, options)
                 .map_err(|err| format!("failed to start zip entry {}: {err}", item.rel_posix))?;
-            let mut src = File::open(&item.abs_path)
-                .map_err(|err| format!("failed to read {}: {err}", item.rel_posix))?;
             io::copy(&mut src, &mut zip)
                 .map_err(|err| format!("failed to compress {}: {err}", item.rel_posix))?;
         }
@@ -649,6 +677,23 @@ fn write_zip_archive_atomic(
     write_res
 }
 
+fn record_lives_in_backup_dir(record: &VaultBackupRecord, backup_dir: &Path) -> bool {
+    let archive_path = Path::new(&record.last_archive_path);
+    if !archive_path.is_file() {
+        return false;
+    }
+    let Some(parent) = archive_path.parent() else {
+        return false;
+    };
+    if parent == backup_dir {
+        return true;
+    }
+    match (canonicalize_clean(parent), canonicalize_clean(backup_dir)) {
+        (Ok(canon_parent), Ok(canon_dir)) => canon_parent == canon_dir,
+        _ => false,
+    }
+}
+
 pub fn inspect_vault_backup_status(
     vault_path: &str,
     default_backups_root: &Path,
@@ -663,17 +708,31 @@ pub fn inspect_vault_backup_status(
         settings.custom_directory.as_deref(),
     )?;
     let safe_name = safe_vault_archive_name(&canonical_vault);
-    let archive_count = if resolved_dir.is_dir() {
-        list_vault_archives(&resolved_dir, &safe_name).len()
+    let archives = if resolved_dir.is_dir() {
+        list_vault_archives(&resolved_dir, &safe_name)
     } else {
-        0
+        Vec::new()
     };
+    let archive_count = archives.len();
+    let effective_record = last_record
+        .filter(|rec| record_lives_in_backup_dir(rec, &resolved_dir))
+        .or_else(|| {
+            let newest = archives.first()?;
+            let meta = fs::metadata(newest).ok()?;
+            Some(VaultBackupRecord {
+                last_backup_at_ms: mtime_ms(newest),
+                last_manifest_hash: String::new(),
+                last_archive_path: newest.to_string_lossy().to_string(),
+                last_size_bytes: meta.len(),
+                last_file_count: 0,
+            })
+        });
     let resolved_directory = resolved_dir.to_string_lossy().to_string();
     Ok(VaultBackupStatus {
         resolved_directory,
         is_custom_directory: is_custom,
         archive_count,
-        last_record,
+        last_record: effective_record,
     })
 }
 
@@ -696,6 +755,9 @@ pub fn execute_vault_backup(
     let resolved_directory = backup_dir.to_string_lossy().to_string();
     let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
 
+    let active_previous_record =
+        previous_record.filter(|rec| record_lives_in_backup_dir(rec, &backup_dir));
+
     match trigger {
         BackupTrigger::Manual => {}
         BackupTrigger::Scheduled => {
@@ -703,12 +765,12 @@ pub fn execute_vault_backup(
                 return Ok(BackupRunResult {
                     performed: false,
                     skipped_reason: Some("disabled".to_string()),
-                    record: previous_record.cloned(),
+                    record: active_previous_record.cloned(),
                     pruned_count: 0,
                     resolved_directory,
                 });
             };
-            if let Some(prev) = previous_record {
+            if let Some(prev) = active_previous_record {
                 let elapsed = now_ms.saturating_sub(prev.last_backup_at_ms);
                 if elapsed < interval_ms {
                     return Ok(BackupRunResult {
@@ -726,7 +788,7 @@ pub fn execute_vault_backup(
                 return Ok(BackupRunResult {
                     performed: false,
                     skipped_reason: Some("disabled".to_string()),
-                    record: previous_record.cloned(),
+                    record: active_previous_record.cloned(),
                     pruned_count: 0,
                     resolved_directory,
                 });
@@ -738,10 +800,8 @@ pub fn execute_vault_backup(
     let manifest_hash = compute_manifest_hash(&candidates);
 
     if trigger != BackupTrigger::Manual {
-        if let Some(prev) = previous_record {
-            if prev.last_manifest_hash == manifest_hash
-                && Path::new(&prev.last_archive_path).is_file()
-            {
+        if let Some(prev) = active_previous_record {
+            if prev.last_manifest_hash == manifest_hash {
                 return Ok(BackupRunResult {
                     performed: false,
                     skipped_reason: Some("unchanged".to_string()),
