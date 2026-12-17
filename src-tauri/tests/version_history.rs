@@ -320,3 +320,82 @@ fn survives_in_app_rename_external_rename_vault_root_move_and_recovers_deleted_n
     assert_eq!(cleared.vault_snapshot_count, 0);
     assert_eq!(cleared.vault_size_bytes, 0);
 }
+
+#[test]
+fn conflict_overwrite_preserves_unrecorded_external_disk_bytes_and_bom_renames_reconcile_cleanly() {
+    let tmp = TempDir::new().unwrap();
+    let vault_dir = tmp.path().join("EdgeCaseVault");
+    let history_root = tmp.path().join("app-data/history");
+    fs::create_dir_all(&vault_dir).unwrap();
+
+    // 1. Conflict overwrite before watcher fires: `write_doc(..., expected_hash: None)` must preserve
+    // the unrecorded external disk bytes into history before recording the new AutoSave.
+    let conflict_abs = vault_dir.join("conflict.md");
+    fs::write(&conflict_abs, "# Base v0\n").unwrap();
+
+    let session = WorkspaceSession::with_history_root(history_root);
+    let info = session.open_vault(vault_dir.to_str().unwrap()).unwrap();
+    let vault = &info.path;
+
+    let base_doc = session.read_doc(vault, "conflict.md").unwrap();
+    let _saved_v1 = session
+        .write_doc(
+            vault,
+            "conflict.md",
+            "# Local v1\n",
+            Some(&base_doc.content_hash),
+        )
+        .unwrap();
+
+    // External tool overwrites disk directly; user chooses "Keep my edits" (`expected_hash = None`)
+    // before the 250ms watcher notification runs.
+    let external_unseen = "# External AI edit before watcher\nImportant external insight.\n";
+    fs::write(&conflict_abs, external_unseen).unwrap();
+
+    let _kept_local = session
+        .write_doc(vault, "conflict.md", "# Local v2 (kept)\n", None)
+        .unwrap();
+
+    let conflict_snaps = session.list_snapshots(vault, "conflict.md").unwrap();
+    assert_eq!(conflict_snaps.len(), 4);
+    assert_eq!(conflict_snaps[0].source, SnapshotSource::AutoSave);
+    assert_eq!(conflict_snaps[1].source, SnapshotSource::External);
+    assert_eq!(conflict_snaps[2].source, SnapshotSource::AutoSave);
+    assert_eq!(conflict_snaps[3].source, SnapshotSource::Baseline);
+
+    let preserved_external = session
+        .read_snapshot(vault, "conflict.md", &conflict_snaps[1].id)
+        .unwrap();
+    assert_eq!(preserved_external, external_unseen);
+
+    // 2. UTF-8 BOM file read via `read_doc`, then externally renamed and processed by watcher:
+    // BOM-stripped `SearchIndex` content must NOT append a spurious BOM-less `BeforeExternal` snapshot,
+    // and external rename reconciliation must migrate the existing stream cleanly.
+    let bom_old_abs = vault_dir.join("bom-original.md");
+    let bom_new_abs = vault_dir.join("bom-renamed.md");
+    let bom_raw = "\u{feff}# BOM Heading\r\n\r\nBody with UTF-8 BOM.\r\n";
+    fs::write(&bom_old_abs, bom_raw.as_bytes()).unwrap();
+
+    let _ = session.read_doc(vault, "bom-original.md").unwrap();
+    assert_eq!(
+        session
+            .list_snapshots(vault, "bom-original.md")
+            .unwrap()
+            .len(),
+        1
+    );
+
+    fs::rename(&bom_old_abs, &bom_new_abs).unwrap();
+    let hook = session.history_hook();
+    let _ = session.watcher.process_paths_with_history(
+        &session.search_index,
+        &vault_dir,
+        hook.as_ref(),
+        vec![bom_old_abs, bom_new_abs],
+    );
+
+    assert!(session.list_deleted_docs(vault, None).unwrap().is_empty());
+    let bom_migrated = session.list_snapshots(vault, "bom-renamed.md").unwrap();
+    assert_eq!(bom_migrated.len(), 1);
+    assert_eq!(bom_migrated[0].source, SnapshotSource::Baseline);
+}

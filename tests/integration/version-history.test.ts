@@ -59,13 +59,15 @@ function createFakeHistoryDeps() {
     },
   );
   const diffSnapshot = vi.fn<HistoryDeps["diffSnapshot"]>(
-    async (_vault, _path, snapshotId) => ({
-      addedLines: snapshotId === "snap-tip" ? 0 : 2,
-      removedLines: snapshotId === "snap-tip" ? 0 : 1,
-      identical: snapshotId === "snap-tip",
-      lineEndingChanged: false,
-      hunks:
-        snapshotId === "snap-tip"
+    async (_vault, _path, snapshotId, currentContent) => {
+      const identical =
+        snapshotId === "snap-tip" && currentContent === "# Current AI text\n";
+      return {
+        addedLines: identical ? 0 : 2,
+        removedLines: identical ? 0 : 1,
+        identical,
+        lineEndingChanged: false,
+        hunks: identical
           ? []
           : [
               {
@@ -84,12 +86,18 @@ function createFakeHistoryDeps() {
                     kind: "insert",
                     oldLineNo: null,
                     newLineNo: 1,
-                    segments: [{ text: "AI paragraph", emphasized: true }],
+                    segments: [
+                      {
+                        text: currentContent?.trim() || "AI paragraph",
+                        emphasized: true,
+                      },
+                    ],
                   },
                 ],
               },
             ],
-    }),
+      };
+    },
   );
   const restoreSnapshot = vi.fn<HistoryDeps["restoreSnapshot"]>(
     async (_vault, path, snapshotId) => ({
@@ -335,13 +343,32 @@ describe("HistoryController and WorkspaceController version restoration", () => 
     expect(history.getState().deletedDocs).toHaveLength(1);
 
     const targetDeleted = history.getState().deletedDocs[0];
+    const blockedDeleted = await history.restoreDeletedDoc(
+      targetDeleted,
+      {
+        hasConflict: () => true,
+        flushAllPendingSaves: async () => {},
+        hasUnsavedChanges: () => false,
+      },
+      async () => {},
+    );
+    expect(blockedDeleted).toBe(false);
+    expect(history.getState().errorKey).toBe("conflictBeforeRestore");
+
+    const flushPending = vi.fn(async () => {});
     const restoredOk = await history.restoreDeletedDoc(
       targetDeleted,
+      {
+        hasConflict: () => false,
+        flushAllPendingSaves: flushPending,
+        hasUnsavedChanges: () => false,
+      },
       async (payload) => {
         filesOnDisk.set(payload.path, payload.content);
         await workspace.applyRestoredDocument(payload);
       },
     );
+    expect(flushPending).toHaveBeenCalledTimes(1);
     expect(restoredOk).toBe(true);
     expect(workspace.getState().activeTabPath).toBe("archive/removed.md");
     expect(workspace.getActiveDoc()?.rawMarkdown).toBe(
@@ -355,5 +382,59 @@ describe("HistoryController and WorkspaceController version restoration", () => 
     history.dispose();
     workspace.dispose();
     layout.dispose();
+  });
+
+  it("handles dirty unsaved buffer hashes and live background save sync without resetting modal state", async () => {
+    const harness = createFakeHistoryDeps();
+    const controller = new HistoryController(harness.deps);
+
+    // Dirty editor passes `currentContentHash: null`, so `snapshots[0]` (`snap-tip`) is selected and diffed against live buffer.
+    await controller.openForContext({
+      vaultPath: "/vault",
+      docPath: "notes/idea.md",
+      currentContent: "# Unsaved dirty draft\n",
+      currentContentHash: null,
+    });
+
+    expect(controller.getState().selectedSnapshotId).toBe("snap-tip");
+    expect(controller.getState().selectedDiff?.identical).toBe(false);
+
+    // User switches to `snap-pre-ai`; then 500ms background save finishes or live text updates.
+    await controller.selectSnapshot("snap-pre-ai");
+    const callsBeforeSync = harness.diffSnapshot.mock.calls.length;
+
+    await controller.syncLiveDocument(
+      "# Unsaved dirty draft\n",
+      "hash-after-debounced-save",
+    );
+    // Hash-only update after save finishes must preserve selection and skip redundant diff reload.
+    expect(controller.getState().selectedSnapshotId).toBe("snap-pre-ai");
+    expect(controller.getState().currentContentHash).toBe(
+      "hash-after-debounced-save",
+    );
+    expect(harness.diffSnapshot.mock.calls.length).toBe(callsBeforeSync);
+
+    // Live content change refreshes diff in-place while preserving activeTab and selectedSnapshotId.
+    await controller.syncLiveDocument(
+      "# Updated live text\n",
+      "hash-updated-live",
+    );
+    expect(controller.getState().activeTab).toBe("document");
+    expect(controller.getState().selectedSnapshotId).toBe("snap-pre-ai");
+    expect(harness.diffSnapshot).toHaveBeenLastCalledWith(
+      "/vault",
+      "notes/idea.md",
+      "snap-pre-ai",
+      "# Updated live text\n",
+    );
+
+    // While viewing the `deleted` tab with a search query, background save sync must never reset tab or query.
+    await controller.setActiveTab("deleted");
+    await controller.setDeletedQuery("Recovered");
+    await controller.syncLiveDocument("# Background edit\n", "hash-bg");
+    expect(controller.getState().activeTab).toBe("deleted");
+    expect(controller.getState().deletedQuery).toBe("Recovered");
+
+    controller.dispose();
   });
 });

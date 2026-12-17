@@ -280,6 +280,33 @@ export class HistoryController extends ExternalStore<HistoryState> {
     }
   };
 
+  syncLiveDocument = async (
+    currentContent: string,
+    currentContentHash: string | null,
+  ): Promise<void> => {
+    const state = this.getState();
+    if (!state.vaultPath) {
+      return;
+    }
+    const contentChanged = state.currentContent !== currentContent;
+    const hashChanged = state.currentContentHash !== currentContentHash;
+    if (!contentChanged && !hashChanged) {
+      return;
+    }
+
+    this.setState({ currentContent, currentContentHash });
+
+    if (
+      contentChanged &&
+      state.activeTab === "document" &&
+      state.detailMode === "diff" &&
+      state.selectedSnapshotId &&
+      state.docPath
+    ) {
+      await this.#loadSnapshotDetail(state.selectedSnapshotId, "diff");
+    }
+  };
+
   setActiveTab = async (tab: HistoryModalTab): Promise<void> => {
     if (this.getState().activeTab === tab) return;
     this.setState({ activeTab: tab, error: null, errorKey: null });
@@ -494,6 +521,7 @@ export class HistoryController extends ExternalStore<HistoryState> {
 
   restoreDeletedDoc = async (
     entry: DeletedDocHistoryEntry,
+    safetyGate: InstallSafetyGate,
     onApplyRestored: (payload: DocPayload) => Promise<void>,
   ): Promise<boolean> => {
     if (!this.#deps.isTauriRuntime() || this.getState().restoring) {
@@ -501,6 +529,23 @@ export class HistoryController extends ExternalStore<HistoryState> {
     }
     const { vaultPath } = this.getState();
     if (!vaultPath) return false;
+
+    if (safetyGate.hasConflict()) {
+      this.setState({
+        error: "Resolve external document conflicts before restoring.",
+        errorKey: "conflictBeforeRestore",
+      });
+      return false;
+    }
+
+    await safetyGate.flushAllPendingSaves();
+    if (safetyGate.hasConflict()) {
+      this.setState({
+        error: "Resolve external document conflicts before restoring.",
+        errorKey: "conflictBeforeRestore",
+      });
+      return false;
+    }
 
     this.setState({ restoring: true, error: null, errorKey: null });
     try {

@@ -207,7 +207,9 @@ impl HistoryManager {
 
         let mut index_mutated = false;
         if !index.streams.contains_key(&norm_rel)
-            && try_reconcile_external_rename(&canonical, &mut index, &norm_rel, &hash)
+            && try_reconcile_external_rename(
+                &canonical, &vault_dir, &mut index, &norm_rel, raw_bytes, &hash,
+            )
         {
             index_mutated = true;
         }
@@ -215,7 +217,11 @@ impl HistoryManager {
         let source = match index.streams.get(&norm_rel) {
             None => Some(SnapshotSource::Baseline),
             Some(stream) if stream.snapshots.is_empty() => Some(SnapshotSource::Baseline),
-            Some(stream) if stream.latest_hash() != Some(hash.as_str()) => {
+            Some(stream)
+                if !stream_tip_matches_bytes_or_bom_stripped(
+                    &vault_dir, stream, raw_bytes, &hash,
+                ) =>
+            {
                 Some(SnapshotSource::External)
             }
             _ => None,
@@ -254,16 +260,22 @@ impl HistoryManager {
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let new_hash = sha256_hex(new_bytes);
 
-        let stream_empty = index
-            .streams
-            .get(&norm_rel)
-            .map(|s| s.snapshots.is_empty())
-            .unwrap_or(true);
-        if stream_empty {
-            if let Some(prev_bytes) = previous_disk_bytes {
-                let prev_hash = sha256_hex(prev_bytes);
-                if prev_hash != new_hash {
-                    let _ = append_snapshot_unlocked(
+        let mut mutated = false;
+        if let Some(prev_bytes) = previous_disk_bytes {
+            let prev_hash = sha256_hex(prev_bytes);
+            if prev_hash != new_hash {
+                let (stream_empty, matches_tip) = match index.streams.get(&norm_rel) {
+                    None => (true, false),
+                    Some(stream) if stream.snapshots.is_empty() => (true, false),
+                    Some(stream) => (
+                        false,
+                        stream_tip_matches_bytes_or_bom_stripped(
+                            &vault_dir, stream, prev_bytes, &prev_hash,
+                        ),
+                    ),
+                };
+                if stream_empty {
+                    if append_snapshot_unlocked(
                         &vault_dir,
                         &mut index,
                         &norm_rel,
@@ -272,7 +284,25 @@ impl HistoryManager {
                         SnapshotSource::Baseline,
                         None,
                         now_ms.saturating_sub(1),
-                    )?;
+                    )?
+                    .is_some()
+                    {
+                        mutated = true;
+                    }
+                } else if !matches_tip
+                    && append_snapshot_unlocked(
+                        &vault_dir,
+                        &mut index,
+                        &norm_rel,
+                        prev_bytes,
+                        &prev_hash,
+                        SnapshotSource::External,
+                        None,
+                        now_ms.saturating_sub(1),
+                    )?
+                    .is_some()
+                {
+                    mutated = true;
                 }
             }
         }
@@ -287,7 +317,7 @@ impl HistoryManager {
             None,
             now_ms,
         )?;
-        if created.is_some() {
+        if mutated || created.is_some() {
             save_vault_index(&vault_dir, &index)?;
             refresh_registry_fingerprints(history_root, &vault_id, &index);
         }
@@ -373,11 +403,11 @@ impl HistoryManager {
         if let Some(prev_bytes) = previous_known_bytes {
             let prev_hash = sha256_hex(prev_bytes);
             if prev_hash != new_hash {
-                let already_at_tip = index
-                    .streams
-                    .get(&norm_rel)
-                    .and_then(|s| s.latest_hash())
-                    .is_some_and(|h| h == prev_hash);
+                let already_at_tip = index.streams.get(&norm_rel).is_some_and(|stream| {
+                    stream_tip_matches_bytes_or_bom_stripped(
+                        &vault_dir, stream, prev_bytes, &prev_hash,
+                    )
+                });
                 if !already_at_tip
                     && append_snapshot_unlocked(
                         &vault_dir,
@@ -395,7 +425,14 @@ impl HistoryManager {
                 }
             }
         } else if !index.streams.contains_key(&norm_rel)
-            && try_reconcile_external_rename(&canonical, &mut index, &norm_rel, &new_hash)
+            && try_reconcile_external_rename(
+                &canonical,
+                &vault_dir,
+                &mut index,
+                &norm_rel,
+                new_disk_bytes,
+                &new_hash,
+            )
         {
             mutated = true;
         }
@@ -438,18 +475,22 @@ impl HistoryManager {
         let mut index = load_vault_index(&vault_dir);
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let hash = sha256_hex(last_known_bytes);
+        let already_at_tip = index.streams.get(&norm_rel).is_some_and(|stream| {
+            stream_tip_matches_bytes_or_bom_stripped(&vault_dir, stream, last_known_bytes, &hash)
+        });
 
-        if append_snapshot_unlocked(
-            &vault_dir,
-            &mut index,
-            &norm_rel,
-            last_known_bytes,
-            &hash,
-            SnapshotSource::BeforeExternal,
-            None,
-            now_ms,
-        )?
-        .is_some()
+        if !already_at_tip
+            && append_snapshot_unlocked(
+                &vault_dir,
+                &mut index,
+                &norm_rel,
+                last_known_bytes,
+                &hash,
+                SnapshotSource::BeforeExternal,
+                None,
+                now_ms,
+            )?
+            .is_some()
         {
             save_vault_index(&vault_dir, &index)?;
             refresh_registry_fingerprints(history_root, &vault_id, &index);
@@ -1233,10 +1274,35 @@ fn rel_exists_in_vault(canonical_vault: &Path, rel_posix: &str) -> bool {
     path.exists()
 }
 
+fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
+// SearchIndex stores UTF-8 BOM-stripped text while disk blobs hash exact raw bytes;
+// treat BOM-only differences as matching the current tip so watcher hooks neither
+// append spurious BOM-less snapshots nor miss external rename reconciliation.
+fn stream_tip_matches_bytes_or_bom_stripped(
+    vault_history_dir: &Path,
+    stream: &DocHistoryStream,
+    candidate_bytes: &[u8],
+    candidate_hash: &str,
+) -> bool {
+    let Some(tip_hash) = stream.latest_hash() else {
+        return false;
+    };
+    if tip_hash == candidate_hash {
+        return true;
+    }
+    read_blob(vault_history_dir, tip_hash)
+        .is_ok_and(|tip_bytes| strip_utf8_bom(&tip_bytes) == strip_utf8_bom(candidate_bytes))
+}
+
 fn try_reconcile_external_rename(
     canonical_vault: &Path,
+    vault_history_dir: &Path,
     index: &mut VaultHistoryIndex,
     new_rel: &str,
+    content_bytes: &[u8],
     content_hash: &str,
 ) -> bool {
     let new_filename = new_rel.rsplit('/').next().unwrap_or(new_rel);
@@ -1246,7 +1312,12 @@ fn try_reconcile_external_rename(
         if old_rel == new_rel {
             continue;
         }
-        if stream.latest_hash() != Some(content_hash) {
+        if !stream_tip_matches_bytes_or_bom_stripped(
+            vault_history_dir,
+            stream,
+            content_bytes,
+            content_hash,
+        ) {
             continue;
         }
         if rel_exists_in_vault(canonical_vault, old_rel) {

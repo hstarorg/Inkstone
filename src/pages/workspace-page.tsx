@@ -68,7 +68,8 @@ export function WorkspacePage({
       deletingEntry: s.deletingEntry,
       activeDocPath: activeTab?.path ?? null,
       activeDocContent: activeTab?.rawMarkdown ?? "",
-      activeDocHash: activeTab?.contentHash ?? null,
+      activeDocHash:
+        activeTab && !activeTab.dirty ? activeTab.contentHash : null,
     };
   });
 

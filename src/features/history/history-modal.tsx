@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   BookmarkPlus,
@@ -142,26 +142,25 @@ export function HistoryModal({
   const { t, i18n } = useTranslation();
   const [controller] = useState(() => new HistoryController());
   const state = useStore(controller, (s) => s);
+  const liveDocRef = useRef({ currentContent, currentContentHash });
+
+  useEffect(() => {
+    liveDocRef.current = { currentContent, currentContentHash };
+    void controller.syncLiveDocument(currentContent, currentContentHash);
+  }, [controller, currentContent, currentContentHash]);
 
   useEffect(() => {
     void controller.openForContext({
       vaultPath,
       docPath,
-      currentContent,
-      currentContentHash,
+      currentContent: liveDocRef.current.currentContent,
+      currentContentHash: liveDocRef.current.currentContentHash,
       initialTab,
     });
     return () => {
       controller.cancelPendingRequests();
     };
-  }, [
-    controller,
-    vaultPath,
-    docPath,
-    currentContent,
-    currentContentHash,
-    initialTab,
-  ]);
+  }, [controller, vaultPath, docPath, initialTab]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -186,14 +185,14 @@ export function HistoryModal({
   const selectedSnapshot =
     state.snapshots.find((s) => s.id === state.selectedSnapshotId) ?? null;
 
-  const isSelectedIdentical = Boolean(
-    (state.selectedDiff &&
-      state.selectedDiff.identical &&
-      !state.selectedDiff.lineEndingChanged) ||
-    (selectedSnapshot &&
-      state.currentContentHash &&
-      selectedSnapshot.contentHash === state.currentContentHash),
-  );
+  const isSelectedIdentical =
+    state.detailMode === "diff" && state.selectedDiff
+      ? state.selectedDiff.identical && !state.selectedDiff.lineEndingChanged
+      : Boolean(
+          selectedSnapshot &&
+          state.currentContentHash &&
+          selectedSnapshot.contentHash === state.currentContentHash,
+        );
 
   const errorText = state.errorKey
     ? t(`history.errors.${state.errorKey}`)
@@ -578,7 +577,11 @@ export function HistoryModal({
                       onClick={() => {
                         const target = state.selectedDeletedDoc!;
                         void controller
-                          .restoreDeletedDoc(target, onApplyRestored)
+                          .restoreDeletedDoc(
+                            target,
+                            getSafetyGate(),
+                            onApplyRestored,
+                          )
                           .then((restored) => {
                             if (restored) {
                               onClose();
