@@ -317,49 +317,246 @@ describe("Inkstone native desktop E2E workflows", () => {
     const focusSwitch = await $(
       'button[role="switch"]*=Typewriter & focus mode',
     );
-    await focusSwitch.click();
-    const blurredFocusLayout = await browser.execute(() => ({
-      hasClass: Boolean(document.querySelector(".tiptap.focus-typewriter")),
-      dimCountWhileBlurred:
-        document.querySelectorAll(".tiptap .focus-dim").length,
-      headingTop:
-        document.querySelector(".tiptap h1")?.getBoundingClientRect().top ?? 0,
-    }));
-    expect(blurredFocusLayout.hasClass).toBe(true);
-    expect(blurredFocusLayout.dimCountWhileBlurred).toBe(0);
-    expect(
-      Math.abs(blurredFocusLayout.headingTop - headingTopBeforeFocus),
-    ).toBeLessThan(1);
+    if ((await focusSwitch.getAttribute("aria-checked")) !== "true") {
+      await focusSwitch.click();
+    }
+    const archPath = path.join(vaultDir, "projects", "architecture.md");
+    try {
+      const blurredFocusLayout = await browser.execute(() => ({
+        hasClass: Boolean(document.querySelector(".tiptap.focus-typewriter")),
+        dimCountWhileBlurred:
+          document.querySelectorAll(".tiptap .focus-dim").length,
+        headingTop:
+          document.querySelector(".tiptap h1")?.getBoundingClientRect().top ??
+          0,
+      }));
+      expect(blurredFocusLayout.hasClass).toBe(true);
+      expect(blurredFocusLayout.dimCountWhileBlurred).toBe(0);
+      expect(
+        Math.abs(blurredFocusLayout.headingTop - headingTopBeforeFocus),
+      ).toBeLessThan(1);
 
-    const closePrefsBtn = await $('button[aria-label="Close preferences"]');
-    await closePrefsBtn.click();
+      const closePrefsBtn = await $('button[aria-label="Close preferences"]');
+      await closePrefsBtn.click();
 
-    const focusedDimCount = await browser.execute(() => {
-      const pm = document.querySelector<HTMLElement>(".ProseMirror");
-      pm?.focus();
-      return document.querySelectorAll(".tiptap .focus-dim").length;
-    });
-    expect(focusedDimCount).toBeGreaterThan(0);
+      const focusedDimCount = await browser.execute(() => {
+        const pm = document.querySelector<HTMLElement>(".ProseMirror");
+        pm?.focus();
+        return document.querySelectorAll(".tiptap .focus-dim").length;
+      });
+      expect(focusedDimCount).toBeGreaterThan(0);
 
-    const blurredAgainDimCount = await browser.execute(() => {
-      const pm = document.querySelector<HTMLElement>(".ProseMirror");
-      pm?.blur();
-      return document.querySelectorAll(".tiptap .focus-dim").length;
-    });
-    expect(blurredAgainDimCount).toBe(0);
+      const blurredAgainDimCount = await browser.execute(() => {
+        const pm = document.querySelector<HTMLElement>(".ProseMirror");
+        pm?.blur();
+        return document.querySelectorAll(".tiptap .focus-dim").length;
+      });
+      expect(blurredAgainDimCount).toBe(0);
 
-    await prefsBtn.click();
-    const resetFocusSwitch = await $(
-      'button[role="switch"]*=Typewriter & focus mode',
-    );
-    await resetFocusSwitch.click();
-    const closePrefsAfterReset = await $(
-      'button[aria-label="Close preferences"]',
-    );
-    await closePrefsAfterReset.click();
+      // Load a tall multi-paragraph note to verify a real human mouse click (with 90ms hold)
+      // below the 40% midline never scrolls or causes accidental multi-line selection,
+      // whereas keyboard navigation smoothly glides upward.
+      const tallParagraphs = Array.from(
+        { length: 14 },
+        (_, idx) =>
+          `Paragraph line ${idx + 1} for typewriter scroll verification.`,
+      ).join("\n\n");
+      fs.writeFileSync(
+        archPath,
+        `# Tall Focus Note\n\n${tallParagraphs}\n`,
+        "utf8",
+      );
+
+      await $("h1*=Tall Focus Note").waitForDisplayed({ timeout: 10000 });
+      const lowerTarget = await browser.execute(() => {
+        const scroller = document
+          .querySelector(".ProseMirror")
+          ?.closest<HTMLElement>(".overflow-y-auto");
+        if (!scroller) return null;
+        scroller.scrollTop = 0;
+        const containerRect = scroller.getBoundingClientRect();
+        const minTop = containerRect.top + containerRect.height * 0.6;
+        const maxBottom = containerRect.bottom - 24;
+        for (const p of Array.from(document.querySelectorAll(".tiptap p"))) {
+          const r = p.getBoundingClientRect();
+          if (r.top >= minTop && r.bottom <= maxBottom && p.textContent) {
+            return {
+              text: p.textContent,
+              x: Math.round(r.left + 40),
+              y: Math.round(r.top + r.height / 2),
+            };
+          }
+        }
+        return null;
+      });
+      expect(lowerTarget).not.toBeNull();
+
+      await browser.executeAsync(
+        (coords: { x: number; y: number }, done: (ok: boolean) => void) => {
+          type PmDom = HTMLElement & {
+            editor?: {
+              view: {
+                posAtCoords: (c: {
+                  left: number;
+                  top: number;
+                }) => { pos: number } | null;
+                dispatch: (tr: unknown) => void;
+              };
+              state: {
+                selection: {
+                  constructor: {
+                    near: (resolved: unknown) => unknown;
+                  };
+                };
+                doc: { resolve: (pos: number) => unknown };
+                tr: {
+                  setSelection: (sel: unknown) => {
+                    setMeta: (k: string, v: unknown) => unknown;
+                  };
+                };
+              };
+            };
+          };
+          const pm = document.querySelector<PmDom>(".ProseMirror");
+          const hit =
+            (document.elementFromPoint(coords.x, coords.y) as HTMLElement) ??
+            pm;
+          if (!pm || !hit || !pm.editor) {
+            done(false);
+            return;
+          }
+          hit.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              bubbles: true,
+              button: 0,
+              buttons: 1,
+              clientX: coords.x,
+              clientY: coords.y,
+            }),
+          );
+          hit.dispatchEvent(
+            new MouseEvent("mousedown", {
+              bubbles: true,
+              button: 0,
+              buttons: 1,
+              clientX: coords.x,
+              clientY: coords.y,
+            }),
+          );
+          pm.focus({ preventScroll: true });
+          const hitPos = pm.editor.view.posAtCoords({
+            left: coords.x,
+            top: coords.y,
+          });
+          if (hitPos) {
+            const SelectionCtor = pm.editor.state.selection.constructor;
+            const nextSel = SelectionCtor.near(
+              pm.editor.state.doc.resolve(hitPos.pos),
+            );
+            pm.editor.view.dispatch(
+              pm.editor.state.tr.setSelection(nextSel).setMeta("pointer", true),
+            );
+          }
+          setTimeout(() => {
+            const releaseTarget =
+              (document.elementFromPoint(coords.x, coords.y) as HTMLElement) ??
+              pm;
+            releaseTarget.dispatchEvent(
+              new PointerEvent("pointerup", {
+                bubbles: true,
+                button: 0,
+                buttons: 0,
+                clientX: coords.x,
+                clientY: coords.y,
+              }),
+            );
+            releaseTarget.dispatchEvent(
+              new MouseEvent("mouseup", {
+                bubbles: true,
+                button: 0,
+                buttons: 0,
+                clientX: coords.x,
+                clientY: coords.y,
+              }),
+            );
+            done(true);
+          }, 90);
+        },
+        { x: lowerTarget!.x, y: lowerTarget!.y },
+      );
+      await browser.pause(120);
+
+      const afterMouseClick = await browser.execute((expectedText: string) => {
+        type PmDom = HTMLElement & {
+          editor?: { state: { selection: { empty: boolean } } };
+        };
+        const pm = document.querySelector<PmDom>(".ProseMirror");
+        const scroller = pm?.closest<HTMLElement>(".overflow-y-auto");
+        const target = Array.from(document.querySelectorAll(".tiptap p")).find(
+          (el) => el.textContent === expectedText,
+        );
+        return {
+          scrollTop: scroller?.scrollTop ?? -1,
+          isCollapsed: pm?.editor?.state.selection.empty ?? false,
+          targetDimmed: target?.classList.contains("focus-dim") ?? true,
+          dimCount: document.querySelectorAll(".tiptap .focus-dim").length,
+        };
+      }, lowerTarget!.text);
+      expect(afterMouseClick.scrollTop).toBe(0);
+      expect(afterMouseClick.isCollapsed).toBe(true);
+      expect(afterMouseClick.targetDimmed).toBe(false);
+      expect(afterMouseClick.dimCount).toBeGreaterThan(5);
+
+      await browser.execute(() => {
+        type PmDom = HTMLElement & {
+          editor?: { commands: { insertContent: (text: string) => boolean } };
+        };
+        const pm = document.querySelector<PmDom>(".ProseMirror");
+        pm?.focus({ preventScroll: true });
+        pm?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "!", bubbles: true }),
+        );
+        pm?.editor?.commands.insertContent("!");
+      });
+      await browser.waitUntil(
+        async () =>
+          (await browser.execute(
+            () =>
+              document
+                .querySelector(".ProseMirror")
+                ?.closest<HTMLElement>(".overflow-y-auto")?.scrollTop ?? 0,
+          )) > 40,
+        {
+          timeout: 3000,
+          timeoutMsg:
+            "expected keyboard typing below midline to trigger typewriter upward glide",
+        },
+      );
+      await browser.waitUntil(
+        () => fs.readFileSync(archPath, "utf8").includes("!"),
+        {
+          timeout: 5000,
+          timeoutMsg: "expected typed character to flush to disk cleanly",
+        },
+      );
+    } finally {
+      const dialogOpen = await $('button[aria-label="Close preferences"]');
+      if (!(await dialogOpen.isDisplayed())) {
+        await prefsBtn.click();
+      }
+      const resetFocusSwitch = await $(
+        'button[role="switch"]*=Typewriter & focus mode',
+      );
+      if ((await resetFocusSwitch.getAttribute("aria-checked")) === "true") {
+        await resetFocusSwitch.click();
+      }
+      const closePrefsAfterReset = await $(
+        'button[aria-label="Close preferences"]',
+      );
+      await closePrefsAfterReset.click();
+    }
 
     // Simulate an external AI tool / Git modifying the active clean file directly on disk.
-    const archPath = path.join(vaultDir, "projects", "architecture.md");
     fs.writeFileSync(
       archPath,
       "# Live External Reload\n\nUpdated directly on disk by an external agent.\n",

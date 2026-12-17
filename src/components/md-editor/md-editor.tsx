@@ -467,36 +467,150 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     useEffect(() => {
       if (!editor || editor.isDestroyed || !editable || !focusMode) return;
       const container = scrollContainer;
+      const dom = editor.view.dom;
+      const pointerTarget = container ?? dom;
       let rafId: number | null = null;
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
       let targetScrollTop = 0;
+      let lastStepAt = 0;
+      let pointerDown = false;
+      let keyboardIntentUntil = 0;
 
       const stopGlide = () => {
         if (rafId !== null) {
           cancelAnimationFrame(rafId);
           rafId = null;
         }
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
       };
 
-      const stepGlide = () => {
-        const el = scrollContainerRef.current;
-        if (!el || !el.isConnected) {
+      const scheduleNextStep = () => {
+        if (rafId !== null || fallbackTimer !== null) return;
+        rafId = requestAnimationFrame(() => {
           rafId = null;
+          if (fallbackTimer !== null) {
+            clearTimeout(fallbackTimer);
+            fallbackTimer = null;
+          }
+          stepGlide();
+        });
+        // Fallback if the OS suspends rAF while the window is occluded (e.g. background E2E runs).
+        fallbackTimer = setTimeout(() => {
+          fallbackTimer = null;
+          if (rafId !== null) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+          stepGlide();
+        }, 24);
+      };
+
+      const stepGlide = (initialKick = false) => {
+        const el = scrollContainerRef.current;
+        if (!el || !el.isConnected || pointerDown) {
+          stopGlide();
           return;
         }
+        const now = performance.now();
+        const dt = initialKick ? 16 : Math.max(8, now - lastStepAt);
+        lastStepAt = now;
         const diff = targetScrollTop - el.scrollTop;
         if (Math.abs(diff) <= 0.75) {
           el.scrollTop = targetScrollTop;
-          rafId = null;
+          stopGlide();
           return;
         }
-        el.scrollTop += diff * 0.28;
-        rafId = requestAnimationFrame(stepGlide);
+        const alpha = Math.min(1, 1 - Math.exp(-dt / 45));
+        el.scrollTop += diff * alpha;
+        if (Math.abs(targetScrollTop - el.scrollTop) <= 0.75) {
+          el.scrollTop = targetScrollTop;
+          stopGlide();
+          return;
+        }
+        scheduleNextStep();
       };
 
-      const recenter = () => {
+      const onPointerDown = (event: MouseEvent | PointerEvent) => {
+        if (event.button === 0) {
+          pointerDown = true;
+        }
+        keyboardIntentUntil = 0;
+        stopGlide();
+      };
+
+      const onPointerMove = (event: MouseEvent | PointerEvent) => {
+        if (pointerDown && event.buttons === 0) {
+          pointerDown = false;
+        }
+      };
+
+      const onPointerRelease = () => {
+        pointerDown = false;
+      };
+
+      const onManualScroll = () => {
+        keyboardIntentUntil = 0;
+        stopGlide();
+      };
+
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (pointerDown) return;
+        if (
+          event.key === "Shift" ||
+          event.key === "Meta" ||
+          event.key === "Control" ||
+          event.key === "Alt"
+        ) {
+          return;
+        }
+        if (
+          (event.metaKey || event.ctrlKey) &&
+          (event.key.toLowerCase() === "a" || event.key.toLowerCase() === "c")
+        ) {
+          return;
+        }
+        keyboardIntentUntil = performance.now() + 250;
+      };
+
+      const onTextInput = () => {
+        if (!pointerDown) {
+          keyboardIntentUntil = performance.now() + 250;
+        }
+      };
+
+      const onTransaction = ({
+        transaction,
+      }: {
+        transaction: {
+          docChanged: boolean;
+          selectionSet: boolean;
+          scrolledIntoView: boolean;
+          getMeta: (key: string) => unknown;
+        };
+      }) => {
         if (
           editor.isDestroyed ||
-          !editor.view.hasFocus() ||
+          suppressingUpdateRef.current ||
+          pointerDown ||
+          Boolean(transaction.getMeta("pointer")) ||
+          Boolean(transaction.getMeta("externalReload"))
+        ) {
+          return;
+        }
+        const isKeyboardMove =
+          transaction.selectionSet &&
+          (transaction.scrolledIntoView ||
+            performance.now() <= keyboardIntentUntil);
+        if (!transaction.docChanged && !isKeyboardMove) {
+          return;
+        }
+        if (
+          !(
+            editor.isFocused || dom.contains(dom.ownerDocument.activeElement)
+          ) ||
           !editor.state.selection.empty
         ) {
           return;
@@ -516,25 +630,68 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           stopGlide();
           return;
         }
+        const wasIdle = rafId === null && fallbackTimer === null;
         targetScrollTop = desired;
-        if (rafId === null) {
-          rafId = requestAnimationFrame(stepGlide);
+        if (wasIdle) {
+          stepGlide(true);
+        } else {
+          scheduleNextStep();
         }
       };
 
-      editor.on("selectionUpdate", recenter);
-      editor.on("update", recenter);
-      editor.on("focus", recenter);
-      container?.addEventListener("wheel", stopGlide, { passive: true });
-      container?.addEventListener("touchmove", stopGlide, { passive: true });
-      recenter();
+      pointerTarget.addEventListener("pointerdown", onPointerDown, {
+        capture: true,
+      });
+      pointerTarget.addEventListener("mousedown", onPointerDown, {
+        capture: true,
+      });
+      window.addEventListener("pointermove", onPointerMove, { passive: true });
+      window.addEventListener("pointerup", onPointerRelease, { capture: true });
+      window.addEventListener("pointercancel", onPointerRelease, {
+        capture: true,
+      });
+      window.addEventListener("mouseup", onPointerRelease, { capture: true });
+      window.addEventListener("blur", onPointerRelease);
+      window.addEventListener("contextmenu", onPointerRelease, {
+        capture: true,
+      });
+      dom.addEventListener("keydown", onKeyDown, { capture: true });
+      dom.addEventListener("beforeinput", onTextInput);
+      dom.addEventListener("compositionend", onTextInput);
+      container?.addEventListener("wheel", onManualScroll, { passive: true });
+      container?.addEventListener("touchmove", onManualScroll, {
+        passive: true,
+      });
+      editor.on("transaction", onTransaction);
+
       return () => {
         stopGlide();
-        editor.off("selectionUpdate", recenter);
-        editor.off("update", recenter);
-        editor.off("focus", recenter);
-        container?.removeEventListener("wheel", stopGlide);
-        container?.removeEventListener("touchmove", stopGlide);
+        pointerTarget.removeEventListener("pointerdown", onPointerDown, {
+          capture: true,
+        });
+        pointerTarget.removeEventListener("mousedown", onPointerDown, {
+          capture: true,
+        });
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerRelease, {
+          capture: true,
+        });
+        window.removeEventListener("pointercancel", onPointerRelease, {
+          capture: true,
+        });
+        window.removeEventListener("mouseup", onPointerRelease, {
+          capture: true,
+        });
+        window.removeEventListener("blur", onPointerRelease);
+        window.removeEventListener("contextmenu", onPointerRelease, {
+          capture: true,
+        });
+        dom.removeEventListener("keydown", onKeyDown, { capture: true });
+        dom.removeEventListener("beforeinput", onTextInput);
+        dom.removeEventListener("compositionend", onTextInput);
+        container?.removeEventListener("wheel", onManualScroll);
+        container?.removeEventListener("touchmove", onManualScroll);
+        editor.off("transaction", onTransaction);
       };
     }, [editor, editable, focusMode, scrollContainer]);
 

@@ -83,7 +83,12 @@ export const FocusMode = Extension.create({
         (enabled) =>
         ({ tr, editor, dispatch }) => {
           if (dispatch) {
-            const hasDomFocus = !editor.isDestroyed && editor.view.hasFocus();
+            const dom = !editor.isDestroyed ? editor.view.dom : null;
+            const hasDomFocus = Boolean(
+              dom &&
+              (editor.isFocused ||
+                dom.contains(dom.ownerDocument.activeElement)),
+            );
             tr.setMeta(focusModePluginKey, {
               enabled,
               focused: hasDomFocus,
