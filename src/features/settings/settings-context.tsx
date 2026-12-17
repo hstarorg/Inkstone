@@ -45,6 +45,18 @@ export function SettingsProvider({
     });
   }, [controller]);
 
+  const clearVaultHistory = useCallback(() => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(i18n.t("settings.backup.confirmClearHistory"))
+    ) {
+      return;
+    }
+    void controller.clearVaultHistory(() => {
+      toastRef.current?.(i18n.t("settings.backup.historyClearedToast"));
+    });
+  }, [controller]);
+
   const modalSlice = useStore(controller, (state) => ({
     settingsOpen: state.settingsOpen,
     settingsSection: state.settingsSection,
@@ -53,6 +65,8 @@ export function SettingsProvider({
     activeTheme: state.activeTheme,
     updater: state.updater,
     backup: state.backup,
+    historyStats: state.historyStats,
+    clearingHistory: state.clearingHistory,
   }));
 
   return (
@@ -66,6 +80,8 @@ export function SettingsProvider({
           activeTheme={modalSlice.activeTheme}
           updater={modalSlice.updater}
           backup={modalSlice.backup}
+          historyStats={modalSlice.historyStats}
+          clearingHistory={modalSlice.clearingHistory}
           onSelectSection={controller.setSettingsSection}
           onUpdate={controller.updatePreferences}
           onSelectTheme={controller.selectTheme}
@@ -82,6 +98,7 @@ export function SettingsProvider({
           onResetBackupDirectory={controller.resetBackupDirectory}
           onResetBackupExcludes={controller.resetBackupExcludes}
           onRevealBackupDirectory={controller.revealBackupDirectory}
+          onClearVaultHistory={clearVaultHistory}
           onClose={() => controller.setSettingsOpen(false)}
         />
       )}

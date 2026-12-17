@@ -26,6 +26,7 @@ export function useWorkspaceShortcuts({
         !event.defaultPrevented &&
         layoutState.zenMode &&
         !layoutState.searchOpen &&
+        !layoutState.historyOpen &&
         !settings.getState().settingsOpen
       ) {
         event.preventDefault();

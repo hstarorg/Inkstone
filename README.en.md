@@ -17,7 +17,7 @@ Inkstone treats a plain folder of `.md` files on your disk as the single source 
 - **Focused reading & writing experience**:
   - Switch effortlessly between **Edit** (WYSIWYG, `/` slash menu, bubble toolbar, focus/typewriter mode, CJK auto-spacing, find & replace) and **Source** (CodeMirror 6 raw Markdown editor), paired with a zero-layout-shift **Read-only Lock** (accidental-edit protection, single-click link opening, code copy buttons, and image lightbox).
   - Ships with 4 high-contrast **paper-and-ink themes** (Light: _Xuan Paper_, _Porcelain_; Dark: _Inkstone_, _Sumi Night_) with system appearance sync, English & Simplified Chinese UI localization, multi-tab workspace, live outline panel, distraction-free expanded editor mode, and instant `Cmd/Ctrl+K` full-text search (English and 1–2 char CJK).
-- **AI-tool, Git & backup friendly** — a Rust filesystem watcher detects external edits from AI agents, `git pull`, or other editors in real time, silently reloading clean tabs and surfacing a non-destructive conflict banner whenever you have unsaved local edits; built-in standard `.zip` vault backup with manifest-deduplicated auto-scheduling, retention pruning, and configurable exclusions keeps portable archives safely outside your vault.
+- **AI-tool, local time machine & backup friendly** — a Rust filesystem watcher detects external edits from AI agents, `git pull`, or other editors in real time, silently reloading clean tabs and surfacing a non-destructive conflict banner whenever you have unsaved local edits; built-in **zero-dependency local version history** (automatic pre-AI-edit snapshots, rename tracking, inline word-level Diff, one-click rollback, and deleted-note recovery) plus **standard `.zip` vault auto-backups** keep your work safe completely outside your vault.
 
 ## Tech Stack
 
@@ -86,7 +86,7 @@ pnpm tauri dev
 
 ## Docs & Roadmap
 
-- [docs/ROADMAP.md](./docs/ROADMAP.md) — milestones, explicit non-goals, and acceptance criteria (complete: MVP R1–R4, R6.5 standard `.zip` vault backup, R7.1–R7.2 packaging & auto-update; in progress: R6 zero-dependency local version history & diff)
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — milestones, explicit non-goals, and acceptance criteria (complete: MVP R1–R4, R6 zero-dependency local version history & diff, R6.5 standard `.zip` vault backup, R7.1–R7.2 packaging & auto-update; upcoming: R7.3 onboarding & `v0.1.0` release)
 - [docs/FORMAT.md](./docs/FORMAT.md) — zero-intrusion vault layout, Markdown dialect baseline, and frontmatter/image/external-change/history/backup contracts
 
 ## License

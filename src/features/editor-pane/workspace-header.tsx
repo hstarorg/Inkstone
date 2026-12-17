@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Code2,
+  History,
   ListTree,
   Lock,
   LockOpen,
@@ -68,11 +69,14 @@ export function WorkspaceHeader({
 }) {
   const { t } = useTranslation();
   const layout = useLayoutController();
-  const { zenMode, sidebarOpen, outlineOpen } = useLayoutSelector((s) => ({
-    zenMode: s.zenMode,
-    sidebarOpen: s.sidebarOpen,
-    outlineOpen: s.outlineOpen,
-  }));
+  const { zenMode, sidebarOpen, outlineOpen, historyOpen } = useLayoutSelector(
+    (s) => ({
+      zenMode: s.zenMode,
+      sidebarOpen: s.sidebarOpen,
+      outlineOpen: s.outlineOpen,
+      historyOpen: s.historyOpen,
+    }),
+  );
 
   const workspace = useWorkspaceController();
   const {
@@ -226,6 +230,36 @@ export function WorkspaceHeader({
             </ActionTooltip>
           </div>
         )}
+
+        <ActionTooltip
+          label={
+            hasActiveDoc
+              ? t("app.versionHistory")
+              : t("app.recoverDeletedNotes")
+          }
+          align={hasActiveDoc ? undefined : "end"}
+        >
+          <Button
+            variant={historyOpen ? "secondary" : "ghost"}
+            size="icon"
+            className={cn(
+              "size-7 transition-colors",
+              historyOpen
+                ? "text-foreground"
+                : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
+            )}
+            aria-label={
+              hasActiveDoc
+                ? t("app.versionHistory")
+                : t("app.recoverDeletedNotes")
+            }
+            onClick={() =>
+              layout.toggleHistory(hasActiveDoc ? "document" : "deleted")
+            }
+          >
+            <History className="size-3.5" />
+          </Button>
+        </ActionTooltip>
 
         {hasActiveDoc && (
           <>

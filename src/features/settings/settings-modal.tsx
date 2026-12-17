@@ -15,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Trash2,
   Type,
   X,
 } from "lucide-react";
@@ -33,6 +34,7 @@ import {
   type BackupState,
   type RetentionCount,
 } from "@/lib/backup";
+import type { HistoryStorageStats } from "@/lib/history";
 import {
   DEFAULT_PREFERENCES,
   MAX_FONT_SIZE,
@@ -244,20 +246,26 @@ function ThemeSwatchCard({
 
 function BackupSectionPanel({
   backup,
+  historyStats,
+  clearingHistory,
   onRunManualBackup,
   onUpdateBackupSettings,
   onPickBackupDirectory,
   onResetBackupDirectory,
   onResetBackupExcludes,
   onRevealBackupDirectory,
+  onClearVaultHistory,
 }: {
   backup: BackupState;
+  historyStats: HistoryStorageStats | null;
+  clearingHistory: boolean;
   onRunManualBackup: () => void;
   onUpdateBackupSettings: (patch: Partial<BackupSettings>) => Promise<boolean>;
   onPickBackupDirectory: () => void;
   onResetBackupDirectory: () => void;
   onResetBackupExcludes: () => void;
   onRevealBackupDirectory: () => void;
+  onClearVaultHistory: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const committedText = formatExcludePatternsInput(
@@ -494,6 +502,46 @@ function BackupSectionPanel({
           className="w-full resize-y rounded-lg border bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         />
       </div>
+
+      <div className="flex items-center justify-between gap-4 rounded-xl border bg-card/40 px-4 py-3.5">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <span className="block text-sm font-medium text-foreground">
+            {t("settings.backup.historyStorageHeading")}
+          </span>
+          <span className="block text-xs leading-relaxed text-muted-foreground">
+            {!backup.activeVaultPath
+              ? t("settings.backup.noVaultOpen")
+              : historyStats && historyStats.vaultSnapshotCount > 0
+                ? t("settings.backup.historyStorageMeta", {
+                    snapshots: historyStats.vaultSnapshotCount,
+                    notes: historyStats.vaultStreamCount,
+                    size: formatArchiveSize(historyStats.vaultSizeBytes),
+                  })
+                : t("settings.backup.historyStorageEmpty")}
+          </span>
+        </div>
+
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={
+            !backup.activeVaultPath ||
+            clearingHistory ||
+            !historyStats ||
+            historyStats.vaultSnapshotCount === 0
+          }
+          onClick={onClearVaultHistory}
+          className="h-8 shrink-0 gap-1.5 px-2.5 text-xs"
+        >
+          {clearingHistory ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : (
+            <Trash2 className="size-3.5" />
+          )}
+          <span>{t("settings.backup.clearHistory")}</span>
+        </Button>
+      </div>
     </div>
   );
 }
@@ -505,6 +553,8 @@ export function SettingsModal({
   activeTheme,
   updater,
   backup,
+  historyStats,
+  clearingHistory,
   onSelectSection,
   onUpdate,
   onSelectTheme,
@@ -519,6 +569,7 @@ export function SettingsModal({
   onResetBackupDirectory,
   onResetBackupExcludes,
   onRevealBackupDirectory,
+  onClearVaultHistory,
   onClose,
 }: {
   activeSection: SettingsSectionId;
@@ -527,6 +578,8 @@ export function SettingsModal({
   activeTheme: ThemePreset;
   updater: UpdaterState;
   backup: BackupState;
+  historyStats: HistoryStorageStats | null;
+  clearingHistory: boolean;
   onSelectSection: (section: SettingsSectionId) => void;
   onUpdate: (patch: Partial<EditorPreferences>) => void;
   onSelectTheme: (id: ThemeId) => void;
@@ -541,6 +594,7 @@ export function SettingsModal({
   onResetBackupDirectory: () => void;
   onResetBackupExcludes: () => void;
   onRevealBackupDirectory: () => void;
+  onClearVaultHistory: () => void;
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -896,12 +950,15 @@ export function SettingsModal({
             {activeSection === "backup" && (
               <BackupSectionPanel
                 backup={backup}
+                historyStats={historyStats}
+                clearingHistory={clearingHistory}
                 onRunManualBackup={onRunManualBackup}
                 onUpdateBackupSettings={onUpdateBackupSettings}
                 onPickBackupDirectory={onPickBackupDirectory}
                 onResetBackupDirectory={onResetBackupDirectory}
                 onResetBackupExcludes={onResetBackupExcludes}
                 onRevealBackupDirectory={onRevealBackupDirectory}
+                onClearVaultHistory={onClearVaultHistory}
               />
             )}
 

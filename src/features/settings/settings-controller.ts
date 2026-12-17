@@ -4,6 +4,7 @@ import {
   type BackupState,
   type VaultBackupRecord,
 } from "@/lib/backup";
+import { historyApi, type HistoryStorageStats } from "@/lib/history";
 import { IS_TAURI } from "@/lib/platform";
 import {
   applyTypographyPreferences,
@@ -48,6 +49,8 @@ export interface SettingsState {
   settingsSection: SettingsSectionId;
   updater: UpdaterState;
   backup: BackupState;
+  historyStats: HistoryStorageStats | null;
+  clearingHistory: boolean;
 }
 
 export interface SettingsControllerDeps {
@@ -152,6 +155,8 @@ export class SettingsController extends ExternalStore<SettingsState> {
       settingsSection: "general",
       updater: updater.getState(),
       backup: backup.getState(),
+      historyStats: null,
+      clearingHistory: false,
     });
 
     this.#storage = storage;
@@ -271,6 +276,7 @@ export class SettingsController extends ExternalStore<SettingsState> {
       });
       if (targetSection === "backup") {
         void this.#backup.refreshVaultStatus();
+        void this.refreshHistoryStats();
       }
     } else {
       this.setState({ settingsOpen: false });
@@ -281,6 +287,7 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.setState({ settingsSection: section });
     if (section === "backup") {
       void this.#backup.refreshVaultStatus();
+      void this.refreshHistoryStats();
     }
   };
 
@@ -288,6 +295,7 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.setState({ settingsOpen: true, settingsSection: section });
     if (section === "backup") {
       void this.#backup.refreshVaultStatus();
+      void this.refreshHistoryStats();
     }
   };
 
@@ -405,6 +413,34 @@ export class SettingsController extends ExternalStore<SettingsState> {
 
   revealBackupDirectory = (): void => {
     void this.#backup.revealBackupDirectory();
+  };
+
+  refreshHistoryStats = async (): Promise<void> => {
+    if (!IS_TAURI) return;
+    const vault = this.getState().backup.activeVaultPath;
+    try {
+      const stats = await historyApi.getStorageStats(vault);
+      this.setState({ historyStats: stats });
+    } catch {
+      // Ignore transient stats read errors.
+    }
+  };
+
+  clearVaultHistory = async (onCleared?: () => void): Promise<void> => {
+    if (!IS_TAURI || this.getState().clearingHistory) return;
+    const vault = this.getState().backup.activeVaultPath;
+    if (!vault) return;
+
+    this.setState({ clearingHistory: true });
+    try {
+      const stats = await historyApi.clearVaultHistory(vault);
+      this.setState({ historyStats: stats });
+      onCleared?.();
+    } catch {
+      // Ignore cleanup errors.
+    } finally {
+      this.setState({ clearingHistory: false });
+    }
   };
 
   #persistPreferences(prefs: EditorPreferences): void {

@@ -54,6 +54,8 @@
     "unlockNoteTooltip": "Unlock note for editing",
     "locked": "Locked",
     "unlocked": "Lock",
+    "versionHistory": "Version history",
+    "recoverDeletedNotes": "Recover deleted notes",
     "toggleOutline": "Toggle outline",
     "expandEditor": "Expand editor",
     "preferences": "Preferences",
@@ -217,6 +219,12 @@
       "excludesDesc": "One folder/file name, *.ext pattern, or relative path prefix per line. Temporary files (*.inkstone-tmp*) and external symlinks are always excluded.",
       "restoreDefaultExcludes": "Restore defaults",
       "excludesAriaLabel": "Excluded backup patterns",
+      "historyStorageHeading": "Local version history",
+      "historyStorageMeta": "{{snapshots}} snapshots across {{notes}} notes · {{size}}",
+      "historyStorageEmpty": "No local history snapshots stored for this folder.",
+      "clearHistory": "Clear history",
+      "confirmClearHistory": "Clear all local version history snapshots for the current folder? Your Markdown files on disk will not be touched.",
+      "historyClearedToast": "Cleared local version history",
       "errors": {
         "noActiveVault": "Open a folder before running a manual backup.",
         "conflictBeforeBackup": "Resolve external document conflicts before creating a backup.",
@@ -369,6 +377,48 @@
       "htmlComment": "HTML comment (preserved)",
       "rawMarkdown": "Raw Markdown / HTML",
       "editRaw": "Edit raw"
+    }
+  },
+  "history": {
+    "title": "Version history",
+    "closeAriaLabel": "Close version history",
+    "tabs": {
+      "document": "Current note",
+      "deleted": "Deleted notes"
+    },
+    "saveSnapshot": "Save snapshot",
+    "savingSnapshot": "Saving…",
+    "snapshotSavedToast": "Snapshot saved",
+    "restoredToast": "Restored \"{{name}}\"",
+    "noActiveNote": "No note is currently open. Switch to \"Deleted notes\" to recover removed files.",
+    "emptySnapshots": "No snapshots recorded for this note yet.",
+    "loading": "Loading history…",
+    "modes": {
+      "diff": "Changes",
+      "preview": "Snapshot text"
+    },
+    "restoreVersion": "Restore this version",
+    "restoring": "Restoring…",
+    "identicalContent": "This snapshot is identical to the current note.",
+    "lineEndingChangedOnly": "Only line endings differ (LF ↔ CRLF).",
+    "sources": {
+      "baseline": "Initial",
+      "auto_save": "Auto",
+      "manual": "Manual",
+      "before_external": "Before AI / external",
+      "external": "External edit",
+      "before_restore": "Before restore",
+      "restored": "Restored"
+    },
+    "deleted": {
+      "searchPlaceholder": "Search deleted or renamed notes…",
+      "empty": "No deleted notes found in local history.",
+      "snapshotCountOne": "1 snapshot",
+      "snapshotCountMany": "{{count}} snapshots",
+      "restoreNote": "Restore note"
+    },
+    "errors": {
+      "conflictBeforeRestore": "Resolve external document conflicts before restoring a historical version."
     }
   }
 }

@@ -78,7 +78,7 @@ function App() {
           ) : !hasVault ? (
             <WelcomePage />
           ) : (
-            <WorkspacePage toastMessage={toastMessage} />
+            <WorkspacePage toastMessage={toastMessage} onToast={showToast} />
           )}
         </WorkspaceProvider>
       </SettingsProvider>

@@ -1,0 +1,359 @@
+import { describe, expect, it, vi } from "vitest";
+import { LayoutController } from "@/features/workspace/layout-controller";
+import { WorkspaceController } from "@/features/workspace/workspace-controller";
+import type { VaultGateway } from "@/features/workspace/workspace-types";
+import {
+  HistoryController,
+  type DeletedDocHistoryEntry,
+  type HistoryDeps,
+  type SnapshotEntry,
+} from "@/lib/history";
+
+function createFakeHistoryDeps() {
+  const snapshots: SnapshotEntry[] = [
+    {
+      id: "snap-tip",
+      contentHash: "hash-current",
+      createdAtMs: 1_766_000_020_000,
+      byteSize: 42,
+      source: "external",
+    },
+    {
+      id: "snap-pre-ai",
+      contentHash: "hash-pre-ai",
+      createdAtMs: 1_766_000_010_000,
+      byteSize: 38,
+      source: "before_external",
+    },
+  ];
+
+  const deletedDocs: DeletedDocHistoryEntry[] = [
+    {
+      path: "archive/removed.md",
+      displayName: "removed",
+      lastUpdatedAtMs: 1_766_000_005_000,
+      snapshotCount: 3,
+      latestSnapshotId: "snap-del-3",
+      preview: "Recovered note body",
+    },
+  ];
+
+  const listSnapshots = vi.fn<HistoryDeps["listSnapshots"]>(async () => [
+    ...snapshots,
+  ]);
+  const readSnapshot = vi.fn<HistoryDeps["readSnapshot"]>(
+    async (_vault, _path, snapshotId) => `# Content for ${snapshotId}\n`,
+  );
+  const createSnapshot = vi.fn<HistoryDeps["createSnapshot"]>(
+    async (_vault, _path, label) => {
+      const manual: SnapshotEntry = {
+        id: "snap-manual",
+        contentHash: "hash-current",
+        createdAtMs: 1_766_000_030_000,
+        byteSize: 42,
+        source: "manual",
+        label: label ?? undefined,
+      };
+      snapshots.unshift(manual);
+      return manual;
+    },
+  );
+  const diffSnapshot = vi.fn<HistoryDeps["diffSnapshot"]>(
+    async (_vault, _path, snapshotId) => ({
+      addedLines: snapshotId === "snap-tip" ? 0 : 2,
+      removedLines: snapshotId === "snap-tip" ? 0 : 1,
+      identical: snapshotId === "snap-tip",
+      lineEndingChanged: false,
+      hunks:
+        snapshotId === "snap-tip"
+          ? []
+          : [
+              {
+                oldStart: 1,
+                oldLines: 1,
+                newStart: 1,
+                newLines: 2,
+                lines: [
+                  {
+                    kind: "delete",
+                    oldLineNo: 1,
+                    newLineNo: null,
+                    segments: [{ text: "Old paragraph", emphasized: true }],
+                  },
+                  {
+                    kind: "insert",
+                    oldLineNo: null,
+                    newLineNo: 1,
+                    segments: [{ text: "AI paragraph", emphasized: true }],
+                  },
+                ],
+              },
+            ],
+    }),
+  );
+  const restoreSnapshot = vi.fn<HistoryDeps["restoreSnapshot"]>(
+    async (_vault, path, snapshotId) => ({
+      path,
+      content: `# Restored from ${snapshotId}\n`,
+      mtimeMs: 1_766_000_040_000,
+      contentHash: `hash-restored-${snapshotId}`,
+    }),
+  );
+  const listDeletedDocs = vi.fn<HistoryDeps["listDeletedDocs"]>(
+    async (_vault, query) => {
+      const q = (query ?? "").trim().toLowerCase();
+      return q
+        ? deletedDocs.filter(
+            (d) =>
+              d.path.toLowerCase().includes(q) ||
+              d.preview.toLowerCase().includes(q),
+          )
+        : [...deletedDocs];
+    },
+  );
+  const getStorageStats = vi.fn<HistoryDeps["getStorageStats"]>(async () => ({
+    vaultSnapshotCount: 5,
+    vaultStreamCount: 2,
+    vaultSizeBytes: 8192,
+    totalSizeBytes: 8192,
+  }));
+  const clearVaultHistory = vi.fn<HistoryDeps["clearVaultHistory"]>(
+    async () => ({
+      vaultSnapshotCount: 0,
+      vaultStreamCount: 0,
+      vaultSizeBytes: 0,
+      totalSizeBytes: 0,
+    }),
+  );
+
+  return {
+    deps: {
+      isTauriRuntime: () => true,
+      listSnapshots,
+      readSnapshot,
+      createSnapshot,
+      diffSnapshot,
+      restoreSnapshot,
+      listDeletedDocs,
+      getStorageStats,
+      clearVaultHistory,
+    } satisfies HistoryDeps,
+    listSnapshots,
+    readSnapshot,
+    createSnapshot,
+    diffSnapshot,
+    restoreSnapshot,
+    listDeletedDocs,
+  };
+}
+
+describe("HistoryController and WorkspaceController version restoration", () => {
+  it("auto-selects the previous diffable snapshot, toggles preview/diff, saves manual snapshots, and guards restores", async () => {
+    const harness = createFakeHistoryDeps();
+    const controller = new HistoryController(harness.deps);
+
+    await controller.openForContext({
+      vaultPath: "/vault",
+      docPath: "notes/idea.md",
+      currentContent: "# Current AI text\n",
+      currentContentHash: "hash-current",
+    });
+
+    // Because snapshots[0] matches currentContentHash, auto-selects snapshots[1] (`snap-pre-ai`) for instant diffing.
+    expect(controller.getState().selectedSnapshotId).toBe("snap-pre-ai");
+    expect(controller.getState().selectedDiff?.addedLines).toBe(2);
+    expect(controller.getState().selectedDiff?.removedLines).toBe(1);
+
+    // Switch to raw snapshot text preview mode.
+    await controller.setDetailMode("preview");
+    expect(controller.getState().selectedPreview).toBe(
+      "# Content for snap-pre-ai\n",
+    );
+
+    // Save a manual snapshot after flushing editor saves.
+    const flushForManual = vi.fn(async () => ({
+      content: "# Current AI text\n",
+      contentHash: "hash-current",
+    }));
+    const created = await controller.createManualSnapshot(
+      flushForManual,
+      "Checkpoint",
+    );
+    expect(flushForManual).toHaveBeenCalledTimes(1);
+    expect(created?.id).toBe("snap-manual");
+    expect(controller.getState().selectedSnapshotId).toBe("snap-manual");
+
+    // Re-select `snap-pre-ai` and verify conflict gate blocks restore until resolved.
+    await controller.selectSnapshot("snap-pre-ai");
+    const blocked = await controller.restoreSelectedSnapshot(
+      {
+        hasConflict: () => true,
+        flushAllPendingSaves: async () => {},
+        hasUnsavedChanges: () => false,
+      },
+      async () => {},
+    );
+    expect(blocked).toBe(false);
+    expect(controller.getState().errorKey).toBe("conflictBeforeRestore");
+    expect(harness.restoreSnapshot).not.toHaveBeenCalled();
+
+    // Clean gate flushes pending saves and applies restored document payload.
+    const appliedPayloads: string[] = [];
+    const ok = await controller.restoreSelectedSnapshot(
+      {
+        hasConflict: () => false,
+        flushAllPendingSaves: async () => {},
+        hasUnsavedChanges: () => false,
+      },
+      async (payload) => {
+        appliedPayloads.push(payload.content);
+      },
+    );
+    expect(ok).toBe(true);
+    expect(harness.restoreSnapshot).toHaveBeenCalledWith(
+      "/vault",
+      "notes/idea.md",
+      "snap-pre-ai",
+    );
+    expect(appliedPayloads).toEqual(["# Restored from snap-pre-ai\n"]);
+
+    controller.dispose();
+  });
+
+  it("searches deleted notes in history and hot-restores both existing tabs and deleted files into WorkspaceController", async () => {
+    const harness = createFakeHistoryDeps();
+    const history = new HistoryController(harness.deps);
+    const layout = new LayoutController();
+
+    layout.openHistory("deleted");
+    expect(layout.getState().historyOpen).toBe(true);
+    expect(layout.getState().historyInitialTab).toBe("deleted");
+
+    const filesOnDisk = new Map<string, string>([
+      ["notes/idea.md", "# Old version\n"],
+    ]);
+    const toasts: string[] = [];
+
+    const fakeVault: VaultGateway = {
+      bootstrap: async () => ({
+        recentVaults: ["/vault"],
+        vault: { path: "/vault", name: "vault" },
+        tree: [
+          {
+            kind: "file",
+            name: "idea.md",
+            displayName: "idea",
+            path: "notes/idea.md",
+            mtimeMs: 1000,
+          },
+        ],
+        openTabs: ["notes/idea.md"],
+        activeDoc: {
+          path: "notes/idea.md",
+          content: "# Old version\n",
+          mtimeMs: 1000,
+          contentHash: "h1",
+        },
+        rustElapsedMs: 1,
+      }),
+      open: async (path) => ({ path, name: "vault" }),
+      recent: async () => ["/vault"],
+      getLastDoc: async () => "notes/idea.md",
+      setLastDoc: async () => {},
+      getOpenTabs: async () => ["notes/idea.md"],
+      setOpenTabs: async () => {},
+      listTree: async () =>
+        Array.from(filesOnDisk.keys()).map((p) => ({
+          kind: "file" as const,
+          name: p.split("/").pop()!,
+          displayName: p.split("/").pop()!.replace(/\.md$/, ""),
+          path: p,
+          mtimeMs: 1000,
+        })),
+      readDoc: async (_v, path) => ({
+        path,
+        content: filesOnDisk.get(path) ?? "",
+        mtimeMs: 1000,
+        contentHash: `hash:${path}`,
+      }),
+      writeDoc: async (_v, path, content) => {
+        filesOnDisk.set(path, content);
+        return { path, mtimeMs: 2000, contentHash: `hash:${content.length}` };
+      },
+      createDoc: async (_v, path, initial) => ({
+        path,
+        content: initial ?? "",
+        mtimeMs: 2000,
+        contentHash: "h-new",
+      }),
+      createFolder: async (_v, path) => path,
+      renameEntry: async (_v, _o, n) => n,
+      deleteEntry: async () => {},
+      revealEntry: async () => {},
+      saveAsset: async () => "assets/a.png",
+      onFsChanged: async () => () => {},
+    };
+
+    const workspace = new WorkspaceController({
+      vault: fakeVault,
+      onToast: (msg) => toasts.push(msg),
+    });
+    await workspace.bootstrap();
+
+    // 1. Hot-restore an already-open tab: increments externalRevision and resets dirty/conflict.
+    workspace.handleSourceChange("# Unsaved draft\n");
+    expect(workspace.getActiveDoc()?.dirty).toBe(true);
+    const revBefore = workspace.getActiveDoc()!.externalRevision;
+
+    await workspace.applyRestoredDocument({
+      path: "notes/idea.md",
+      content: "# Restored idea\n",
+      mtimeMs: 3000,
+      contentHash: "h-restored",
+    });
+    expect(workspace.getActiveDoc()?.rawMarkdown).toBe("# Restored idea\n");
+    expect(workspace.getActiveDoc()?.dirty).toBe(false);
+    expect(workspace.getActiveDoc()?.externalRevision).toBe(revBefore + 1);
+
+    // 2. Search and restore a deleted note back into the workspace.
+    await history.openForContext({
+      vaultPath: "/vault",
+      docPath: "notes/idea.md",
+      currentContent: "# Restored idea\n",
+      currentContentHash: "h-restored",
+      initialTab: "deleted",
+    });
+    expect(history.getState().deletedDocs).toHaveLength(1);
+    expect(history.getState().selectedDeletedPreview).toBe(
+      "# Content for snap-del-3\n",
+    );
+
+    await history.setDeletedQuery("nonexistent");
+    expect(history.getState().deletedDocs).toHaveLength(0);
+
+    await history.setDeletedQuery("Recovered");
+    expect(history.getState().deletedDocs).toHaveLength(1);
+
+    const targetDeleted = history.getState().deletedDocs[0];
+    const restoredOk = await history.restoreDeletedDoc(
+      targetDeleted,
+      async (payload) => {
+        filesOnDisk.set(payload.path, payload.content);
+        await workspace.applyRestoredDocument(payload);
+      },
+    );
+    expect(restoredOk).toBe(true);
+    expect(workspace.getState().activeTabPath).toBe("archive/removed.md");
+    expect(workspace.getActiveDoc()?.rawMarkdown).toBe(
+      "# Restored from snap-del-3\n",
+    );
+    expect(toasts.length).toBeGreaterThanOrEqual(2);
+
+    layout.closeHistory();
+    expect(layout.getState().historyOpen).toBe(false);
+
+    history.dispose();
+    workspace.dispose();
+    layout.dispose();
+  });
+});
