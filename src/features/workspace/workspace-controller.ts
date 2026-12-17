@@ -36,6 +36,7 @@ export interface WorkspaceControllerDeps {
   pickFolderDialog?: () => Promise<string | null>;
   getPreserveUntouchedBlocks?: () => boolean;
   onExitZenMode?: () => void;
+  onBeforeSwitchVault?: (previousVaultPath: string) => Promise<void>;
   onToast?: (message: string) => void;
   saveDebounceMs?: number;
   nowMs?: () => number;
@@ -64,6 +65,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   readonly #pickFolderDialog?: () => Promise<string | null>;
   readonly #getPreserveUntouchedBlocks: () => boolean;
   readonly #onExitZenMode?: () => void;
+  readonly #onBeforeSwitchVault?: (previousVaultPath: string) => Promise<void>;
   readonly #onToast?: (message: string) => void;
   readonly #nowMs: () => number;
   readonly #saves: DocumentSaveCoordinator;
@@ -94,6 +96,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     this.#getPreserveUntouchedBlocks =
       deps.getPreserveUntouchedBlocks ?? (() => true);
     this.#onExitZenMode = deps.onExitZenMode;
+    this.#onBeforeSwitchVault = deps.onBeforeSwitchVault;
     this.#onToast = deps.onToast;
     this.#nowMs =
       deps.nowMs ??
@@ -326,6 +329,16 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         return;
       }
       this.#saves.cancel();
+    }
+
+    const previousVaultPath = this.getState().vaultInfo?.path ?? null;
+    if (
+      previousVaultPath &&
+      previousVaultPath !== path &&
+      this.#onBeforeSwitchVault
+    ) {
+      await this.#onBeforeSwitchVault(previousVaultPath).catch(() => {});
+      if (this.#disposed || gen !== this.#openVaultGen) return;
     }
 
     this.setState({ error: null });

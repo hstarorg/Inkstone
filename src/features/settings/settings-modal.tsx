@@ -1,10 +1,13 @@
-import { useEffect, useRef, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Archive,
   Check,
   Code2,
   DownloadCloud,
   ExternalLink,
+  FolderOpen,
+  Info,
   Loader2,
   Minus,
   Palette,
@@ -18,6 +21,18 @@ import {
 import { Button } from "@/components/ui/button";
 import type { SettingsSectionId } from "@/features/settings/settings-controller";
 import { changeLanguage, locales, type Language } from "@/i18n";
+import {
+  areDefaultExcludePatterns,
+  BACKUP_INTERVAL_OPTIONS,
+  formatArchiveSize,
+  formatExcludePatternsInput,
+  parseExcludePatternsInput,
+  RETENTION_COUNT_OPTIONS,
+  type BackupInterval,
+  type BackupSettings,
+  type BackupState,
+  type RetentionCount,
+} from "@/lib/backup";
 import {
   DEFAULT_PREFERENCES,
   MAX_FONT_SIZE,
@@ -43,6 +58,7 @@ const SETTINGS_SECTIONS: readonly {
     | "settings.typography.section"
     | "settings.writing.section"
     | "settings.codeAndMarkdown.section"
+    | "settings.backup.section"
     | "settings.updates.section";
   icon: ComponentType<{ className?: string }>;
 }[] = [
@@ -54,6 +70,7 @@ const SETTINGS_SECTIONS: readonly {
     labelKey: "settings.codeAndMarkdown.section",
     icon: Code2,
   },
+  { id: "backup", labelKey: "settings.backup.section", icon: Archive },
   { id: "updates", labelKey: "settings.updates.section", icon: DownloadCloud },
 ];
 
@@ -225,12 +242,269 @@ function ThemeSwatchCard({
   );
 }
 
+function BackupSectionPanel({
+  backup,
+  onRunManualBackup,
+  onUpdateBackupSettings,
+  onPickBackupDirectory,
+  onResetBackupDirectory,
+  onResetBackupExcludes,
+  onRevealBackupDirectory,
+}: {
+  backup: BackupState;
+  onRunManualBackup: () => void;
+  onUpdateBackupSettings: (patch: Partial<BackupSettings>) => Promise<boolean>;
+  onPickBackupDirectory: () => void;
+  onResetBackupDirectory: () => void;
+  onResetBackupExcludes: () => void;
+  onRevealBackupDirectory: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const committedText = formatExcludePatternsInput(
+    backup.settings.excludePatterns,
+  );
+  const [excludeDraft, setExcludeDraft] = useState<string | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const commitExcludes = (rawText: string) => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const parsed = parseExcludePatternsInput(rawText);
+    if (
+      JSON.stringify(parsed) !== JSON.stringify(backup.settings.excludePatterns)
+    ) {
+      void onUpdateBackupSettings({ excludePatterns: parsed });
+    }
+  };
+
+  const intervalOptions = BACKUP_INTERVAL_OPTIONS.map((value) => ({
+    value,
+    label: t(`settings.backup.intervals.${value}`),
+  }));
+
+  const retentionOptions = RETENTION_COUNT_OPTIONS.map((count) => ({
+    value: String(count) as `${RetentionCount}`,
+    label: t("settings.backup.retentionOption", { count }),
+  }));
+
+  const lastRecord = backup.vaultStatus?.lastRecord ?? null;
+  const formattedLastTime = lastRecord
+    ? new Intl.DateTimeFormat(i18n.resolvedLanguage || i18n.language || "en", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(lastRecord.lastBackupAtMs))
+    : null;
+
+  const isDefaultExcludes = areDefaultExcludePatterns(
+    backup.settings.excludePatterns,
+  );
+  const hasCustomDir = Boolean(backup.settings.customDirectory);
+  const displayDirectory =
+    backup.vaultStatus?.resolvedDirectory ??
+    backup.settings.customDirectory ??
+    null;
+
+  const backupErrorText = backup.errorKey
+    ? t(`settings.backup.errors.${backup.errorKey}`)
+    : backup.error;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-4 rounded-xl border bg-card/40 px-4 py-3.5">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <span className="block text-sm font-medium text-foreground">
+            {t("settings.backup.statusHeading")}
+          </span>
+          <span className="block text-xs leading-relaxed text-muted-foreground">
+            {backup.running
+              ? t("settings.backup.backingUp")
+              : !backup.activeVaultPath
+                ? t("settings.backup.noVaultOpen")
+                : lastRecord && formattedLastTime
+                  ? t("settings.backup.lastBackupMeta", {
+                      time: formattedLastTime,
+                      size: formatArchiveSize(lastRecord.lastSizeBytes),
+                      count: backup.vaultStatus?.archiveCount ?? 1,
+                    })
+                  : t("settings.backup.neverBackedUp")}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8 gap-1.5 px-2.5 text-xs"
+            onClick={onRevealBackupDirectory}
+          >
+            <FolderOpen className="size-3.5" />
+            <span>{t("settings.backup.openFolder")}</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="h-8 gap-1.5 px-3 text-xs"
+            disabled={!backup.activeVaultPath || backup.running}
+            onClick={onRunManualBackup}
+          >
+            {backup.running ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Archive className="size-3.5" />
+            )}
+            <span>{t("settings.backup.backUpNow")}</span>
+          </Button>
+        </div>
+      </div>
+
+      {backupErrorText && (
+        <p className="rounded-lg border border-destructive/25 bg-destructive/10 px-3.5 py-2.5 text-xs break-words text-destructive">
+          {backupErrorText}
+        </p>
+      )}
+
+      <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <span className="block text-sm font-medium text-foreground">
+              {t("settings.backup.locationLabel")}
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              {hasCustomDir
+                ? t("settings.backup.customLocationHint")
+                : t("settings.backup.defaultLocationHint")}
+            </span>
+            {displayDirectory && (
+              <span
+                title={displayDirectory}
+                className="block truncate pt-0.5 font-mono text-[11px] text-muted-foreground/90"
+              >
+                {displayDirectory}
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {hasCustomDir && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                onClick={onResetBackupDirectory}
+              >
+                {t("settings.backup.useDefaultFolder")}
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 px-2.5 text-xs"
+              onClick={onPickBackupDirectory}
+            >
+              {t("settings.backup.changeFolder")}
+            </Button>
+          </div>
+        </div>
+
+        <SegmentedRow<BackupInterval>
+          label={t("settings.backup.autoSchedule")}
+          value={backup.settings.interval}
+          options={intervalOptions}
+          onChange={(interval) => void onUpdateBackupSettings({ interval })}
+        />
+
+        <SegmentedRow<`${RetentionCount}`>
+          label={t("settings.backup.retentionCount")}
+          value={String(backup.settings.retentionCount) as `${RetentionCount}`}
+          options={retentionOptions}
+          onChange={(raw) =>
+            void onUpdateBackupSettings({
+              retentionCount: Number(raw) as RetentionCount,
+            })
+          }
+        />
+
+        <div className="flex items-start gap-2.5 bg-muted/30 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
+          <Info className="mt-0.5 size-3.5 shrink-0 text-primary/80" />
+          <p>{t("settings.backup.runtimeReminder")}</p>
+        </div>
+      </div>
+
+      <div className="space-y-2.5 rounded-xl border bg-card/40 p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <span className="block text-sm font-medium text-foreground">
+              {t("settings.backup.excludesHeading")}
+            </span>
+            <span className="block text-xs leading-relaxed text-muted-foreground">
+              {t("settings.backup.excludesDesc")}
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={isDefaultExcludes}
+            onClick={() => {
+              setExcludeDraft(null);
+              onResetBackupExcludes();
+            }}
+            className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <RotateCcw className="size-3" />
+            <span>{t("settings.backup.restoreDefaultExcludes")}</span>
+          </Button>
+        </div>
+
+        <textarea
+          value={excludeDraft ?? committedText}
+          aria-label={t("settings.backup.excludesAriaLabel")}
+          spellCheck={false}
+          rows={6}
+          onFocus={() => setExcludeDraft(committedText)}
+          onChange={(event) => {
+            const nextText = event.target.value;
+            setExcludeDraft(nextText);
+            if (debounceTimerRef.current) {
+              clearTimeout(debounceTimerRef.current);
+            }
+            debounceTimerRef.current = setTimeout(() => {
+              debounceTimerRef.current = null;
+              commitExcludes(nextText);
+            }, 400);
+          }}
+          onBlur={(event) => {
+            commitExcludes(event.target.value);
+            setExcludeDraft(null);
+          }}
+          className="w-full resize-y rounded-lg border bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        />
+      </div>
+    </div>
+  );
+}
+
 export function SettingsModal({
   activeSection,
   preferences,
   themePreference,
   activeTheme,
   updater,
+  backup,
   onSelectSection,
   onUpdate,
   onSelectTheme,
@@ -239,6 +513,12 @@ export function SettingsModal({
   onCheckForUpdates,
   onInstallUpdate,
   onOpenReleasePage,
+  onRunManualBackup,
+  onUpdateBackupSettings,
+  onPickBackupDirectory,
+  onResetBackupDirectory,
+  onResetBackupExcludes,
+  onRevealBackupDirectory,
   onClose,
 }: {
   activeSection: SettingsSectionId;
@@ -246,6 +526,7 @@ export function SettingsModal({
   themePreference: ThemePreference;
   activeTheme: ThemePreset;
   updater: UpdaterState;
+  backup: BackupState;
   onSelectSection: (section: SettingsSectionId) => void;
   onUpdate: (patch: Partial<EditorPreferences>) => void;
   onSelectTheme: (id: ThemeId) => void;
@@ -254,6 +535,12 @@ export function SettingsModal({
   onCheckForUpdates: () => void;
   onInstallUpdate: () => void;
   onOpenReleasePage: () => void;
+  onRunManualBackup: () => void;
+  onUpdateBackupSettings: (patch: Partial<BackupSettings>) => Promise<boolean>;
+  onPickBackupDirectory: () => void;
+  onResetBackupDirectory: () => void;
+  onResetBackupExcludes: () => void;
+  onRevealBackupDirectory: () => void;
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -604,6 +891,18 @@ export function SettingsModal({
                   }
                 />
               </div>
+            )}
+
+            {activeSection === "backup" && (
+              <BackupSectionPanel
+                backup={backup}
+                onRunManualBackup={onRunManualBackup}
+                onUpdateBackupSettings={onUpdateBackupSettings}
+                onPickBackupDirectory={onPickBackupDirectory}
+                onResetBackupDirectory={onResetBackupDirectory}
+                onResetBackupExcludes={onResetBackupExcludes}
+                onRevealBackupDirectory={onRevealBackupDirectory}
+              />
             )}
 
             {activeSection === "updates" && (

@@ -188,6 +188,42 @@
       "preserveUntouchedBlocks": "最小 Diff 保留",
       "preserveUntouchedBlocksDesc": "原样保留未编辑的段落，保持 Git 变更干净"
     },
+    "backup": {
+      "section": "备份",
+      "statusHeading": "整库备份归档 (.zip)",
+      "noVaultOpen": "请先打开一个知识库文件夹以创建备份。",
+      "neverBackedUp": "当前文件夹尚未创建备份。",
+      "lastBackupMeta": "最近备份：{{time}} · {{size}}（已保留 {{count}} 份）",
+      "backingUp": "正在打包备份…",
+      "backUpNow": "立即备份",
+      "openFolder": "打开目录",
+      "completedToast": "备份已保存（{{size}}）",
+      "locationLabel": "备份存放目录",
+      "defaultLocationHint": "默认应用数据目录（独立存放于知识库外部）",
+      "customLocationHint": "自定义外部目录（按知识库名称分目录存放）",
+      "changeFolder": "更改…",
+      "useDefaultFolder": "恢复默认",
+      "autoSchedule": "自动备份频率",
+      "intervals": {
+        "off": "关闭",
+        "hourly": "每小时",
+        "every_6_hours": "每 6 小时",
+        "daily": "每天"
+      },
+      "retentionCount": "最多保留份数",
+      "retentionOption": "{{count}} 份",
+      "runtimeReminder": "自动备份仅在 Inkstone 运行期间按周期执行（若到期时未打开软件，将在下次打开或退出知识库时自动补备）；内容无变化时自动跳过，不会驻留任何系统后台服务。",
+      "excludesHeading": "排除的文件与目录",
+      "excludesDesc": "每行填写一条目录/文件名、*.ext 通配符或相对路径前缀。临时文件（*.inkstone-tmp*）与越界符号链接始终强制排除。",
+      "restoreDefaultExcludes": "恢复默认规则",
+      "excludesAriaLabel": "备份排除规则",
+      "errors": {
+        "noActiveVault": "请先打开一个知识库文件夹再执行手动备份。",
+        "conflictBeforeBackup": "请先解决外部文档冲突后再创建备份。",
+        "saveBeforeBackupFailed": "备份前无法保存所有打开的笔记，请先处理保存错误后重试。",
+        "directoryInsideVault": "备份存放目录不能选在当前打开的知识库文件夹内部。"
+      }
+    },
     "updates": {
       "section": "更新",
       "checking": "正在检查 GitHub Releases…",

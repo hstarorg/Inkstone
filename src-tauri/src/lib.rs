@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod backup;
 pub mod config;
 pub mod index;
 pub mod paths;
@@ -214,6 +215,9 @@ pub struct BootstrapPayload {
 
 #[derive(Default)]
 struct StartupPrefetch(Mutex<Option<tauri::async_runtime::JoinHandle<BootstrapPayload>>>);
+
+#[derive(Default, Clone)]
+struct BackupRunLock(Arc<Mutex<()>>);
 
 fn spawn_vault_watcher(
     app: tauri::AppHandle,
@@ -636,6 +640,146 @@ fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
     }
 }
 
+#[tauri::command]
+async fn backup_get_settings(app: tauri::AppHandle) -> Result<backup::BackupSettings, String> {
+    tauri::async_runtime::spawn_blocking(move || config::get_backup_settings(&app))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn backup_set_settings(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    settings: backup::BackupSettings,
+) -> Result<backup::BackupSettings, String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let sanitized = settings.sanitized();
+        if let Some(custom) = sanitized.custom_directory.as_deref() {
+            let custom_path = Path::new(custom);
+            if !custom_path.is_absolute() {
+                return Err("backup directory must be an absolute path".to_string());
+            }
+            if let Ok(guard) = active_vault.0.lock() {
+                if let Some(current_vault) = guard.as_deref() {
+                    if let Ok(canonical_vault) = paths::canonicalize_clean(Path::new(current_vault))
+                    {
+                        backup::validate_backup_dir_outside_vault(&canonical_vault, custom_path)?;
+                    }
+                }
+            }
+        }
+        Ok(config::set_backup_settings(&app, sanitized))
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+fn backup_default_excludes() -> Vec<String> {
+    backup::default_exclude_patterns()
+}
+
+#[tauri::command]
+async fn backup_get_vault_status(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+) -> Result<backup::VaultBackupStatus, String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = active_vault.verify(&vault)?;
+        let default_root = config::default_backups_root(&app)?;
+        let settings = config::get_backup_settings(&app);
+        let last_record = config::get_vault_backup_record(&app, &active);
+        backup::inspect_vault_backup_status(&active, &default_root, &settings, last_record)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn backup_run(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    run_lock: tauri::State<'_, BackupRunLock>,
+    vault: String,
+    trigger: Option<String>,
+) -> Result<backup::BackupRunResult, String> {
+    let active_vault = session.active_vault.clone();
+    let lock = run_lock.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock
+            .0
+            .lock()
+            .map_err(|_| "backup execution lock poisoned".to_string())?;
+        let active = active_vault.verify(&vault)?;
+        let default_root = config::default_backups_root(&app)?;
+        let settings = config::get_backup_settings(&app);
+        let prev = config::get_vault_backup_record(&app, &active);
+        let mode = match trigger.as_deref() {
+            Some("scheduled") => backup::BackupTrigger::Scheduled,
+            Some("exit") => backup::BackupTrigger::ExitOrSwitch,
+            _ => backup::BackupTrigger::Manual,
+        };
+        let res = backup::execute_vault_backup(
+            &active,
+            &default_root,
+            &settings,
+            prev.as_ref(),
+            mode,
+            None,
+        )?;
+        if res.performed {
+            if let Some(ref record) = res.record {
+                config::set_vault_backup_record(&app, &active, record.clone());
+            }
+        }
+        Ok(res)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn backup_reveal_dir(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: Option<String>,
+) -> Result<(), String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let default_root = config::default_backups_root(&app)?;
+        let settings = config::get_backup_settings(&app);
+        let target_dir = if let Some(req_vault) = vault {
+            let active = active_vault.verify(&req_vault)?;
+            let canonical_vault = paths::canonicalize_clean(Path::new(&active))?;
+            let (dir, _) = backup::resolve_vault_backup_directory(
+                &canonical_vault,
+                &default_root,
+                settings.custom_directory.as_deref(),
+            )?;
+            dir
+        } else if let Some(custom) = settings.custom_directory.as_deref() {
+            PathBuf::from(custom)
+        } else {
+            default_root
+        };
+
+        std::fs::create_dir_all(&target_dir)
+            .map_err(|err| format!("failed to open backup directory: {err}"))?;
+        let target_str = target_dir
+            .to_str()
+            .ok_or_else(|| "backup directory path contains invalid UTF-8".to_string())?;
+        app.opener()
+            .open_path(target_str, None::<&str>)
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -652,6 +796,7 @@ pub fn run() {
     builder
         .manage(WorkspaceSession::default())
         .manage(StartupPrefetch::default())
+        .manage(BackupRunLock::default())
         .setup(|app| {
             let handle = app.handle().clone();
             // Paint the native window with the persisted theme color and show it immediately
@@ -701,6 +846,12 @@ pub fn run() {
             search_docs,
             app_set_window_theme,
             app_update_capability,
+            backup_get_settings,
+            backup_set_settings,
+            backup_default_excludes,
+            backup_get_vault_status,
+            backup_run,
+            backup_reveal_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

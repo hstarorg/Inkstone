@@ -188,6 +188,42 @@
       "preserveUntouchedBlocks": "Minimal-diff preservation",
       "preserveUntouchedBlocksDesc": "Keep untouched paragraphs verbatim for clean git diffs"
     },
+    "backup": {
+      "section": "Backup",
+      "statusHeading": "Vault archive (.zip)",
+      "noVaultOpen": "Open a folder first to create a backup archive.",
+      "neverBackedUp": "No backup created for this folder yet.",
+      "lastBackupMeta": "Last backup: {{time}} · {{size}} ({{count}} retained)",
+      "backingUp": "Creating archive…",
+      "backUpNow": "Back up now",
+      "openFolder": "Open folder",
+      "completedToast": "Backup saved ({{size}})",
+      "locationLabel": "Backup location",
+      "defaultLocationHint": "Default app data folder (isolated outside your vault)",
+      "customLocationHint": "Custom external folder (subfolders per vault)",
+      "changeFolder": "Change…",
+      "useDefaultFolder": "Use default",
+      "autoSchedule": "Automatic backup",
+      "intervals": {
+        "off": "Off",
+        "hourly": "Hourly",
+        "every_6_hours": "Every 6h",
+        "daily": "Daily"
+      },
+      "retentionCount": "Keep latest archives",
+      "retentionOption": "{{count}}",
+      "runtimeReminder": "Automatic backups run only while Inkstone is open (if overdue while closed, Inkstone catches up the next time you open or close the folder). Unchanged folders are skipped automatically, and no background system service is installed.",
+      "excludesHeading": "Excluded files & folders",
+      "excludesDesc": "One folder/file name, *.ext pattern, or relative path prefix per line. Temporary files (*.inkstone-tmp*) and external symlinks are always excluded.",
+      "restoreDefaultExcludes": "Restore defaults",
+      "excludesAriaLabel": "Excluded backup patterns",
+      "errors": {
+        "noActiveVault": "Open a folder before running a manual backup.",
+        "conflictBeforeBackup": "Resolve external document conflicts before creating a backup.",
+        "saveBeforeBackupFailed": "Could not save all open notes before backing up. Resolve any save errors and try again.",
+        "directoryInsideVault": "Backup folder cannot be inside the currently open knowledge base folder."
+      }
+    },
     "updates": {
       "section": "Updates",
       "checking": "Checking GitHub Releases…",
