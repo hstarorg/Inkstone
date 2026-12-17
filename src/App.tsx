@@ -54,7 +54,22 @@ import {
 } from "@/components/md-editor";
 import { SearchPalette } from "@/components/search-palette";
 import { SettingsModal } from "@/components/settings-modal";
+import { StatusToast } from "@/components/status-toast";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
+import { useToast } from "@/hooks/use-toast";
+import {
+  formatModShortcut,
+  IS_MAC,
+  IS_MAC_OVERLAY,
+  isPrimaryModifierEvent,
+} from "@/lib/platform";
+import {
+  countFolderDescendants,
+  findFirstFile,
+  folderDisplayName,
+  noteDisplayName,
+  treeContainsFile,
+} from "@/lib/tree-utils";
 import {
   createDraftTabId,
   filterPersistedTabPaths,
@@ -157,73 +172,6 @@ function toBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-function folderDisplayName(path: string): string {
-  return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
-}
-
-function noteDisplayName(relPath: string): string {
-  const file = relPath.split("/").pop() ?? relPath;
-  return file.replace(/\.(md|markdown)$/i, "");
-}
-
-function findFirstFile(nodes: TreeNode[]): string | null {
-  for (const node of nodes) {
-    if (node.kind === "file") return node.path;
-    const nested = findFirstFile(node.children);
-    if (nested) return nested;
-  }
-  return null;
-}
-
-function treeContainsFile(nodes: TreeNode[], target: string): boolean {
-  for (const node of nodes) {
-    if (node.kind === "file" && node.path === target) return true;
-    if (node.kind === "folder" && treeContainsFile(node.children, target)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function countFolderDescendants(
-  nodes: TreeNode[],
-  folderPath: string,
-): { notes: number; folders: number } {
-  const countSubtree = (
-    children: TreeNode[],
-  ): { notes: number; folders: number } => {
-    let notes = 0;
-    let folders = 0;
-    for (const child of children) {
-      if (child.kind === "file") {
-        notes += 1;
-      } else {
-        folders += 1;
-        const sub = countSubtree(child.children);
-        notes += sub.notes;
-        folders += sub.folders;
-      }
-    }
-    return { notes, folders };
-  };
-
-  const walk = (
-    list: TreeNode[],
-  ): { notes: number; folders: number } | null => {
-    for (const node of list) {
-      if (node.kind !== "folder") continue;
-      if (node.path === folderPath) {
-        return countSubtree(node.children);
-      }
-      const found = walk(node.children);
-      if (found) return found;
-    }
-    return null;
-  };
-
-  return walk(nodes) ?? { notes: 0, folders: 0 };
-}
-
 function buildTabState(
   path: string,
   content: string,
@@ -246,13 +194,6 @@ function buildTabState(
     conflict: false,
   };
 }
-
-const IS_MAC =
-  typeof navigator !== "undefined" &&
-  /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
-const IS_TAURI =
-  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-const IS_MAC_OVERLAY = IS_MAC && IS_TAURI;
 
 const SIDEBAR_WIDTH_KEY = "inkstone:sidebar-width";
 const DEFAULT_SIDEBAR_WIDTH = 256;
@@ -312,7 +253,7 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [deletingEntry, setDeletingEntry] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const { toastMessage, showToast } = useToast();
   const [anyFolderExpanded, setAnyFolderExpanded] = useState(false);
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(
     null,
@@ -336,7 +277,6 @@ function App() {
 
   const editorRef = useRef<MdEditorHandle>(null);
   const fileTreeRef = useRef<FileTreeHandle>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabsRef = useRef<Record<string, OpenTabState>>(tabs);
   const tabOrderRef = useRef<string[]>(tabOrder);
   const activeTabPathRef = useRef<string | null>(activeTabPath);
@@ -403,25 +343,6 @@ function App() {
 
   const resetPreferences = useCallback(() => {
     setPreferences(DEFAULT_PREFERENCES);
-  }, []);
-
-  const showToast = useCallback((message: string) => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-    }
-    setToastMessage(message);
-    toastTimerRef.current = setTimeout(() => {
-      setToastMessage(null);
-      toastTimerRef.current = null;
-    }, 3200);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) {
-        clearTimeout(toastTimerRef.current);
-      }
-    };
   }, []);
 
   // Smooth horizontal drag resize for the file tree sidebar.
@@ -1507,10 +1428,7 @@ function App() {
         return;
       }
 
-      const mod = IS_MAC
-        ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
-        : event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-      if (!mod) return;
+      if (!isPrimaryModifierEvent(event)) return;
 
       if (event.key === ",") {
         event.preventDefault();
@@ -2023,7 +1941,7 @@ function App() {
           <div className="absolute top-1.5 right-3 z-20 flex items-center gap-1">
             <ActionTooltip
               label={t("app.preferences")}
-              shortcut={IS_MAC ? "⌘," : "Ctrl+,"}
+              shortcut={formatModShortcut(",")}
               align="end"
             >
               <Button
@@ -2135,15 +2053,7 @@ function App() {
           />
         )}
 
-        {toastMessage && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="print-hide pointer-events-none fixed bottom-4 left-1/2 z-[65] -translate-x-1/2 rounded-lg border bg-popover/95 px-3.5 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-xs"
-          >
-            {toastMessage}
-          </div>
-        )}
+        <StatusToast message={toastMessage} />
 
         {!zenMode && sidebarOpen && (
           <aside
@@ -2159,7 +2069,7 @@ function App() {
             >
               <ActionTooltip
                 label={t("app.newNote")}
-                shortcut={IS_MAC ? "⌘N" : "Ctrl+N"}
+                shortcut={formatModShortcut("N")}
               >
                 <Button
                   variant="ghost"
@@ -2224,7 +2134,7 @@ function App() {
             <div className="px-2 pt-2 pb-1">
               <ActionTooltip
                 label={t("app.searchNotesTooltip")}
-                shortcut={IS_MAC ? "⌘K" : "Ctrl+K"}
+                shortcut={formatModShortcut("K")}
               >
                 <button
                   type="button"
@@ -2236,7 +2146,7 @@ function App() {
                     {t("app.searchNotes")}
                   </span>
                   <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">
-                    {IS_MAC ? "⌘K" : "Ctrl+K"}
+                    {formatModShortcut("K")}
                   </kbd>
                 </button>
               </ActionTooltip>
@@ -2289,7 +2199,7 @@ function App() {
               />
               <ActionTooltip
                 label={t("app.preferences")}
-                shortcut={IS_MAC ? "⌘," : "Ctrl+,"}
+                shortcut={formatModShortcut(",")}
                 side="top"
                 align="end"
               >
@@ -2370,7 +2280,7 @@ function App() {
                     </span>
                     <ActionTooltip
                       label={t("tabs.newTabTooltip")}
-                      shortcut={IS_MAC ? "⌘T" : "Ctrl+T"}
+                      shortcut={formatModShortcut("T")}
                     >
                       <Button
                         variant="ghost"
@@ -2730,7 +2640,7 @@ function App() {
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {t("app.emptyStateHint", {
-                        shortcut: IS_MAC ? "⌘K" : "Ctrl+K",
+                        shortcut: formatModShortcut("K"),
                       })}
                     </p>
                   </div>

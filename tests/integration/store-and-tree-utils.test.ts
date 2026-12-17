@@ -1,0 +1,204 @@
+import { describe, expect, it, vi } from "vitest";
+import { formatModShortcut, isPrimaryModifierEvent } from "@/lib/platform";
+import { ExternalStore, shallowEqual } from "@/lib/store";
+import {
+  countFolderDescendants,
+  findFirstFile,
+  folderDisplayName,
+  noteDisplayName,
+  treeContainsFile,
+} from "@/lib/tree-utils";
+import type { TreeNode } from "@/lib/vault";
+
+interface CounterState {
+  count: number;
+  label: string;
+  tags: string[];
+}
+
+class CounterStore extends ExternalStore<CounterState> {
+  constructor() {
+    super({ count: 0, label: "init", tags: ["a"] });
+  }
+
+  increment() {
+    this.setState((prev) => ({ ...prev, count: prev.count + 1 }));
+  }
+
+  setLabel(label: string) {
+    this.setState({ label });
+  }
+
+  noopPatch() {
+    this.setState({ count: this.getState().count });
+  }
+
+  dispose() {
+    this.clearListeners();
+  }
+}
+
+const SAMPLE_TREE: TreeNode[] = [
+  {
+    kind: "folder",
+    name: "empty-dir",
+    path: "empty-dir",
+    children: [],
+  },
+  {
+    kind: "folder",
+    name: "projects",
+    path: "projects",
+    children: [
+      {
+        kind: "folder",
+        name: "2026",
+        path: "projects/2026",
+        children: [
+          {
+            kind: "file",
+            name: "roadmap.md",
+            displayName: "roadmap",
+            path: "projects/2026/roadmap.md",
+            mtimeMs: 100,
+          },
+          {
+            kind: "file",
+            name: "spec.markdown",
+            displayName: "spec",
+            path: "projects/2026/spec.markdown",
+            mtimeMs: 200,
+          },
+        ],
+      },
+      {
+        kind: "file",
+        name: "overview.md",
+        displayName: "overview",
+        path: "projects/overview.md",
+        mtimeMs: 300,
+      },
+    ],
+  },
+  {
+    kind: "file",
+    name: "README.md",
+    displayName: "README",
+    path: "README.md",
+    mtimeMs: 400,
+  },
+];
+
+describe("ExternalStore & shallowEqual", () => {
+  it("compares primitives, arrays, and plain objects shallowly", () => {
+    expect(shallowEqual(1, 1)).toBe(true);
+    expect(shallowEqual(NaN, NaN)).toBe(true);
+    expect(shallowEqual(+0, -0)).toBe(false);
+    expect(shallowEqual({ a: 1, b: "x" }, { a: 1, b: "x" })).toBe(true);
+    expect(shallowEqual({ a: 1, b: "x" }, { a: 1, b: "y" })).toBe(false);
+    expect(shallowEqual({ a: 1 }, { a: 1, b: undefined })).toBe(false);
+    expect(shallowEqual(["a", "b"], ["a", "b"])).toBe(true);
+    expect(shallowEqual(["a", "b"], ["a", "c"])).toBe(false);
+    expect(shallowEqual(["a"], { 0: "a" } as unknown as string[])).toBe(false);
+    expect(shallowEqual(null, { a: 1 })).toBe(false);
+  });
+
+  it("notifies subscribers only when shallow state changes and supports unsubscribing & disposal", () => {
+    const store = new CounterStore();
+    const listener = vi.fn();
+    const unsubscribe = store.subscribe(listener);
+
+    store.noopPatch();
+    expect(listener).not.toHaveBeenCalled();
+
+    store.increment();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.getState().count).toBe(1);
+
+    store.setLabel("init");
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    store.setLabel("updated");
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(store.getState().label).toBe("updated");
+
+    unsubscribe();
+    store.increment();
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    const secondListener = vi.fn();
+    store.subscribe(secondListener);
+    store.dispose();
+    store.increment();
+    expect(secondListener).not.toHaveBeenCalled();
+  });
+});
+
+describe("tree-utils & cross-platform shortcut helpers", () => {
+  it("resolves display names across Unix/Windows separators and Markdown extensions", () => {
+    expect(folderDisplayName("/Users/jay/MyNotes/")).toBe("MyNotes");
+    expect(folderDisplayName("C:\\Users\\jay\\Vault")).toBe("Vault");
+    expect(noteDisplayName("projects/2026/roadmap.md")).toBe("roadmap");
+    expect(noteDisplayName("projects/2026/spec.markdown")).toBe("spec");
+    expect(noteDisplayName("README.MD")).toBe("README");
+  });
+
+  it("finds first file, checks membership, and counts nested folder descendants accurately", () => {
+    expect(findFirstFile(SAMPLE_TREE)).toBe("projects/2026/roadmap.md");
+    expect(findFirstFile([SAMPLE_TREE[0]])).toBeNull();
+
+    expect(treeContainsFile(SAMPLE_TREE, "projects/2026/spec.markdown")).toBe(
+      true,
+    );
+    expect(treeContainsFile(SAMPLE_TREE, "README.md")).toBe(true);
+    expect(treeContainsFile(SAMPLE_TREE, "projects")).toBe(false);
+    expect(treeContainsFile(SAMPLE_TREE, "missing.md")).toBe(false);
+
+    expect(countFolderDescendants(SAMPLE_TREE, "projects")).toEqual({
+      notes: 3,
+      folders: 1,
+    });
+    expect(countFolderDescendants(SAMPLE_TREE, "projects/2026")).toEqual({
+      notes: 2,
+      folders: 0,
+    });
+    expect(countFolderDescendants(SAMPLE_TREE, "empty-dir")).toEqual({
+      notes: 0,
+      folders: 0,
+    });
+    expect(countFolderDescendants(SAMPLE_TREE, "non-existent")).toEqual({
+      notes: 0,
+      folders: 0,
+    });
+  });
+
+  it("formats and matches platform primary modifier shortcuts cleanly", () => {
+    expect(formatModShortcut("K", true)).toBe("⌘K");
+    expect(formatModShortcut("K", false)).toBe("Ctrl+K");
+
+    expect(
+      isPrimaryModifierEvent(
+        { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false },
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      isPrimaryModifierEvent(
+        { metaKey: true, ctrlKey: true, altKey: false, shiftKey: false },
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      isPrimaryModifierEvent(
+        { metaKey: false, ctrlKey: true, altKey: false, shiftKey: false },
+        false,
+      ),
+    ).toBe(true);
+    expect(
+      isPrimaryModifierEvent(
+        { metaKey: false, ctrlKey: true, altKey: false, shiftKey: true },
+        false,
+      ),
+    ).toBe(false);
+  });
+});

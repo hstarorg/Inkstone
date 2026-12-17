@@ -1,0 +1,21 @@
+export const IS_MAC =
+  typeof navigator !== "undefined" &&
+  /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+
+export const IS_TAURI =
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export const IS_MAC_OVERLAY = IS_MAC && IS_TAURI;
+
+export function formatModShortcut(key: string, isMac = IS_MAC): string {
+  return isMac ? `⌘${key}` : `Ctrl+${key}`;
+}
+
+export function isPrimaryModifierEvent(
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  isMac = IS_MAC,
+): boolean {
+  return isMac
+    ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+    : event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+}
