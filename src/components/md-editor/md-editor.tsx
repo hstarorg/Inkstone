@@ -467,14 +467,23 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     useEffect(() => {
       if (!editor || editor.isDestroyed || !editable || !focusMode) return;
       const recenter = () => {
-        if (editor.isDestroyed) return;
+        if (
+          editor.isDestroyed ||
+          !editor.isFocused ||
+          !editor.state.selection.empty
+        ) {
+          return;
+        }
         const container = scrollContainerRef.current;
         if (!container) return;
-        const cursorRect = editor.view.coordsAtPos(editor.state.selection.from);
+        const cursorRect = editor.view.coordsAtPos(editor.state.selection.head);
         const containerRect = container.getBoundingClientRect();
         const target = containerRect.top + containerRect.height * 0.4;
+        const rawDelta = cursorRect.top - target;
+        const clampedDelta = Math.max(-container.scrollTop, rawDelta);
+        if (Math.abs(clampedDelta) < 2) return;
         container.scrollBy({
-          top: cursorRect.top - target,
+          top: clampedDelta,
           behavior: "smooth",
         });
       };

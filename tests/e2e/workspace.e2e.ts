@@ -292,6 +292,11 @@ describe("Inkstone native desktop E2E workflows", () => {
     const archHeading = await $("h1*=Storage Architecture");
     await archHeading.waitForDisplayed();
 
+    const headingTopBeforeFocus = await browser.execute(
+      () =>
+        document.querySelector(".tiptap h1")?.getBoundingClientRect().top ?? 0,
+    );
+
     // Switch paper-and-ink theme inside Preferences (opened from the sidebar footer) and assert live root DOM theme update.
     const prefsBtn = await $('button[aria-label="Preferences"]');
     await prefsBtn.click();
@@ -304,6 +309,23 @@ describe("Inkstone native desktop E2E workflows", () => {
       () => document.documentElement.dataset.theme,
     );
     expect(appliedTheme).toBe("sumi");
+
+    // Verify enabling Typewriter & focus mode on a short note keeps the top heading naturally top-aligned (zero 40vh drop).
+    const focusSwitch = await $(
+      'button[role="switch"]*=Typewriter & focus mode',
+    );
+    await focusSwitch.click();
+    const focusLayout = await browser.execute(() => ({
+      hasClass: Boolean(document.querySelector(".tiptap.focus-typewriter")),
+      headingTop:
+        document.querySelector(".tiptap h1")?.getBoundingClientRect().top ?? 0,
+    }));
+    expect(focusLayout.hasClass).toBe(true);
+    expect(
+      Math.abs(focusLayout.headingTop - headingTopBeforeFocus),
+    ).toBeLessThan(1);
+    await focusSwitch.click();
+
     const closePrefsBtn = await $('button[aria-label="Close preferences"]');
     await closePrefsBtn.click();
 
