@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ActionTooltipProvider } from "@/components/action-tooltip";
 import { SettingsProvider } from "@/features/settings/settings-context";
@@ -34,14 +34,6 @@ function App() {
         onToast: showToast,
       }),
   );
-
-  useEffect(() => {
-    return () => {
-      workspaceController.dispose();
-      layoutController.dispose();
-      settingsController.dispose();
-    };
-  }, [layoutController, settingsController, workspaceController]);
 
   const { bootstrapping, hasVault } = useStore(
     workspaceController,

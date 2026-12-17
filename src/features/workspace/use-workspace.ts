@@ -38,12 +38,16 @@ export function useLayoutController(): LayoutController {
 
 export function useWorkspaceSelector<U>(
   selector: (state: WorkspaceState) => U,
+  isEqual?: (a: U, b: U) => boolean,
 ): U {
   const controller = useWorkspaceController();
-  return useStore(controller, selector);
+  return useStore(controller, selector, isEqual);
 }
 
-export function useLayoutSelector<U>(selector: (state: LayoutState) => U): U {
+export function useLayoutSelector<U>(
+  selector: (state: LayoutState) => U,
+  isEqual?: (a: U, b: U) => boolean,
+): U {
   const controller = useLayoutController();
-  return useStore(controller, selector);
+  return useStore(controller, selector, isEqual);
 }

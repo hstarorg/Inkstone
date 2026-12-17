@@ -1,4 +1,4 @@
-import type { TreeNode } from "@/lib/vault";
+import type { FileNode, SearchHit, TreeNode } from "@/lib/vault";
 
 export function folderDisplayName(path: string): string {
   return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
@@ -68,4 +68,62 @@ export function countFolderDescendants(
   };
 
   return walk(nodes) ?? { notes: 0, folders: 0 };
+}
+
+function collectFileNodes(nodes: readonly TreeNode[], out: FileNode[]): void {
+  for (const node of nodes) {
+    if (node.kind === "file") {
+      out.push(node);
+    } else {
+      collectFileNodes(node.children, out);
+    }
+  }
+}
+
+export function buildRecentSearchHits(
+  nodes: readonly TreeNode[],
+  limit = 30,
+): SearchHit[] {
+  const files: FileNode[] = [];
+  collectFileNodes(nodes, files);
+  files.sort((a, b) => {
+    if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
+    const aPath = a.path.toLowerCase();
+    const bPath = b.path.toLowerCase();
+    return aPath < bPath ? -1 : aPath > bPath ? 1 : 0;
+  });
+
+  return files.slice(0, limit).map((file) => {
+    const slash = file.path.lastIndexOf("/");
+    return {
+      path: file.path,
+      displayName: file.displayName,
+      folder: slash === -1 ? "" : file.path.slice(0, slash),
+      matchKind: "recent",
+      snippetPrefix: "",
+      snippetMatch: "",
+      snippetSuffix: "",
+      mtimeMs: file.mtimeMs,
+    };
+  });
+}
+
+export function collectFolderPaths(
+  nodes: readonly TreeNode[],
+  out: string[] = [],
+): string[] {
+  for (const node of nodes) {
+    if (node.kind === "folder") {
+      out.push(node.path);
+      collectFolderPaths(node.children, out);
+    }
+  }
+  return out;
+}
+
+export function hasAnyVisibleExpandedFolder(
+  nodes: readonly TreeNode[],
+  isOpen: (path: string) => boolean,
+): boolean {
+  return nodes.some((node) => node.kind === "folder" && isOpen(node.path));
 }

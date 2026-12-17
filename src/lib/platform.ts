@@ -2,6 +2,10 @@ export const IS_MAC =
   typeof navigator !== "undefined" &&
   /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
 
+export const IS_WINDOWS =
+  typeof navigator !== "undefined" &&
+  /win/i.test(navigator.platform || navigator.userAgent);
+
 export const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -18,4 +22,17 @@ export function isPrimaryModifierEvent(
   return isMac
     ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
     : event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+}
+
+export function resolvePlatformKind(
+  platformString?: string,
+): "mac" | "windows" | "other" {
+  const raw =
+    platformString ??
+    (typeof navigator !== "undefined"
+      ? navigator.platform || navigator.userAgent
+      : "");
+  if (/mac|iphone|ipad|ipod/i.test(raw)) return "mac";
+  if (/win/i.test(raw)) return "windows";
+  return "other";
 }

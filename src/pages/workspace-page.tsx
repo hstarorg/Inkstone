@@ -24,7 +24,7 @@ import {
   useWorkspaceSelector,
 } from "@/features/workspace/use-workspace";
 import { useTrafficLightInset } from "@/hooks/use-platform-window";
-import { buildRecentSearchHits } from "@/lib/vault";
+import { buildRecentSearchHits } from "@/lib/tree-utils";
 
 export function WorkspacePage({
   toastMessage,

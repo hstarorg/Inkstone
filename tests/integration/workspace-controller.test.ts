@@ -207,7 +207,9 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
     onFsChanged: async (handler) => {
       fsListener = handler;
       return () => {
-        fsListener = null;
+        if (fsListener === handler) {
+          fsListener = null;
+        }
       };
     },
   };
@@ -453,6 +455,35 @@ describe("WorkspaceController & DocumentSaveCoordinator", () => {
     expect(ws.getState().vaultInfo?.path).toBe("/vaults/second");
     expect(ws.getState().activeTabPath).toBe("hello.md");
 
+    ws.dispose();
+  });
+
+  it("survives React StrictMode mount -> cleanup -> remount cycles and keeps fs watcher active", async () => {
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "README.md": "# StrictMode Initial\n",
+      },
+    });
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+    });
+
+    // Simulate React 19 StrictMode: first effect mounts and immediately runs cleanup before remounting.
+    const cleanupFirst = ws.start();
+    cleanupFirst();
+    const cleanupSecond = ws.start();
+
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/main");
+    expect(ws.getActiveDoc()?.rawMarkdown).toBe("# StrictMode Initial\n");
+
+    // External fs change after StrictMode remount must still live-reload the open tab.
+    fake.externalWrite("/vaults/main", "README.md", "# StrictMode Reloaded\n");
+    await vi.waitFor(() =>
+      expect(ws.getActiveDoc()?.rawMarkdown).toBe("# StrictMode Reloaded\n"),
+    );
+
+    cleanupSecond();
     ws.dispose();
   });
 });

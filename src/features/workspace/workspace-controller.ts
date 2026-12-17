@@ -78,7 +78,8 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   #openDocGen = 0;
   #draftTabSeq = 0;
   #vaultHydrating = false;
-  #started = false;
+  #bootstrappedOnce = false;
+  #activeSessionGen = 0;
   #disposed = false;
   #unlistenFsChanged: (() => void) | null = null;
 
@@ -134,15 +135,27 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     return this.getStartupMetrics();
   };
 
-  start = (): void => {
-    if (this.#started) return;
-    this.#started = true;
-    void this.#subscribeFsChanges();
-    void this.bootstrap();
+  start = (): (() => void) => {
+    this.#disposed = false;
+    const sessionGen = ++this.#activeSessionGen;
+    void this.#subscribeFsChanges(sessionGen);
+
+    if (!this.#bootstrappedOnce || this.getState().bootstrapping) {
+      this.#bootstrappedOnce = true;
+      void this.bootstrap();
+    }
+
+    return () => {
+      if (this.#activeSessionGen !== sessionGen) return;
+      this.#activeSessionGen += 1;
+      this.#unlistenFsChanged?.();
+      this.#unlistenFsChanged = null;
+    };
   };
 
   dispose = (): void => {
     this.#disposed = true;
+    this.#activeSessionGen += 1;
     this.#saves.cancel();
     this.#unlistenFsChanged?.();
     this.#unlistenFsChanged = null;
@@ -1062,10 +1075,14 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     }
   };
 
-  async #subscribeFsChanges(): Promise<void> {
+  async #subscribeFsChanges(sessionGen: number): Promise<void> {
+    this.#unlistenFsChanged?.();
+    this.#unlistenFsChanged = null;
     try {
-      const fn = await this.#vault.onFsChanged(this.handleFsChanged);
-      if (this.#disposed) {
+      const fn = await this.#vault.onFsChanged((event) =>
+        this.handleFsChanged(event),
+      );
+      if (this.#disposed || this.#activeSessionGen !== sessionGen) {
         fn();
       } else {
         this.#unlistenFsChanged = fn;

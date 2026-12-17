@@ -18,17 +18,16 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import type { InlineCreateTarget } from "@/features/workspace/workspace-types";
+import { resolvePlatformKind } from "@/lib/platform";
 import {
   collectFolderPaths,
   hasAnyVisibleExpandedFolder,
-  type TreeNode,
-} from "@/lib/vault";
+} from "@/lib/tree-utils";
+import { cn } from "@/lib/utils";
+import type { TreeNode } from "@/lib/vault";
 
-export interface InlineCreateState {
-  parentDir: string;
-  kind: "file" | "folder";
-}
+export type InlineCreateState = InlineCreateTarget;
 
 export interface FileTreeHandle {
   expandAll: () => void;
@@ -58,9 +57,9 @@ function revealLabelKey():
   | "fileTree.revealInFinder"
   | "fileTree.revealInExplorer"
   | "fileTree.revealInFileManager" {
-  const platform = navigator.platform || "";
-  if (/Mac/i.test(platform)) return "fileTree.revealInFinder";
-  if (/Win/i.test(platform)) return "fileTree.revealInExplorer";
+  const kind = resolvePlatformKind();
+  if (kind === "mac") return "fileTree.revealInFinder";
+  if (kind === "windows") return "fileTree.revealInExplorer";
   return "fileTree.revealInFileManager";
 }
 

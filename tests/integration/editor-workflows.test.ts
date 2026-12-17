@@ -16,7 +16,7 @@ import {
 } from "@/components/md-editor/markdown-code";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
-import { buildSourceCodeDecorations } from "@/components/source-editor";
+import { buildSourceCodeDecorations } from "@/components/source-code-decorations";
 import { applyCjkSpacingToDoc, spaceCjkLatin } from "@/lib/cjk-spacing";
 import {
   parseMarkdownBody,

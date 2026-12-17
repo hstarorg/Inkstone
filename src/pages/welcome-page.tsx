@@ -2,7 +2,6 @@ import { useTranslation } from "react-i18next";
 import { FolderOpen, Settings } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
 import { Button } from "@/components/ui/button";
-import { HEADER_ICON_BTN_CLASS } from "@/features/editor-pane/workspace-header";
 import { useSettingsController } from "@/features/settings/use-settings";
 import {
   useWorkspaceController,
@@ -10,6 +9,9 @@ import {
 } from "@/features/workspace/use-workspace";
 import { formatModShortcut, IS_MAC_OVERLAY } from "@/lib/platform";
 import { folderDisplayName } from "@/lib/tree-utils";
+
+const WELCOME_ICON_BTN_CLASS =
+  "size-7 shrink-0 text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]";
 
 export function WelcomePage() {
   const { t } = useTranslation();
@@ -37,7 +39,7 @@ export function WelcomePage() {
           <Button
             variant="ghost"
             size="icon"
-            className={HEADER_ICON_BTN_CLASS}
+            className={WELCOME_ICON_BTN_CLASS}
             aria-label={t("app.preferences")}
             onClick={() => settings.setSettingsOpen(true)}
           >

@@ -2,15 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { DeleteEntryTarget } from "@/features/workspace/workspace-types";
 
-export interface DeleteTarget {
-  path: string;
-  displayName: string;
-  isFolder: boolean;
-  nestedNoteCount: number;
-  nestedFolderCount: number;
-  hasUnsavedChanges: boolean;
-}
+export type DeleteTarget = DeleteEntryTarget;
 
 export function DeleteConfirmDialog({
   target,

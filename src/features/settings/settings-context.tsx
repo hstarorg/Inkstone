@@ -20,7 +20,7 @@ export function SettingsProvider({
   }, [getInstallSafetyGate]);
 
   useEffect(() => {
-    controller.start();
+    return controller.start();
   }, [controller]);
 
   const installUpdate = useCallback(() => {

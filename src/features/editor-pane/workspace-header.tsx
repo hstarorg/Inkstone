@@ -24,8 +24,42 @@ import { isDraftTabId } from "@/lib/tabs";
 import { noteDisplayName } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 
-export const HEADER_ICON_BTN_CLASS =
+const ICON_BTN_CLASS =
   "size-7 shrink-0 text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]";
+
+interface HeaderSlice {
+  vaultName: string;
+  tabMeta: readonly { path: string; dirty: boolean; conflict: boolean }[];
+  activeTabPath: string | null;
+  hasActiveDoc: boolean;
+  viewMode: "edit" | "source";
+  noteLocked: boolean;
+}
+
+function isHeaderSliceEqual(a: HeaderSlice, b: HeaderSlice): boolean {
+  if (
+    a.vaultName !== b.vaultName ||
+    a.activeTabPath !== b.activeTabPath ||
+    a.hasActiveDoc !== b.hasActiveDoc ||
+    a.viewMode !== b.viewMode ||
+    a.noteLocked !== b.noteLocked ||
+    a.tabMeta.length !== b.tabMeta.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.tabMeta.length; i += 1) {
+    const left = a.tabMeta[i];
+    const right = b.tabMeta[i];
+    if (
+      left.path !== right.path ||
+      left.dirty !== right.dirty ||
+      left.conflict !== right.conflict
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function WorkspaceHeader({
   hasTrafficLightInset,
@@ -43,43 +77,50 @@ export function WorkspaceHeader({
   const workspace = useWorkspaceController();
   const {
     vaultName,
-    tabOrder,
-    tabs,
+    tabMeta,
     activeTabPath,
     hasActiveDoc,
     viewMode,
     noteLocked,
-  } = useWorkspaceSelector((s) => ({
-    vaultName: s.vaultInfo?.name ?? "",
-    tabOrder: s.tabOrder,
-    tabs: s.tabs,
-    activeTabPath: s.activeTabPath,
-    hasActiveDoc: Boolean(s.activeTabPath && s.tabs[s.activeTabPath]),
-    viewMode: s.viewMode,
-    noteLocked: s.noteLocked,
-  }));
+  } = useWorkspaceSelector(
+    (s): HeaderSlice => ({
+      vaultName: s.vaultInfo?.name ?? "",
+      tabMeta: s.tabOrder.map((path) => {
+        const tab = s.tabs[path];
+        return {
+          path,
+          dirty: tab?.dirty ?? false,
+          conflict: tab?.conflict ?? false,
+        };
+      }),
+      activeTabPath: s.activeTabPath,
+      hasActiveDoc: Boolean(s.activeTabPath && s.tabs[s.activeTabPath]),
+      viewMode: s.viewMode,
+      noteLocked: s.noteLocked,
+    }),
+    isHeaderSliceEqual,
+  );
 
   const tabBarItems: TabBarItem[] = useMemo(
     () =>
-      tabOrder.map((path) => {
-        if (isDraftTabId(path)) {
+      tabMeta.map((item) => {
+        if (isDraftTabId(item.path)) {
           return {
-            path,
+            path: item.path,
             displayName: t("tabs.newTab"),
             dirty: false,
             conflict: false,
             isDraft: true,
           };
         }
-        const tab = tabs[path];
         return {
-          path,
-          displayName: noteDisplayName(path),
-          dirty: tab?.dirty ?? false,
-          conflict: tab?.conflict ?? false,
+          path: item.path,
+          displayName: noteDisplayName(item.path),
+          dirty: item.dirty,
+          conflict: item.conflict,
         };
       }),
-    [t, tabOrder, tabs],
+    [t, tabMeta],
   );
 
   if (zenMode) return null;
@@ -102,7 +143,7 @@ export function WorkspaceHeader({
           <Button
             variant="ghost"
             size="icon"
-            className={cn("relative z-20", HEADER_ICON_BTN_CLASS)}
+            className={cn("relative z-20", ICON_BTN_CLASS)}
             aria-label={t("app.toggleSidebar")}
             onClick={layout.toggleSidebar}
           >
@@ -131,7 +172,7 @@ export function WorkspaceHeader({
               <Button
                 variant="ghost"
                 size="icon"
-                className={HEADER_ICON_BTN_CLASS}
+                className={ICON_BTN_CLASS}
                 aria-label={t("tabs.newTabTooltip")}
                 onClick={() => void workspace.openNewBlankTab()}
               >
@@ -237,7 +278,7 @@ export function WorkspaceHeader({
               <Button
                 variant="ghost"
                 size="icon"
-                className={HEADER_ICON_BTN_CLASS}
+                className={ICON_BTN_CLASS}
                 aria-label={t("app.expandEditor")}
                 onClick={layout.toggleZenMode}
               >

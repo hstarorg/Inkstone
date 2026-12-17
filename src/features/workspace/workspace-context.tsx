@@ -13,7 +13,7 @@ export function WorkspaceProvider({
   children: ReactNode;
 }) {
   useEffect(() => {
-    workspace.start();
+    return workspace.start();
   }, [workspace]);
 
   return (

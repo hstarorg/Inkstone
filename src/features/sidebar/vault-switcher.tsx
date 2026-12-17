@@ -2,20 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronUp, FolderOpen, FolderSearch } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
+import { resolvePlatformKind } from "@/lib/platform";
+import { folderDisplayName } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 import type { VaultInfo } from "@/lib/vault";
-
-function folderName(path: string): string {
-  return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
-}
 
 function revealFolderKey():
   | "vault.revealInFinder"
   | "vault.revealInExplorer"
   | "vault.revealInFileManager" {
-  const platform = navigator.platform || "";
-  if (/Mac/i.test(platform)) return "vault.revealInFinder";
-  if (/Win/i.test(platform)) return "vault.revealInExplorer";
+  const kind = resolvePlatformKind();
+  if (kind === "mac") return "vault.revealInFinder";
+  if (kind === "windows") return "vault.revealInExplorer";
   return "vault.revealInFileManager";
 }
 
@@ -113,7 +111,7 @@ export function VaultSwitcher({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium text-foreground">
-                      {folderName(path)}
+                      {folderDisplayName(path)}
                     </span>
                     <span className="block truncate text-[10px] text-muted-foreground">
                       {path}

@@ -79,6 +79,9 @@ function defaultObserveSystemDark(
 
 export class SettingsController extends ExternalStore<SettingsState> {
   readonly #storage?: Pick<Storage, "getItem" | "setItem">;
+  readonly #observeSystemDark: (
+    onChange: (systemDark: boolean) => void,
+  ) => () => void;
   readonly #applyTypography: (prefs: EditorPreferences) => void;
   readonly #applyTheme: (preset: ThemePreset) => void;
   readonly #syncNativeWindowTheme: (
@@ -92,7 +95,8 @@ export class SettingsController extends ExternalStore<SettingsState> {
   #unlistenSystemDark: (() => void) | null = null;
   #unlistenUpdater: (() => void) | null = null;
   #startupUpdateTimer: ReturnType<typeof setTimeout> | null = null;
-  #started = false;
+  #active = false;
+  #startupCheckedOnce = false;
 
   constructor(deps: SettingsControllerDeps = {}) {
     const storage = deps.storage;
@@ -152,37 +156,26 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.#ownsUpdater = !deps.updater;
     this.#startupCheckDelayMs =
       deps.startupCheckDelayMs === undefined ? 3000 : deps.startupCheckDelayMs;
-
-    this.#unlistenUpdater = this.#updater.subscribe((updaterState) => {
-      this.setState({ updater: updaterState });
-    });
-
-    const observeSystemDark =
+    this.#observeSystemDark =
       deps.observeSystemDark ?? defaultObserveSystemDark;
-    this.#unlistenSystemDark = observeSystemDark((nextDark) => {
-      this.setSystemDark(nextDark);
-    });
+
+    this.#attachSubscriptions();
   }
 
-  start = (): void => {
-    if (this.#started) return;
-    this.#started = true;
-
-    const { preferences, activeTheme, themePreference } = this.getState();
-    this.#applyTypography(preferences);
-    this.#persistPreferences(preferences);
-    this.#applyAndSyncTheme(activeTheme, themePreference);
-
-    void this.#updater.loadCapability();
-    if (this.#startupCheckDelayMs !== null) {
-      this.#startupUpdateTimer = setTimeout(() => {
-        this.#startupUpdateTimer = null;
-        void this.#updater.checkForUpdates({ silent: true });
-      }, this.#startupCheckDelayMs);
+  #attachSubscriptions(): void {
+    if (!this.#unlistenUpdater) {
+      this.#unlistenUpdater = this.#updater.subscribe((updaterState) => {
+        this.setState({ updater: updaterState });
+      });
     }
-  };
+    if (!this.#unlistenSystemDark) {
+      this.#unlistenSystemDark = this.#observeSystemDark((nextDark) => {
+        this.setSystemDark(nextDark);
+      });
+    }
+  }
 
-  dispose = (): void => {
+  #detachSubscriptions(): void {
     if (this.#startupUpdateTimer) {
       clearTimeout(this.#startupUpdateTimer);
       this.#startupUpdateTimer = null;
@@ -191,6 +184,39 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.#unlistenSystemDark = null;
     this.#unlistenUpdater?.();
     this.#unlistenUpdater = null;
+  }
+
+  start = (): (() => void) => {
+    if (this.#active) {
+      return () => {};
+    }
+    this.#active = true;
+    this.#attachSubscriptions();
+
+    const { preferences, activeTheme, themePreference } = this.getState();
+    this.#applyTypography(preferences);
+    this.#persistPreferences(preferences);
+    this.#applyAndSyncTheme(activeTheme, themePreference);
+
+    void this.#updater.loadCapability();
+    if (!this.#startupCheckedOnce && this.#startupCheckDelayMs !== null) {
+      this.#startupUpdateTimer = setTimeout(() => {
+        this.#startupUpdateTimer = null;
+        this.#startupCheckedOnce = true;
+        void this.#updater.checkForUpdates({ silent: true });
+      }, this.#startupCheckDelayMs);
+    }
+
+    return () => {
+      if (!this.#active) return;
+      this.#active = false;
+      this.#detachSubscriptions();
+    };
+  };
+
+  dispose = (): void => {
+    this.#active = false;
+    this.#detachSubscriptions();
     if (this.#ownsUpdater) {
       this.#updater.dispose();
     }

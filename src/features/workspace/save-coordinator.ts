@@ -66,6 +66,29 @@ export class DocumentSaveCoordinator {
         this.#editSeq.set(rewrite(key), seq);
       }
     }
+
+    for (const [key, entry] of Array.from(this.#pendingSaves.entries())) {
+      if (matches(key)) {
+        const nextPath = rewrite(key);
+        this.#pendingSaves.delete(key);
+        if (entry.timer !== null) {
+          clearTimeout(entry.timer);
+          const nextTimer = setTimeout(() => {
+            void this.flush(nextPath);
+          }, this.#debounceMs);
+          this.#pendingSaves.set(nextPath, {
+            ...entry,
+            path: nextPath,
+            timer: nextTimer,
+          });
+        } else {
+          this.#pendingSaves.set(nextPath, {
+            ...entry,
+            path: nextPath,
+          });
+        }
+      }
+    }
   }
 
   hasPendingOrInFlight(): boolean {

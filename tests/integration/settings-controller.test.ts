@@ -156,4 +156,37 @@ describe("SettingsController", () => {
       vi.useRealTimers();
     }
   });
+
+  it("survives React StrictMode effect mount -> cleanup -> remount cycles without losing subscriptions", () => {
+    let systemDarkCallback: ((dark: boolean) => void) | null = null;
+    const { updater } = createFakeUpdater();
+    const controller = new SettingsController({
+      storage: createMemoryStorage(),
+      getInitialSystemDark: () => false,
+      observeSystemDark: (cb) => {
+        systemDarkCallback = cb;
+        return () => {
+          systemDarkCallback = null;
+        };
+      },
+      applyTypography: () => {},
+      applyTheme: () => {},
+      syncNativeWindowTheme: async () => {},
+      updater,
+      startupCheckDelayMs: null,
+    });
+
+    const stopFirstMount = controller.start();
+    expect(systemDarkCallback).not.toBeNull();
+    stopFirstMount();
+    expect(systemDarkCallback).toBeNull();
+
+    const stopSecondMount = controller.start();
+    expect(systemDarkCallback).not.toBeNull();
+    systemDarkCallback!(true);
+    expect(controller.getState().activeTheme.id).toBe("slate");
+
+    stopSecondMount();
+    controller.dispose();
+  });
 });
