@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -257,6 +257,7 @@ export function SettingsModal({
   const { t, i18n } = useTranslation();
   const [activeSection, setActiveSection] =
     useState<SettingsSectionId>("general");
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -298,7 +299,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-6 backdrop-blur-[1px]"
+      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6"
       onMouseDown={onClose}
     >
       <div
@@ -320,36 +321,66 @@ export function SettingsModal({
               role="tablist"
               aria-orientation="vertical"
               aria-label={t("settings.title")}
-              className="space-y-1"
+              className="flex flex-col gap-0.5"
             >
-              {SETTINGS_SECTIONS.map((section) => {
+              {SETTINGS_SECTIONS.map((section, index) => {
                 const Icon = section.icon;
                 const selected = activeSection === section.id;
                 return (
                   <button
                     key={section.id}
+                    ref={(el) => {
+                      tabRefs.current[index] = el;
+                    }}
                     type="button"
                     role="tab"
+                    tabIndex={selected ? 0 : -1}
                     aria-selected={selected}
+                    onPointerDown={(event) => {
+                      if (event.button === 0) {
+                        setActiveSection(section.id);
+                      }
+                    }}
                     onClick={() => setActiveSection(section.id)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === "ArrowDown" ||
+                        event.key === "ArrowRight"
+                      ) {
+                        event.preventDefault();
+                        const next = (index + 1) % SETTINGS_SECTIONS.length;
+                        tabRefs.current[next]?.focus();
+                        setActiveSection(SETTINGS_SECTIONS[next].id);
+                      } else if (
+                        event.key === "ArrowUp" ||
+                        event.key === "ArrowLeft"
+                      ) {
+                        event.preventDefault();
+                        const prev =
+                          (index - 1 + SETTINGS_SECTIONS.length) %
+                          SETTINGS_SECTIONS.length;
+                        tabRefs.current[prev]?.focus();
+                        setActiveSection(SETTINGS_SECTIONS[prev].id);
+                      }
+                    }}
                     className={cn(
-                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
+                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
                       selected
                         ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground shadow-2xs"
-                        : "text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
+                        : "text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80",
                     )}
                   >
                     <Icon
                       className={cn(
-                        "size-4 shrink-0",
+                        "pointer-events-none size-4 shrink-0",
                         selected ? "text-primary" : "text-muted-foreground",
                       )}
                     />
-                    <span className="min-w-0 flex-1 truncate">
+                    <span className="pointer-events-none min-w-0 flex-1 truncate">
                       {t(section.labelKey)}
                     </span>
                     {section.id === "updates" && hasUpdateBadge && (
-                      <span className="size-2 shrink-0 rounded-full bg-primary" />
+                      <span className="pointer-events-none size-2 shrink-0 rounded-full bg-primary" />
                     )}
                   </button>
                 );
