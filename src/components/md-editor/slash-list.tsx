@@ -71,11 +71,12 @@ export const SlashList = forwardRef<SlashListRef, SlashListProps>(
     }
 
     return (
-      <div className="max-h-72 w-48 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
+      <div className="max-h-72 w-48 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md select-none">
         {items.map((item, index) => (
           <button
             key={item.key}
             type="button"
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => command(item)}
             onMouseEnter={() => setSelected(index)}
             className={cn(
@@ -83,8 +84,10 @@ export const SlashList = forwardRef<SlashListRef, SlashListProps>(
               index === selected && "bg-accent text-accent-foreground",
             )}
           >
-            <item.icon className="size-4 shrink-0" />
-            {t(`editor.slashMenu.${item.key}`)}
+            <item.icon className="pointer-events-none size-4 shrink-0" />
+            <span className="pointer-events-none">
+              {t(`editor.slashMenu.${item.key}`)}
+            </span>
           </button>
         ))}
       </div>

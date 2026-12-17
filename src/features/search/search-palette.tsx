@@ -124,9 +124,17 @@ export function SearchPalette({
                   itemRefs.current[index] = el;
                 }}
                 type="button"
-                onClick={(event) =>
-                  openHit(hit, event.metaKey || event.ctrlKey)
-                }
+                onPointerDown={(event) => {
+                  if (event.button === 0) {
+                    event.preventDefault();
+                    openHit(hit, event.metaKey || event.ctrlKey);
+                  }
+                }}
+                onClick={(event) => {
+                  if (event.detail === 0) {
+                    openHit(hit, event.metaKey || event.ctrlKey);
+                  }
+                }}
                 onMouseDown={(event) => {
                   if (event.button === 1) {
                     event.preventDefault();
@@ -144,8 +152,8 @@ export function SearchPalette({
                   index === selected && "bg-accent text-accent-foreground",
                 )}
               >
-                <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1">
+                <FileText className="pointer-events-none mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <span className="pointer-events-none min-w-0 flex-1">
                   <span className="flex items-baseline gap-2">
                     <span className="truncate text-sm font-medium">
                       {hit.displayName}

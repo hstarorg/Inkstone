@@ -80,7 +80,19 @@ export function TabBar({
               role="tab"
               tabIndex={tab.active ? 0 : -1}
               aria-selected={tab.active}
-              onClick={() => onSelect(tab.path)}
+              onPointerDown={(event) => {
+                if (
+                  event.button === 0 &&
+                  !(event.target as HTMLElement).closest("button")
+                ) {
+                  onSelect(tab.path);
+                }
+              }}
+              onClick={(event) => {
+                if (!(event.target as HTMLElement).closest("button")) {
+                  onSelect(tab.path);
+                }
+              }}
               onMouseDown={(event) => {
                 if (event.button === 1) {
                   event.preventDefault();
@@ -158,7 +170,7 @@ export function TabBar({
                 </>
               )}
 
-              <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+              <div className="pointer-events-none flex min-w-0 flex-1 items-baseline gap-1.5">
                 <span className="truncate">{tab.displayName}</span>
                 {tab.folderLabel && (
                   <span className="truncate text-[10px] font-normal text-muted-foreground/75">
@@ -169,7 +181,7 @@ export function TabBar({
 
               {tab.conflict && (
                 <AlertTriangle
-                  className="size-3 shrink-0 text-amber-500"
+                  className="pointer-events-none size-3 shrink-0 text-amber-500"
                   aria-label={t("tabs.externalConflict")}
                 />
               )}
@@ -177,6 +189,9 @@ export function TabBar({
               <button
                 type="button"
                 aria-label={t("tabs.closeTab", { name: tab.displayName })}
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                }}
                 onClick={(event) => {
                   event.stopPropagation();
                   onClose(tab.path);

@@ -72,7 +72,7 @@ export function DeleteConfirmDialog({
 
   return (
     <div
-      className="print-hide fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[1px]"
+      className="print-hide fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4"
       onMouseDown={() => {
         if (!deleting) onCancel();
       }}

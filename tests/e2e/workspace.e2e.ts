@@ -979,6 +979,35 @@ describe("Inkstone native desktop E2E workflows", () => {
       '[role="menuitem"]*=Open in new tab',
     );
     await openNewTabItem.waitForDisplayed();
+
+    const fileMenuAudit = await browser.execute(() => {
+      const menu = document.querySelector('[role="menu"]');
+      if (!menu) return null;
+      const items = Array.from(menu.querySelectorAll('[role="menuitem"]')).map(
+        (el) => el.textContent?.trim() ?? "",
+      );
+      const children = Array.from(menu.children);
+      let hasAdjacentSeparators = false;
+      for (let i = 0; i < children.length - 1; i += 1) {
+        const curIsSep = children[i].getAttribute("role") !== "menuitem";
+        const nextIsSep = children[i + 1].getAttribute("role") !== "menuitem";
+        if (curIsSep && nextIsSep) {
+          hasAdjacentSeparators = true;
+        }
+      }
+      return {
+        items,
+        uniqueCount: new Set(items).size,
+        hasAdjacentSeparators,
+        portaledToBody: menu.parentElement === document.body,
+      };
+    });
+    expect(fileMenuAudit).not.toBeNull();
+    expect(fileMenuAudit!.items.length).toBe(5);
+    expect(fileMenuAudit!.uniqueCount).toBe(fileMenuAudit!.items.length);
+    expect(fileMenuAudit!.hasAdjacentSeparators).toBe(false);
+    expect(fileMenuAudit!.portaledToBody).toBe(true);
+
     await openNewTabItem.click();
     await $("h1*=Live External Reload").waitForDisplayed();
 
