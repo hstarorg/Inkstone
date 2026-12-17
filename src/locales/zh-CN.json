@@ -54,6 +54,8 @@
     "unlockNoteTooltip": "解除只读锁定",
     "locked": "已锁定",
     "unlocked": "锁定",
+    "versionHistory": "版本历史",
+    "recoverDeletedNotes": "恢复已删笔记",
     "toggleOutline": "切换大纲",
     "expandEditor": "展开编辑区",
     "preferences": "偏好设置",
@@ -187,6 +189,48 @@
       "collapsibleCodeBlocksDesc": "允许在原地折叠较长的代码块",
       "preserveUntouchedBlocks": "最小 Diff 保留",
       "preserveUntouchedBlocksDesc": "原样保留未编辑的段落，保持 Git 变更干净"
+    },
+    "backup": {
+      "section": "备份",
+      "statusHeading": "整库备份归档 (.zip)",
+      "noVaultOpen": "请先打开一个知识库文件夹以创建备份。",
+      "neverBackedUp": "当前文件夹尚未创建备份。",
+      "lastBackupMeta": "最近备份：{{time}} · {{size}}（已保留 {{count}} 份）",
+      "backingUp": "正在打包备份…",
+      "backUpNow": "立即备份",
+      "openFolder": "打开目录",
+      "completedToast": "备份已保存（{{size}}）",
+      "locationLabel": "备份存放目录",
+      "defaultLocationHint": "默认应用数据目录（独立存放于知识库外部）",
+      "customLocationHint": "自定义外部目录（按知识库名称分目录存放）",
+      "changeFolder": "更改…",
+      "useDefaultFolder": "恢复默认",
+      "autoSchedule": "自动备份频率",
+      "intervals": {
+        "off": "关闭",
+        "hourly": "每小时",
+        "every_6_hours": "每 6 小时",
+        "daily": "每天"
+      },
+      "retentionCount": "最多保留份数",
+      "retentionOption": "{{count}} 份",
+      "runtimeReminder": "自动备份仅在 Inkstone 运行期间按周期执行（若到期时未打开软件，将在下次打开或退出知识库时自动补备）；内容无变化时自动跳过，不会驻留任何系统后台服务。",
+      "excludesHeading": "排除的文件与目录",
+      "excludesDesc": "每行填写一条目录/文件名、*.ext 通配符或相对路径前缀。临时文件（*.inkstone-tmp*）与越界符号链接始终强制排除。",
+      "restoreDefaultExcludes": "恢复默认规则",
+      "excludesAriaLabel": "备份排除规则",
+      "historyStorageHeading": "单文档本地版本历史",
+      "historyStorageMeta": "共 {{notes}} 篇笔记、{{snapshots}} 条快照 · 占用 {{size}}",
+      "historyStorageEmpty": "当前文件夹暂无本地历史快照。",
+      "clearHistory": "清理历史",
+      "confirmClearHistory": "确定清理当前文件夹的全部本地版本历史快照吗？磁盘上的 Markdown 原文件不会受任何影响。",
+      "historyClearedToast": "已清理本地版本历史",
+      "errors": {
+        "noActiveVault": "请先打开一个知识库文件夹再执行手动备份。",
+        "conflictBeforeBackup": "请先解决外部文档冲突后再创建备份。",
+        "saveBeforeBackupFailed": "备份前无法保存所有打开的笔记，请先处理保存错误后重试。",
+        "directoryInsideVault": "备份存放目录不能选在当前打开的知识库文件夹内部。"
+      }
     },
     "updates": {
       "section": "更新",
@@ -333,6 +377,48 @@
       "htmlComment": "HTML 注释（原样保留）",
       "rawMarkdown": "原始 Markdown / HTML",
       "editRaw": "编辑源码"
+    }
+  },
+  "history": {
+    "title": "版本历史",
+    "closeAriaLabel": "关闭版本历史",
+    "tabs": {
+      "document": "当前笔记",
+      "deleted": "已删笔记"
+    },
+    "saveSnapshot": "保存快照",
+    "savingSnapshot": "保存中…",
+    "snapshotSavedToast": "历史快照已保存",
+    "restoredToast": "已恢复“{{name}}”",
+    "noActiveNote": "当前未打开笔记，可切换至“已删笔记”找回已移除的文件。",
+    "emptySnapshots": "当前笔记暂无历史快照。",
+    "loading": "正在加载历史…",
+    "modes": {
+      "diff": "差异对比",
+      "preview": "该版原文"
+    },
+    "restoreVersion": "恢复到此版本",
+    "restoring": "恢复中…",
+    "identicalContent": "此快照与当前笔记内容完全一致。",
+    "lineEndingChangedOnly": "仅行尾换行符不同（LF ↔ CRLF）。",
+    "sources": {
+      "baseline": "初始基线",
+      "auto_save": "自动保存",
+      "manual": "手动快照",
+      "before_external": "外部修改前",
+      "external": "外部修改",
+      "before_restore": "恢复前备份",
+      "restored": "已恢复"
+    },
+    "deleted": {
+      "searchPlaceholder": "搜索已删除或外部改名的历史笔记…",
+      "empty": "本地历史中没有找到已删除的笔记。",
+      "snapshotCountOne": "1 个快照",
+      "snapshotCountMany": "{{count}} 个快照",
+      "restoreNote": "恢复笔记"
+    },
+    "errors": {
+      "conflictBeforeRestore": "请先解决外部文档冲突，再恢复历史版本。"
     }
   }
 }

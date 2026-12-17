@@ -2,7 +2,10 @@ import { useTranslation } from "react-i18next";
 import { FolderOpen, Settings } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
 import { Button } from "@/components/ui/button";
-import { useSettingsController } from "@/features/settings/use-settings";
+import {
+  useSettingsController,
+  useSettingsSelector,
+} from "@/features/settings/use-settings";
 import {
   useWorkspaceController,
   useWorkspaceSelector,
@@ -16,6 +19,9 @@ const WELCOME_ICON_BTN_CLASS =
 export function WelcomePage() {
   const { t } = useTranslation();
   const settings = useSettingsController();
+  const hasAvailableUpdate = useSettingsSelector((s) =>
+    Boolean(s.updater.status === "available" && s.updater.available),
+  );
   const workspace = useWorkspaceController();
   const { recentVaults, error } = useWorkspaceSelector((s) => ({
     recentVaults: s.recentVaults,
@@ -39,11 +45,16 @@ export function WelcomePage() {
           <Button
             variant="ghost"
             size="icon"
-            className={WELCOME_ICON_BTN_CLASS}
+            className={`relative ${WELCOME_ICON_BTN_CLASS}`}
             aria-label={t("app.preferences")}
-            onClick={() => settings.setSettingsOpen(true)}
+            onClick={() =>
+              settings.openSettings(hasAvailableUpdate ? "updates" : "general")
+            }
           >
             <Settings className="size-4" />
+            {hasAvailableUpdate && (
+              <span className="pointer-events-none absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-background" />
+            )}
           </Button>
         </ActionTooltip>
       </div>

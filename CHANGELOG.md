@@ -6,6 +6,26 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ---
 
+## [Unreleased]
+
+### 新增 · Added
+
+- **零依赖本地版本历史与行内词级 Diff 时光机（R6）**：在不依赖 Git 且不在 Vault 内生成任何隐藏文件的前提下，于系统应用数据目录维护内容寻址快照（保留原始字节与 LF/CRLF 行尾、5 分钟窗口合并采样、单篇 50 条上限自动回收）；支持三层抗改名追踪（Vault 根目录 `inode`/`FileID` + 内容指纹识别搬家、应用内重命名联动、外部单文件改名按 SHA-256 自动认亲）、外部程序 / AI 改盘前自动留存旧版、顶栏双栏时光机弹窗（来源徽标、`+N / -M` 红绿词级高亮 Diff 与原文预览切换、手动保存快照、一键无损回滚）、已删历史笔记全局检索恢复，以及偏好设置历史空间统计与一键清理。
+  **Zero-dependency local version history & word-level Diff time machine (R6)**: Added zero-intrusion content-addressed snapshots in the OS app data directory (preserving raw bytes and LF/CRLF line endings with 5-minute autosave coalescing and a 50-snapshot cap), three-tier rename resilience (Vault root `inode`/`FileID` + content-fingerprint rebinding, in-app rename migration, and external file SHA-256 reconciliation), automatic pre-change capture before external/AI disk edits, a two-pane History dialog (source badges, `+N / -M` inline word-highlighted red/green Diff & raw preview toggle, manual snapshots, one-click restore), deleted-note search & recovery, and Preferences storage cleanup.
+- **整库标准 `.zip` 打包备份与自动归档（R6.5）**：基于纯 Rust 无 C 依赖生成标准 `<VaultName>-YYYYMMDD-HHmmss.zip` 归档（零私有后缀、零 Vault 目录侵入）；支持手动「立即备份」、运行期自动周期备份（默认每天，含打开知识库到期补跑与切库/退出变更收尾）、待打包文件清单指纹去重（无变更自动跳过）、保留最近 `N` 份自动回收、自定义外部备份目录（强制拦截选在当前 Vault 内部的路径），以及带 18 条出厂默认规则的可编辑排除列表。
+  **Standard `.zip` vault backup & auto-archiving (R6.5)**: Added pure-Rust zero-intrusion `<VaultName>-YYYYMMDD-HHmmss.zip` vault archiving with manual "Back up now", runtime scheduled backups (default daily, with open catch-up and exit/switch finalization), manifest-hash deduplication (unchanged vaults skipped automatically), retention pruning, custom external backup folders (blocking paths inside the active vault), and configurable exclusion rules with sensible defaults.
+- **双栏分类桌面偏好设置弹窗**：将偏好设置重构为左侧分类导航 + 右侧详情面板的双栏桌面对话框，集中收纳通用与纸墨主题、排版、写作、代码块与 Markdown、备份以及更新六大分区。
+  **Two-pane categorized Preferences dialog**: Redesigned Preferences into a two-pane desktop dialog organizing General & Theme, Typography, Writing, Code & Markdown, Backup, and Updates.
+
+### 优化与调整 · Changed
+
+- **侧栏悬浮更新卡片与状态徽标**：将版本更新提示从顶部横幅迁移至侧栏底部悬浮卡片，并在顶栏设置图标提供更新圆点直达「更新」分区。
+  **Sidebar update card & gear badge**: Relocated the update notification to a non-intrusive floating card in the sidebar and routed the settings badge directly to the Updates section.
+- **前端模块化架构重构**：抽离 `ExternalStore`、`WorkspaceController`、`DocumentSaveCoordinator`、`LayoutController` 与 `SettingsController`，将页面与特性组件分层解耦，并增强打字机专注模式的嵌套块聚焦与键盘滚动门控。
+  **Modular controller architecture & focus mode polish**: Extracted dedicated external-store controllers (`WorkspaceController`, `DocumentSaveCoordinator`, `LayoutController`, `SettingsController`) and refined typewriter focus scrolling and nested-block highlighting.
+
+---
+
 ## [0.0.4] - 2026-12-17
 
 ### 新增 · Added

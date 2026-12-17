@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronUp, FolderOpen, FolderSearch } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
@@ -15,6 +15,43 @@ function revealFolderKey():
   if (kind === "mac") return "vault.revealInFinder";
   if (kind === "windows") return "vault.revealInExplorer";
   return "vault.revealInFileManager";
+}
+
+function VaultMenuItem({
+  onSelect,
+  className,
+  children,
+}: {
+  onSelect: () => void;
+  className: string;
+  children: ReactNode;
+}) {
+  const handledOnPointerRef = useRef(false);
+
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        handledOnPointerRef.current = true;
+        onSelect();
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (handledOnPointerRef.current) {
+          handledOnPointerRef.current = false;
+          return;
+        }
+        onSelect();
+      }}
+      className={className}
+    >
+      {children}
+    </button>
+  );
 }
 
 export function VaultSwitcher({
@@ -36,7 +73,7 @@ export function VaultSwitcher({
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
+    const onPointerDown = (event: PointerEvent) => {
       if (!containerRef.current?.contains(event.target as Node)) {
         setOpen(false);
       }
@@ -44,10 +81,10 @@ export function VaultSwitcher({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
-    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
@@ -87,7 +124,7 @@ export function VaultSwitcher({
         <div
           role="menu"
           data-tauri-drag-region="false"
-          className="absolute bottom-10 left-0 z-50 w-64 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
+          className="absolute bottom-10 left-0 z-50 w-64 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl select-none"
         >
           <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
             {t("vault.recentFolders")}
@@ -96,20 +133,18 @@ export function VaultSwitcher({
             {recentVaults.map((path) => {
               const isCurrent = path === current.path;
               return (
-                <button
+                <VaultMenuItem
                   key={path}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
+                  onSelect={() => {
                     setOpen(false);
                     if (!isCurrent) onSwitchVault(path);
                   }}
-                  className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+                  className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent active:bg-accent/80"
                 >
-                  <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
+                  <span className="pointer-events-none mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
                     {isCurrent && <Check className="size-3.5 text-primary" />}
                   </span>
-                  <span className="min-w-0 flex-1">
+                  <span className="pointer-events-none min-w-0 flex-1">
                     <span className="block truncate font-medium text-foreground">
                       {folderDisplayName(path)}
                     </span>
@@ -117,35 +152,33 @@ export function VaultSwitcher({
                       {path}
                     </span>
                   </span>
-                </button>
+                </VaultMenuItem>
               );
             })}
           </div>
           <div className="my-1 h-px bg-border" />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
+          <VaultMenuItem
+            onSelect={() => {
               setOpen(false);
               onPickFolder();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent active:bg-accent/80"
           >
-            <FolderOpen className="size-3.5 text-muted-foreground" />
-            <span>{t("vault.openAnotherFolder")}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
+            <FolderOpen className="pointer-events-none size-3.5 text-muted-foreground" />
+            <span className="pointer-events-none">
+              {t("vault.openAnotherFolder")}
+            </span>
+          </VaultMenuItem>
+          <VaultMenuItem
+            onSelect={() => {
               setOpen(false);
               onRevealCurrent();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent active:bg-accent/80"
           >
-            <FolderSearch className="size-3.5 text-muted-foreground" />
-            <span>{t(revealFolderKey())}</span>
-          </button>
+            <FolderSearch className="pointer-events-none size-3.5 text-muted-foreground" />
+            <span className="pointer-events-none">{t(revealFolderKey())}</span>
+          </VaultMenuItem>
         </div>
       )}
     </div>

@@ -313,8 +313,19 @@
     @apply font-sans;
   }
   button:not(:disabled),
-  [role="button"]:not([aria-disabled="true"]) {
+  [role="button"]:not([aria-disabled="true"]),
+  [role="menuitem"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]) {
     cursor: pointer;
+    user-select: none;
+  }
+  button svg,
+  [role="button"] svg,
+  [role="menuitem"] svg,
+  [role="tab"] svg,
+  [role="switch"] svg {
+    pointer-events: none;
   }
   ::selection {
     background: var(--selection-bg);

@@ -1,3 +1,4 @@
+import type { HistoryModalTab } from "@/lib/history";
 import { ExternalStore } from "@/lib/store";
 import type { InlineCreateTarget } from "@/features/workspace/workspace-types";
 
@@ -13,6 +14,8 @@ export interface LayoutState {
   outlineOpen: boolean;
   zenMode: boolean;
   searchOpen: boolean;
+  historyOpen: boolean;
+  historyInitialTab: HistoryModalTab;
   anyFolderExpanded: boolean;
   inlineCreate: InlineCreateTarget | null;
 }
@@ -59,6 +62,8 @@ export class LayoutController extends ExternalStore<LayoutState> {
       outlineOpen: false,
       zenMode: false,
       searchOpen: false,
+      historyOpen: false,
+      historyInitialTab: "document",
       anyFolderExpanded: false,
       inlineCreate: null,
     });
@@ -130,6 +135,22 @@ export class LayoutController extends ExternalStore<LayoutState> {
 
   toggleSearchOpen = (): void => {
     this.setState({ searchOpen: !this.getState().searchOpen });
+  };
+
+  openHistory = (tab: HistoryModalTab = "document"): void => {
+    this.setState({ historyOpen: true, historyInitialTab: tab });
+  };
+
+  closeHistory = (): void => {
+    this.setState({ historyOpen: false });
+  };
+
+  toggleHistory = (defaultTab: HistoryModalTab = "document"): void => {
+    const currentlyOpen = this.getState().historyOpen;
+    this.setState({
+      historyOpen: !currentlyOpen,
+      ...(!currentlyOpen ? { historyInitialTab: defaultTab } : {}),
+    });
   };
 
   setAnyFolderExpanded = (expanded: boolean): void => {

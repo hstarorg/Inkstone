@@ -1,3 +1,4 @@
+use crate::backup::{BackupSettings, VaultBackupRecord};
 use crate::paths::atomic_write;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -31,6 +32,10 @@ pub struct AppConfig {
     pub window_theme: Option<String>,
     #[serde(default)]
     pub window_follow_system: bool,
+    #[serde(default)]
+    pub backup: BackupSettings,
+    #[serde(default)]
+    pub vault_backups: HashMap<String, VaultBackupRecord>,
 }
 
 pub fn resolve_native_window_theme(
@@ -175,6 +180,46 @@ impl ConfigStore {
             }
             config.window_theme = Some(theme.to_string());
             config.window_follow_system = follow_system;
+            self.save_unlocked(config, unreadable);
+        }
+    }
+
+    pub fn get_backup_settings(&self) -> BackupSettings {
+        self.load().backup.sanitized()
+    }
+
+    pub fn set_backup_settings(&self, next: BackupSettings) -> BackupSettings {
+        let sanitized = next.sanitized();
+        let Ok(mut cache) = self.cache.lock() else {
+            return sanitized;
+        };
+        let _ = self.ensure_loaded(&mut cache);
+        let unreadable = cache.unreadable;
+        if let Some(config) = cache.config.as_mut() {
+            if config.backup == sanitized {
+                return sanitized;
+            }
+            config.backup = sanitized.clone();
+            self.save_unlocked(config, unreadable);
+        }
+        sanitized
+    }
+
+    pub fn get_vault_backup_record(&self, vault_path: &str) -> Option<VaultBackupRecord> {
+        self.load().vault_backups.get(vault_path).cloned()
+    }
+
+    pub fn set_vault_backup_record(&self, vault_path: &str, record: VaultBackupRecord) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        let _ = self.ensure_loaded(&mut cache);
+        let unreadable = cache.unreadable;
+        if let Some(config) = cache.config.as_mut() {
+            if config.vault_backups.get(vault_path) == Some(&record) {
+                return;
+            }
+            config.vault_backups.insert(vault_path.to_string(), record);
             self.save_unlocked(config, unreadable);
         }
     }
@@ -367,6 +412,81 @@ pub fn set_window_theme(app: &tauri::AppHandle, theme: &str, follow_system: bool
         }
         config.window_theme = Some(theme.to_string());
         config.window_follow_system = follow_system;
+        save_unlocked(app, config, unreadable);
+    }
+}
+
+pub fn default_backups_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Ok(override_dir) = std::env::var("INKSTONE_DATA_DIR") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed).join("backups"));
+        }
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("failed to resolve app data dir: {err}"))?;
+    Ok(dir.join("backups"))
+}
+
+pub fn default_history_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Ok(override_dir) = std::env::var("INKSTONE_DATA_DIR") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed).join("history"));
+        }
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("failed to resolve app data dir: {err}"))?;
+    Ok(dir.join("history"))
+}
+
+pub fn get_backup_settings(app: &tauri::AppHandle) -> BackupSettings {
+    load(app).backup.sanitized()
+}
+
+pub fn set_backup_settings(app: &tauri::AppHandle, next: BackupSettings) -> BackupSettings {
+    let sanitized = next.sanitized();
+    let Ok(mut cache) = CONFIG_CACHE.lock() else {
+        return sanitized;
+    };
+    let _ = ensure_loaded(&mut cache, app);
+    let unreadable = cache.unreadable;
+    if let Some(config) = cache.config.as_mut() {
+        if config.backup == sanitized {
+            return sanitized;
+        }
+        config.backup = sanitized.clone();
+        save_unlocked(app, config, unreadable);
+    }
+    sanitized
+}
+
+pub fn get_vault_backup_record(
+    app: &tauri::AppHandle,
+    vault_path: &str,
+) -> Option<VaultBackupRecord> {
+    load(app).vault_backups.get(vault_path).cloned()
+}
+
+pub fn set_vault_backup_record(
+    app: &tauri::AppHandle,
+    vault_path: &str,
+    record: VaultBackupRecord,
+) {
+    let Ok(mut cache) = CONFIG_CACHE.lock() else {
+        return;
+    };
+    let _ = ensure_loaded(&mut cache, app);
+    let unreadable = cache.unreadable;
+    if let Some(config) = cache.config.as_mut() {
+        if config.vault_backups.get(vault_path) == Some(&record) {
+            return;
+        }
+        config.vault_backups.insert(vault_path.to_string(), record);
         save_unlocked(app, config, unreadable);
     }
 }

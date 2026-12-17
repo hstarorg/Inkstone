@@ -42,7 +42,15 @@ export function useTrafficLightInset(): boolean {
   return IS_MAC_OVERLAY && !isWindowFullscreen;
 }
 
-export function useWindowCloseGuard(workspace: WorkspaceController): void {
+export function useWindowCloseGuard(
+  workspace: WorkspaceController,
+  onBeforeDestroy?: () => Promise<void>,
+): void {
+  const beforeDestroyRef = useRef(onBeforeDestroy);
+  useEffect(() => {
+    beforeDestroyRef.current = onBeforeDestroy;
+  }, [onBeforeDestroy]);
+
   useEffect(() => {
     if (!IS_TAURI) return;
     let disposed = false;
@@ -53,6 +61,9 @@ export function useWindowCloseGuard(workspace: WorkspaceController): void {
         let shouldDestroy = true;
         try {
           shouldDestroy = await workspace.confirmCanCloseWindow();
+          if (shouldDestroy && beforeDestroyRef.current) {
+            await beforeDestroyRef.current().catch(() => {});
+          }
         } finally {
           if (shouldDestroy) {
             await getCurrentWindow().destroy();

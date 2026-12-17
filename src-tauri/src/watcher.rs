@@ -1,3 +1,4 @@
+use crate::history::HistoryManager;
 use crate::index::SearchIndex;
 use crate::paths::{
     canonicalize_clean, is_ignored_name, is_markdown_file, mtime_ms, sha256_hex, to_rel_posix,
@@ -25,6 +26,12 @@ struct SelfWriteRecord {
 pub struct FsChangedEvent {
     pub changed_paths: Vec<String>,
     pub structural: bool,
+}
+
+#[derive(Clone)]
+pub struct HistoryHook {
+    pub manager: HistoryManager,
+    pub root: PathBuf,
 }
 
 #[derive(Clone)]
@@ -64,18 +71,46 @@ impl VaultWatcher {
         vault_root: &Path,
         paths: impl IntoIterator<Item = PathBuf>,
     ) -> Option<FsChangedEvent> {
-        let root = canonicalize_clean(vault_root).unwrap_or_else(|_| vault_root.to_path_buf());
-        collect_fs_changes(index, &root, &self.self_writes, paths)
+        self.process_paths_with_history(index, vault_root, None, paths)
     }
 
-    pub fn watch(&self, app: tauri::AppHandle, index: SearchIndex, vault_root: PathBuf) {
-        self.watch_with(index, vault_root, move |payload| {
+    pub fn process_paths_with_history(
+        &self,
+        index: &SearchIndex,
+        vault_root: &Path,
+        history: Option<&HistoryHook>,
+        paths: impl IntoIterator<Item = PathBuf>,
+    ) -> Option<FsChangedEvent> {
+        let root = canonicalize_clean(vault_root).unwrap_or_else(|_| vault_root.to_path_buf());
+        collect_fs_changes(index, &root, &self.self_writes, history, paths)
+    }
+
+    pub fn watch(
+        &self,
+        app: tauri::AppHandle,
+        index: SearchIndex,
+        history: Option<HistoryHook>,
+        vault_root: PathBuf,
+    ) {
+        self.watch_with_history(index, history, vault_root, move |payload| {
             let _ = app.emit("vault:fs-changed", payload);
         });
     }
 
     pub fn watch_with<F>(&self, index: SearchIndex, vault_root: PathBuf, on_change: F)
     where
+        F: Fn(FsChangedEvent) + Send + 'static,
+    {
+        self.watch_with_history(index, None, vault_root, on_change);
+    }
+
+    pub fn watch_with_history<F>(
+        &self,
+        index: SearchIndex,
+        history: Option<HistoryHook>,
+        vault_root: PathBuf,
+        on_change: F,
+    ) where
         F: Fn(FsChangedEvent) + Send + 'static,
     {
         // Always stop the previous watcher first so a failed watch never leaks old events.
@@ -99,6 +134,7 @@ impl VaultWatcher {
                     &index,
                     &root_for_cb,
                     &self_writes,
+                    history.as_ref(),
                     events.into_iter().map(|ev| ev.path),
                 ) {
                     on_change(payload);
@@ -153,20 +189,60 @@ fn is_recent_self_write(
     true
 }
 
+fn reconcile_dir_history(hook: &HistoryHook, vault_root_str: &str, dir: &Path, rel_prefix: &str) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let os_name = entry.file_name();
+        let Some(name) = os_name.to_str() else {
+            continue;
+        };
+        if is_ignored_name(name) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let abs = entry.path();
+        let rel = if rel_prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{rel_prefix}/{name}")
+        };
+        if ft.is_dir() {
+            reconcile_dir_history(hook, vault_root_str, &abs, &rel);
+        } else if ft.is_file() && is_markdown_file(&abs) {
+            if let Ok(bytes) = fs::read(&abs) {
+                let _ =
+                    hook.manager
+                        .record_baseline(&hook.root, vault_root_str, &rel, &bytes, None);
+            }
+        }
+    }
+}
+
 fn collect_fs_changes(
     index: &SearchIndex,
     vault_root: &Path,
     self_writes: &Arc<Mutex<HashMap<PathBuf, SelfWriteRecord>>>,
+    history: Option<&HistoryHook>,
     paths: impl IntoIterator<Item = PathBuf>,
 ) -> Option<FsChangedEvent> {
     let mut changed_paths = HashSet::new();
     let mut structural = false;
+    let vault_root_str = vault_root.to_str();
+
+    let mut missing_items: Vec<(PathBuf, String)> = Vec::new();
+    let mut existing_items: Vec<(PathBuf, String)> = Vec::new();
 
     for path in paths {
         if path == vault_root {
             continue;
         }
-
         let Ok(rel) = to_rel_posix(vault_root, &path) else {
             continue;
         };
@@ -176,26 +252,61 @@ fn collect_fs_changes(
         if is_recent_self_write(self_writes, &path) {
             continue;
         }
-
         if path.exists() {
-            if path.is_dir() {
-                index.index_dir(&path, &rel);
-                structural = true;
-            } else if path.is_file() && is_markdown_file(&path) {
-                let mut was_new = true;
-                if let Ok(content) = fs::read_to_string(&path) {
-                    let clean = content.strip_prefix('\u{feff}').unwrap_or(&content);
+            existing_items.push((path, rel));
+        } else {
+            missing_items.push((path, rel));
+        }
+    }
+
+    // Process deletions before creations/edits so external renames preserve pre-move history first.
+    for (_path, rel) in missing_items {
+        if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
+            for (doc_rel, known_content) in index.collect_docs_under_path(&rel) {
+                let _ = hook.manager.record_before_delete(
+                    &hook.root,
+                    v_str,
+                    &doc_rel,
+                    known_content.as_bytes(),
+                    None,
+                );
+            }
+        }
+        index.remove_path(&rel);
+        changed_paths.insert(rel);
+        structural = true;
+    }
+
+    for (path, rel) in existing_items {
+        if path.is_dir() {
+            if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
+                reconcile_dir_history(hook, v_str, &path, &rel);
+            }
+            index.index_dir(&path, &rel);
+            structural = true;
+        } else if path.is_file() && is_markdown_file(&path) {
+            let mut was_new = true;
+            if let Ok(raw_bytes) = fs::read(&path) {
+                if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
+                    let prev_known = index.get_doc_content(&rel);
+                    let _ = hook.manager.record_external_change(
+                        &hook.root,
+                        v_str,
+                        &rel,
+                        prev_known.as_deref().map(str::as_bytes),
+                        &raw_bytes,
+                        None,
+                    );
+                }
+                if let Ok(raw_str) = std::str::from_utf8(&raw_bytes) {
+                    let clean = raw_str.strip_prefix('\u{feff}').unwrap_or(raw_str);
                     was_new = index.upsert_doc(rel.clone(), clean.to_string(), mtime_ms(&path));
                 }
-                changed_paths.insert(rel);
-                if was_new {
-                    structural = true;
-                }
             }
-        } else {
-            index.remove_path(&rel);
             changed_paths.insert(rel);
-            structural = true;
+            if was_new {
+                structural = true;
+            }
         }
     }
 

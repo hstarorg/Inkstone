@@ -303,12 +303,26 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     const sumiCard = await $("button*=Sumi Night");
     await sumiCard.waitForDisplayed();
+
+    const dialogRect = await browser.execute(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      const rect = dialog?.getBoundingClientRect();
+      return rect
+        ? { width: Math.round(rect.width), height: Math.round(rect.height) }
+        : { width: 0, height: 0 };
+    });
+    expect(dialogRect.width).toBeGreaterThanOrEqual(700);
+    expect(dialogRect.height).toBeGreaterThanOrEqual(450);
+
     await sumiCard.click();
 
     const appliedTheme = await browser.execute(
       () => document.documentElement.dataset.theme,
     );
     expect(appliedTheme).toBe("sumi");
+
+    const writingTab = await $('[role="dialog"]').$('[role="tab"]*=Writing');
+    await writingTab.click();
 
     // Verify enabling Typewriter & focus mode:
     // 1) keeps short notes top-aligned (zero 40vh drop),
@@ -544,6 +558,10 @@ describe("Inkstone native desktop E2E workflows", () => {
       if (!(await dialogOpen.isDisplayed())) {
         await prefsBtn.click();
       }
+      const resetWritingTab = await $('[role="dialog"]').$(
+        '[role="tab"]*=Writing',
+      );
+      await resetWritingTab.click();
       const resetFocusSwitch = await $(
         'button[role="switch"]*=Typewriter & focus mode',
       );
@@ -961,6 +979,35 @@ describe("Inkstone native desktop E2E workflows", () => {
       '[role="menuitem"]*=Open in new tab',
     );
     await openNewTabItem.waitForDisplayed();
+
+    const fileMenuAudit = await browser.execute(() => {
+      const menu = document.querySelector('[role="menu"]');
+      if (!menu) return null;
+      const items = Array.from(menu.querySelectorAll('[role="menuitem"]')).map(
+        (el) => el.textContent?.trim() ?? "",
+      );
+      const children = Array.from(menu.children);
+      let hasAdjacentSeparators = false;
+      for (let i = 0; i < children.length - 1; i += 1) {
+        const curIsSep = children[i].getAttribute("role") !== "menuitem";
+        const nextIsSep = children[i + 1].getAttribute("role") !== "menuitem";
+        if (curIsSep && nextIsSep) {
+          hasAdjacentSeparators = true;
+        }
+      }
+      return {
+        items,
+        uniqueCount: new Set(items).size,
+        hasAdjacentSeparators,
+        portaledToBody: menu.parentElement === document.body,
+      };
+    });
+    expect(fileMenuAudit).not.toBeNull();
+    expect(fileMenuAudit!.items.length).toBe(5);
+    expect(fileMenuAudit!.uniqueCount).toBe(fileMenuAudit!.items.length);
+    expect(fileMenuAudit!.hasAdjacentSeparators).toBe(false);
+    expect(fileMenuAudit!.portaledToBody).toBe(true);
+
     await openNewTabItem.click();
     await $("h1*=Live External Reload").waitForDisplayed();
 

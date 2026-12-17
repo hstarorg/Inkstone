@@ -46,43 +46,61 @@ export function UpdateBanner({
     <div
       role="status"
       aria-live="polite"
-      className="print-hide flex items-center justify-between gap-3 border-b bg-accent/45 px-4 py-1.5 text-xs text-foreground"
+      data-tauri-drag-region="false"
+      className="print-hide absolute right-2 bottom-12 left-2 z-40 rounded-xl border bg-popover p-3 text-xs text-popover-foreground shadow-lg select-none"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {isBusy ? (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
-        ) : (
-          <ArrowDownToLine className="size-3.5 shrink-0 text-muted-foreground" />
-        )}
-        <span className="truncate">
-          {status === "downloading" ? (
-            pct ? (
-              t("updater.downloadingWithPercent", {
-                version: available.version,
-                percent: pct,
-              })
-            ) : (
-              t("updater.downloading", { version: available.version })
-            )
-          ) : status === "installing" ? (
-            t("updater.installing", { version: available.version })
-          ) : errorText ? (
-            <span className="text-destructive">{errorText}</span>
-          ) : available.mode === "install" ? (
-            t("updater.availableInstall", { version: available.version })
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          {isBusy ? (
+            <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-primary" />
           ) : (
-            t("updater.availableDownload", { version: available.version })
+            <ArrowDownToLine className="mt-0.5 size-3.5 shrink-0 text-primary" />
           )}
-        </span>
+          <div className="min-w-0 flex-1 leading-relaxed">
+            {status === "downloading" ? (
+              pct ? (
+                t("updater.downloadingWithPercent", {
+                  version: available.version,
+                  percent: pct,
+                })
+              ) : (
+                t("updater.downloading", { version: available.version })
+              )
+            ) : status === "installing" ? (
+              t("updater.installing", { version: available.version })
+            ) : errorText ? (
+              <span className="break-words text-destructive">{errorText}</span>
+            ) : available.mode === "install" ? (
+              <span className="font-medium text-foreground">
+                {t("updater.availableInstall", { version: available.version })}
+              </span>
+            ) : (
+              <span className="font-medium text-foreground">
+                {t("updater.availableDownload", { version: available.version })}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {!isBusy && (
+          <button
+            type="button"
+            aria-label={t("updater.dismissAriaLabel")}
+            onClick={onDismiss}
+            className="-mt-0.5 -mr-0.5 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
-        {!isBusy &&
-          (available.mode === "install" && !fallbackToDownload ? (
+      {!isBusy && (
+        <div className="mt-2.5 flex items-center justify-end gap-1.5">
+          {available.mode === "install" && !fallbackToDownload ? (
             <Button
-              size="sm"
-              variant="secondary"
-              className="h-6 px-2.5 text-xs"
+              size="xs"
+              variant="default"
+              className="w-full"
               onClick={onInstall}
             >
               {t("updater.updateAndRestart")}
@@ -91,36 +109,27 @@ export function UpdateBanner({
             <>
               {available.mode === "install" && (
                 <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-xs"
+                  size="xs"
+                  variant="outline"
+                  className="flex-1"
                   onClick={onInstall}
                 >
                   {t("common.retry")}
                 </Button>
               )}
               <Button
-                size="sm"
+                size="xs"
                 variant="secondary"
-                className="h-6 gap-1 px-2.5 text-xs"
+                className="flex-1 gap-1"
                 onClick={onDownloadPage}
               >
                 <span>{t("common.download")}</span>
                 <ExternalLink className="size-3" />
               </Button>
             </>
-          ))}
-        {!isBusy && (
-          <button
-            type="button"
-            aria-label={t("updater.dismissAriaLabel")}
-            onClick={onDismiss}
-            className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

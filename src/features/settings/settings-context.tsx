@@ -3,21 +3,29 @@ import { SettingsModal } from "@/features/settings/settings-modal";
 import type { SettingsController } from "@/features/settings/settings-controller";
 import { SettingsContext } from "@/features/settings/use-settings";
 import { useStore } from "@/hooks/use-store";
+import { i18n } from "@/i18n";
+import { formatArchiveSize } from "@/lib/backup";
 import type { InstallSafetyGate } from "@/lib/updater";
 
 export function SettingsProvider({
   controller,
   getInstallSafetyGate,
+  onToast,
   children,
 }: {
   controller: SettingsController;
   getInstallSafetyGate: () => InstallSafetyGate;
+  onToast?: (message: string) => void;
   children: ReactNode;
 }) {
   const gateRef = useRef(getInstallSafetyGate);
+  const toastRef = useRef(onToast);
   useEffect(() => {
     gateRef.current = getInstallSafetyGate;
   }, [getInstallSafetyGate]);
+  useEffect(() => {
+    toastRef.current = onToast;
+  }, [onToast]);
 
   useEffect(() => {
     return controller.start();
@@ -27,12 +35,38 @@ export function SettingsProvider({
     controller.installUpdate(gateRef.current());
   }, [controller]);
 
+  const runManualBackup = useCallback(() => {
+    controller.runManualBackup(gateRef.current(), (record) => {
+      toastRef.current?.(
+        i18n.t("settings.backup.completedToast", {
+          size: formatArchiveSize(record.lastSizeBytes),
+        }),
+      );
+    });
+  }, [controller]);
+
+  const clearVaultHistory = useCallback(() => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(i18n.t("settings.backup.confirmClearHistory"))
+    ) {
+      return;
+    }
+    void controller.clearVaultHistory(() => {
+      toastRef.current?.(i18n.t("settings.backup.historyClearedToast"));
+    });
+  }, [controller]);
+
   const modalSlice = useStore(controller, (state) => ({
     settingsOpen: state.settingsOpen,
+    settingsSection: state.settingsSection,
     preferences: state.preferences,
     themePreference: state.themePreference,
     activeTheme: state.activeTheme,
     updater: state.updater,
+    backup: state.backup,
+    historyStats: state.historyStats,
+    clearingHistory: state.clearingHistory,
   }));
 
   return (
@@ -40,10 +74,15 @@ export function SettingsProvider({
       {children}
       {modalSlice.settingsOpen && (
         <SettingsModal
+          activeSection={modalSlice.settingsSection}
           preferences={modalSlice.preferences}
           themePreference={modalSlice.themePreference}
           activeTheme={modalSlice.activeTheme}
           updater={modalSlice.updater}
+          backup={modalSlice.backup}
+          historyStats={modalSlice.historyStats}
+          clearingHistory={modalSlice.clearingHistory}
+          onSelectSection={controller.setSettingsSection}
           onUpdate={controller.updatePreferences}
           onSelectTheme={controller.selectTheme}
           onToggleFollowSystem={controller.setFollowSystem}
@@ -53,6 +92,13 @@ export function SettingsProvider({
           }
           onInstallUpdate={installUpdate}
           onOpenReleasePage={controller.openReleasePage}
+          onRunManualBackup={runManualBackup}
+          onUpdateBackupSettings={controller.updateBackupSettings}
+          onPickBackupDirectory={controller.pickBackupDirectory}
+          onResetBackupDirectory={controller.resetBackupDirectory}
+          onResetBackupExcludes={controller.resetBackupExcludes}
+          onRevealBackupDirectory={controller.revealBackupDirectory}
+          onClearVaultHistory={clearVaultHistory}
           onClose={() => controller.setSettingsOpen(false)}
         />
       )}

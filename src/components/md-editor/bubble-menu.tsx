@@ -326,6 +326,7 @@ export function MdEditorBubbleMenu({
           <button
             type="button"
             aria-label={t("editor.bubbleMenu.applyLink")}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={applyLink}
             className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
           >
@@ -334,6 +335,7 @@ export function MdEditorBubbleMenu({
           <button
             type="button"
             aria-label={t("editor.bubbleMenu.removeLink")}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={removeLink}
             className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
           >

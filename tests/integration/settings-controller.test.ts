@@ -105,10 +105,19 @@ describe("SettingsController", () => {
     controller.resetPreferences();
     expect(controller.getState().preferences).toEqual(DEFAULT_PREFERENCES);
 
-    // Modal visibility toggles cleanly.
+    // Modal visibility and targeted section routing work cleanly.
+    expect(controller.getState().settingsOpen).toBe(false);
+    expect(controller.getState().settingsSection).toBe("general");
+    controller.openSettings("updates");
+    expect(controller.getState().settingsOpen).toBe(true);
+    expect(controller.getState().settingsSection).toBe("updates");
+    controller.setSettingsSection("writing");
+    expect(controller.getState().settingsSection).toBe("writing");
+    controller.setSettingsOpen(false);
     expect(controller.getState().settingsOpen).toBe(false);
     controller.toggleSettingsOpen();
     expect(controller.getState().settingsOpen).toBe(true);
+    expect(controller.getState().settingsSection).toBe("general");
     controller.setSettingsOpen(false);
     expect(controller.getState().settingsOpen).toBe(false);
 

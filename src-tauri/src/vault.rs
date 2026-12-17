@@ -178,6 +178,10 @@ fn scan_dir(dir: &Path, prefix: &str) -> Result<Vec<TreeNode>, String> {
 }
 
 pub fn read_doc(vault: &str, rel_path: &str) -> Result<DocPayload, String> {
+    read_doc_with_bytes(vault, rel_path).map(|(payload, _)| payload)
+}
+
+pub fn read_doc_with_bytes(vault: &str, rel_path: &str) -> Result<(DocPayload, Vec<u8>), String> {
     let normalized = normalize_rel_posix(rel_path)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
     if !is_markdown_file(&abs) {
@@ -185,18 +189,21 @@ pub fn read_doc(vault: &str, rel_path: &str) -> Result<DocPayload, String> {
     }
     let bytes = fs::read(&abs).map_err(|err| format!("failed to read '{normalized}': {err}"))?;
     let content_hash = sha256_hex(&bytes);
-    let raw_str =
-        String::from_utf8(bytes).map_err(|_| format!("file '{normalized}' is not valid UTF-8"))?;
+    let raw_str = std::str::from_utf8(&bytes)
+        .map_err(|_| format!("file '{normalized}' is not valid UTF-8"))?;
     let content = raw_str
         .strip_prefix('\u{feff}')
-        .unwrap_or(&raw_str)
+        .unwrap_or(raw_str)
         .to_string();
-    Ok(DocPayload {
-        path: normalized,
-        content,
-        mtime_ms: mtime_ms(&abs),
-        content_hash,
-    })
+    Ok((
+        DocPayload {
+            path: normalized,
+            content,
+            mtime_ms: mtime_ms(&abs),
+            content_hash,
+        },
+        bytes,
+    ))
 }
 
 fn detect_crlf(existing_bytes: &[u8]) -> bool {
@@ -223,19 +230,36 @@ fn apply_line_ending(content: &str, use_crlf: bool) -> String {
     }
 }
 
+pub struct WriteDocOutcome {
+    pub result: WriteResult,
+    pub abs_path: PathBuf,
+    pub previous_bytes: Option<Vec<u8>>,
+    pub outgoing_bytes: Vec<u8>,
+}
+
 pub fn write_doc(
     vault: &str,
     rel_path: &str,
     content: &str,
     expected_hash: Option<&str>,
 ) -> Result<(WriteResult, PathBuf), String> {
+    write_doc_with_bytes(vault, rel_path, content, expected_hash)
+        .map(|out| (out.result, out.abs_path))
+}
+
+pub fn write_doc_with_bytes(
+    vault: &str,
+    rel_path: &str,
+    content: &str,
+    expected_hash: Option<&str>,
+) -> Result<WriteDocOutcome, String> {
     let normalized = normalize_rel_posix(rel_path)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
     if !is_markdown_file(&abs) {
         return Err(format!("not a Markdown file: {normalized}"));
     }
 
-    let use_crlf = if abs.exists() {
+    let (use_crlf, previous_bytes) = if abs.exists() {
         let existing_bytes =
             fs::read(&abs).map_err(|err| format!("failed to check existing file: {err}"))?;
         if let Some(expected) = expected_hash {
@@ -244,11 +268,12 @@ pub fn write_doc(
                 return Err("CONFLICT: file was modified externally on disk".to_string());
             }
         }
-        detect_crlf(&existing_bytes)
+        let crlf = detect_crlf(&existing_bytes);
+        (crlf, Some(existing_bytes))
     } else if expected_hash.is_some() {
         return Err("CONFLICT: file was deleted or moved externally on disk".to_string());
     } else {
-        false
+        (false, None)
     };
 
     if let Some(parent) = abs.parent() {
@@ -256,15 +281,20 @@ pub fn write_doc(
     }
 
     let outgoing = apply_line_ending(content, use_crlf);
-    let outgoing_bytes = outgoing.as_bytes();
-    atomic_write(&abs, outgoing_bytes)?;
+    let outgoing_bytes = outgoing.into_bytes();
+    atomic_write(&abs, &outgoing_bytes)?;
 
     let result = WriteResult {
         path: normalized,
         mtime_ms: mtime_ms(&abs),
-        content_hash: sha256_hex(outgoing_bytes),
+        content_hash: sha256_hex(&outgoing_bytes),
     };
-    Ok((result, abs))
+    Ok(WriteDocOutcome {
+        result,
+        abs_path: abs,
+        previous_bytes,
+        outgoing_bytes,
+    })
 }
 
 fn sibling_exists_case_insensitive(parent: &Path, target_name: &str) -> bool {

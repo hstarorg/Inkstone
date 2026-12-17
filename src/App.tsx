@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ActionTooltipProvider } from "@/components/action-tooltip";
 import { SettingsProvider } from "@/features/settings/settings-context";
@@ -31,19 +31,30 @@ function App() {
         getPreserveUntouchedBlocks: () =>
           settingsController.getState().preferences.preserveUntouchedBlocks,
         onExitZenMode: () => layoutController.exitZenModeSilently(),
+        onBeforeSwitchVault: (prevVaultPath) =>
+          settingsController.runExitOrSwitchBackup(prevVaultPath),
         onToast: showToast,
       }),
   );
 
-  const { bootstrapping, hasVault } = useStore(
+  const { bootstrapping, vaultPath } = useStore(
     workspaceController,
     (state) => ({
       bootstrapping: state.bootstrapping,
-      hasVault: state.vaultInfo !== null,
+      vaultPath: state.vaultInfo?.path ?? null,
     }),
   );
+  const hasVault = vaultPath !== null;
 
-  useWindowCloseGuard(workspaceController);
+  useEffect(() => {
+    settingsController.setActiveVaultForBackup(vaultPath, () =>
+      workspaceController.flushAllPendingSaves(),
+    );
+  }, [settingsController, vaultPath, workspaceController]);
+
+  useWindowCloseGuard(workspaceController, () =>
+    settingsController.runExitOrSwitchBackup(),
+  );
   useStartupFirstPaintMetrics(bootstrapping, workspaceController);
   useWorkspaceShortcuts({
     workspace: workspaceController,
@@ -56,6 +67,7 @@ function App() {
       <SettingsProvider
         controller={settingsController}
         getInstallSafetyGate={workspaceController.createInstallSafetyGate}
+        onToast={showToast}
       >
         <WorkspaceProvider
           workspace={workspaceController}
@@ -66,7 +78,7 @@ function App() {
           ) : !hasVault ? (
             <WelcomePage />
           ) : (
-            <WorkspacePage toastMessage={toastMessage} />
+            <WorkspacePage toastMessage={toastMessage} onToast={showToast} />
           )}
         </WorkspaceProvider>
       </SettingsProvider>

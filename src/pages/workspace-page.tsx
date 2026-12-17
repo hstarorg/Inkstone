@@ -8,13 +8,8 @@ import {
 import { EditorPane } from "@/features/editor-pane/editor-pane";
 import { WorkspaceHeader } from "@/features/editor-pane/workspace-header";
 import { ZenFloatingBar } from "@/features/editor-pane/zen-floating-bar";
+import { HistoryModal } from "@/features/history/history-modal";
 import { SearchPalette } from "@/features/search/search-palette";
-import { UpdateBanner } from "@/features/settings/update-banner";
-import {
-  useSettingsController,
-  useSettingsInstallUpdate,
-  useSettingsSelector,
-} from "@/features/settings/use-settings";
 import { DeleteConfirmDialog } from "@/features/sidebar/delete-confirm-dialog";
 import { WorkspaceSidebar } from "@/features/sidebar/workspace-sidebar";
 import {
@@ -24,12 +19,15 @@ import {
   useWorkspaceSelector,
 } from "@/features/workspace/use-workspace";
 import { useTrafficLightInset } from "@/hooks/use-platform-window";
+import { isDraftTabId } from "@/lib/tabs";
 import { buildRecentSearchHits } from "@/lib/tree-utils";
 
 export function WorkspacePage({
   toastMessage,
+  onToast,
 }: {
   toastMessage: string | null;
+  onToast?: (message: string) => void;
 }) {
   const editorRef = useRef<MdEditorHandle>(null);
   const focusEditorNextFrame = useCallback(() => {
@@ -40,22 +38,40 @@ export function WorkspacePage({
 
   const hasTrafficLightInset = useTrafficLightInset();
 
-  const settings = useSettingsController();
-  const installUpdate = useSettingsInstallUpdate();
-  const updaterState = useSettingsSelector((s) => s.updater);
-
   const layout = useLayoutController();
-  const { zenMode, searchOpen } = useLayoutSelector((s) => ({
-    zenMode: s.zenMode,
-    searchOpen: s.searchOpen,
-  }));
+  const { searchOpen, historyOpen, historyInitialTab } = useLayoutSelector(
+    (s) => ({
+      searchOpen: s.searchOpen,
+      historyOpen: s.historyOpen,
+      historyInitialTab: s.historyInitialTab,
+    }),
+  );
 
   const workspace = useWorkspaceController();
-  const { tree, pendingDelete, deletingEntry } = useWorkspaceSelector((s) => ({
-    tree: s.tree,
-    pendingDelete: s.pendingDelete,
-    deletingEntry: s.deletingEntry,
-  }));
+  const {
+    vaultPath,
+    tree,
+    pendingDelete,
+    deletingEntry,
+    activeDocPath,
+    activeDocContent,
+    activeDocHash,
+  } = useWorkspaceSelector((s) => {
+    const activeTab =
+      s.activeTabPath && !isDraftTabId(s.activeTabPath)
+        ? (s.tabs[s.activeTabPath] ?? null)
+        : null;
+    return {
+      vaultPath: s.vaultInfo?.path ?? null,
+      tree: s.tree,
+      pendingDelete: s.pendingDelete,
+      deletingEntry: s.deletingEntry,
+      activeDocPath: activeTab?.path ?? null,
+      activeDocContent: activeTab?.rawMarkdown ?? "",
+      activeDocHash:
+        activeTab && !activeTab.dirty ? activeTab.contentHash : null,
+    };
+  });
 
   const recentSearchHits = useMemo(
     () => buildRecentSearchHits(tree, 30),
@@ -69,6 +85,21 @@ export function WorkspacePage({
           initialHits={recentSearchHits}
           onOpen={(path, options) => void workspace.openDocument(path, options)}
           onClose={() => layout.setSearchOpen(false)}
+        />
+      )}
+
+      {historyOpen && vaultPath && (
+        <HistoryModal
+          vaultPath={vaultPath}
+          docPath={activeDocPath}
+          currentContent={activeDocContent}
+          currentContentHash={activeDocHash}
+          initialTab={historyInitialTab}
+          getSafetyGate={workspace.createInstallSafetyGate}
+          onFlushActiveForSnapshot={workspace.flushActiveForManualSnapshot}
+          onApplyRestored={workspace.applyRestoredDocument}
+          onToast={onToast}
+          onClose={layout.closeHistory}
         />
       )}
 
@@ -92,16 +123,6 @@ export function WorkspacePage({
       <div className="flex min-w-0 flex-1 flex-col">
         <WorkspaceHeader hasTrafficLightInset={hasTrafficLightInset} />
         <ZenFloatingBar onFocusEditor={focusEditorNextFrame} />
-
-        {!zenMode && (
-          <UpdateBanner
-            state={updaterState}
-            onInstall={installUpdate}
-            onDownloadPage={settings.openReleasePage}
-            onDismiss={settings.dismissUpdateBanner}
-          />
-        )}
-
         <WorkspaceErrorBanner />
         <ConflictBanner />
         <EditorPane editorRef={editorRef} />

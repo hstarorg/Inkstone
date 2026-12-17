@@ -28,7 +28,12 @@ import {
   treeContainsFile,
 } from "@/lib/tree-utils";
 import type { InstallSafetyGate } from "@/lib/updater";
-import { vaultApi, type FsChangedEvent, type TreeNode } from "@/lib/vault";
+import {
+  vaultApi,
+  type DocPayload,
+  type FsChangedEvent,
+  type TreeNode,
+} from "@/lib/vault";
 
 export interface WorkspaceControllerDeps {
   vault?: VaultGateway;
@@ -36,6 +41,7 @@ export interface WorkspaceControllerDeps {
   pickFolderDialog?: () => Promise<string | null>;
   getPreserveUntouchedBlocks?: () => boolean;
   onExitZenMode?: () => void;
+  onBeforeSwitchVault?: (previousVaultPath: string) => Promise<void>;
   onToast?: (message: string) => void;
   saveDebounceMs?: number;
   nowMs?: () => number;
@@ -64,6 +70,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   readonly #pickFolderDialog?: () => Promise<string | null>;
   readonly #getPreserveUntouchedBlocks: () => boolean;
   readonly #onExitZenMode?: () => void;
+  readonly #onBeforeSwitchVault?: (previousVaultPath: string) => Promise<void>;
   readonly #onToast?: (message: string) => void;
   readonly #nowMs: () => number;
   readonly #saves: DocumentSaveCoordinator;
@@ -94,6 +101,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     this.#getPreserveUntouchedBlocks =
       deps.getPreserveUntouchedBlocks ?? (() => true);
     this.#onExitZenMode = deps.onExitZenMode;
+    this.#onBeforeSwitchVault = deps.onBeforeSwitchVault;
     this.#onToast = deps.onToast;
     this.#nowMs =
       deps.nowMs ??
@@ -211,6 +219,78 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     await this.#saves.flushAll();
   };
 
+  flushActiveForManualSnapshot = async (): Promise<{
+    content: string;
+    contentHash: string | null;
+  }> => {
+    await this.flushActiveTabSave();
+    const active = this.getActiveDoc();
+    return {
+      content: active?.rawMarkdown ?? "",
+      contentHash: active?.contentHash ?? null,
+    };
+  };
+
+  applyRestoredDocument = async (payload: DocPayload): Promise<void> => {
+    const vaultPath = this.getState().vaultInfo?.path;
+    if (!vaultPath) return;
+
+    this.#saves.cancel(payload.path);
+    await this.refreshTree(vaultPath);
+
+    const currentTabs = this.getState().tabs;
+    const existing = currentTabs[payload.path];
+    const nextRevision = existing ? existing.externalRevision + 1 : 0;
+    const rebuiltTab = buildTabState(
+      payload.path,
+      payload.content,
+      payload.contentHash,
+      nextRevision,
+    );
+
+    if (existing && this.getState().tabOrder.includes(payload.path)) {
+      this.setState({
+        tabs: {
+          ...this.getState().tabs,
+          [payload.path]: rebuiltTab,
+        },
+        activeTabPath: payload.path,
+        activeHeadingIdx: 0,
+      });
+    } else {
+      const currentActive = this.getState().activeTabPath;
+      if (currentActive && !isDraftTabId(currentActive)) {
+        this.#syncSourceTabBeforeLeaving(currentActive);
+        await this.flushTabSave(currentActive);
+      }
+      const { nextOrder, evictedPath } = resolveTabOrderOnOpen(
+        this.getState().tabOrder,
+        this.getState().activeTabPath,
+        payload.path,
+        { newTab: false, preserveActive: false },
+      );
+      const nextTabs = {
+        ...this.getState().tabs,
+        [payload.path]: rebuiltTab,
+      };
+      if (evictedPath && evictedPath !== payload.path) {
+        this.#saves.cancel(evictedPath);
+        delete nextTabs[evictedPath];
+      }
+      this.#setTabOrderAndPersist(nextOrder, {
+        tabs: nextTabs,
+        activeTabPath: payload.path,
+        pendingOpenPath: null,
+        activeHeadingIdx: 0,
+      });
+    }
+
+    void this.#vault.setLastDoc(vaultPath, payload.path);
+    this.#onToast?.(
+      i18n.t("history.restoredToast", { name: noteDisplayName(payload.path) }),
+    );
+  };
+
   confirmCanCloseWindow = async (): Promise<boolean> => {
     await this.flushAllPendingSaves();
     const unsaved = Object.values(this.getState().tabs).filter(
@@ -326,6 +406,16 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         return;
       }
       this.#saves.cancel();
+    }
+
+    const previousVaultPath = this.getState().vaultInfo?.path ?? null;
+    if (
+      previousVaultPath &&
+      previousVaultPath !== path &&
+      this.#onBeforeSwitchVault
+    ) {
+      await this.#onBeforeSwitchVault(previousVaultPath).catch(() => {});
+      if (this.#disposed || gen !== this.#openVaultGen) return;
     }
 
     this.setState({ error: null });

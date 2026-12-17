@@ -1,3 +1,10 @@
+import {
+  BackupController,
+  type BackupSettings,
+  type BackupState,
+  type VaultBackupRecord,
+} from "@/lib/backup";
+import { historyApi, type HistoryStorageStats } from "@/lib/history";
 import { IS_TAURI } from "@/lib/platform";
 import {
   applyTypographyPreferences,
@@ -25,13 +32,25 @@ import {
 } from "@/lib/updater";
 import { vaultApi } from "@/lib/vault";
 
+export type SettingsSectionId =
+  | "general"
+  | "typography"
+  | "writing"
+  | "codeAndMarkdown"
+  | "backup"
+  | "updates";
+
 export interface SettingsState {
   preferences: EditorPreferences;
   themePreference: ThemePreference;
   systemDark: boolean;
   activeTheme: ThemePreset;
   settingsOpen: boolean;
+  settingsSection: SettingsSectionId;
   updater: UpdaterState;
+  backup: BackupState;
+  historyStats: HistoryStorageStats | null;
+  clearingHistory: boolean;
 }
 
 export interface SettingsControllerDeps {
@@ -45,6 +64,7 @@ export interface SettingsControllerDeps {
     followSystem: boolean,
   ) => Promise<void>;
   updater?: UpdaterController;
+  backup?: BackupController;
   startupCheckDelayMs?: number | null;
 }
 
@@ -90,10 +110,14 @@ export class SettingsController extends ExternalStore<SettingsState> {
   ) => Promise<void>;
   readonly #updater: UpdaterController;
   readonly #ownsUpdater: boolean;
+  readonly #backup: BackupController;
+  readonly #ownsBackup: boolean;
   readonly #startupCheckDelayMs: number | null;
 
   #unlistenSystemDark: (() => void) | null = null;
   #unlistenUpdater: (() => void) | null = null;
+  #unlistenBackup: (() => void) | null = null;
+  #stopBackup: (() => void) | null = null;
   #startupUpdateTimer: ReturnType<typeof setTimeout> | null = null;
   #active = false;
   #startupCheckedOnce = false;
@@ -120,6 +144,7 @@ export class SettingsController extends ExternalStore<SettingsState> {
     )();
     const activeTheme = resolveTheme(themePreference, systemDark);
     const updater = deps.updater ?? new UpdaterController();
+    const backup = deps.backup ?? new BackupController();
 
     super({
       preferences,
@@ -127,7 +152,11 @@ export class SettingsController extends ExternalStore<SettingsState> {
       systemDark,
       activeTheme,
       settingsOpen: false,
+      settingsSection: "general",
       updater: updater.getState(),
+      backup: backup.getState(),
+      historyStats: null,
+      clearingHistory: false,
     });
 
     this.#storage = storage;
@@ -154,6 +183,8 @@ export class SettingsController extends ExternalStore<SettingsState> {
       });
     this.#updater = updater;
     this.#ownsUpdater = !deps.updater;
+    this.#backup = backup;
+    this.#ownsBackup = !deps.backup;
     this.#startupCheckDelayMs =
       deps.startupCheckDelayMs === undefined ? 3000 : deps.startupCheckDelayMs;
     this.#observeSystemDark =
@@ -166,6 +197,11 @@ export class SettingsController extends ExternalStore<SettingsState> {
     if (!this.#unlistenUpdater) {
       this.#unlistenUpdater = this.#updater.subscribe((updaterState) => {
         this.setState({ updater: updaterState });
+      });
+    }
+    if (!this.#unlistenBackup) {
+      this.#unlistenBackup = this.#backup.subscribe(() => {
+        this.setState({ backup: this.#backup.getState() });
       });
     }
     if (!this.#unlistenSystemDark) {
@@ -184,6 +220,10 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.#unlistenSystemDark = null;
     this.#unlistenUpdater?.();
     this.#unlistenUpdater = null;
+    this.#unlistenBackup?.();
+    this.#unlistenBackup = null;
+    this.#stopBackup?.();
+    this.#stopBackup = null;
   }
 
   start = (): (() => void) => {
@@ -192,6 +232,7 @@ export class SettingsController extends ExternalStore<SettingsState> {
     }
     this.#active = true;
     this.#attachSubscriptions();
+    this.#stopBackup = this.#backup.start();
 
     const { preferences, activeTheme, themePreference } = this.getState();
     this.#applyTypography(preferences);
@@ -220,15 +261,50 @@ export class SettingsController extends ExternalStore<SettingsState> {
     if (this.#ownsUpdater) {
       this.#updater.dispose();
     }
+    if (this.#ownsBackup) {
+      this.#backup.dispose();
+    }
     this.clearListeners();
   };
 
-  setSettingsOpen = (open: boolean): void => {
-    this.setState({ settingsOpen: open });
+  setSettingsOpen = (open: boolean, section?: SettingsSectionId): void => {
+    if (open) {
+      const targetSection = section ?? "general";
+      this.setState({
+        settingsOpen: true,
+        settingsSection: targetSection,
+      });
+      if (targetSection === "backup") {
+        void this.#backup.refreshVaultStatus();
+        void this.refreshHistoryStats();
+      }
+    } else {
+      this.setState({ settingsOpen: false });
+    }
+  };
+
+  setSettingsSection = (section: SettingsSectionId): void => {
+    this.setState({ settingsSection: section });
+    if (section === "backup") {
+      void this.#backup.refreshVaultStatus();
+      void this.refreshHistoryStats();
+    }
+  };
+
+  openSettings = (section: SettingsSectionId = "general"): void => {
+    this.setState({ settingsOpen: true, settingsSection: section });
+    if (section === "backup") {
+      void this.#backup.refreshVaultStatus();
+      void this.refreshHistoryStats();
+    }
   };
 
   toggleSettingsOpen = (): void => {
-    this.setState({ settingsOpen: !this.getState().settingsOpen });
+    const currentlyOpen = this.getState().settingsOpen;
+    this.setState({
+      settingsOpen: !currentlyOpen,
+      ...(!currentlyOpen ? { settingsSection: "general" as const } : {}),
+    });
   };
 
   updatePreferences = (patch: Partial<EditorPreferences>): void => {
@@ -300,6 +376,71 @@ export class SettingsController extends ExternalStore<SettingsState> {
 
   installUpdate = (gate: InstallSafetyGate): void => {
     void this.#updater.installAndRelaunch(gate);
+  };
+
+  setActiveVaultForBackup = (
+    vaultPath: string | null,
+    flushCleanSaves?: () => Promise<void>,
+  ): void => {
+    this.#backup.setActiveVault(vaultPath, flushCleanSaves);
+  };
+
+  runExitOrSwitchBackup = async (vaultPath?: string | null): Promise<void> => {
+    await this.#backup.runExitOrSwitchBackup(vaultPath);
+  };
+
+  runManualBackup = (
+    gate: InstallSafetyGate,
+    onSuccess?: (record: VaultBackupRecord) => void,
+  ): void => {
+    void this.#backup.runManualBackup(gate, onSuccess);
+  };
+
+  updateBackupSettings = (patch: Partial<BackupSettings>): Promise<boolean> =>
+    this.#backup.updateSettings(patch);
+
+  pickBackupDirectory = (): void => {
+    void this.#backup.pickCustomDirectory();
+  };
+
+  resetBackupDirectory = (): void => {
+    void this.#backup.resetCustomDirectory();
+  };
+
+  resetBackupExcludes = (): void => {
+    void this.#backup.resetExcludePatterns();
+  };
+
+  revealBackupDirectory = (): void => {
+    void this.#backup.revealBackupDirectory();
+  };
+
+  refreshHistoryStats = async (): Promise<void> => {
+    if (!IS_TAURI) return;
+    const vault = this.getState().backup.activeVaultPath;
+    try {
+      const stats = await historyApi.getStorageStats(vault);
+      this.setState({ historyStats: stats });
+    } catch {
+      // Ignore transient stats read errors.
+    }
+  };
+
+  clearVaultHistory = async (onCleared?: () => void): Promise<void> => {
+    if (!IS_TAURI || this.getState().clearingHistory) return;
+    const vault = this.getState().backup.activeVaultPath;
+    if (!vault) return;
+
+    this.setState({ clearingHistory: true });
+    try {
+      const stats = await historyApi.clearVaultHistory(vault);
+      this.setState({ historyStats: stats });
+      onCleared?.();
+    } catch {
+      // Ignore cleanup errors.
+    } finally {
+      this.setState({ clearingHistory: false });
+    }
   };
 
   #persistPreferences(prefs: EditorPreferences): void {

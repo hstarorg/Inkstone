@@ -1,5 +1,7 @@
 pub mod assets;
+pub mod backup;
 pub mod config;
+pub mod history;
 pub mod index;
 pub mod paths;
 pub mod vault;
@@ -31,12 +33,89 @@ pub struct WorkspaceSession {
     pub active_vault: ActiveVault,
     pub search_index: index::SearchIndex,
     pub watcher: watcher::VaultWatcher,
+    pub history: history::HistoryManager,
+    history_root: Arc<Mutex<Option<PathBuf>>>,
+}
+
+fn collect_markdown_files_for_pre_delete(
+    dir: &Path,
+    rel_prefix: &str,
+    out: &mut Vec<(String, Vec<u8>)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let os_name = entry.file_name();
+        let Some(name) = os_name.to_str() else {
+            continue;
+        };
+        if paths::is_ignored_name(name) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let abs = entry.path();
+        let rel = if rel_prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{rel_prefix}/{name}")
+        };
+        if ft.is_dir() {
+            collect_markdown_files_for_pre_delete(&abs, &rel, out);
+        } else if ft.is_file() && paths::is_markdown_file(&abs) {
+            if let Ok(bytes) = std::fs::read(&abs) {
+                out.push((rel, bytes));
+            }
+        }
+    }
 }
 
 impl WorkspaceSession {
+    pub fn with_history_root(root: PathBuf) -> Self {
+        Self {
+            active_vault: ActiveVault::default(),
+            search_index: index::SearchIndex::default(),
+            watcher: watcher::VaultWatcher::default(),
+            history: history::HistoryManager::with_root(root.clone()),
+            history_root: Arc::new(Mutex::new(Some(root))),
+        }
+    }
+
+    pub fn set_default_history_root(&self, root: PathBuf) {
+        if let Ok(mut slot) = self.history_root.lock() {
+            *slot = Some(root);
+        }
+    }
+
+    pub fn resolved_history_root(&self) -> Option<PathBuf> {
+        let fallback = self.history_root.lock().ok().and_then(|g| g.clone());
+        self.history.resolve_root(fallback.as_deref())
+    }
+
+    pub fn history_hook(&self) -> Option<watcher::HistoryHook> {
+        let root = self.resolved_history_root()?;
+        Some(watcher::HistoryHook {
+            manager: self.history.clone(),
+            root,
+        })
+    }
+
+    fn require_history_root(&self) -> Result<PathBuf, String> {
+        self.resolved_history_root()
+            .ok_or_else(|| "version history storage directory is not configured".to_string())
+    }
+
     pub fn open_vault(&self, path: &str) -> Result<vault::VaultInfo, String> {
         let info = vault::open_vault(path)?;
         self.active_vault.set(Some(info.path.clone()));
+        if let Some(h_root) = self.resolved_history_root() {
+            let _ = self.history.bind_vault(&h_root, &info.path);
+        }
         let _ = self.search_index.rebuild(&info.path);
         Ok(info)
     }
@@ -49,10 +128,15 @@ impl WorkspaceSession {
         let search_index = self.search_index.clone();
         let canonical_for_bg = canonical.clone();
         let vault_path_for_bg = info.path.clone();
+        let history = self.history.clone();
+        let history_root = self.resolved_history_root();
 
         std::thread::spawn(move || {
             if search_index.is_current_gen(generation) {
                 paths::sweep_temp_files(&canonical_for_bg);
+                if let Some(ref h_root) = history_root {
+                    let _ = history.bind_vault(h_root, &vault_path_for_bg);
+                }
             }
             let _ = search_index.finish_async_rebuild(&vault_path_for_bg, generation);
         });
@@ -67,7 +151,13 @@ impl WorkspaceSession {
 
     pub fn read_doc(&self, vault: &str, path: &str) -> Result<vault::DocPayload, String> {
         let active = self.active_vault.verify(vault)?;
-        vault::read_doc(&active, path)
+        let (payload, raw_bytes) = vault::read_doc_with_bytes(&active, path)?;
+        if let Some(h_root) = self.resolved_history_root() {
+            let _ = self
+                .history
+                .record_baseline(&h_root, &active, &payload.path, &raw_bytes, None);
+        }
+        Ok(payload)
     }
 
     pub fn write_doc(
@@ -81,12 +171,25 @@ impl WorkspaceSession {
         if let Ok(target) = paths::resolve_vault_path(Path::new(&active), path) {
             self.watcher.expect_self_write(&target, None);
         }
-        let (result, abs) = vault::write_doc(&active, path, content, expected_hash)?;
+        let outcome = vault::write_doc_with_bytes(&active, path, content, expected_hash)?;
         self.watcher
-            .expect_self_write(&abs, Some(result.content_hash.clone()));
-        self.search_index
-            .upsert_doc(result.path.clone(), content.to_string(), result.mtime_ms);
-        Ok(result)
+            .expect_self_write(&outcome.abs_path, Some(outcome.result.content_hash.clone()));
+        self.search_index.upsert_doc(
+            outcome.result.path.clone(),
+            content.to_string(),
+            outcome.result.mtime_ms,
+        );
+        if let Some(h_root) = self.resolved_history_root() {
+            let _ = self.history.record_autosave(
+                &h_root,
+                &active,
+                &outcome.result.path,
+                outcome.previous_bytes.as_deref(),
+                &outcome.outgoing_bytes,
+                None,
+            );
+        }
+        Ok(outcome.result)
     }
 
     pub fn create_doc(
@@ -105,6 +208,17 @@ impl WorkspaceSession {
             payload.content.clone(),
             payload.mtime_ms,
         );
+        if !payload.content.is_empty() {
+            if let Some(h_root) = self.resolved_history_root() {
+                let _ = self.history.record_baseline(
+                    &h_root,
+                    &active,
+                    &payload.path,
+                    payload.content.as_bytes(),
+                    None,
+                );
+            }
+        }
         Ok(payload)
     }
 
@@ -136,6 +250,11 @@ impl WorkspaceSession {
         self.watcher.expect_self_write(&old_abs, None);
         self.watcher.expect_self_write(&new_abs, None);
         self.search_index.rename_path(&old_norm, &renamed);
+        if let Some(h_root) = self.resolved_history_root() {
+            let _ = self
+                .history
+                .rename_entry(&h_root, &active, &old_norm, &renamed);
+        }
         Ok(renamed)
     }
 
@@ -151,11 +270,172 @@ impl WorkspaceSession {
         let norm = paths::normalize_rel_posix(path)?;
         if let Ok(target) = paths::resolve_vault_path(Path::new(&active), &norm) {
             self.watcher.expect_self_write(&target, None);
+            if let Some(h_root) = self.resolved_history_root() {
+                if target.is_file() && paths::is_markdown_file(&target) {
+                    if let Ok(bytes) = std::fs::read(&target) {
+                        let _ = self
+                            .history
+                            .record_before_delete(&h_root, &active, &norm, &bytes, None);
+                    }
+                } else if target.is_dir() {
+                    let mut nested = Vec::new();
+                    collect_markdown_files_for_pre_delete(&target, &norm, &mut nested);
+                    for (doc_rel, bytes) in nested {
+                        let _ = self
+                            .history
+                            .record_before_delete(&h_root, &active, &doc_rel, &bytes, None);
+                    }
+                }
+            }
         }
         let abs = vault::delete_entry_with(&active, &norm, remover)?;
         self.watcher.expect_self_write(&abs, None);
         self.search_index.remove_path(&norm);
         Ok(())
+    }
+
+    pub fn list_snapshots(
+        &self,
+        vault: &str,
+        path: &str,
+    ) -> Result<Vec<history::SnapshotEntry>, String> {
+        let active = self.active_vault.verify(vault)?;
+        let h_root = self.require_history_root()?;
+        self.history.list_snapshots(&h_root, &active, path)
+    }
+
+    pub fn read_snapshot(
+        &self,
+        vault: &str,
+        path: &str,
+        snapshot_id: &str,
+    ) -> Result<String, String> {
+        let active = self.active_vault.verify(vault)?;
+        let h_root = self.require_history_root()?;
+        self.history
+            .read_snapshot_content(&h_root, &active, path, snapshot_id)
+    }
+
+    pub fn create_manual_snapshot(
+        &self,
+        vault: &str,
+        path: &str,
+        label: Option<String>,
+    ) -> Result<history::SnapshotEntry, String> {
+        let active = self.active_vault.verify(vault)?;
+        let h_root = self.require_history_root()?;
+        let (payload, raw_bytes) = vault::read_doc_with_bytes(&active, path)?;
+        self.history.record_manual_snapshot(
+            &h_root,
+            &active,
+            &payload.path,
+            &raw_bytes,
+            label,
+            None,
+        )
+    }
+
+    pub fn diff_snapshot(
+        &self,
+        vault: &str,
+        path: &str,
+        snapshot_id: &str,
+        current_content: Option<&str>,
+    ) -> Result<history::TextDiffResult, String> {
+        let active = self.active_vault.verify(vault)?;
+        let h_root = self.require_history_root()?;
+        let target_text = match current_content {
+            Some(text) => text.to_string(),
+            None => vault::read_doc(&active, path)
+                .map(|d| d.content)
+                .unwrap_or_default(),
+        };
+        self.history
+            .diff_snapshot_against_text(&h_root, &active, path, snapshot_id, &target_text)
+    }
+
+    pub fn restore_snapshot(
+        &self,
+        vault: &str,
+        path: &str,
+        snapshot_id: &str,
+    ) -> Result<vault::DocPayload, String> {
+        let active = self.active_vault.verify(vault)?;
+        let h_root = self.require_history_root()?;
+        let norm = paths::normalize_rel_posix(path)?;
+        let target = paths::resolve_vault_path(Path::new(&active), &norm)?;
+        if !paths::is_markdown_file(&target) {
+            return Err(format!("not a Markdown file: {norm}"));
+        }
+
+        let current_disk_bytes = if target.is_file() {
+            std::fs::read(&target).ok()
+        } else {
+            None
+        };
+        let restored_bytes = self.history.prepare_restore_bytes(
+            &h_root,
+            &active,
+            &norm,
+            snapshot_id,
+            current_disk_bytes.as_deref(),
+            None,
+        )?;
+
+        let raw_str = std::str::from_utf8(&restored_bytes)
+            .map_err(|_| "historical snapshot contains invalid UTF-8".to_string())?;
+        let content = raw_str
+            .strip_prefix('\u{feff}')
+            .unwrap_or(raw_str)
+            .to_string();
+
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        self.watcher.expect_self_write(&target, None);
+        paths::atomic_write(&target, &restored_bytes)?;
+        let content_hash = paths::sha256_hex(&restored_bytes);
+        let mtime = paths::mtime_ms(&target);
+        self.watcher
+            .expect_self_write(&target, Some(content_hash.clone()));
+        self.search_index
+            .upsert_doc(norm.clone(), content.clone(), mtime);
+
+        Ok(vault::DocPayload {
+            path: norm,
+            content,
+            mtime_ms: mtime,
+            content_hash,
+        })
+    }
+
+    pub fn list_deleted_docs(
+        &self,
+        vault: &str,
+        query: Option<&str>,
+    ) -> Result<Vec<history::DeletedDocHistoryEntry>, String> {
+        let active = self.active_vault.verify(vault)?;
+        let h_root = self.require_history_root()?;
+        self.history.list_deleted_docs(&h_root, &active, query)
+    }
+
+    pub fn history_storage_stats(
+        &self,
+        vault: Option<&str>,
+    ) -> Result<history::HistoryStorageStats, String> {
+        let h_root = self.require_history_root()?;
+        let verified_vault = match vault {
+            Some(v) => Some(self.active_vault.verify(v)?),
+            None => None,
+        };
+        self.history
+            .storage_stats(&h_root, verified_vault.as_deref())
+    }
+
+    pub fn clear_vault_history(&self, vault: &str) -> Result<history::HistoryStorageStats, String> {
+        let active = self.active_vault.verify(vault)?;
+        let h_root = self.require_history_root()?;
+        self.history.clear_vault_history(&h_root, &active)
     }
 
     pub fn save_asset(
@@ -215,6 +495,9 @@ pub struct BootstrapPayload {
 #[derive(Default)]
 struct StartupPrefetch(Mutex<Option<tauri::async_runtime::JoinHandle<BootstrapPayload>>>);
 
+#[derive(Default, Clone)]
+struct BackupRunLock(Arc<Mutex<()>>);
+
 fn spawn_vault_watcher(
     app: tauri::AppHandle,
     session: WorkspaceSession,
@@ -225,9 +508,10 @@ fn spawn_vault_watcher(
         if !session.search_index.is_current_gen(generation) {
             return;
         }
+        let hook = session.history_hook();
         session
             .watcher
-            .watch(app, session.search_index.clone(), canonical);
+            .watch(app, session.search_index.clone(), hook, canonical);
     });
 }
 
@@ -290,9 +574,19 @@ fn compute_bootstrap(app: &tauri::AppHandle, session: &WorkspaceSession) -> Boot
             Some(first)
         });
 
-    let active_doc = active_path
-        .as_deref()
-        .and_then(|rel| vault::read_doc(&info.path, rel).ok());
+    let active_doc = active_path.as_deref().and_then(|rel| {
+        let (payload, raw_bytes) = vault::read_doc_with_bytes(&info.path, rel).ok()?;
+        if let Some(h_root) = session.resolved_history_root() {
+            let history = session.history.clone();
+            let vault_for_bg = info.path.clone();
+            let rel_for_bg = payload.path.clone();
+            std::thread::spawn(move || {
+                let _ =
+                    history.record_baseline(&h_root, &vault_for_bg, &rel_for_bg, &raw_bytes, None);
+            });
+        }
+        Some(payload)
+    });
 
     BootstrapPayload {
         recent_vaults,
@@ -636,6 +930,253 @@ fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
     }
 }
 
+#[tauri::command]
+async fn backup_get_settings(app: tauri::AppHandle) -> Result<backup::BackupSettings, String> {
+    tauri::async_runtime::spawn_blocking(move || config::get_backup_settings(&app))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn backup_set_settings(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    settings: backup::BackupSettings,
+) -> Result<backup::BackupSettings, String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let sanitized = settings.sanitized();
+        if let Some(custom) = sanitized.custom_directory.as_deref() {
+            let custom_path = Path::new(custom);
+            if !custom_path.is_absolute() {
+                return Err("backup directory must be an absolute path".to_string());
+            }
+            if let Ok(guard) = active_vault.0.lock() {
+                if let Some(current_vault) = guard.as_deref() {
+                    if let Ok(canonical_vault) = paths::canonicalize_clean(Path::new(current_vault))
+                    {
+                        backup::validate_backup_dir_outside_vault(&canonical_vault, custom_path)?;
+                    }
+                }
+            }
+        }
+        Ok(config::set_backup_settings(&app, sanitized))
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+fn backup_default_excludes() -> Vec<String> {
+    backup::default_exclude_patterns()
+}
+
+#[tauri::command]
+async fn backup_get_vault_status(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+) -> Result<backup::VaultBackupStatus, String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = active_vault.verify(&vault)?;
+        let default_root = config::default_backups_root(&app)?;
+        let settings = config::get_backup_settings(&app);
+        let last_record = config::get_vault_backup_record(&app, &active);
+        backup::inspect_vault_backup_status(&active, &default_root, &settings, last_record)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn backup_run(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    run_lock: tauri::State<'_, BackupRunLock>,
+    vault: String,
+    trigger: Option<String>,
+) -> Result<backup::BackupRunResult, String> {
+    let active_vault = session.active_vault.clone();
+    let lock = run_lock.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock
+            .0
+            .lock()
+            .map_err(|_| "backup execution lock poisoned".to_string())?;
+        let active = active_vault.verify(&vault)?;
+        let default_root = config::default_backups_root(&app)?;
+        let settings = config::get_backup_settings(&app);
+        let prev = config::get_vault_backup_record(&app, &active);
+        let mode = match trigger.as_deref() {
+            Some("scheduled") => backup::BackupTrigger::Scheduled,
+            Some("exit") => backup::BackupTrigger::ExitOrSwitch,
+            _ => backup::BackupTrigger::Manual,
+        };
+        let res = backup::execute_vault_backup(
+            &active,
+            &default_root,
+            &settings,
+            prev.as_ref(),
+            mode,
+            None,
+        )?;
+        if res.performed {
+            if let Some(ref record) = res.record {
+                config::set_vault_backup_record(&app, &active, record.clone());
+            }
+        }
+        Ok(res)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn backup_reveal_dir(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: Option<String>,
+) -> Result<(), String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let default_root = config::default_backups_root(&app)?;
+        let settings = config::get_backup_settings(&app);
+        let target_dir = if let Some(req_vault) = vault {
+            let active = active_vault.verify(&req_vault)?;
+            let canonical_vault = paths::canonicalize_clean(Path::new(&active))?;
+            let (dir, _) = backup::resolve_vault_backup_directory(
+                &canonical_vault,
+                &default_root,
+                settings.custom_directory.as_deref(),
+            )?;
+            dir
+        } else if let Some(custom) = settings.custom_directory.as_deref() {
+            PathBuf::from(custom)
+        } else {
+            default_root
+        };
+
+        std::fs::create_dir_all(&target_dir)
+            .map_err(|err| format!("failed to open backup directory: {err}"))?;
+        let target_str = target_dir
+            .to_str()
+            .ok_or_else(|| "backup directory path contains invalid UTF-8".to_string())?;
+        app.opener()
+            .open_path(target_str, None::<&str>)
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn history_list_snapshots(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    path: String,
+) -> Result<Vec<history::SnapshotEntry>, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.list_snapshots(&vault, &path))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn history_read_snapshot(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    path: String,
+    snapshot_id: String,
+) -> Result<String, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.read_snapshot(&vault, &path, &snapshot_id))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn history_create_snapshot(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    path: String,
+    label: Option<String>,
+) -> Result<history::SnapshotEntry, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        session.create_manual_snapshot(&vault, &path, label)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn history_diff_snapshot(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    path: String,
+    snapshot_id: String,
+    current_content: Option<String>,
+) -> Result<history::TextDiffResult, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        session.diff_snapshot(&vault, &path, &snapshot_id, current_content.as_deref())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn history_restore_snapshot(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    path: String,
+    snapshot_id: String,
+) -> Result<vault::DocPayload, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        session.restore_snapshot(&vault, &path, &snapshot_id)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn history_list_deleted_docs(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    query: Option<String>,
+) -> Result<Vec<history::DeletedDocHistoryEntry>, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        session.list_deleted_docs(&vault, query.as_deref())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn history_storage_stats(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: Option<String>,
+) -> Result<history::HistoryStorageStats, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.history_storage_stats(vault.as_deref()))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn history_clear_vault(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+) -> Result<history::HistoryStorageStats, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.clear_vault_history(&vault))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -652,6 +1193,7 @@ pub fn run() {
     builder
         .manage(WorkspaceSession::default())
         .manage(StartupPrefetch::default())
+        .manage(BackupRunLock::default())
         .setup(|app| {
             let handle = app.handle().clone();
             // Paint the native window with the persisted theme color and show it immediately
@@ -674,6 +1216,9 @@ pub fn run() {
             }
 
             let session = app.state::<WorkspaceSession>().inner().clone();
+            if let Ok(default_h_root) = config::default_history_root(&handle) {
+                session.set_default_history_root(default_h_root);
+            }
             let prefetch_task =
                 tauri::async_runtime::spawn_blocking(move || compute_bootstrap(&handle, &session));
             if let Ok(mut slot) = app.state::<StartupPrefetch>().0.lock() {
@@ -701,6 +1246,20 @@ pub fn run() {
             search_docs,
             app_set_window_theme,
             app_update_capability,
+            backup_get_settings,
+            backup_set_settings,
+            backup_default_excludes,
+            backup_get_vault_status,
+            backup_run,
+            backup_reveal_dir,
+            history_list_snapshots,
+            history_read_snapshot,
+            history_create_snapshot,
+            history_diff_snapshot,
+            history_restore_snapshot,
+            history_list_deleted_docs,
+            history_storage_stats,
+            history_clear_vault,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
