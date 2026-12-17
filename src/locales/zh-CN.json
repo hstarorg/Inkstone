@@ -121,9 +121,6 @@
     "emptyVault": "当前文件夹暂无 Markdown 文件"
   },
   "theme": {
-    "buttonAriaLabel": "外观主题：{{name}}",
-    "buttonTitle": "主题：{{name}}",
-    "dialogLabel": "主题选择器",
     "heading": "纸墨主题",
     "followSystem": "跟随系统",
     "presets": {
@@ -149,7 +146,7 @@
     "title": "偏好设置",
     "closeAriaLabel": "关闭偏好设置",
     "general": {
-      "section": "通用",
+      "section": "通用与外观",
       "language": "语言"
     },
     "typography": {

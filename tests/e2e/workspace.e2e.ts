@@ -292,9 +292,14 @@ describe("Inkstone native desktop E2E workflows", () => {
     const archHeading = await $("h1*=Storage Architecture");
     await archHeading.waitForDisplayed();
 
-    // Switch paper-and-ink theme via ThemePicker and assert live root DOM theme update.
-    const themeBtn = await $('button[aria-label^="Appearance theme:"]');
-    await themeBtn.click();
+    const headingTopBeforeFocus = await browser.execute(
+      () =>
+        document.querySelector(".tiptap h1")?.getBoundingClientRect().top ?? 0,
+    );
+
+    // Switch paper-and-ink theme inside Preferences (opened from the sidebar footer) and assert live root DOM theme update.
+    const prefsBtn = await $('button[aria-label="Preferences"]');
+    await prefsBtn.click();
 
     const sumiCard = await $("button*=Sumi Night");
     await sumiCard.waitForDisplayed();
@@ -304,10 +309,254 @@ describe("Inkstone native desktop E2E workflows", () => {
       () => document.documentElement.dataset.theme,
     );
     expect(appliedTheme).toBe("sumi");
-    await themeBtn.click();
+
+    // Verify enabling Typewriter & focus mode:
+    // 1) keeps short notes top-aligned (zero 40vh drop),
+    // 2) does NOT dim the entire note while the editor is unfocused (e.g. browsing/reading),
+    // 3) spotlights only the active block once the editor gains focus and clears on blur.
+    const focusSwitch = await $(
+      'button[role="switch"]*=Typewriter & focus mode',
+    );
+    if ((await focusSwitch.getAttribute("aria-checked")) !== "true") {
+      await focusSwitch.click();
+    }
+    const archPath = path.join(vaultDir, "projects", "architecture.md");
+    try {
+      const blurredFocusLayout = await browser.execute(() => ({
+        hasClass: Boolean(document.querySelector(".tiptap.focus-typewriter")),
+        dimCountWhileBlurred:
+          document.querySelectorAll(".tiptap .focus-dim").length,
+        headingTop:
+          document.querySelector(".tiptap h1")?.getBoundingClientRect().top ??
+          0,
+      }));
+      expect(blurredFocusLayout.hasClass).toBe(true);
+      expect(blurredFocusLayout.dimCountWhileBlurred).toBe(0);
+      expect(
+        Math.abs(blurredFocusLayout.headingTop - headingTopBeforeFocus),
+      ).toBeLessThan(1);
+
+      const closePrefsBtn = await $('button[aria-label="Close preferences"]');
+      await closePrefsBtn.click();
+
+      const focusedDimCount = await browser.execute(() => {
+        const pm = document.querySelector<HTMLElement>(".ProseMirror");
+        pm?.focus();
+        return document.querySelectorAll(".tiptap .focus-dim").length;
+      });
+      expect(focusedDimCount).toBeGreaterThan(0);
+
+      const blurredAgainDimCount = await browser.execute(() => {
+        const pm = document.querySelector<HTMLElement>(".ProseMirror");
+        pm?.blur();
+        return document.querySelectorAll(".tiptap .focus-dim").length;
+      });
+      expect(blurredAgainDimCount).toBe(0);
+
+      // Load a tall multi-paragraph note to verify a real human mouse click (with 90ms hold)
+      // below the 40% midline never scrolls or causes accidental multi-line selection,
+      // whereas keyboard navigation smoothly glides upward.
+      const tallParagraphs = Array.from(
+        { length: 14 },
+        (_, idx) =>
+          `Paragraph line ${idx + 1} for typewriter scroll verification.`,
+      ).join("\n\n");
+      fs.writeFileSync(
+        archPath,
+        `# Tall Focus Note\n\n${tallParagraphs}\n`,
+        "utf8",
+      );
+
+      await $("h1*=Tall Focus Note").waitForDisplayed({ timeout: 10000 });
+      const lowerTarget = await browser.execute(() => {
+        const scroller = document
+          .querySelector(".ProseMirror")
+          ?.closest<HTMLElement>(".overflow-y-auto");
+        if (!scroller) return null;
+        scroller.scrollTop = 0;
+        const containerRect = scroller.getBoundingClientRect();
+        const minTop = containerRect.top + containerRect.height * 0.6;
+        const maxBottom = containerRect.bottom - 24;
+        for (const p of Array.from(document.querySelectorAll(".tiptap p"))) {
+          const r = p.getBoundingClientRect();
+          if (r.top >= minTop && r.bottom <= maxBottom && p.textContent) {
+            return {
+              text: p.textContent,
+              x: Math.round(r.left + 40),
+              y: Math.round(r.top + r.height / 2),
+            };
+          }
+        }
+        return null;
+      });
+      expect(lowerTarget).not.toBeNull();
+
+      await browser.executeAsync(
+        (coords: { x: number; y: number }, done: (ok: boolean) => void) => {
+          type PmDom = HTMLElement & {
+            editor?: {
+              view: {
+                posAtCoords: (c: {
+                  left: number;
+                  top: number;
+                }) => { pos: number } | null;
+                dispatch: (tr: unknown) => void;
+              };
+              state: {
+                selection: {
+                  constructor: {
+                    near: (resolved: unknown) => unknown;
+                  };
+                };
+                doc: { resolve: (pos: number) => unknown };
+                tr: {
+                  setSelection: (sel: unknown) => {
+                    setMeta: (k: string, v: unknown) => unknown;
+                  };
+                };
+              };
+            };
+          };
+          const pm = document.querySelector<PmDom>(".ProseMirror");
+          const hit =
+            (document.elementFromPoint(coords.x, coords.y) as HTMLElement) ??
+            pm;
+          if (!pm || !hit || !pm.editor) {
+            done(false);
+            return;
+          }
+          hit.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              bubbles: true,
+              button: 0,
+              buttons: 1,
+              clientX: coords.x,
+              clientY: coords.y,
+            }),
+          );
+          hit.dispatchEvent(
+            new MouseEvent("mousedown", {
+              bubbles: true,
+              button: 0,
+              buttons: 1,
+              clientX: coords.x,
+              clientY: coords.y,
+            }),
+          );
+          pm.focus({ preventScroll: true });
+          const hitPos = pm.editor.view.posAtCoords({
+            left: coords.x,
+            top: coords.y,
+          });
+          if (hitPos) {
+            const SelectionCtor = pm.editor.state.selection.constructor;
+            const nextSel = SelectionCtor.near(
+              pm.editor.state.doc.resolve(hitPos.pos),
+            );
+            pm.editor.view.dispatch(
+              pm.editor.state.tr.setSelection(nextSel).setMeta("pointer", true),
+            );
+          }
+          setTimeout(() => {
+            const releaseTarget =
+              (document.elementFromPoint(coords.x, coords.y) as HTMLElement) ??
+              pm;
+            releaseTarget.dispatchEvent(
+              new PointerEvent("pointerup", {
+                bubbles: true,
+                button: 0,
+                buttons: 0,
+                clientX: coords.x,
+                clientY: coords.y,
+              }),
+            );
+            releaseTarget.dispatchEvent(
+              new MouseEvent("mouseup", {
+                bubbles: true,
+                button: 0,
+                buttons: 0,
+                clientX: coords.x,
+                clientY: coords.y,
+              }),
+            );
+            done(true);
+          }, 90);
+        },
+        { x: lowerTarget!.x, y: lowerTarget!.y },
+      );
+      await browser.pause(120);
+
+      const afterMouseClick = await browser.execute((expectedText: string) => {
+        type PmDom = HTMLElement & {
+          editor?: { state: { selection: { empty: boolean } } };
+        };
+        const pm = document.querySelector<PmDom>(".ProseMirror");
+        const scroller = pm?.closest<HTMLElement>(".overflow-y-auto");
+        const target = Array.from(document.querySelectorAll(".tiptap p")).find(
+          (el) => el.textContent === expectedText,
+        );
+        return {
+          scrollTop: scroller?.scrollTop ?? -1,
+          isCollapsed: pm?.editor?.state.selection.empty ?? false,
+          targetDimmed: target?.classList.contains("focus-dim") ?? true,
+          dimCount: document.querySelectorAll(".tiptap .focus-dim").length,
+        };
+      }, lowerTarget!.text);
+      expect(afterMouseClick.scrollTop).toBe(0);
+      expect(afterMouseClick.isCollapsed).toBe(true);
+      expect(afterMouseClick.targetDimmed).toBe(false);
+      expect(afterMouseClick.dimCount).toBeGreaterThan(5);
+
+      await browser.execute(() => {
+        type PmDom = HTMLElement & {
+          editor?: { commands: { insertContent: (text: string) => boolean } };
+        };
+        const pm = document.querySelector<PmDom>(".ProseMirror");
+        pm?.focus({ preventScroll: true });
+        pm?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "!", bubbles: true }),
+        );
+        pm?.editor?.commands.insertContent("!");
+      });
+      await browser.waitUntil(
+        async () =>
+          (await browser.execute(
+            () =>
+              document
+                .querySelector(".ProseMirror")
+                ?.closest<HTMLElement>(".overflow-y-auto")?.scrollTop ?? 0,
+          )) > 40,
+        {
+          timeout: 3000,
+          timeoutMsg:
+            "expected keyboard typing below midline to trigger typewriter upward glide",
+        },
+      );
+      await browser.waitUntil(
+        () => fs.readFileSync(archPath, "utf8").includes("!"),
+        {
+          timeout: 5000,
+          timeoutMsg: "expected typed character to flush to disk cleanly",
+        },
+      );
+    } finally {
+      const dialogOpen = await $('button[aria-label="Close preferences"]');
+      if (!(await dialogOpen.isDisplayed())) {
+        await prefsBtn.click();
+      }
+      const resetFocusSwitch = await $(
+        'button[role="switch"]*=Typewriter & focus mode',
+      );
+      if ((await resetFocusSwitch.getAttribute("aria-checked")) === "true") {
+        await resetFocusSwitch.click();
+      }
+      const closePrefsAfterReset = await $(
+        'button[aria-label="Close preferences"]',
+      );
+      await closePrefsAfterReset.click();
+    }
 
     // Simulate an external AI tool / Git modifying the active clean file directly on disk.
-    const archPath = path.join(vaultDir, "projects", "architecture.md");
     fs.writeFileSync(
       archPath,
       "# Live External Reload\n\nUpdated directly on disk by an external agent.\n",
@@ -453,8 +702,14 @@ describe("Inkstone native desktop E2E workflows", () => {
       const toggleBtn = header?.querySelector<HTMLElement>(
         'button[aria-label="Toggle sidebar"]',
       );
-      const prefsBtn = header?.querySelector<HTMLElement>(
+      const expandBtn = header?.querySelector<HTMLElement>(
+        'button[aria-label="Expand editor"]',
+      );
+      const headerPrefsBtn = header?.querySelector<HTMLElement>(
         'button[aria-label="Preferences"]',
+      );
+      const sidebarPrefsBtn = document.querySelector<HTMLElement>(
+        'aside button[aria-label="Preferences"]',
       );
       const tablist = header?.querySelector(
         '[role="tablist"][aria-label="Open notes"]',
@@ -474,7 +729,7 @@ describe("Inkstone native desktop E2E workflows", () => {
         !activeTab ||
         !inactiveTab ||
         !toggleBtn ||
-        !prefsBtn
+        !expandBtn
       ) {
         return null;
       }
@@ -511,7 +766,9 @@ describe("Inkstone native desktop E2E workflows", () => {
           : 0,
         activeCenterDeltaPx: Math.abs(centerY(activeLabel) - toggleCenterY),
         inactiveCenterDeltaPx: Math.abs(centerY(inactiveLabel) - toggleCenterY),
-        toolbarCenterDeltaPx: Math.abs(centerY(prefsBtn) - toggleCenterY),
+        toolbarCenterDeltaPx: Math.abs(centerY(expandBtn) - toggleCenterY),
+        hasHeaderPrefs: Boolean(headerPrefsBtn),
+        hasSidebarPrefs: Boolean(sidebarPrefsBtn),
         breadcrumbText: breadcrumbs?.textContent ?? "",
       };
     });
@@ -529,6 +786,8 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(curvedTabState!.activeCenterDeltaPx).toBeLessThan(1);
     expect(curvedTabState!.inactiveCenterDeltaPx).toBeLessThan(1);
     expect(curvedTabState!.toolbarCenterDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.hasHeaderPrefs).toBe(false);
+    expect(curvedTabState!.hasSidebarPrefs).toBe(true);
     expect(curvedTabState!.breadcrumbText).toContain("projects");
     expect(curvedTabState!.breadcrumbText).toContain("architecture.md");
 
@@ -615,5 +874,248 @@ describe("Inkstone native desktop E2E workflows", () => {
       keptInstance: true,
       renameInputs: 0,
     });
+  });
+
+  it("navigates via Outline across Source/Edit, restores panels around Zen mode, reloads disk conflicts, remaps tabs on folder rename/trash, closes tabs, and switches vaults", async () => {
+    const vaultDir = getVaultDir();
+
+    // 1. Open daily-journal (which has H1 + H2 "Source Section"), toggle Outline, and verify Source -> Edit jump.
+    const journalBtn = await $("aside").$("button=daily-journal");
+    await journalBtn.click();
+    await $("h1*=daily-journal").waitForDisplayed();
+
+    const outlineToggleBtn = await $('button[aria-label="Toggle outline"]');
+    await outlineToggleBtn.click();
+    const outlineHeadingBtn = await $("nav").$("button=Source Section");
+    await outlineHeadingBtn.waitForDisplayed();
+
+    const sourceTab = await $('button[role="tab"]*=Source');
+    await sourceTab.click();
+    await $('.cm-content[contenteditable="true"]').waitForDisplayed();
+
+    // Clicking an outline item while in Source mode switches back to Edit mode and focuses the heading.
+    await outlineHeadingBtn.click();
+    await $("h2*=Source Section").waitForDisplayed();
+
+    // 2. Enter Zen (Expand editor) mode while both Sidebar and Outline are open, then exit via Escape and verify both panels restore.
+    const expandBtn = await $('button[aria-label="Expand editor"]');
+    await expandBtn.click();
+
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(() => ({
+            headerCount: document.querySelectorAll("header").length,
+            asideCount: document.querySelectorAll("aside").length,
+          }))
+        ).headerCount === 0,
+      { timeout: 3000, timeoutMsg: "expected Zen mode to hide header" },
+    );
+
+    const zenPanelsCount = await browser.execute(
+      () => document.querySelectorAll("aside").length,
+    );
+    expect(zenPanelsCount).toBe(0);
+
+    // Toggle Lock on and off inside the Zen floating toolbar to verify Zen controls work.
+    const zenLockBtn = await $("button*=Lock");
+    await zenLockBtn.click();
+    const lockedLabel = await $("button*=Locked");
+    await lockedLabel.waitForDisplayed();
+    await lockedLabel.click();
+
+    // Press Escape to exit Zen mode and verify both left sidebar and right outline panel are restored.
+    await browser.keys("Escape");
+    await $("header").waitForDisplayed();
+    const restoredAsideCount = await browser.execute(
+      () => document.querySelectorAll("aside").length,
+    );
+    expect(restoredAsideCount).toBe(2);
+
+    // Close outline panel to keep viewport clean for subsequent checks.
+    await $('button[aria-label="Toggle outline"]').click();
+
+    // 3. Expand all folders via sidebar header action, open `architecture` in a new tab via context menu
+    // (keeping `daily-journal` open), and verify the "Reload from disk" branch of the conflict banner.
+    const expandAllBtn = await $('button[aria-label="Expand all folders"]');
+    if (await expandAllBtn.isExisting()) {
+      await expandAllBtn.click();
+    }
+    await $("aside").$("button=architecture").waitForDisplayed();
+    await browser.execute(() => {
+      const fileBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      ).find((b) => b.textContent?.trim() === "architecture");
+      if (!fileBtn) throw new Error("architecture file button not found");
+      const rect = fileBtn.getBoundingClientRect();
+      fileBtn.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + 12,
+          clientY: rect.top + 12,
+        }),
+      );
+    });
+    const openNewTabItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=Open in new tab',
+    );
+    await openNewTabItem.waitForDisplayed();
+    await openNewTabItem.click();
+    await $("h1*=Live External Reload").waitForDisplayed();
+
+    const archPath = path.join(vaultDir, "projects", "architecture.md");
+    await typeIntoContentEditable(
+      '.ProseMirror[contenteditable="true"]',
+      " [discarded local draft]",
+    );
+    fs.writeFileSync(
+      archPath,
+      "# Reloaded Disk Winner\n\nDisk version chosen over local draft.\n",
+      "utf8",
+    );
+
+    const conflictBanner = await $(
+      "span*=This file changed on disk outside Inkstone while you had unsaved edits.",
+    );
+    await conflictBanner.waitForDisplayed({ timeout: 10000 });
+
+    const reloadBtn = await $("button*=Reload from disk");
+    await reloadBtn.click();
+    await conflictBanner.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await $("h1*=Reloaded Disk Winner").waitForDisplayed();
+
+    // 4. Rename parent folder `projects` -> ` specs ` via context menu and verify open child tab & breadcrumbs remap automatically.
+    await browser.execute(() => {
+      const folderBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      ).find((b) => b.textContent?.trim() === "projects");
+      if (!folderBtn) throw new Error("projects folder button not found");
+      const rect = folderBtn.getBoundingClientRect();
+      folderBtn.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + 12,
+          clientY: rect.top + 12,
+        }),
+      );
+    });
+
+    const renameMenuItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=Rename',
+    );
+    await renameMenuItem.waitForDisplayed();
+    await renameMenuItem.click();
+
+    const renameInput = await $("aside input");
+    await renameInput.waitForDisplayed();
+    await renameInput.setValue("specs");
+    await browser.keys("Enter");
+
+    await browser.waitUntil(
+      () =>
+        fs.existsSync(path.join(vaultDir, "specs", "architecture.md")) &&
+        !fs.existsSync(path.join(vaultDir, "projects")),
+      {
+        timeout: 10000,
+        timeoutMsg: "expected projects folder to be renamed to specs on disk",
+      },
+    );
+
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(
+            () =>
+              document.querySelector('[data-slot="note-breadcrumbs"]')
+                ?.textContent ?? "",
+          )
+        ).includes("specs"),
+      {
+        timeout: 5000,
+        timeoutMsg: "expected active note breadcrumbs to remap to specs/",
+      },
+    );
+
+    // 5. Move non-empty folder `specs` to Trash via DeleteConfirmDialog (type-to-confirm) and verify affected open tab closes + toast appears.
+    await browser.execute(() => {
+      const folderBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      ).find((b) => b.textContent?.trim() === "specs");
+      if (!folderBtn) throw new Error("specs folder button not found");
+      const rect = folderBtn.getBoundingClientRect();
+      folderBtn.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + 12,
+          clientY: rect.top + 12,
+        }),
+      );
+    });
+
+    const trashMenuItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=Move to Trash',
+    );
+    await trashMenuItem.waitForDisplayed();
+    await trashMenuItem.click();
+
+    const confirmInput = await $("#delete-confirm-folder-input");
+    await confirmInput.waitForDisplayed();
+
+    const confirmTrashBtn = await $('[role="alertdialog"]').$(
+      "button*=Move to Trash",
+    );
+    expect(await confirmTrashBtn.isEnabled()).toBe(false);
+
+    await confirmInput.setValue("specs");
+    await browser.waitUntil(async () => confirmTrashBtn.isEnabled(), {
+      timeout: 3000,
+      timeoutMsg:
+        "expected Move to Trash button to enable once folder name matches",
+    });
+    await confirmTrashBtn.click();
+
+    const toast = await $('[role="status"]');
+    await toast.waitForDisplayed({ timeout: 10000 });
+    await expect(toast).toHaveText('Moved "specs" to Trash');
+    expect(fs.existsSync(path.join(vaultDir, "specs"))).toBe(false);
+
+    // Confirm `architecture` tab was evicted and `daily-journal` remains open.
+    const remainingTabLabels = await browser.execute(() =>
+      Array.from(
+        document.querySelectorAll(
+          'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+        ),
+      ).map((el) => el.textContent?.trim() ?? ""),
+    );
+    expect(remainingTabLabels.some((t) => t.includes("architecture"))).toBe(
+      false,
+    );
+    expect(remainingTabLabels.some((t) => t.includes("daily-journal"))).toBe(
+      true,
+    );
+
+    // 6. Explicitly close all remaining open tabs via their Close buttons and verify the empty editor state renders.
+    for (const label of ["Close README", "Close daily-journal"]) {
+      const btn = await $(`button[aria-label="${label}"]`);
+      if (await btn.isExisting()) {
+        await btn.click();
+      }
+    }
+    await $("p=Select a note or create a new one").waitForDisplayed();
+
+    // 7. Switch to the secondary vault via VaultSwitcher in the sidebar footer and back.
+    const vaultSwitcherBtn = await $("aside").$("button*=sample-vault");
+    await vaultSwitcherBtn.click();
+
+    const secondaryVaultItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=secondary-vault',
+    );
+    await secondaryVaultItem.waitForDisplayed();
+    await secondaryVaultItem.click();
+
+    await $("h1*=Secondary Vault Note").waitForDisplayed({ timeout: 10000 });
   });
 });

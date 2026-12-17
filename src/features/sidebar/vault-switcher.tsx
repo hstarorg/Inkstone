@@ -1,35 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, FolderOpen, FolderSearch } from "lucide-react";
+import { Check, ChevronUp, FolderOpen, FolderSearch } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
+import { resolvePlatformKind } from "@/lib/platform";
+import { folderDisplayName } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 import type { VaultInfo } from "@/lib/vault";
-
-function folderName(path: string): string {
-  return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
-}
 
 function revealFolderKey():
   | "vault.revealInFinder"
   | "vault.revealInExplorer"
   | "vault.revealInFileManager" {
-  const platform = navigator.platform || "";
-  if (/Mac/i.test(platform)) return "vault.revealInFinder";
-  if (/Win/i.test(platform)) return "vault.revealInExplorer";
+  const kind = resolvePlatformKind();
+  if (kind === "mac") return "vault.revealInFinder";
+  if (kind === "windows") return "vault.revealInExplorer";
   return "vault.revealInFileManager";
 }
 
 export function VaultSwitcher({
   current,
   recentVaults,
-  fullWidth = false,
   onSwitchVault,
   onPickFolder,
   onRevealCurrent,
 }: {
   current: VaultInfo;
   recentVaults: string[];
-  fullWidth?: boolean;
   onSwitchVault: (path: string) => void;
   onPickFolder: () => void;
   onRevealCurrent: () => void;
@@ -57,14 +53,11 @@ export function VaultSwitcher({
   }, [open]);
 
   return (
-    <div
-      ref={containerRef}
-      className={cn("relative min-w-0", fullWidth ? "w-full" : "flex-1")}
-    >
+    <div ref={containerRef} className="relative min-w-0 flex-1">
       <ActionTooltip
         label={t("vault.switchFolder")}
         subtitle={current.path}
-        side="bottom"
+        side="top"
         align="start"
         disabled={open}
       >
@@ -73,21 +66,15 @@ export function VaultSwitcher({
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           className={cn(
-            "group flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80",
-            fullWidth ? "w-full" : "max-w-full",
+            "group flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80",
             open && "bg-sidebar-accent text-sidebar-accent-foreground",
           )}
         >
-          <img src="/logo.svg" alt="" className="size-5 shrink-0 rounded" />
-          <span
-            className={cn(
-              "min-w-0 truncate text-sm font-semibold",
-              fullWidth && "flex-1",
-            )}
-          >
+          <img src="/logo.svg" alt="" className="size-4.5 shrink-0 rounded" />
+          <span className="min-w-0 flex-1 truncate text-xs font-semibold">
             {current.name}
           </span>
-          <ChevronDown
+          <ChevronUp
             className={cn(
               "size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-sidebar-foreground",
               open && "text-sidebar-foreground",
@@ -100,7 +87,7 @@ export function VaultSwitcher({
         <div
           role="menu"
           data-tauri-drag-region="false"
-          className="absolute top-9 left-0 z-50 w-64 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
+          className="absolute bottom-10 left-0 z-50 w-64 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl"
         >
           <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
             {t("vault.recentFolders")}
@@ -124,7 +111,7 @@ export function VaultSwitcher({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium text-foreground">
-                      {folderName(path)}
+                      {folderDisplayName(path)}
                     </span>
                     <span className="block truncate text-[10px] text-muted-foreground">
                       {path}

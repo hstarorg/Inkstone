@@ -1,0 +1,65 @@
+import { useTranslation } from "react-i18next";
+import { AlertTriangle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  useWorkspaceController,
+  useWorkspaceSelector,
+} from "@/features/workspace/use-workspace";
+
+export function WorkspaceErrorBanner() {
+  const { t } = useTranslation();
+  const workspace = useWorkspaceController();
+  const error = useWorkspaceSelector((s) => s.error);
+
+  if (!error) return null;
+
+  return (
+    <div className="print-hide flex items-center justify-between gap-3 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive">
+      <span className="min-w-0 flex-1 break-words">{error}</span>
+      <button
+        type="button"
+        onClick={() => workspace.setError(null)}
+        className="shrink-0 font-medium underline"
+      >
+        {t("common.dismiss")}
+      </button>
+    </div>
+  );
+}
+
+export function ConflictBanner() {
+  const { t } = useTranslation();
+  const workspace = useWorkspaceController();
+  const hasConflict = useWorkspaceSelector((s) =>
+    Boolean(s.activeTabPath && s.tabs[s.activeTabPath]?.conflict),
+  );
+
+  if (!hasConflict) return null;
+
+  return (
+    <div className="print-hide flex items-center justify-between gap-3 border-b bg-amber-500/15 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
+      <div className="flex items-center gap-2">
+        <AlertTriangle className="size-4 shrink-0" />
+        <span>{t("app.conflictBanner")}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          className="h-6 px-2 text-xs"
+          onClick={() => void workspace.reloadActiveFromDisk()}
+        >
+          {t("app.reloadFromDisk")}
+        </Button>
+        <Button
+          variant="destructive"
+          size="sm"
+          className="h-6 px-2 text-xs"
+          onClick={() => void workspace.overwriteDiskWithLocal()}
+        >
+          {t("app.keepMyEdits")}
+        </Button>
+      </div>
+    </div>
+  );
+}

@@ -16,15 +16,29 @@ const appBinaryPath = path.resolve(
 const e2eRootDir = path.join(os.tmpdir(), "inkstone-e2e-workspace");
 const e2eConfigDir = path.join(e2eRootDir, "app-config");
 const e2eVaultRawDir = path.join(e2eRootDir, "sample-vault");
+const e2eSecondaryVaultRawDir = path.join(e2eRootDir, "secondary-vault");
 
 function seedSampleVault(): string {
   fs.rmSync(e2eRootDir, { recursive: true, force: true });
   fs.mkdirSync(e2eConfigDir, { recursive: true });
   fs.mkdirSync(path.join(e2eVaultRawDir, "projects"), { recursive: true });
   fs.mkdirSync(path.join(e2eVaultRawDir, ".git"), { recursive: true });
+  fs.mkdirSync(e2eSecondaryVaultRawDir, { recursive: true });
 
   // Resolve symlinks (e.g. /var -> /private/var on macOS) so paths match Rust canonicalize_clean.
   const canonicalVaultDir = fs.realpathSync(e2eVaultRawDir);
+  const canonicalSecondaryDir = fs.realpathSync(e2eSecondaryVaultRawDir);
+
+  fs.writeFileSync(
+    path.join(canonicalSecondaryDir, "second-note.md"),
+    [
+      "# Secondary Vault Note",
+      "",
+      "Switched cleanly via VaultSwitcher.",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
 
   fs.writeFileSync(
     path.join(canonicalVaultDir, ".git", "HEAD"),
@@ -63,7 +77,7 @@ function seedSampleVault(): string {
     path.join(e2eConfigDir, "config.json"),
     JSON.stringify(
       {
-        recentVaults: [canonicalVaultDir],
+        recentVaults: [canonicalVaultDir, canonicalSecondaryDir],
         lastDocs: {
           [canonicalVaultDir]: "README.md",
         },
@@ -120,6 +134,9 @@ export const config: WebdriverIO.Config = {
   },
   before: async (_capabilities, _specs, browser) => {
     process.env.INKSTONE_E2E_VAULT_DIR = fs.realpathSync(e2eVaultRawDir);
+    process.env.INKSTONE_E2E_SECONDARY_VAULT_DIR = fs.realpathSync(
+      e2eSecondaryVaultRawDir,
+    );
     // Provide a no-op window-state stub in the test WebView so @wdio/tauri-service
     // does not spin for 5s per command waiting for the optional `plugin:wdio` mock bridge.
     await browser.execute(() => {
