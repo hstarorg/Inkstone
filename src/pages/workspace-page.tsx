@@ -9,12 +9,6 @@ import { EditorPane } from "@/features/editor-pane/editor-pane";
 import { WorkspaceHeader } from "@/features/editor-pane/workspace-header";
 import { ZenFloatingBar } from "@/features/editor-pane/zen-floating-bar";
 import { SearchPalette } from "@/features/search/search-palette";
-import { UpdateBanner } from "@/features/settings/update-banner";
-import {
-  useSettingsController,
-  useSettingsInstallUpdate,
-  useSettingsSelector,
-} from "@/features/settings/use-settings";
 import { DeleteConfirmDialog } from "@/features/sidebar/delete-confirm-dialog";
 import { WorkspaceSidebar } from "@/features/sidebar/workspace-sidebar";
 import {
@@ -40,15 +34,8 @@ export function WorkspacePage({
 
   const hasTrafficLightInset = useTrafficLightInset();
 
-  const settings = useSettingsController();
-  const installUpdate = useSettingsInstallUpdate();
-  const updaterState = useSettingsSelector((s) => s.updater);
-
   const layout = useLayoutController();
-  const { zenMode, searchOpen } = useLayoutSelector((s) => ({
-    zenMode: s.zenMode,
-    searchOpen: s.searchOpen,
-  }));
+  const searchOpen = useLayoutSelector((s) => s.searchOpen);
 
   const workspace = useWorkspaceController();
   const { tree, pendingDelete, deletingEntry } = useWorkspaceSelector((s) => ({
@@ -92,16 +79,6 @@ export function WorkspacePage({
       <div className="flex min-w-0 flex-1 flex-col">
         <WorkspaceHeader hasTrafficLightInset={hasTrafficLightInset} />
         <ZenFloatingBar onFocusEditor={focusEditorNextFrame} />
-
-        {!zenMode && (
-          <UpdateBanner
-            state={updaterState}
-            onInstall={installUpdate}
-            onDownloadPage={settings.openReleasePage}
-            onDismiss={settings.dismissUpdateBanner}
-          />
-        )}
-
         <WorkspaceErrorBanner />
         <ConflictBanner />
         <EditorPane editorRef={editorRef} />

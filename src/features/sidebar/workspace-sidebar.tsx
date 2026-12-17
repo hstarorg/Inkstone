@@ -10,8 +10,10 @@ import {
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
 import { Button } from "@/components/ui/button";
+import { UpdateBanner } from "@/features/settings/update-banner";
 import {
   useSettingsController,
+  useSettingsInstallUpdate,
   useSettingsSelector,
 } from "@/features/settings/use-settings";
 import { FileTree, type FileTreeHandle } from "@/features/sidebar/file-tree";
@@ -41,7 +43,16 @@ export function WorkspaceSidebar({
   const fileTreeRef = useRef<FileTreeHandle>(null);
 
   const settings = useSettingsController();
-  const settingsOpen = useSettingsSelector((s) => s.settingsOpen);
+  const installUpdate = useSettingsInstallUpdate();
+  const { settingsOpen, updaterState } = useSettingsSelector((s) => ({
+    settingsOpen: s.settingsOpen,
+    updaterState: s.updater,
+  }));
+  const hasDismissedUpdate = Boolean(
+    updaterState.available &&
+    updaterState.status === "available" &&
+    updaterState.dismissedVersion === updaterState.available.version,
+  );
 
   const layout = useLayoutController();
   const {
@@ -216,6 +227,13 @@ export function WorkspaceSidebar({
         onReveal={workspace.revealEntry}
       />
 
+      <UpdateBanner
+        state={updaterState}
+        onInstall={installUpdate}
+        onDownloadPage={settings.openReleasePage}
+        onDismiss={settings.dismissUpdateBanner}
+      />
+
       <div className="print-hide flex h-10 shrink-0 items-center justify-between gap-1 border-t px-2">
         <VaultSwitcher
           current={vaultInfo}
@@ -234,14 +252,20 @@ export function WorkspaceSidebar({
             variant={settingsOpen ? "secondary" : "ghost"}
             size="icon"
             className={cn(
+              "relative",
               SIDEBAR_ICON_BTN_CLASS,
               settingsOpen &&
                 "bg-sidebar-accent text-sidebar-accent-foreground",
             )}
             aria-label={t("app.preferences")}
-            onClick={() => settings.setSettingsOpen(true)}
+            onClick={() =>
+              settings.openSettings(hasDismissedUpdate ? "updates" : "general")
+            }
           >
             <Settings className="size-4" />
+            {hasDismissedUpdate && (
+              <span className="pointer-events-none absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-sidebar" />
+            )}
           </Button>
         </ActionTooltip>
       </div>

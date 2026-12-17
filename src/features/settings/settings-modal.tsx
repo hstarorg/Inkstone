@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useRef, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { SettingsSectionId } from "@/features/settings/settings-controller";
 import { changeLanguage, locales, type Language } from "@/i18n";
 import {
   DEFAULT_PREFERENCES,
@@ -34,9 +35,6 @@ import {
 } from "@/lib/theme";
 import type { UpdaterState } from "@/lib/updater";
 import { cn } from "@/lib/utils";
-
-type SettingsSectionId =
-  "general" | "typography" | "writing" | "codeAndMarkdown" | "updates";
 
 const SETTINGS_SECTIONS: readonly {
   id: SettingsSectionId;
@@ -228,10 +226,12 @@ function ThemeSwatchCard({
 }
 
 export function SettingsModal({
+  activeSection,
   preferences,
   themePreference,
   activeTheme,
   updater,
+  onSelectSection,
   onUpdate,
   onSelectTheme,
   onToggleFollowSystem,
@@ -241,10 +241,12 @@ export function SettingsModal({
   onOpenReleasePage,
   onClose,
 }: {
+  activeSection: SettingsSectionId;
   preferences: EditorPreferences;
   themePreference: ThemePreference;
   activeTheme: ThemePreset;
   updater: UpdaterState;
+  onSelectSection: (section: SettingsSectionId) => void;
   onUpdate: (patch: Partial<EditorPreferences>) => void;
   onSelectTheme: (id: ThemeId) => void;
   onToggleFollowSystem: (follow: boolean) => void;
@@ -255,8 +257,6 @@ export function SettingsModal({
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const [activeSection, setActiveSection] =
-    useState<SettingsSectionId>("general");
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
@@ -338,10 +338,10 @@ export function SettingsModal({
                     aria-selected={selected}
                     onPointerDown={(event) => {
                       if (event.button === 0) {
-                        setActiveSection(section.id);
+                        onSelectSection(section.id);
                       }
                     }}
-                    onClick={() => setActiveSection(section.id)}
+                    onClick={() => onSelectSection(section.id)}
                     onKeyDown={(event) => {
                       if (
                         event.key === "ArrowDown" ||
@@ -350,7 +350,7 @@ export function SettingsModal({
                         event.preventDefault();
                         const next = (index + 1) % SETTINGS_SECTIONS.length;
                         tabRefs.current[next]?.focus();
-                        setActiveSection(SETTINGS_SECTIONS[next].id);
+                        onSelectSection(SETTINGS_SECTIONS[next].id);
                       } else if (
                         event.key === "ArrowUp" ||
                         event.key === "ArrowLeft"
@@ -360,7 +360,7 @@ export function SettingsModal({
                           (index - 1 + SETTINGS_SECTIONS.length) %
                           SETTINGS_SECTIONS.length;
                         tabRefs.current[prev]?.focus();
-                        setActiveSection(SETTINGS_SECTIONS[prev].id);
+                        onSelectSection(SETTINGS_SECTIONS[prev].id);
                       }
                     }}
                     className={cn(

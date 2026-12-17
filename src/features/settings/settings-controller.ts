@@ -25,12 +25,16 @@ import {
 } from "@/lib/updater";
 import { vaultApi } from "@/lib/vault";
 
+export type SettingsSectionId =
+  "general" | "typography" | "writing" | "codeAndMarkdown" | "updates";
+
 export interface SettingsState {
   preferences: EditorPreferences;
   themePreference: ThemePreference;
   systemDark: boolean;
   activeTheme: ThemePreset;
   settingsOpen: boolean;
+  settingsSection: SettingsSectionId;
   updater: UpdaterState;
 }
 
@@ -127,6 +131,7 @@ export class SettingsController extends ExternalStore<SettingsState> {
       systemDark,
       activeTheme,
       settingsOpen: false,
+      settingsSection: "general",
       updater: updater.getState(),
     });
 
@@ -223,12 +228,31 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.clearListeners();
   };
 
-  setSettingsOpen = (open: boolean): void => {
-    this.setState({ settingsOpen: open });
+  setSettingsOpen = (open: boolean, section?: SettingsSectionId): void => {
+    if (open) {
+      this.setState({
+        settingsOpen: true,
+        settingsSection: section ?? "general",
+      });
+    } else {
+      this.setState({ settingsOpen: false });
+    }
+  };
+
+  setSettingsSection = (section: SettingsSectionId): void => {
+    this.setState({ settingsSection: section });
+  };
+
+  openSettings = (section: SettingsSectionId = "general"): void => {
+    this.setState({ settingsOpen: true, settingsSection: section });
   };
 
   toggleSettingsOpen = (): void => {
-    this.setState({ settingsOpen: !this.getState().settingsOpen });
+    const currentlyOpen = this.getState().settingsOpen;
+    this.setState({
+      settingsOpen: !currentlyOpen,
+      ...(!currentlyOpen ? { settingsSection: "general" as const } : {}),
+    });
   };
 
   updatePreferences = (patch: Partial<EditorPreferences>): void => {

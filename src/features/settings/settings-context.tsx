@@ -29,6 +29,7 @@ export function SettingsProvider({
 
   const modalSlice = useStore(controller, (state) => ({
     settingsOpen: state.settingsOpen,
+    settingsSection: state.settingsSection,
     preferences: state.preferences,
     themePreference: state.themePreference,
     activeTheme: state.activeTheme,
@@ -40,10 +41,12 @@ export function SettingsProvider({
       {children}
       {modalSlice.settingsOpen && (
         <SettingsModal
+          activeSection={modalSlice.settingsSection}
           preferences={modalSlice.preferences}
           themePreference={modalSlice.themePreference}
           activeTheme={modalSlice.activeTheme}
           updater={modalSlice.updater}
+          onSelectSection={controller.setSettingsSection}
           onUpdate={controller.updatePreferences}
           onSelectTheme={controller.selectTheme}
           onToggleFollowSystem={controller.setFollowSystem}
