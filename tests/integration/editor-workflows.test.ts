@@ -5,6 +5,7 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
 import { computeInsertedSpaceOffsets } from "@/components/md-editor/cjk-spacing-extension";
+import { buildFocusDecorations } from "@/components/md-editor/focus-mode";
 import {
   flattenBlocksToInline,
   serializeClipboardSliceText,
@@ -386,5 +387,88 @@ describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
     });
     expect(out.startsWith(rawYaml)).toBe(true);
     expect(out).toContain("# Updated Heading");
+  });
+
+  it("spotlights the active leaf block across nested lists, callouts, and table rows without double-dimming ancestors", () => {
+    const raw = [
+      "# Focus Title",
+      "",
+      "- Item one",
+      "- Item two",
+      "  - Nested active",
+      "  - Nested sibling",
+      "- Item three",
+      "",
+      "> [!NOTE]",
+      "> Callout intro",
+      ">",
+      "> Callout active",
+      "",
+      "| Name | Role |",
+      "| --- | --- |",
+      "| RowOne | Alpha |",
+      "| RowTwo | Beta |",
+      "",
+    ].join("\n");
+
+    const parsed = parseMarkdownDocument(raw);
+    const doc = ProseMirrorNode.fromJSON(schema, parsed.doc);
+
+    const findTextPos = (needle: string): number => {
+      let found = -1;
+      doc.descendants((node, pos) => {
+        if (found !== -1) return false;
+        if (node.isText && node.text?.includes(needle)) {
+          found = pos + node.text.indexOf(needle) + 1;
+          return false;
+        }
+        return true;
+      });
+      if (found === -1) throw new Error(`missing text: ${needle}`);
+      return found;
+    };
+
+    const dimmedTextsAt = (needle: string) => {
+      const pos = findTextPos(needle);
+      const state = EditorState.create({
+        schema,
+        doc,
+        selection: TextSelection.create(doc, pos),
+      });
+      const decos = buildFocusDecorations(state).find();
+      // Verify no dimmed range ever nests inside another dimmed range (prevents 0.28 * 0.28 double dimming).
+      for (let i = 0; i < decos.length; i += 1) {
+        for (let j = 0; j < decos.length; j += 1) {
+          if (i === j) continue;
+          const outer = decos[i];
+          const inner = decos[j];
+          expect(inner.from >= outer.from && inner.to <= outer.to).toBe(false);
+        }
+      }
+      // Verify the active cursor position itself is never inside any dimmed decoration.
+      for (const d of decos) {
+        expect(pos > d.from && pos < d.to).toBe(false);
+      }
+      return decos.map((d) => doc.textBetween(d.from, d.to, " ").trim());
+    };
+
+    const nestedDimmed = dimmedTextsAt("Nested active");
+    expect(nestedDimmed).toContain("Focus Title");
+    expect(nestedDimmed).toContain("Item one");
+    expect(nestedDimmed).toContain("Item two");
+    expect(nestedDimmed).toContain("Nested sibling");
+    expect(nestedDimmed).toContain("Item three");
+    expect(nestedDimmed.some((t) => t.includes("Nested active"))).toBe(false);
+
+    const calloutDimmed = dimmedTextsAt("Callout active");
+    expect(calloutDimmed).toContain("Callout intro");
+    expect(calloutDimmed.some((t) => t.includes("Callout active"))).toBe(false);
+
+    const tableDimmed = dimmedTextsAt("RowTwo");
+    expect(tableDimmed.some((t) => t.includes("RowOne"))).toBe(true);
+    expect(
+      tableDimmed.some((t) => t.includes("Name") && t.includes("Role")),
+    ).toBe(true);
+    expect(tableDimmed.some((t) => t.includes("RowTwo"))).toBe(false);
   });
 });

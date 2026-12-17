@@ -1,13 +1,31 @@
 import { Extension } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 interface FocusModeState {
   enabled: boolean;
+  focused: boolean;
   decorations: DecorationSet;
 }
 
+interface FocusModeMeta {
+  enabled?: boolean;
+  focused?: boolean;
+}
+
 const focusModePluginKey = new PluginKey<FocusModeState>("focusMode");
+
+const CONTAINER_BLOCK_TYPES = new Set([
+  "bulletList",
+  "orderedList",
+  "taskList",
+  "listItem",
+  "taskItem",
+  "blockquote",
+  "callout",
+  "table",
+]);
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -17,19 +35,42 @@ declare module "@tiptap/core" {
   }
 }
 
-function buildDecorations(state: EditorState): DecorationSet {
+function selectionOverlapsNode(
+  from: number,
+  to: number,
+  nodeFrom: number,
+  nodeTo: number,
+): boolean {
+  if (from === to) {
+    return from > nodeFrom && from < nodeTo;
+  }
+  return from < nodeTo && to > nodeFrom;
+}
+
+export function buildFocusDecorations(state: EditorState): DecorationSet {
   const { from, to } = state.selection;
   const decorations: Decoration[] = [];
-  state.doc.forEach((node, offset) => {
-    const nodeFrom = offset;
-    const nodeTo = offset + node.nodeSize;
-    const isCurrent = from <= nodeTo && to >= nodeFrom;
-    if (!isCurrent) {
-      decorations.push(
-        Decoration.node(nodeFrom, nodeTo, { class: "focus-dim" }),
-      );
-    }
-  });
+
+  const visitChildren = (parent: ProseMirrorNode, contentStart: number) => {
+    parent.forEach((node, offset) => {
+      if (!node.isBlock) return;
+      const nodeFrom = contentStart + offset;
+      const nodeTo = nodeFrom + node.nodeSize;
+
+      if (!selectionOverlapsNode(from, to, nodeFrom, nodeTo)) {
+        decorations.push(
+          Decoration.node(nodeFrom, nodeTo, { class: "focus-dim" }),
+        );
+        return;
+      }
+
+      if (CONTAINER_BLOCK_TYPES.has(node.type.name)) {
+        visitChildren(node, nodeFrom + 1);
+      }
+    });
+  };
+
+  visitChildren(state.doc, 0);
   return DecorationSet.create(state.doc, decorations);
 }
 
@@ -40,9 +81,14 @@ export const FocusMode = Extension.create({
     return {
       setFocusMode:
         (enabled) =>
-        ({ state, dispatch }) => {
+        ({ tr, editor, dispatch }) => {
           if (dispatch) {
-            dispatch(state.tr.setMeta(focusModePluginKey, { enabled }));
+            const hasDomFocus = !editor.isDestroyed && editor.view.hasFocus();
+            tr.setMeta(focusModePluginKey, {
+              enabled,
+              focused: hasDomFocus,
+            } satisfies FocusModeMeta);
+            tr.setMeta("addToHistory", false);
           }
           return true;
         },
@@ -54,18 +100,52 @@ export const FocusMode = Extension.create({
       new Plugin<FocusModeState>({
         key: focusModePluginKey,
         state: {
-          init: () => ({ enabled: false, decorations: DecorationSet.empty }),
+          init: () => ({
+            enabled: false,
+            focused: false,
+            decorations: DecorationSet.empty,
+          }),
           apply(tr, value, _oldState, newState) {
             const meta = tr.getMeta(focusModePluginKey) as
-              { enabled: boolean } | undefined;
+              FocusModeMeta | undefined;
+            const focusMeta = Boolean(tr.getMeta("focus"));
+            const blurMeta = Boolean(tr.getMeta("blur"));
+
             const enabled = meta?.enabled ?? value.enabled;
-            if (!enabled) {
-              return { enabled, decorations: DecorationSet.empty };
+            const focused =
+              meta?.focused !== undefined
+                ? meta.focused
+                : blurMeta
+                  ? false
+                  : focusMeta
+                    ? true
+                    : value.focused;
+
+            if (!enabled || !focused) {
+              if (
+                value.enabled === enabled &&
+                value.focused === focused &&
+                value.decorations === DecorationSet.empty
+              ) {
+                return value;
+              }
+              return { enabled, focused, decorations: DecorationSet.empty };
             }
-            if (!meta && !tr.docChanged && !tr.selectionSet) {
+
+            if (
+              !meta &&
+              !focusMeta &&
+              !blurMeta &&
+              !tr.docChanged &&
+              !tr.selectionSet
+            ) {
               return value;
             }
-            return { enabled, decorations: buildDecorations(newState) };
+            return {
+              enabled,
+              focused,
+              decorations: buildFocusDecorations(newState),
+            };
           },
         },
         props: {

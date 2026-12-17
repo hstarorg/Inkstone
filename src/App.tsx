@@ -2539,11 +2539,18 @@ function App() {
                       <button
                         type="button"
                         aria-pressed={preferences.typewriterFocus}
-                        onClick={() =>
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          const next = !preferences.typewriterFocus;
                           updatePreferences({
-                            typewriterFocus: !preferences.typewriterFocus,
-                          })
-                        }
+                            typewriterFocus: next,
+                          });
+                          if (next) {
+                            requestAnimationFrame(() => {
+                              editorRef.current?.focus();
+                            });
+                          }
+                        }}
                         className={cn(
                           "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
                           preferences.typewriterFocus &&

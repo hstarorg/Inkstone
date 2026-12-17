@@ -310,24 +310,53 @@ describe("Inkstone native desktop E2E workflows", () => {
     );
     expect(appliedTheme).toBe("sumi");
 
-    // Verify enabling Typewriter & focus mode on a short note keeps the top heading naturally top-aligned (zero 40vh drop).
+    // Verify enabling Typewriter & focus mode:
+    // 1) keeps short notes top-aligned (zero 40vh drop),
+    // 2) does NOT dim the entire note while the editor is unfocused (e.g. browsing/reading),
+    // 3) spotlights only the active block once the editor gains focus and clears on blur.
     const focusSwitch = await $(
       'button[role="switch"]*=Typewriter & focus mode',
     );
     await focusSwitch.click();
-    const focusLayout = await browser.execute(() => ({
+    const blurredFocusLayout = await browser.execute(() => ({
       hasClass: Boolean(document.querySelector(".tiptap.focus-typewriter")),
+      dimCountWhileBlurred:
+        document.querySelectorAll(".tiptap .focus-dim").length,
       headingTop:
         document.querySelector(".tiptap h1")?.getBoundingClientRect().top ?? 0,
     }));
-    expect(focusLayout.hasClass).toBe(true);
+    expect(blurredFocusLayout.hasClass).toBe(true);
+    expect(blurredFocusLayout.dimCountWhileBlurred).toBe(0);
     expect(
-      Math.abs(focusLayout.headingTop - headingTopBeforeFocus),
+      Math.abs(blurredFocusLayout.headingTop - headingTopBeforeFocus),
     ).toBeLessThan(1);
-    await focusSwitch.click();
 
     const closePrefsBtn = await $('button[aria-label="Close preferences"]');
     await closePrefsBtn.click();
+
+    const focusedDimCount = await browser.execute(() => {
+      const pm = document.querySelector<HTMLElement>(".ProseMirror");
+      pm?.focus();
+      return document.querySelectorAll(".tiptap .focus-dim").length;
+    });
+    expect(focusedDimCount).toBeGreaterThan(0);
+
+    const blurredAgainDimCount = await browser.execute(() => {
+      const pm = document.querySelector<HTMLElement>(".ProseMirror");
+      pm?.blur();
+      return document.querySelectorAll(".tiptap .focus-dim").length;
+    });
+    expect(blurredAgainDimCount).toBe(0);
+
+    await prefsBtn.click();
+    const resetFocusSwitch = await $(
+      'button[role="switch"]*=Typewriter & focus mode',
+    );
+    await resetFocusSwitch.click();
+    const closePrefsAfterReset = await $(
+      'button[aria-label="Close preferences"]',
+    );
+    await closePrefsAfterReset.click();
 
     // Simulate an external AI tool / Git modifying the active clean file directly on disk.
     const archPath = path.join(vaultDir, "projects", "architecture.md");

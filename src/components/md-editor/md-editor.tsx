@@ -466,33 +466,77 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
 
     useEffect(() => {
       if (!editor || editor.isDestroyed || !editable || !focusMode) return;
+      const container = scrollContainer;
+      let rafId: number | null = null;
+      let targetScrollTop = 0;
+
+      const stopGlide = () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+      };
+
+      const stepGlide = () => {
+        const el = scrollContainerRef.current;
+        if (!el || !el.isConnected) {
+          rafId = null;
+          return;
+        }
+        const diff = targetScrollTop - el.scrollTop;
+        if (Math.abs(diff) <= 0.75) {
+          el.scrollTop = targetScrollTop;
+          rafId = null;
+          return;
+        }
+        el.scrollTop += diff * 0.28;
+        rafId = requestAnimationFrame(stepGlide);
+      };
+
       const recenter = () => {
         if (
           editor.isDestroyed ||
-          !editor.isFocused ||
+          !editor.view.hasFocus() ||
           !editor.state.selection.empty
         ) {
           return;
         }
-        const container = scrollContainerRef.current;
-        if (!container) return;
+        const el = scrollContainerRef.current;
+        if (!el) return;
         const cursorRect = editor.view.coordsAtPos(editor.state.selection.head);
-        const containerRect = container.getBoundingClientRect();
-        const target = containerRect.top + containerRect.height * 0.4;
-        const rawDelta = cursorRect.top - target;
-        const clampedDelta = Math.max(-container.scrollTop, rawDelta);
-        if (Math.abs(clampedDelta) < 2) return;
-        container.scrollBy({
-          top: clampedDelta,
-          behavior: "smooth",
-        });
+        const containerRect = el.getBoundingClientRect();
+        const anchorY = containerRect.top + containerRect.height * 0.4;
+        const rawDelta = cursorRect.top - anchorY;
+        const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+        const desired = Math.max(
+          0,
+          Math.min(maxScrollTop, el.scrollTop + rawDelta),
+        );
+        if (Math.abs(desired - el.scrollTop) < 2) {
+          stopGlide();
+          return;
+        }
+        targetScrollTop = desired;
+        if (rafId === null) {
+          rafId = requestAnimationFrame(stepGlide);
+        }
       };
+
       editor.on("selectionUpdate", recenter);
+      editor.on("update", recenter);
+      editor.on("focus", recenter);
+      container?.addEventListener("wheel", stopGlide, { passive: true });
+      container?.addEventListener("touchmove", stopGlide, { passive: true });
       recenter();
       return () => {
+        stopGlide();
         editor.off("selectionUpdate", recenter);
+        editor.off("update", recenter);
+        editor.off("focus", recenter);
+        container?.removeEventListener("wheel", stopGlide);
+        container?.removeEventListener("touchmove", stopGlide);
       };
-    }, [editor, editable, focusMode]);
+    }, [editor, editable, focusMode, scrollContainer]);
 
     // Track active heading in viewport for the Outline sidebar.
     useEffect(() => {
