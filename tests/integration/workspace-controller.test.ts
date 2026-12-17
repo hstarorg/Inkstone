@@ -1,0 +1,495 @@
+import { describe, expect, it, vi } from "vitest";
+import { LayoutController } from "@/features/workspace/layout-controller";
+import { WorkspaceController } from "@/features/workspace/workspace-controller";
+import type { VaultGateway } from "@/features/workspace/workspace-types";
+import { parseMarkdownDocument } from "@/lib/markdown";
+import type {
+  BootstrapPayload,
+  DocPayload,
+  FsChangedEvent,
+  TreeNode,
+  WriteResult,
+} from "@/lib/vault";
+
+function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
+  const vaults = new Map<
+    string,
+    Map<string, { content: string; rev: number }>
+  >();
+  const openTabsByVault = new Map<string, string[]>();
+  const lastDocByVault = new Map<string, string | null>();
+  const recentVaults: string[] = [];
+  let fsListener: ((event: FsChangedEvent) => void) | null = null;
+  let writeDelay: (() => Promise<void>) | null = null;
+
+  for (const [vaultPath, files] of Object.entries(initialFiles)) {
+    const fileMap = new Map<string, { content: string; rev: number }>();
+    for (const [relPath, content] of Object.entries(files)) {
+      fileMap.set(relPath, { content, rev: 1 });
+    }
+    vaults.set(vaultPath, fileMap);
+    recentVaults.push(vaultPath);
+  }
+
+  const hashOf = (entry: { content: string; rev: number }) =>
+    `hash:${entry.rev}:${entry.content.length}`;
+
+  const buildTree = (vaultPath: string): TreeNode[] => {
+    const fileMap = vaults.get(vaultPath) ?? new Map();
+    interface DirBucket {
+      folders: Map<string, DirBucket>;
+      files: { name: string; displayName: string; path: string }[];
+    }
+    const root: DirBucket = { folders: new Map(), files: [] };
+
+    for (const relPath of Array.from(fileMap.keys()).sort()) {
+      const parts = relPath.split("/");
+      let cursor = root;
+      for (let i = 0; i < parts.length - 1; i += 1) {
+        const seg = parts[i];
+        let child = cursor.folders.get(seg);
+        if (!child) {
+          child = { folders: new Map(), files: [] };
+          cursor.folders.set(seg, child);
+        }
+        cursor = child;
+      }
+      const fileName = parts[parts.length - 1];
+      if (fileName === ".keep") continue;
+      cursor.files.push({
+        name: fileName,
+        displayName: fileName.replace(/\.(md|markdown)$/i, ""),
+        path: relPath,
+      });
+    }
+
+    const toNodes = (bucket: DirBucket, prefix = ""): TreeNode[] => {
+      const folderNodes: TreeNode[] = Array.from(bucket.folders.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([name, sub]) => {
+          const path = prefix ? `${prefix}/${name}` : name;
+          return {
+            kind: "folder" as const,
+            name,
+            path,
+            children: toNodes(sub, path),
+          };
+        });
+      const fileNodes: TreeNode[] = bucket.files.map((f) => ({
+        kind: "file" as const,
+        name: f.name,
+        displayName: f.displayName,
+        path: f.path,
+        mtimeMs: 1000,
+      }));
+      return [...folderNodes, ...fileNodes];
+    };
+
+    return toNodes(root);
+  };
+
+  const readDocSync = (vaultPath: string, relPath: string): DocPayload => {
+    const entry = vaults.get(vaultPath)?.get(relPath);
+    if (!entry) throw new Error(`ENOENT: ${relPath}`);
+    return {
+      path: relPath,
+      content: entry.content,
+      mtimeMs: 1000,
+      contentHash: hashOf(entry),
+    };
+  };
+
+  let bootstrapVaultPath: string | null = recentVaults[0] ?? null;
+
+  const gateway: VaultGateway = {
+    bootstrap: async (): Promise<BootstrapPayload> => {
+      if (!bootstrapVaultPath) {
+        return {
+          recentVaults: [...recentVaults],
+          vault: null,
+          tree: [],
+          openTabs: [],
+          activeDoc: null,
+          rustElapsedMs: 4,
+        };
+      }
+      const tree = buildTree(bootstrapVaultPath);
+      const openTabs = openTabsByVault.get(bootstrapVaultPath) ?? ["README.md"];
+      const lastDoc =
+        lastDocByVault.get(bootstrapVaultPath) ?? openTabs[0] ?? null;
+      const activeDoc = lastDoc
+        ? readDocSync(bootstrapVaultPath, lastDoc)
+        : null;
+      return {
+        recentVaults: [...recentVaults],
+        vault: {
+          path: bootstrapVaultPath,
+          name: bootstrapVaultPath.split("/").pop() ?? bootstrapVaultPath,
+        },
+        tree,
+        openTabs,
+        activeDoc,
+        rustElapsedMs: 4,
+      };
+    },
+    open: async (path: string) => {
+      if (!vaults.has(path)) throw new Error(`Missing vault ${path}`);
+      return { path, name: path.split("/").pop() ?? path };
+    },
+    recent: async () => [...recentVaults],
+    getLastDoc: async (vault) => lastDocByVault.get(vault) ?? null,
+    setLastDoc: async (vault, path) => {
+      lastDocByVault.set(vault, path);
+    },
+    getOpenTabs: async (vault) => openTabsByVault.get(vault) ?? [],
+    setOpenTabs: async (vault, paths) => {
+      openTabsByVault.set(vault, [...paths]);
+    },
+    listTree: async (vault) => buildTree(vault),
+    readDoc: async (vault, path) => readDocSync(vault, path),
+    writeDoc: async (
+      vault,
+      path,
+      content,
+      expectedHash,
+    ): Promise<WriteResult> => {
+      if (writeDelay) await writeDelay();
+      const fileMap = vaults.get(vault);
+      if (!fileMap) throw new Error("Unknown vault");
+      const current = fileMap.get(path);
+      if (expectedHash !== null && expectedHash !== undefined) {
+        if (!current || hashOf(current) !== expectedHash) {
+          throw new Error("CONFLICT: disk hash diverged");
+        }
+      }
+      const next = { content, rev: (current?.rev ?? 0) + 1 };
+      fileMap.set(path, next);
+      return {
+        path,
+        mtimeMs: 2000,
+        contentHash: hashOf(next),
+      };
+    },
+    createDoc: async (vault, path, initialContent) => {
+      const finalPath = /\.(md|markdown)$/i.test(path) ? path : `${path}.md`;
+      const fileMap = vaults.get(vault)!;
+      const entry = { content: initialContent ?? "", rev: 1 };
+      fileMap.set(finalPath, entry);
+      return readDocSync(vault, finalPath);
+    },
+    createFolder: async (vault, path) => {
+      vaults.get(vault)!.set(`${path}/.keep`, { content: "", rev: 1 });
+      return path;
+    },
+    renameEntry: async (vault, oldPath, newPath) => {
+      const fileMap = vaults.get(vault)!;
+      for (const [k, v] of Array.from(fileMap.entries())) {
+        if (k === oldPath) {
+          fileMap.delete(k);
+          fileMap.set(newPath, v);
+        } else if (k.startsWith(`${oldPath}/`)) {
+          fileMap.delete(k);
+          fileMap.set(`${newPath}${k.slice(oldPath.length)}`, v);
+        }
+      }
+      return newPath;
+    },
+    deleteEntry: async (vault, path) => {
+      const fileMap = vaults.get(vault)!;
+      for (const k of Array.from(fileMap.keys())) {
+        if (k === path || k.startsWith(`${path}/`)) {
+          fileMap.delete(k);
+        }
+      }
+    },
+    revealEntry: async () => {},
+    saveAsset: async (_vault, _docPath, _data, ext) => `./assets/paste.${ext}`,
+    onFsChanged: async (handler) => {
+      fsListener = handler;
+      return () => {
+        fsListener = null;
+      };
+    },
+  };
+
+  return {
+    gateway,
+    setBootstrapVault: (v: string | null) => {
+      bootstrapVaultPath = v;
+    },
+    setOpenTabsSeed: (
+      vault: string,
+      tabs: string[],
+      lastDoc: string | null,
+    ) => {
+      openTabsByVault.set(vault, tabs);
+      lastDocByVault.set(vault, lastDoc);
+    },
+    setWriteDelay: (fn: (() => Promise<void>) | null) => {
+      writeDelay = fn;
+    },
+    readDiskRaw: (vault: string, path: string) =>
+      vaults.get(vault)?.get(path)?.content ?? null,
+    externalWrite: (vault: string, path: string, content: string) => {
+      const fileMap = vaults.get(vault)!;
+      const cur = fileMap.get(path);
+      fileMap.set(path, { content, rev: (cur?.rev ?? 0) + 1 });
+      fsListener?.({ changedPaths: [path], structural: !cur });
+    },
+    externalDelete: (vault: string, path: string) => {
+      vaults.get(vault)!.delete(path);
+      fsListener?.({ changedPaths: [path], structural: true });
+    },
+  };
+}
+
+describe("WorkspaceController & DocumentSaveCoordinator", () => {
+  it("bootstraps with lazy background tab hydration, coalesces debounced saves, and protects newer edits during in-flight writes", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = createFakeVault({
+        "/vaults/main": {
+          "README.md": "# Welcome\n\nInitial text.\n",
+          "notes/todo.md": "# Todo\n\n- Ship refactor\n",
+        },
+      });
+      fake.setOpenTabsSeed(
+        "/vaults/main",
+        ["README.md", "notes/todo.md"],
+        "README.md",
+      );
+
+      const writeSpy = vi.spyOn(fake.gateway, "writeDoc");
+      const ws = new WorkspaceController({
+        vault: fake.gateway,
+        saveDebounceMs: 300,
+      });
+
+      await ws.bootstrap();
+      expect(ws.getState().bootstrapping).toBe(false);
+      expect(ws.getState().activeTabPath).toBe("README.md");
+      expect(ws.getState().tabOrder).toEqual(["README.md", "notes/todo.md"]);
+      // Background tab stays unparsed until activated (lazy hydration).
+      expect(Object.keys(ws.getState().tabs)).toEqual(["README.md"]);
+
+      // Rapid ProseMirror edits coalesce into a single debounced write.
+      ws.handleEditorChange(
+        parseMarkdownDocument("# Welcome\n\nDraft 1\n").doc,
+      );
+      ws.handleEditorChange(
+        parseMarkdownDocument("# Welcome\n\nDraft 2\n").doc,
+      );
+      expect(ws.getActiveDoc()?.dirty).toBe(true);
+      expect(writeSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(300);
+      expect(writeSpy).toHaveBeenCalledTimes(1);
+      expect(fake.readDiskRaw("/vaults/main", "README.md")).toBe(
+        "# Welcome\n\nDraft 2\n",
+      );
+      expect(ws.getActiveDoc()?.dirty).toBe(false);
+
+      // Concurrent edit while save is in flight: tab must stay dirty until the newer seq flushes.
+      let releaseWrite!: () => void;
+      fake.setWriteDelay(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseWrite = resolve;
+          }),
+      );
+
+      ws.handleSourceChange("# Welcome\n\nIn-flight v1\n");
+      const flush1 = ws.flushActiveTabSave();
+      // User types v2 before v1 finishes writing to disk.
+      ws.handleSourceChange("# Welcome\n\nNewer v2\n");
+
+      releaseWrite();
+      await flush1;
+      expect(ws.getActiveDoc()?.dirty).toBe(true);
+      expect(ws.getActiveDoc()?.rawMarkdown).toBe("# Welcome\n\nNewer v2\n");
+
+      fake.setWriteDelay(null);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(ws.getActiveDoc()?.dirty).toBe(false);
+      expect(fake.readDiskRaw("/vaults/main", "README.md")).toBe(
+        "# Welcome\n\nNewer v2\n",
+      );
+
+      // Activating the unhydrated background tab loads it on demand.
+      await ws.activateTab("notes/todo.md");
+      expect(ws.getState().activeTabPath).toBe("notes/todo.md");
+      expect(ws.getActiveDoc()?.rawMarkdown).toContain("Ship refactor");
+
+      ws.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("handles external fs changes, optimistic-lock conflicts (reload vs force overwrite), and window-close safety prompts", async () => {
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "README.md": "# Base\n",
+        "clean.md": "# Clean\n",
+      },
+    });
+    const confirmSpy = vi.fn(() => false);
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      confirm: confirmSpy,
+      saveDebounceMs: 10_000,
+    });
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+
+    await ws.openDocument("clean.md", { newTab: true });
+    // External edit on a clean tab live-reloads seamlessly.
+    fake.externalWrite("/vaults/main", "clean.md", "# Live Reloaded\n");
+    await vi.waitFor(() =>
+      expect(ws.getState().tabs["clean.md"]?.rawMarkdown).toBe(
+        "# Live Reloaded\n",
+      ),
+    );
+
+    // External deletion of a clean tab closes it automatically without prompts.
+    fake.externalDelete("/vaults/main", "clean.md");
+    await vi.waitFor(() =>
+      expect(ws.getState().tabOrder).toEqual(["README.md"]),
+    );
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    // Dirty edit + external disk modification raises conflict on save or fs event.
+    ws.handleSourceChange("# Local Unsaved\n");
+    fake.externalWrite("/vaults/main", "README.md", "# Disk Diverged\n");
+    await ws.flushActiveTabSave();
+    expect(ws.getActiveDoc()?.conflict).toBe(true);
+    expect(fake.readDiskRaw("/vaults/main", "README.md")).toBe(
+      "# Disk Diverged\n",
+    );
+
+    // Window close is blocked when user declines confirmation on conflicted tab.
+    expect(await ws.confirmCanCloseWindow()).toBe(false);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+    // Reload from disk clears conflict and adopts disk content.
+    await ws.reloadActiveFromDisk();
+    expect(ws.getActiveDoc()?.conflict).toBe(false);
+    expect(ws.getActiveDoc()?.dirty).toBe(false);
+    expect(ws.getActiveDoc()?.rawMarkdown).toBe("# Disk Diverged\n");
+
+    // Trigger conflict again and resolve via "Keep my edits" (force overwrite).
+    ws.handleSourceChange("# Local Winner\n");
+    fake.externalWrite("/vaults/main", "README.md", "# Disk Loser\n");
+    await ws.flushActiveTabSave();
+    expect(ws.getActiveDoc()?.conflict).toBe(true);
+
+    await ws.overwriteDiskWithLocal();
+    expect(ws.getActiveDoc()?.conflict).toBe(false);
+    expect(ws.getActiveDoc()?.dirty).toBe(false);
+    expect(fake.readDiskRaw("/vaults/main", "README.md")).toBe(
+      "# Local Winner\n",
+    );
+    expect(await ws.confirmCanCloseWindow()).toBe(true);
+
+    ws.dispose();
+  });
+
+  it("synchronizes Source <-> Edit view modes, remaps open tabs across folder rename/move, and evicts tabs on folder delete", async () => {
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "README.md": "---\ntitle: Spec\n---\n\n# Intro\n",
+        "projects/arch.md": "# Architecture\n",
+      },
+      "/vaults/second": {
+        "hello.md": "# Second Vault\n",
+      },
+    });
+    const toasts: string[] = [];
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      onToast: (msg) => toasts.push(msg),
+      saveDebounceMs: 50,
+    });
+
+    await ws.bootstrap();
+
+    // Edit -> Source serializes dirty ProseMirror doc while preserving YAML frontmatter verbatim.
+    ws.handleEditorChange(parseMarkdownDocument("# Updated Intro\n").doc);
+    ws.switchViewMode("source");
+    expect(ws.getActiveDoc()?.rawMarkdown).toBe(
+      "---\ntitle: Spec\n---\n\n# Updated Intro\n",
+    );
+
+    // Source -> Edit reparses raw Markdown edits into ProseMirror doc and bumps externalRevision.
+    const revBefore = ws.getActiveDoc()!.externalRevision;
+    ws.handleSourceChange(
+      "---\ntitle: Spec\n---\n\n# From Source\n\n## Subheading\n",
+    );
+    ws.switchViewMode("edit");
+    expect(ws.getActiveDoc()!.externalRevision).toBe(revBefore + 1);
+    expect(ws.getActiveDoc()!.doc.content?.[0]?.content?.[0]?.text).toBe(
+      "From Source",
+    );
+
+    // Open child note in a second tab, rename parent folder `projects` -> `specs`, and verify tab remap.
+    await ws.openDocument("projects/arch.md", { newTab: true });
+    expect(ws.getState().activeTabPath).toBe("projects/arch.md");
+
+    await ws.renameEntry("projects", "specs", true);
+    expect(ws.getState().activeTabPath).toBe("specs/arch.md");
+    expect(ws.getState().tabOrder).toEqual(["README.md", "specs/arch.md"]);
+
+    // Request & confirm folder deletion: evicts `specs/arch.md`, falls back to `README.md`, and emits toast.
+    ws.requestDeleteEntry("specs", "specs", true);
+    expect(ws.getState().pendingDelete?.nestedNoteCount).toBe(1);
+    await ws.confirmDeleteEntry();
+    expect(ws.getState().pendingDelete).toBeNull();
+    expect(ws.getState().tabOrder).toEqual(["README.md"]);
+    expect(ws.getState().activeTabPath).toBe("README.md");
+    expect(toasts).toHaveLength(1);
+
+    // Switch vaults cleanly and open first available note.
+    await ws.openVault("/vaults/second");
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/second");
+    expect(ws.getState().activeTabPath).toBe("hello.md");
+
+    ws.dispose();
+  });
+});
+
+describe("LayoutController", () => {
+  it("clamps & persists sidebar width and remembers panel visibility across Zen mode transitions", () => {
+    const saved = new Map<string, string>();
+    const layout = new LayoutController({
+      storage: {
+        getItem: (k) => saved.get(k) ?? null,
+        setItem: (k, v) => {
+          saved.set(k, v);
+        },
+      },
+    });
+
+    layout.setSidebarWidth(999);
+    expect(layout.getState().sidebarWidth).toBe(440);
+    expect(saved.get("inkstone:sidebar-width")).toBe("440");
+
+    layout.setSidebarOpen(false);
+    layout.setOutlineOpen(true);
+    layout.toggleZenMode();
+    expect(layout.getState().zenMode).toBe(true);
+
+    layout.toggleZenMode();
+    expect(layout.getState().zenMode).toBe(false);
+    expect(layout.getState().sidebarOpen).toBe(false);
+    expect(layout.getState().outlineOpen).toBe(true);
+
+    layout.startCreateNoteFromShortcut();
+    expect(layout.getState().sidebarOpen).toBe(true);
+    expect(layout.getState().inlineCreate).toEqual({
+      parentDir: "",
+      kind: "file",
+    });
+
+    layout.dispose();
+  });
+});

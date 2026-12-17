@@ -1,0 +1,165 @@
+import { ExternalStore } from "@/lib/store";
+import type { InlineCreateTarget } from "@/features/workspace/workspace-types";
+
+export const SIDEBAR_WIDTH_KEY = "inkstone:sidebar-width";
+export const DEFAULT_SIDEBAR_WIDTH = 256;
+export const MIN_SIDEBAR_WIDTH = 180;
+export const MAX_SIDEBAR_WIDTH = 440;
+
+export interface LayoutState {
+  sidebarOpen: boolean;
+  sidebarWidth: number;
+  resizingSidebar: boolean;
+  outlineOpen: boolean;
+  zenMode: boolean;
+  searchOpen: boolean;
+  anyFolderExpanded: boolean;
+  inlineCreate: InlineCreateTarget | null;
+}
+
+export interface LayoutControllerDeps {
+  storage?: Pick<Storage, "getItem" | "setItem">;
+}
+
+export function clampSidebarWidth(value: number): number {
+  return Math.min(
+    MAX_SIDEBAR_WIDTH,
+    Math.max(MIN_SIDEBAR_WIDTH, Math.round(value)),
+  );
+}
+
+export function loadSidebarWidth(storage?: Pick<Storage, "getItem">): number {
+  try {
+    const target =
+      storage ?? (typeof localStorage !== "undefined" ? localStorage : null);
+    if (!target) return DEFAULT_SIDEBAR_WIDTH;
+    const raw = Number(target.getItem(SIDEBAR_WIDTH_KEY));
+    if (
+      !Number.isNaN(raw) &&
+      raw >= MIN_SIDEBAR_WIDTH &&
+      raw <= MAX_SIDEBAR_WIDTH
+    ) {
+      return Math.round(raw);
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+  return DEFAULT_SIDEBAR_WIDTH;
+}
+
+export class LayoutController extends ExternalStore<LayoutState> {
+  readonly #storage?: Pick<Storage, "getItem" | "setItem">;
+  #preZenPanels = { sidebar: true, outline: false };
+
+  constructor(deps: LayoutControllerDeps = {}) {
+    super({
+      sidebarOpen: true,
+      sidebarWidth: loadSidebarWidth(deps.storage),
+      resizingSidebar: false,
+      outlineOpen: false,
+      zenMode: false,
+      searchOpen: false,
+      anyFolderExpanded: false,
+      inlineCreate: null,
+    });
+    this.#storage = deps.storage;
+  }
+
+  setSidebarOpen = (open: boolean): void => {
+    this.setState({ sidebarOpen: open });
+  };
+
+  toggleSidebar = (): void => {
+    this.setState({ sidebarOpen: !this.getState().sidebarOpen });
+  };
+
+  setSidebarWidth = (width: number): void => {
+    const clamped = clampSidebarWidth(width);
+    this.setState({ sidebarWidth: clamped });
+    if (!this.getState().resizingSidebar) {
+      this.#persistSidebarWidth(clamped);
+    }
+  };
+
+  resetSidebarWidth = (): void => {
+    this.setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+  };
+
+  setResizingSidebar = (resizing: boolean): void => {
+    const wasResizing = this.getState().resizingSidebar;
+    this.setState({ resizingSidebar: resizing });
+    if (wasResizing && !resizing) {
+      this.#persistSidebarWidth(this.getState().sidebarWidth);
+    }
+  };
+
+  setOutlineOpen = (open: boolean): void => {
+    this.setState({ outlineOpen: open });
+  };
+
+  toggleOutline = (): void => {
+    this.setState({ outlineOpen: !this.getState().outlineOpen });
+  };
+
+  toggleZenMode = (): void => {
+    const current = this.getState();
+    if (!current.zenMode) {
+      this.#preZenPanels = {
+        sidebar: current.sidebarOpen,
+        outline: current.outlineOpen,
+      };
+      this.setState({ zenMode: true });
+    } else {
+      this.setState({
+        zenMode: false,
+        sidebarOpen: this.#preZenPanels.sidebar,
+        outlineOpen: this.#preZenPanels.outline,
+      });
+    }
+  };
+
+  exitZenModeSilently = (): void => {
+    if (this.getState().zenMode) {
+      this.setState({ zenMode: false });
+    }
+  };
+
+  setSearchOpen = (open: boolean): void => {
+    this.setState({ searchOpen: open });
+  };
+
+  toggleSearchOpen = (): void => {
+    this.setState({ searchOpen: !this.getState().searchOpen });
+  };
+
+  setAnyFolderExpanded = (expanded: boolean): void => {
+    this.setState({ anyFolderExpanded: expanded });
+  };
+
+  setInlineCreate = (inlineCreate: InlineCreateTarget | null): void => {
+    this.setState({ inlineCreate });
+  };
+
+  startCreateNoteFromShortcut = (): void => {
+    this.setState({
+      zenMode: false,
+      sidebarOpen: true,
+      inlineCreate: { parentDir: "", kind: "file" },
+    });
+  };
+
+  dispose = (): void => {
+    this.clearListeners();
+  };
+
+  #persistSidebarWidth(width: number): void {
+    try {
+      const target =
+        this.#storage ??
+        (typeof localStorage !== "undefined" ? localStorage : null);
+      target?.setItem(SIDEBAR_WIDTH_KEY, String(width));
+    } catch {
+      // Ignore storage write errors.
+    }
+  }
+}
