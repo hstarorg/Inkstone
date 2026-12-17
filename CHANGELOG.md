@@ -6,6 +6,24 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ---
 
+## [Unreleased]
+
+### 新增 · Added
+
+- **整库标准 `.zip` 打包备份与自动归档（R6.5）**：基于纯 Rust 无 C 依赖生成标准 `<VaultName>-YYYYMMDD-HHmmss.zip` 归档（零私有后缀、零 Vault 目录侵入）；支持手动「立即备份」、运行期自动周期备份（默认每天，含打开知识库到期补跑与切库/退出变更收尾）、待打包文件清单指纹去重（无变更自动跳过）、保留最近 `N` 份自动回收、自定义外部备份目录（强制拦截选在当前 Vault 内部的路径），以及带 18 条出厂默认规则的可编辑排除列表。
+  **Standard `.zip` vault backup & auto-archiving (R6.5)**: Added pure-Rust zero-intrusion `<VaultName>-YYYYMMDD-HHmmss.zip` vault archiving with manual "Back up now", runtime scheduled backups (default daily, with open catch-up and exit/switch finalization), manifest-hash deduplication (unchanged vaults skipped automatically), retention pruning, custom external backup folders (blocking paths inside the active vault), and configurable exclusion rules with sensible defaults.
+- **双栏分类桌面偏好设置弹窗**：将偏好设置重构为左侧分类导航 + 右侧详情面板的双栏桌面对话框，集中收纳通用与纸墨主题、排版、写作、代码块与 Markdown、备份以及更新六大分区。
+  **Two-pane categorized Preferences dialog**: Redesigned Preferences into a two-pane desktop dialog organizing General & Theme, Typography, Writing, Code & Markdown, Backup, and Updates.
+
+### 优化与调整 · Changed
+
+- **侧栏悬浮更新卡片与状态徽标**：将版本更新提示从顶部横幅迁移至侧栏底部悬浮卡片，并在顶栏设置图标提供更新圆点直达「更新」分区。
+  **Sidebar update card & gear badge**: Relocated the update notification to a non-intrusive floating card in the sidebar and routed the settings badge directly to the Updates section.
+- **前端模块化架构重构**：抽离 `ExternalStore`、`WorkspaceController`、`DocumentSaveCoordinator`、`LayoutController` 与 `SettingsController`，将页面与特性组件分层解耦，并增强打字机专注模式的嵌套块聚焦与键盘滚动门控。
+  **Modular controller architecture & focus mode polish**: Extracted dedicated external-store controllers (`WorkspaceController`, `DocumentSaveCoordinator`, `LayoutController`, `SettingsController`) and refined typewriter focus scrolling and nested-block highlighting.
+
+---
+
 ## [0.0.4] - 2026-12-17
 
 ### 新增 · Added
