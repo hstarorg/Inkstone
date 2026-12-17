@@ -62,7 +62,6 @@ import {
   resolveTabOrderOnNewDraftTab,
   resolveTabOrderOnOpen,
 } from "@/lib/tabs";
-import { ThemePicker } from "@/components/theme-picker";
 import { UpdateBanner } from "@/components/update-banner";
 import { VaultSwitcher } from "@/components/vault-switcher";
 
@@ -2002,8 +2001,12 @@ function App() {
           {settingsOpen && (
             <SettingsModal
               preferences={preferences}
+              themePreference={themePref}
+              activeTheme={activeTheme}
               updater={updaterState}
               onUpdate={updatePreferences}
+              onSelectTheme={handleSelectTheme}
+              onToggleFollowSystem={handleToggleFollowSystem}
               onReset={resetPreferences}
               onCheckForUpdates={handleCheckForUpdates}
               onInstallUpdate={handleInstallUpdate}
@@ -2018,12 +2021,6 @@ function App() {
             />
           )}
           <div className="absolute top-1.5 right-3 z-20 flex items-center gap-1">
-            <ThemePicker
-              preference={themePref}
-              activePreset={activeTheme}
-              onSelectTheme={handleSelectTheme}
-              onToggleFollowSystem={handleToggleFollowSystem}
-            />
             <ActionTooltip
               label={t("app.preferences")}
               shortcut={IS_MAC ? "⌘," : "Ctrl+,"}
@@ -2112,8 +2109,12 @@ function App() {
         {settingsOpen && (
           <SettingsModal
             preferences={preferences}
+            themePreference={themePref}
+            activeTheme={activeTheme}
             updater={updaterState}
             onUpdate={updatePreferences}
+            onSelectTheme={handleSelectTheme}
+            onToggleFollowSystem={handleToggleFollowSystem}
             onReset={resetPreferences}
             onCheckForUpdates={handleCheckForUpdates}
             onInstallUpdate={handleInstallUpdate}
@@ -2152,23 +2153,10 @@ function App() {
             <div
               data-tauri-drag-region="deep"
               className={cn(
-                "flex h-10 items-center gap-1 border-b pr-2",
-                hasTrafficLightInset ? "justify-end pl-20" : "pl-2",
+                "flex h-10 items-center justify-end gap-1 border-b pr-2",
+                hasTrafficLightInset ? "pl-20" : "pl-2",
               )}
             >
-              {!hasTrafficLightInset && (
-                <VaultSwitcher
-                  current={vaultInfo}
-                  recentVaults={recentVaults}
-                  onSwitchVault={(targetPath) => void openVault(targetPath)}
-                  onPickFolder={() => void pickFolder()}
-                  onRevealCurrent={() => {
-                    void vaultApi
-                      .revealEntry(vaultInfo.path)
-                      .catch((err) => setError(String(err)));
-                  }}
-                />
-              )}
               <ActionTooltip
                 label={t("app.newNote")}
                 shortcut={IS_MAC ? "⌘N" : "Ctrl+N"}
@@ -2233,21 +2221,7 @@ function App() {
               </ActionTooltip>
             </div>
 
-            <div className="space-y-1.5 px-2 pt-2 pb-1">
-              {hasTrafficLightInset && (
-                <VaultSwitcher
-                  current={vaultInfo}
-                  recentVaults={recentVaults}
-                  fullWidth
-                  onSwitchVault={(targetPath) => void openVault(targetPath)}
-                  onPickFolder={() => void pickFolder()}
-                  onRevealCurrent={() => {
-                    void vaultApi
-                      .revealEntry(vaultInfo.path)
-                      .catch((err) => setError(String(err)));
-                  }}
-                />
-              )}
+            <div className="px-2 pt-2 pb-1">
               <ActionTooltip
                 label={t("app.searchNotesTooltip")}
                 shortcut={IS_MAC ? "⌘K" : "Ctrl+K"}
@@ -2300,6 +2274,40 @@ function App() {
                   .catch((err) => setError(String(err)));
               }}
             />
+
+            <div className="print-hide flex h-10 shrink-0 items-center justify-between gap-1 border-t px-2">
+              <VaultSwitcher
+                current={vaultInfo}
+                recentVaults={recentVaults}
+                onSwitchVault={(targetPath) => void openVault(targetPath)}
+                onPickFolder={() => void pickFolder()}
+                onRevealCurrent={() => {
+                  void vaultApi
+                    .revealEntry(vaultInfo.path)
+                    .catch((err) => setError(String(err)));
+                }}
+              />
+              <ActionTooltip
+                label={t("app.preferences")}
+                shortcut={IS_MAC ? "⌘," : "Ctrl+,"}
+                side="top"
+                align="end"
+              >
+                <Button
+                  variant={settingsOpen ? "secondary" : "ghost"}
+                  size="icon"
+                  className={cn(
+                    SIDEBAR_ICON_BTN_CLASS,
+                    settingsOpen &&
+                      "bg-sidebar-accent text-sidebar-accent-foreground",
+                  )}
+                  aria-label={t("app.preferences")}
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  <Settings className="size-4" />
+                </Button>
+              </ActionTooltip>
+            </div>
 
             <div
               role="separator"
@@ -2482,34 +2490,6 @@ function App() {
                     </ActionTooltip>
                   </>
                 )}
-
-                <ThemePicker
-                  preference={themePref}
-                  activePreset={activeTheme}
-                  onSelectTheme={handleSelectTheme}
-                  onToggleFollowSystem={handleToggleFollowSystem}
-                />
-
-                <ActionTooltip
-                  label={t("app.preferences")}
-                  shortcut={IS_MAC ? "⌘," : "Ctrl+,"}
-                  align="end"
-                >
-                  <Button
-                    variant={settingsOpen ? "secondary" : "ghost"}
-                    size="icon"
-                    className={cn(
-                      "size-7 transition-colors",
-                      settingsOpen
-                        ? "text-foreground"
-                        : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
-                    )}
-                    aria-label={t("app.preferences")}
-                    onClick={() => setSettingsOpen(true)}
-                  >
-                    <Settings className="size-4" />
-                  </Button>
-                </ActionTooltip>
               </div>
             </header>
           )}

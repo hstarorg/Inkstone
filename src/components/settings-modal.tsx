@@ -1,6 +1,13 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, Loader2, RefreshCw, RotateCcw, X } from "lucide-react";
+import {
+  Check,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { changeLanguage, locales, type Language } from "@/i18n";
 import {
@@ -11,6 +18,12 @@ import {
   type LineHeightPreset,
   type PageWidthPreset,
 } from "@/lib/preferences";
+import {
+  THEME_PRESETS,
+  type ThemeId,
+  type ThemePreference,
+  type ThemePreset,
+} from "@/lib/theme";
 import type { UpdaterState } from "@/lib/updater";
 import { cn } from "@/lib/utils";
 
@@ -108,10 +121,74 @@ const PAGE_WIDTH_PRESETS: readonly PageWidthPreset[] = [
   "full",
 ];
 
+function ThemeSwatchCard({
+  preset,
+  name,
+  subtitle,
+  selected,
+  onSelect,
+}: {
+  preset: ThemePreset;
+  name: string;
+  subtitle: string;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={selected}
+      className={cn(
+        "group relative flex flex-col gap-1.5 rounded-lg border p-2 text-left transition-colors",
+        selected
+          ? "border-primary bg-accent/65"
+          : "border-border/80 hover:border-foreground/25 hover:bg-accent/40",
+      )}
+    >
+      <div
+        className="flex h-10 w-full overflow-hidden rounded-md border border-black/10 dark:border-white/10"
+        style={{ backgroundColor: preset.swatches.paper }}
+      >
+        <div
+          className="w-5 shrink-0 border-r border-black/8 dark:border-white/8"
+          style={{ backgroundColor: preset.swatches.sidebar }}
+        />
+        <div className="flex flex-1 flex-col justify-center gap-1 px-2">
+          <div
+            className="h-1 w-9 rounded-full"
+            style={{ backgroundColor: preset.swatches.ink }}
+          />
+          <div
+            className="h-1 w-12 rounded-full opacity-40"
+            style={{ backgroundColor: preset.swatches.ink }}
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-1 px-0.5">
+        <div className="flex min-w-0 items-baseline gap-1.5">
+          <span className="truncate text-xs font-medium text-foreground">
+            {name}
+          </span>
+          <span className="truncate text-[10px] text-muted-foreground">
+            {subtitle}
+          </span>
+        </div>
+        {selected && <Check className="size-3.5 shrink-0 text-primary" />}
+      </div>
+    </button>
+  );
+}
+
 export function SettingsModal({
   preferences,
+  themePreference,
+  activeTheme,
   updater,
   onUpdate,
+  onSelectTheme,
+  onToggleFollowSystem,
   onReset,
   onCheckForUpdates,
   onInstallUpdate,
@@ -119,8 +196,12 @@ export function SettingsModal({
   onClose,
 }: {
   preferences: EditorPreferences;
+  themePreference: ThemePreference;
+  activeTheme: ThemePreset;
   updater: UpdaterState;
   onUpdate: (patch: Partial<EditorPreferences>) => void;
+  onSelectTheme: (id: ThemeId) => void;
+  onToggleFollowSystem: (follow: boolean) => void;
   onReset: () => void;
   onCheckForUpdates: () => void;
   onInstallUpdate: () => void;
@@ -186,8 +267,8 @@ export function SettingsModal({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
-          <section className="space-y-1">
-            <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
+          <section className="space-y-2">
+            <h3 className="px-2 pb-0.5 text-[11px] font-medium text-muted-foreground">
               {t("settings.general.section")}
             </h3>
             <SegmentedRow
@@ -196,6 +277,53 @@ export function SettingsModal({
               options={languageOptions}
               onChange={(language) => void changeLanguage(language)}
             />
+
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between gap-3 px-2 py-0.5">
+                <span className="text-xs font-medium text-foreground">
+                  {t("theme.heading")}
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={themePreference.followSystem}
+                  onClick={() =>
+                    onToggleFollowSystem(!themePreference.followSystem)
+                  }
+                  className="inline-flex items-center gap-2 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+                >
+                  <span>{t("theme.followSystem")}</span>
+                  <span
+                    className={cn(
+                      "flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 transition-colors",
+                      themePreference.followSystem
+                        ? "border-primary bg-primary"
+                        : "border-border bg-muted-foreground/25",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "size-3 rounded-full bg-background shadow-xs transition-transform",
+                        themePreference.followSystem && "translate-x-3",
+                      )}
+                    />
+                  </span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 px-1">
+                {THEME_PRESETS.map((preset) => (
+                  <ThemeSwatchCard
+                    key={preset.id}
+                    preset={preset}
+                    name={t(`theme.presets.${preset.id}.name`)}
+                    subtitle={t(`theme.presets.${preset.id}.subtitle`)}
+                    selected={activeTheme.id === preset.id}
+                    onSelect={() => onSelectTheme(preset.id)}
+                  />
+                ))}
+              </div>
+            </div>
           </section>
 
           <section className="space-y-1 border-t pt-4">

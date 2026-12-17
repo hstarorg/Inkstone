@@ -292,9 +292,9 @@ describe("Inkstone native desktop E2E workflows", () => {
     const archHeading = await $("h1*=Storage Architecture");
     await archHeading.waitForDisplayed();
 
-    // Switch paper-and-ink theme via ThemePicker and assert live root DOM theme update.
-    const themeBtn = await $('button[aria-label^="Appearance theme:"]');
-    await themeBtn.click();
+    // Switch paper-and-ink theme inside Preferences (opened from the sidebar footer) and assert live root DOM theme update.
+    const prefsBtn = await $('button[aria-label="Preferences"]');
+    await prefsBtn.click();
 
     const sumiCard = await $("button*=Sumi Night");
     await sumiCard.waitForDisplayed();
@@ -304,7 +304,8 @@ describe("Inkstone native desktop E2E workflows", () => {
       () => document.documentElement.dataset.theme,
     );
     expect(appliedTheme).toBe("sumi");
-    await themeBtn.click();
+    const closePrefsBtn = await $('button[aria-label="Close preferences"]');
+    await closePrefsBtn.click();
 
     // Simulate an external AI tool / Git modifying the active clean file directly on disk.
     const archPath = path.join(vaultDir, "projects", "architecture.md");
@@ -453,8 +454,14 @@ describe("Inkstone native desktop E2E workflows", () => {
       const toggleBtn = header?.querySelector<HTMLElement>(
         'button[aria-label="Toggle sidebar"]',
       );
-      const prefsBtn = header?.querySelector<HTMLElement>(
+      const expandBtn = header?.querySelector<HTMLElement>(
+        'button[aria-label="Expand editor"]',
+      );
+      const headerPrefsBtn = header?.querySelector<HTMLElement>(
         'button[aria-label="Preferences"]',
+      );
+      const sidebarPrefsBtn = document.querySelector<HTMLElement>(
+        'aside button[aria-label="Preferences"]',
       );
       const tablist = header?.querySelector(
         '[role="tablist"][aria-label="Open notes"]',
@@ -474,7 +481,7 @@ describe("Inkstone native desktop E2E workflows", () => {
         !activeTab ||
         !inactiveTab ||
         !toggleBtn ||
-        !prefsBtn
+        !expandBtn
       ) {
         return null;
       }
@@ -511,7 +518,9 @@ describe("Inkstone native desktop E2E workflows", () => {
           : 0,
         activeCenterDeltaPx: Math.abs(centerY(activeLabel) - toggleCenterY),
         inactiveCenterDeltaPx: Math.abs(centerY(inactiveLabel) - toggleCenterY),
-        toolbarCenterDeltaPx: Math.abs(centerY(prefsBtn) - toggleCenterY),
+        toolbarCenterDeltaPx: Math.abs(centerY(expandBtn) - toggleCenterY),
+        hasHeaderPrefs: Boolean(headerPrefsBtn),
+        hasSidebarPrefs: Boolean(sidebarPrefsBtn),
         breadcrumbText: breadcrumbs?.textContent ?? "",
       };
     });
@@ -529,6 +538,8 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(curvedTabState!.activeCenterDeltaPx).toBeLessThan(1);
     expect(curvedTabState!.inactiveCenterDeltaPx).toBeLessThan(1);
     expect(curvedTabState!.toolbarCenterDeltaPx).toBeLessThan(1);
+    expect(curvedTabState!.hasHeaderPrefs).toBe(false);
+    expect(curvedTabState!.hasSidebarPrefs).toBe(true);
     expect(curvedTabState!.breadcrumbText).toContain("projects");
     expect(curvedTabState!.breadcrumbText).toContain("architecture.md");
 

@@ -121,9 +121,6 @@
     "emptyVault": "No Markdown files in this folder yet"
   },
   "theme": {
-    "buttonAriaLabel": "Appearance theme: {{name}}",
-    "buttonTitle": "Theme: {{name}}",
-    "dialogLabel": "Theme selector",
     "heading": "Paper & ink theme",
     "followSystem": "Follow system",
     "presets": {
@@ -149,7 +146,7 @@
     "title": "Preferences",
     "closeAriaLabel": "Close preferences",
     "general": {
-      "section": "General",
+      "section": "General & appearance",
       "language": "Language"
     },
     "typography": {
