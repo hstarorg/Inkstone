@@ -53,9 +53,12 @@ import {
   type MdEditorHandle,
 } from "@/components/md-editor";
 import { SearchPalette } from "@/components/search-palette";
-import { SettingsModal } from "@/components/settings-modal";
 import { StatusToast } from "@/components/status-toast";
 import { TabBar, type TabBarItem } from "@/components/tab-bar";
+import { SettingsController } from "@/features/settings/settings-controller";
+import { SettingsProvider } from "@/features/settings/settings-context";
+import { UpdateBanner } from "@/features/settings/update-banner";
+import { useStore } from "@/hooks/use-store";
 import { useToast } from "@/hooks/use-toast";
 import {
   formatModShortcut,
@@ -77,7 +80,6 @@ import {
   resolveTabOrderOnNewDraftTab,
   resolveTabOrderOnOpen,
 } from "@/lib/tabs";
-import { UpdateBanner } from "@/components/update-banner";
 import { VaultSwitcher } from "@/components/vault-switcher";
 
 const SourceEditor = lazy(() =>
@@ -96,30 +98,9 @@ import {
   type BlockPreservationMap,
   type LineEnding,
 } from "@/lib/markdown";
-import {
-  applyTypographyPreferences,
-  DEFAULT_PREFERENCES,
-  loadPreferences,
-  savePreferences,
-  type EditorPreferences,
-} from "@/lib/preferences";
-import {
-  applyThemeToDocument,
-  loadThemePreference,
-  resolveTheme,
-  saveThemePreference,
-  selectTheme,
-  setFollowSystem,
-  type ThemeId,
-  type ThemePreference,
-} from "@/lib/theme";
 import { i18n } from "@/i18n";
 import { cn } from "@/lib/utils";
-import {
-  INITIAL_UPDATER_STATE,
-  UpdaterController,
-  type UpdaterState,
-} from "@/lib/updater";
+import type { InstallSafetyGate } from "@/lib/updater";
 import {
   buildRecentSearchHits,
   vaultApi,
@@ -250,7 +231,16 @@ function App() {
   const [zenMode, setZenMode] = useState(false);
   const [activeHeadingIdx, setActiveHeadingIdx] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsController] = useState(() => new SettingsController());
+  const {
+    preferences,
+    settingsOpen,
+    updater: updaterState,
+  } = useStore(settingsController, (state) => ({
+    preferences: state.preferences,
+    settingsOpen: state.settingsOpen,
+    updater: state.updater,
+  }));
   const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [deletingEntry, setDeletingEntry] = useState(false);
   const { toastMessage, showToast } = useToast();
@@ -258,22 +248,14 @@ function App() {
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(
     null,
   );
-  const [themePref, setThemePref] = useState<ThemePreference>(() =>
-    loadThemePreference(),
-  );
-  const [preferences, setPreferences] = useState<EditorPreferences>(() =>
-    loadPreferences(),
-  );
-  const [systemDark, setSystemDark] = useState(
-    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
-  );
   const [isWindowFullscreen, setIsWindowFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [updaterState, setUpdaterState] = useState<UpdaterState>(
-    INITIAL_UPDATER_STATE,
-  );
 
-  const updaterControllerRef = useRef<UpdaterController | null>(null);
+  useEffect(() => {
+    return () => {
+      settingsController.dispose();
+    };
+  }, [settingsController]);
 
   const editorRef = useRef<MdEditorHandle>(null);
   const fileTreeRef = useRef<FileTreeHandle>(null);
@@ -284,8 +266,6 @@ function App() {
   const viewModeRef = useRef<ViewMode>(viewMode);
   const zenModeRef = useRef<boolean>(zenMode);
   const searchOpenRef = useRef<boolean>(searchOpen);
-  const settingsOpenRef = useRef<boolean>(settingsOpen);
-  const preferencesRef = useRef<EditorPreferences>(preferences);
   const preZenPanelsRef = useRef<{ sidebar: boolean; outline: boolean }>({
     sidebar: true,
     outline: false,
@@ -327,24 +307,6 @@ function App() {
     searchOpenRef.current = searchOpen;
   }, [searchOpen]);
 
-  useEffect(() => {
-    settingsOpenRef.current = settingsOpen;
-  }, [settingsOpen]);
-
-  useEffect(() => {
-    preferencesRef.current = preferences;
-    applyTypographyPreferences(preferences);
-    savePreferences(preferences);
-  }, [preferences]);
-
-  const updatePreferences = useCallback((patch: Partial<EditorPreferences>) => {
-    setPreferences((prev) => ({ ...prev, ...patch }));
-  }, []);
-
-  const resetPreferences = useCallback(() => {
-    setPreferences(DEFAULT_PREFERENCES);
-  }, []);
-
   // Smooth horizontal drag resize for the file tree sidebar.
   useEffect(() => {
     if (!resizingSidebar) return;
@@ -382,15 +344,6 @@ function App() {
   }, [sidebarWidth, resizingSidebar]);
 
   useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const handleChange = (event: MediaQueryListEvent) => {
-      setSystemDark(event.matches);
-    };
-    media.addEventListener("change", handleChange);
-    return () => media.removeEventListener("change", handleChange);
-  }, []);
-
-  useEffect(() => {
     if (!IS_MAC_OVERLAY) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -423,32 +376,6 @@ function App() {
   }, []);
 
   const hasTrafficLightInset = IS_MAC_OVERLAY && !isWindowFullscreen;
-
-  const activeTheme = useMemo(
-    () => resolveTheme(themePref, systemDark),
-    [themePref, systemDark],
-  );
-
-  useEffect(() => {
-    applyThemeToDocument(activeTheme);
-    saveThemePreference(themePref);
-    if ("__TAURI_INTERNALS__" in window) {
-      void vaultApi
-        .setWindowTheme(activeTheme.id, themePref.followSystem)
-        .catch(() => {});
-    }
-  }, [activeTheme, themePref]);
-
-  const handleSelectTheme = useCallback((id: ThemeId) => {
-    setThemePref((prev) => selectTheme(prev, id));
-  }, []);
-
-  const handleToggleFollowSystem = useCallback(
-    (follow: boolean) => {
-      setThemePref((prev) => setFollowSystem(prev, follow, systemDark));
-    },
-    [systemDark],
-  );
 
   const toggleZenMode = useCallback(() => {
     if (!zenModeRef.current) {
@@ -658,38 +585,8 @@ function App() {
     );
   }, [flushTabSave]);
 
-  useEffect(() => {
-    const controller = new UpdaterController();
-    updaterControllerRef.current = controller;
-    const unsubscribe = controller.subscribe(setUpdaterState);
-    void controller.loadCapability();
-    const timer = setTimeout(() => {
-      void controller.checkForUpdates({ silent: true });
-    }, 3000);
-    return () => {
-      clearTimeout(timer);
-      unsubscribe();
-      controller.dispose();
-      if (updaterControllerRef.current === controller) {
-        updaterControllerRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleCheckForUpdates = useCallback(() => {
-    void updaterControllerRef.current?.checkForUpdates({ silent: false });
-  }, []);
-
-  const handleOpenReleasePage = useCallback(() => {
-    void updaterControllerRef.current?.openReleasePage();
-  }, []);
-
-  const handleDismissUpdateBanner = useCallback(() => {
-    updaterControllerRef.current?.dismissBanner();
-  }, []);
-
-  const handleInstallUpdate = useCallback(() => {
-    void updaterControllerRef.current?.installAndRelaunch({
+  const getInstallSafetyGate = useCallback(
+    (): InstallSafetyGate => ({
       hasConflict: () =>
         Object.values(tabsRef.current).some((tab) => tab.conflict),
       flushAllPendingSaves,
@@ -697,8 +594,13 @@ function App() {
         pendingSavesRef.current.size > 0 ||
         inFlightSavesRef.current.size > 0 ||
         Object.values(tabsRef.current).some((tab) => tab.dirty),
-    });
-  }, [flushAllPendingSaves]);
+    }),
+    [flushAllPendingSaves],
+  );
+
+  const handleInstallUpdate = useCallback(() => {
+    settingsController.installUpdate(getInstallSafetyGate());
+  }, [getInstallSafetyGate, settingsController]);
 
   const scheduleSave = useCallback(
     (path: string, markdown: string, expectedHash: string, seq: number) => {
@@ -1343,73 +1245,77 @@ function App() {
     };
   }, [closeTab, refreshTree]);
 
-  const switchMode = useCallback((nextMode: ViewMode) => {
-    const prevMode = viewModeRef.current;
-    if (nextMode === prevMode) return;
-    const activePath = activeTabPathRef.current;
-    const current = activePath ? tabsRef.current[activePath] : null;
+  const switchMode = useCallback(
+    (nextMode: ViewMode) => {
+      const prevMode = viewModeRef.current;
+      if (nextMode === prevMode) return;
+      const activePath = activeTabPathRef.current;
+      const current = activePath ? tabsRef.current[activePath] : null;
 
-    if (current && prevMode === "source" && nextMode !== "source") {
-      const parsed = parseMarkdownDocument(current.rawMarkdown);
-      const updatedTab: OpenTabState = {
-        ...current,
-        rawFrontmatter: parsed.rawFrontmatter,
-        frontmatterData: parsed.frontmatterData,
-        frontmatterError: parsed.frontmatterError,
-        lineEnding: parsed.lineEnding,
-        blockMap: parsed.blockMap,
-        doc: parsed.doc,
-        externalRevision: current.externalRevision + 1,
-      };
-      tabsRef.current = { ...tabsRef.current, [current.path]: updatedTab };
-      setTabs((prev) => {
-        const tab = prev[current.path];
-        if (!tab) return prev;
-        return {
-          ...prev,
-          [current.path]: {
-            ...tab,
-            rawFrontmatter: parsed.rawFrontmatter,
-            frontmatterData: parsed.frontmatterData,
-            frontmatterError: parsed.frontmatterError,
-            lineEnding: parsed.lineEnding,
-            blockMap: parsed.blockMap,
-            doc: parsed.doc,
-            externalRevision: tab.externalRevision + 1,
-          },
+      if (current && prevMode === "source" && nextMode !== "source") {
+        const parsed = parseMarkdownDocument(current.rawMarkdown);
+        const updatedTab: OpenTabState = {
+          ...current,
+          rawFrontmatter: parsed.rawFrontmatter,
+          frontmatterData: parsed.frontmatterData,
+          frontmatterError: parsed.frontmatterError,
+          lineEnding: parsed.lineEnding,
+          blockMap: parsed.blockMap,
+          doc: parsed.doc,
+          externalRevision: current.externalRevision + 1,
         };
-      });
-    } else if (current && prevMode !== "source" && nextMode === "source") {
-      if (current.dirty) {
-        const serialized = serializeMarkdownDocument({
-          doc: current.doc,
-          rawFrontmatter: current.rawFrontmatter,
-          lineEnding: current.lineEnding,
-          blockMap: preferencesRef.current.preserveUntouchedBlocks
-            ? current.blockMap
-            : null,
+        tabsRef.current = { ...tabsRef.current, [current.path]: updatedTab };
+        setTabs((prev) => {
+          const tab = prev[current.path];
+          if (!tab) return prev;
+          return {
+            ...prev,
+            [current.path]: {
+              ...tab,
+              rawFrontmatter: parsed.rawFrontmatter,
+              frontmatterData: parsed.frontmatterData,
+              frontmatterError: parsed.frontmatterError,
+              lineEnding: parsed.lineEnding,
+              blockMap: parsed.blockMap,
+              doc: parsed.doc,
+              externalRevision: tab.externalRevision + 1,
+            },
+          };
         });
-        tabsRef.current = {
-          ...tabsRef.current,
-          [current.path]: { ...current, rawMarkdown: serialized },
-        };
-        setTabs((prev) =>
-          prev[current.path]
-            ? {
-                ...prev,
-                [current.path]: {
-                  ...prev[current.path],
-                  rawMarkdown: serialized,
-                },
-              }
-            : prev,
-        );
+      } else if (current && prevMode !== "source" && nextMode === "source") {
+        if (current.dirty) {
+          const serialized = serializeMarkdownDocument({
+            doc: current.doc,
+            rawFrontmatter: current.rawFrontmatter,
+            lineEnding: current.lineEnding,
+            blockMap: settingsController.getState().preferences
+              .preserveUntouchedBlocks
+              ? current.blockMap
+              : null,
+          });
+          tabsRef.current = {
+            ...tabsRef.current,
+            [current.path]: { ...current, rawMarkdown: serialized },
+          };
+          setTabs((prev) =>
+            prev[current.path]
+              ? {
+                  ...prev,
+                  [current.path]: {
+                    ...prev[current.path],
+                    rawMarkdown: serialized,
+                  },
+                }
+              : prev,
+          );
+        }
       }
-    }
 
-    viewModeRef.current = nextMode;
-    setViewMode(nextMode);
-  }, []);
+      viewModeRef.current = nextMode;
+      setViewMode(nextMode);
+    },
+    [settingsController],
+  );
 
   // Global cross-platform keyboard shortcuts (Cmd on macOS, Ctrl on Windows/Linux).
   useEffect(() => {
@@ -1421,7 +1327,7 @@ function App() {
         !event.defaultPrevented &&
         zenModeRef.current &&
         !searchOpenRef.current &&
-        !settingsOpenRef.current
+        !settingsController.getState().settingsOpen
       ) {
         event.preventDefault();
         toggleZenMode();
@@ -1432,7 +1338,7 @@ function App() {
 
       if (event.key === ",") {
         event.preventDefault();
-        setSettingsOpen((open) => !open);
+        settingsController.toggleSettingsOpen();
         return;
       }
 
@@ -1468,7 +1374,13 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeTab, flushTabSave, openNewBlankTab, toggleZenMode]);
+  }, [
+    closeTab,
+    flushTabSave,
+    openNewBlankTab,
+    settingsController,
+    toggleZenMode,
+  ]);
 
   const pickFolder = async () => {
     setError(null);
@@ -1492,7 +1404,8 @@ function App() {
         doc: nextDoc,
         rawFrontmatter: current.rawFrontmatter,
         lineEnding: current.lineEnding,
-        blockMap: preferencesRef.current.preserveUntouchedBlocks
+        blockMap: settingsController.getState().preferences
+          .preserveUntouchedBlocks
           ? current.blockMap
           : null,
       });
@@ -1523,7 +1436,7 @@ function App() {
 
       scheduleSave(current.path, serialized, current.contentHash, seq);
     },
-    [bumpEditSeq, scheduleSave],
+    [bumpEditSeq, scheduleSave, settingsController],
   );
 
   const handleSourceChange = useCallback(
@@ -1915,96 +1828,85 @@ function App() {
   if (!vaultInfo) {
     return (
       <ActionTooltipProvider>
-        <div className="relative flex h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-foreground">
-          {settingsOpen && (
-            <SettingsModal
-              preferences={preferences}
-              themePreference={themePref}
-              activeTheme={activeTheme}
-              updater={updaterState}
-              onUpdate={updatePreferences}
-              onSelectTheme={handleSelectTheme}
-              onToggleFollowSystem={handleToggleFollowSystem}
-              onReset={resetPreferences}
-              onCheckForUpdates={handleCheckForUpdates}
-              onInstallUpdate={handleInstallUpdate}
-              onOpenReleasePage={handleOpenReleasePage}
-              onClose={() => setSettingsOpen(false)}
-            />
-          )}
-          {IS_MAC_OVERLAY && (
-            <div
-              data-tauri-drag-region
-              className="print-hide fixed inset-x-0 top-0 z-10 h-10"
-            />
-          )}
-          <div className="absolute top-1.5 right-3 z-20 flex items-center gap-1">
-            <ActionTooltip
-              label={t("app.preferences")}
-              shortcut={formatModShortcut(",")}
-              align="end"
-            >
-              <Button
-                variant="ghost"
-                size="icon"
-                className={HEADER_ICON_BTN_CLASS}
-                aria-label={t("app.preferences")}
-                onClick={() => setSettingsOpen(true)}
+        <SettingsProvider
+          controller={settingsController}
+          getInstallSafetyGate={getInstallSafetyGate}
+        >
+          <div className="relative flex h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-foreground">
+            {IS_MAC_OVERLAY && (
+              <div
+                data-tauri-drag-region
+                className="print-hide fixed inset-x-0 top-0 z-10 h-10"
+              />
+            )}
+            <div className="absolute top-1.5 right-3 z-20 flex items-center gap-1">
+              <ActionTooltip
+                label={t("app.preferences")}
+                shortcut={formatModShortcut(",")}
+                align="end"
               >
-                <Settings className="size-4" />
-              </Button>
-            </ActionTooltip>
-          </div>
-          <div className="flex flex-col items-center gap-3 text-center">
-            <img
-              src="/logo.svg"
-              alt={t("app.brand")}
-              className="size-16 rounded-2xl shadow-sm"
-            />
-            <h1 className="text-xl font-semibold tracking-tight">
-              {t("app.brand")}
-            </h1>
-            <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-              {t("app.welcomeTagline")}
-            </p>
-          </div>
-
-          <Button onClick={() => void pickFolder()} className="gap-2">
-            <FolderOpen className="size-4" />
-            {t("app.openFolder")}
-          </Button>
-
-          {recentVaults.length > 0 && (
-            <div className="w-full max-w-sm space-y-1.5">
-              <p className="px-2 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
-                {t("app.recentFolders")}
-              </p>
-              <div className="rounded-lg border bg-card/50 p-1">
-                {recentVaults.map((path) => (
-                  <button
-                    key={path}
-                    type="button"
-                    onClick={() => void openVault(path)}
-                    className="flex w-full flex-col rounded-md px-2.5 py-2 text-left transition-colors hover:bg-accent"
-                  >
-                    <span className="truncate text-sm font-medium">
-                      {folderDisplayName(path)}
-                    </span>
-                    <span className="truncate text-[11px] text-muted-foreground">
-                      {path}
-                    </span>
-                  </button>
-                ))}
-              </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={HEADER_ICON_BTN_CLASS}
+                  aria-label={t("app.preferences")}
+                  onClick={() => settingsController.setSettingsOpen(true)}
+                >
+                  <Settings className="size-4" />
+                </Button>
+              </ActionTooltip>
             </div>
-          )}
+            <div className="flex flex-col items-center gap-3 text-center">
+              <img
+                src="/logo.svg"
+                alt={t("app.brand")}
+                className="size-16 rounded-2xl shadow-sm"
+              />
+              <h1 className="text-xl font-semibold tracking-tight">
+                {t("app.brand")}
+              </h1>
+              <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                {t("app.welcomeTagline")}
+              </p>
+            </div>
 
-          {error && (
-            <p className="max-w-md text-center text-xs text-destructive">
-              {error}
-            </p>
-          )}
-        </div>
+            <Button onClick={() => void pickFolder()} className="gap-2">
+              <FolderOpen className="size-4" />
+              {t("app.openFolder")}
+            </Button>
+
+            {recentVaults.length > 0 && (
+              <div className="w-full max-w-sm space-y-1.5">
+                <p className="px-2 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+                  {t("app.recentFolders")}
+                </p>
+                <div className="rounded-lg border bg-card/50 p-1">
+                  {recentVaults.map((path) => (
+                    <button
+                      key={path}
+                      type="button"
+                      onClick={() => void openVault(path)}
+                      className="flex w-full flex-col rounded-md px-2.5 py-2 text-left transition-colors hover:bg-accent"
+                    >
+                      <span className="truncate text-sm font-medium">
+                        {folderDisplayName(path)}
+                      </span>
+                      <span className="truncate text-[11px] text-muted-foreground">
+                        {path}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {error && (
+              <p className="max-w-md text-center text-xs text-destructive">
+                {error}
+              </p>
+            )}
+          </div>
+        </SettingsProvider>
       </ActionTooltipProvider>
     );
   }
@@ -2013,676 +1915,664 @@ function App() {
 
   return (
     <ActionTooltipProvider>
-      <div className="relative flex h-screen overflow-hidden bg-background text-foreground">
-        {searchOpen && (
-          <SearchPalette
-            initialHits={recentSearchHits}
-            onOpen={(path, options) =>
-              void openDocument(vaultInfo.path, path, options)
-            }
-            onClose={() => setSearchOpen(false)}
-          />
-        )}
+      <SettingsProvider
+        controller={settingsController}
+        getInstallSafetyGate={getInstallSafetyGate}
+      >
+        <div className="relative flex h-screen overflow-hidden bg-background text-foreground">
+          {searchOpen && (
+            <SearchPalette
+              initialHits={recentSearchHits}
+              onOpen={(path, options) =>
+                void openDocument(vaultInfo.path, path, options)
+              }
+              onClose={() => setSearchOpen(false)}
+            />
+          )}
 
-        {settingsOpen && (
-          <SettingsModal
-            preferences={preferences}
-            themePreference={themePref}
-            activeTheme={activeTheme}
-            updater={updaterState}
-            onUpdate={updatePreferences}
-            onSelectTheme={handleSelectTheme}
-            onToggleFollowSystem={handleToggleFollowSystem}
-            onReset={resetPreferences}
-            onCheckForUpdates={handleCheckForUpdates}
-            onInstallUpdate={handleInstallUpdate}
-            onOpenReleasePage={handleOpenReleasePage}
-            onClose={() => setSettingsOpen(false)}
-          />
-        )}
+          {pendingDelete && (
+            <DeleteConfirmDialog
+              key={pendingDelete.path}
+              target={pendingDelete}
+              deleting={deletingEntry}
+              onConfirm={() => void confirmDeleteEntry()}
+              onCancel={() => {
+                if (!deletingEntry) setPendingDelete(null);
+              }}
+            />
+          )}
 
-        {pendingDelete && (
-          <DeleteConfirmDialog
-            key={pendingDelete.path}
-            target={pendingDelete}
-            deleting={deletingEntry}
-            onConfirm={() => void confirmDeleteEntry()}
-            onCancel={() => {
-              if (!deletingEntry) setPendingDelete(null);
-            }}
-          />
-        )}
+          <StatusToast message={toastMessage} />
 
-        <StatusToast message={toastMessage} />
-
-        {!zenMode && sidebarOpen && (
-          <aside
-            style={{ width: sidebarWidth }}
-            className="relative z-40 flex shrink-0 flex-col border-r bg-sidebar select-none"
-          >
-            <div
-              data-tauri-drag-region="deep"
-              className={cn(
-                "flex h-10 items-center justify-end gap-1 border-b pr-2",
-                hasTrafficLightInset ? "pl-20" : "pl-2",
-              )}
+          {!zenMode && sidebarOpen && (
+            <aside
+              style={{ width: sidebarWidth }}
+              className="relative z-40 flex shrink-0 flex-col border-r bg-sidebar select-none"
             >
-              <ActionTooltip
-                label={t("app.newNote")}
-                shortcut={formatModShortcut("N")}
+              <div
+                data-tauri-drag-region="deep"
+                className={cn(
+                  "flex h-10 items-center justify-end gap-1 border-b pr-2",
+                  hasTrafficLightInset ? "pl-20" : "pl-2",
+                )}
               >
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={SIDEBAR_ICON_BTN_CLASS}
-                  aria-label={t("app.newNote")}
-                  onClick={() =>
-                    setInlineCreate({ parentDir: "", kind: "file" })
-                  }
+                <ActionTooltip
+                  label={t("app.newNote")}
+                  shortcut={formatModShortcut("N")}
                 >
-                  <FilePlus className="size-3.5" />
-                </Button>
-              </ActionTooltip>
-              <ActionTooltip label={t("app.newFolder")}>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={SIDEBAR_ICON_BTN_CLASS}
-                  aria-label={t("app.newFolder")}
-                  onClick={() =>
-                    setInlineCreate({ parentDir: "", kind: "folder" })
-                  }
-                >
-                  <FolderPlus className="size-3.5" />
-                </Button>
-              </ActionTooltip>
-              <ActionTooltip
-                label={
-                  anyFolderExpanded
-                    ? t("app.collapseAllFolders")
-                    : t("app.expandAllFolders")
-                }
-                disabled={!hasFolders}
-              >
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={SIDEBAR_ICON_BTN_CLASS}
-                  disabled={!hasFolders}
-                  aria-label={
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={SIDEBAR_ICON_BTN_CLASS}
+                    aria-label={t("app.newNote")}
+                    onClick={() =>
+                      setInlineCreate({ parentDir: "", kind: "file" })
+                    }
+                  >
+                    <FilePlus className="size-3.5" />
+                  </Button>
+                </ActionTooltip>
+                <ActionTooltip label={t("app.newFolder")}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={SIDEBAR_ICON_BTN_CLASS}
+                    aria-label={t("app.newFolder")}
+                    onClick={() =>
+                      setInlineCreate({ parentDir: "", kind: "folder" })
+                    }
+                  >
+                    <FolderPlus className="size-3.5" />
+                  </Button>
+                </ActionTooltip>
+                <ActionTooltip
+                  label={
                     anyFolderExpanded
                       ? t("app.collapseAllFolders")
                       : t("app.expandAllFolders")
                   }
-                  onClick={() => {
-                    if (anyFolderExpanded) {
-                      fileTreeRef.current?.collapseAll();
-                    } else {
-                      fileTreeRef.current?.expandAll();
-                    }
-                  }}
+                  disabled={!hasFolders}
                 >
-                  {anyFolderExpanded ? (
-                    <ChevronsDownUp className="size-3.5" />
-                  ) : (
-                    <ChevronsUpDown className="size-3.5" />
-                  )}
-                </Button>
-              </ActionTooltip>
-            </div>
-
-            <div className="px-2 pt-2 pb-1">
-              <ActionTooltip
-                label={t("app.searchNotesTooltip")}
-                shortcut={formatModShortcut("K")}
-              >
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen(true)}
-                  className="group flex w-full items-center gap-2 rounded-md border bg-background/70 px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-sidebar-ring/35 hover:bg-background hover:text-foreground active:bg-sidebar-accent/50"
-                >
-                  <Search className="size-3.5 transition-colors group-hover:text-foreground" />
-                  <span className="flex-1 text-left">
-                    {t("app.searchNotes")}
-                  </span>
-                  <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">
-                    {formatModShortcut("K")}
-                  </kbd>
-                </button>
-              </ActionTooltip>
-            </div>
-
-            <FileTree
-              ref={fileTreeRef}
-              key={vaultInfo.path}
-              nodes={tree}
-              activePath={pendingOpenPath ?? activeDoc?.path ?? null}
-              inlineCreate={inlineCreate}
-              onAnyExpandedChange={setAnyFolderExpanded}
-              onCancelCreate={() => setInlineCreate(null)}
-              onCommitCreate={(parentDir, kind, name) =>
-                void handleCommitCreate(parentDir, kind, name)
-              }
-              onSelectFile={(path, options) =>
-                void openDocument(vaultInfo.path, path, options)
-              }
-              onStartCreateInFolder={(parentDir, kind) =>
-                setInlineCreate({ parentDir, kind })
-              }
-              onRename={(oldPath, newName, isFolder) =>
-                void handleRenameEntry(oldPath, newName, isFolder)
-              }
-              onMove={(oldPath, targetFolder) =>
-                void handleMoveEntry(oldPath, targetFolder)
-              }
-              onDelete={(path, name, isFolder) =>
-                requestDeleteEntry(path, name, isFolder)
-              }
-              onReveal={(path) => {
-                void vaultApi
-                  .revealEntry(vaultInfo.path, path)
-                  .catch((err) => setError(String(err)));
-              }}
-            />
-
-            <div className="print-hide flex h-10 shrink-0 items-center justify-between gap-1 border-t px-2">
-              <VaultSwitcher
-                current={vaultInfo}
-                recentVaults={recentVaults}
-                onSwitchVault={(targetPath) => void openVault(targetPath)}
-                onPickFolder={() => void pickFolder()}
-                onRevealCurrent={() => {
-                  void vaultApi
-                    .revealEntry(vaultInfo.path)
-                    .catch((err) => setError(String(err)));
-                }}
-              />
-              <ActionTooltip
-                label={t("app.preferences")}
-                shortcut={formatModShortcut(",")}
-                side="top"
-                align="end"
-              >
-                <Button
-                  variant={settingsOpen ? "secondary" : "ghost"}
-                  size="icon"
-                  className={cn(
-                    SIDEBAR_ICON_BTN_CLASS,
-                    settingsOpen &&
-                      "bg-sidebar-accent text-sidebar-accent-foreground",
-                  )}
-                  aria-label={t("app.preferences")}
-                  onClick={() => setSettingsOpen(true)}
-                >
-                  <Settings className="size-4" />
-                </Button>
-              </ActionTooltip>
-            </div>
-
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label={t("app.resizeSidebar")}
-              title={t("app.resizeSidebarTitle")}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                setResizingSidebar(true);
-              }}
-              onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
-              className={cn(
-                "print-hide absolute top-0 right-[-2px] bottom-0 z-30 w-1 cursor-col-resize transition-colors hover:bg-primary/45",
-                resizingSidebar && "bg-primary/60",
-              )}
-            />
-          </aside>
-        )}
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          {!zenMode && (
-            <header
-              data-tauri-drag-region="deep"
-              className={cn(
-                "relative z-50 flex h-10 shrink-0 items-center justify-between gap-2 bg-[var(--tabbar)] pr-3",
-                hasTrafficLightInset && !sidebarOpen ? "pl-20" : "pl-2",
-              )}
-            >
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px bg-[var(--tabbar-border)]"
-              />
-
-              <div className="flex h-full min-w-0 flex-1 items-center">
-                <ActionTooltip label={t("app.toggleSidebar")} align="start">
                   <Button
                     variant="ghost"
                     size="icon"
-                    className={cn("relative z-20", HEADER_ICON_BTN_CLASS)}
-                    aria-label={t("app.toggleSidebar")}
-                    onClick={() => setSidebarOpen((open) => !open)}
-                  >
-                    <PanelLeft className="size-4" />
-                  </Button>
-                </ActionTooltip>
-
-                {tabBarItems.length > 0 ? (
-                  <TabBar
-                    tabs={tabBarItems}
-                    activePath={activeTabPath}
-                    isMac={IS_MAC}
-                    onSelect={(path) => void activateTab(path)}
-                    onClose={(path) => void closeTab(path)}
-                    onNewTab={() => void openNewBlankTab()}
-                  />
-                ) : (
-                  <div className="relative z-20 flex items-center gap-1 pl-2">
-                    <span className="truncate text-xs text-muted-foreground">
-                      {vaultInfo.name}
-                    </span>
-                    <ActionTooltip
-                      label={t("tabs.newTabTooltip")}
-                      shortcut={formatModShortcut("T")}
-                    >
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className={HEADER_ICON_BTN_CLASS}
-                        aria-label={t("tabs.newTabTooltip")}
-                        onClick={() => void openNewBlankTab()}
-                      >
-                        <Plus className="size-4" />
-                      </Button>
-                    </ActionTooltip>
-                  </div>
-                )}
-              </div>
-
-              <div className="relative z-20 flex shrink-0 items-center gap-1.5">
-                {activeDoc && (
-                  <div
-                    role="tablist"
-                    aria-label={t("app.viewMode")}
-                    className="flex items-center rounded-lg border border-[var(--tabbar-border)] bg-background/40 p-0.5 text-xs dark:bg-white/[0.04]"
-                  >
-                    <ActionTooltip label={t("app.editViewTooltip")}>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={viewMode === "edit"}
-                        onClick={() => switchMode("edit")}
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
-                          viewMode === "edit"
-                            ? "bg-background font-medium text-foreground shadow-xs"
-                            : "text-muted-foreground hover:bg-background/60 hover:text-foreground dark:hover:bg-white/[0.06]",
-                        )}
-                      >
-                        <Pencil className="size-3.5" />
-                        <span>{t("app.edit")}</span>
-                      </button>
-                    </ActionTooltip>
-                    <ActionTooltip label={t("app.sourceViewTooltip")}>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={viewMode === "source"}
-                        onClick={() => switchMode("source")}
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
-                          viewMode === "source"
-                            ? "bg-background font-medium text-foreground shadow-xs"
-                            : "text-muted-foreground hover:bg-background/60 hover:text-foreground dark:hover:bg-white/[0.06]",
-                        )}
-                      >
-                        <Code2 className="size-3.5" />
-                        <span>{t("app.source")}</span>
-                      </button>
-                    </ActionTooltip>
-                  </div>
-                )}
-
-                {activeDoc && (
-                  <>
-                    <ActionTooltip
-                      label={
-                        noteLocked
-                          ? t("app.unlockNoteTooltip")
-                          : t("app.lockNoteTooltip")
-                      }
-                    >
-                      <Button
-                        variant={noteLocked ? "secondary" : "ghost"}
-                        size="icon"
-                        className={cn(
-                          "size-7 transition-colors",
-                          noteLocked
-                            ? "text-primary"
-                            : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
-                        )}
-                        aria-label={
-                          noteLocked ? t("app.unlockNote") : t("app.lockNote")
-                        }
-                        aria-pressed={noteLocked}
-                        onClick={() => setNoteLocked((locked) => !locked)}
-                      >
-                        {noteLocked ? (
-                          <Lock className="size-3.5" />
-                        ) : (
-                          <LockOpen className="size-3.5" />
-                        )}
-                      </Button>
-                    </ActionTooltip>
-                    <ActionTooltip label={t("app.toggleOutline")}>
-                      <Button
-                        variant={outlineOpen ? "secondary" : "ghost"}
-                        size="icon"
-                        className={cn(
-                          "size-7 transition-colors",
-                          outlineOpen
-                            ? "text-foreground"
-                            : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
-                        )}
-                        aria-label={t("app.toggleOutline")}
-                        onClick={() => setOutlineOpen((open) => !open)}
-                      >
-                        <ListTree className="size-4" />
-                      </Button>
-                    </ActionTooltip>
-                    <ActionTooltip label={t("app.expandEditor")}>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className={HEADER_ICON_BTN_CLASS}
-                        aria-label={t("app.expandEditor")}
-                        onClick={toggleZenMode}
-                      >
-                        <Maximize2 className="size-3.5" />
-                      </Button>
-                    </ActionTooltip>
-                  </>
-                )}
-              </div>
-            </header>
-          )}
-
-          {zenMode && activeDoc && (
-            <>
-              {IS_MAC_OVERLAY && (
-                <div
-                  data-tauri-drag-region
-                  className="print-hide fixed top-0 right-56 left-0 z-30 h-9"
-                />
-              )}
-              <div className="print-hide fixed top-3 right-4 z-40 flex items-center gap-1.5 rounded-lg border bg-popover/90 px-2 py-1 text-xs opacity-25 shadow-sm backdrop-blur-xs transition-opacity hover:opacity-100 focus-within:opacity-100">
-                <ActionTooltip
-                  label={
-                    noteLocked
-                      ? t("app.unlockNoteTooltip")
-                      : t("app.lockNoteTooltip")
-                  }
-                >
-                  <button
-                    type="button"
-                    aria-pressed={noteLocked}
-                    onClick={() => setNoteLocked((locked) => !locked)}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-                      noteLocked && "bg-accent text-accent-foreground",
-                    )}
-                  >
-                    {noteLocked ? (
-                      <>
-                        <Lock className="size-3" />
-                        <span>{t("app.locked")}</span>
-                      </>
-                    ) : (
-                      <>
-                        <LockOpen className="size-3" />
-                        <span>{t("app.unlocked")}</span>
-                      </>
-                    )}
-                  </button>
-                </ActionTooltip>
-                {viewMode === "edit" && !noteLocked && (
-                  <>
-                    <div className="h-3.5 w-px bg-border" />
-                    <ActionTooltip label={t("app.focusTooltip")}>
-                      <button
-                        type="button"
-                        aria-pressed={preferences.typewriterFocus}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => {
-                          const next = !preferences.typewriterFocus;
-                          updatePreferences({
-                            typewriterFocus: next,
-                          });
-                          if (next) {
-                            requestAnimationFrame(() => {
-                              editorRef.current?.focus();
-                            });
-                          }
-                        }}
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-                          preferences.typewriterFocus &&
-                            "bg-accent text-accent-foreground",
-                        )}
-                      >
-                        <Focus className="size-3" />
-                        <span>{t("app.focus")}</span>
-                      </button>
-                    </ActionTooltip>
-                  </>
-                )}
-                <div className="h-3.5 w-px bg-border" />
-                <ActionTooltip
-                  label={t("app.exitExpandedTooltip")}
-                  shortcut="Esc"
-                  align="end"
-                >
-                  <button
-                    type="button"
-                    onClick={toggleZenMode}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                  >
-                    <Minimize2 className="size-3" />
-                    <span>{t("app.exit")}</span>
-                  </button>
-                </ActionTooltip>
-              </div>
-            </>
-          )}
-
-          {!zenMode && (
-            <UpdateBanner
-              state={updaterState}
-              onInstall={handleInstallUpdate}
-              onDownloadPage={handleOpenReleasePage}
-              onDismiss={handleDismissUpdateBanner}
-            />
-          )}
-
-          {error && (
-            <div className="print-hide flex items-center justify-between gap-3 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive">
-              <span className="min-w-0 flex-1 break-words">{error}</span>
-              <button
-                type="button"
-                onClick={() => setError(null)}
-                className="shrink-0 font-medium underline"
-              >
-                {t("common.dismiss")}
-              </button>
-            </div>
-          )}
-
-          {activeDoc?.conflict && (
-            <div className="print-hide flex items-center justify-between gap-3 border-b bg-amber-500/15 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="size-4 shrink-0" />
-                <span>{t("app.conflictBanner")}</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="h-6 px-2 text-xs"
-                  onClick={() => void reloadActiveFromDisk()}
-                >
-                  {t("app.reloadFromDisk")}
-                </Button>
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  className="h-6 px-2 text-xs"
-                  onClick={() => void overwriteDiskWithLocal()}
-                >
-                  {t("app.keepMyEdits")}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          <div className="flex min-h-0 flex-1">
-            <main className="min-w-0 flex-1">
-              {activeDoc ? (
-                <ErrorBoundary
-                  resetKey={`${vaultInfo.path}:${activeDoc.path}:${viewMode}`}
-                  title={t("errorBoundary.noteTitle")}
-                  description={t("errorBoundary.noteDescription")}
-                  actionLabel={
-                    viewMode !== "source"
-                      ? t("errorBoundary.openInSource")
-                      : undefined
-                  }
-                  onAction={
-                    viewMode !== "source"
-                      ? () => switchMode("source")
-                      : undefined
-                  }
-                >
-                  {viewMode === "source" ? (
-                    <Suspense fallback={null}>
-                      <SourceEditor
-                        key={`${vaultInfo.path}:${activeDoc.path}`}
-                        value={activeDoc.rawMarkdown}
-                        lineEnding={activeDoc.lineEnding}
-                        typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
-                        editable={!noteLocked}
-                        onChange={handleSourceChange}
-                      />
-                    </Suspense>
-                  ) : (
-                    <MdEditor
-                      ref={editorRef}
-                      docKey={`${vaultInfo.path}:${activeDoc.path}`}
-                      defaultValue={activeDoc.doc}
-                      externalRevision={activeDoc.externalRevision}
-                      externalValue={activeDoc.doc}
-                      editable={!noteLocked}
-                      showStats={preferences.showStats}
-                      smartTypography={preferences.smartTypography}
-                      autoCjkSpacing={preferences.autoCjkSpacing}
-                      enableSlashMenu={preferences.enableSlashMenu}
-                      focusMode={preferences.typewriterFocus}
-                      readingMinutes={readingStats?.readingMinutes}
-                      onChange={handleEditorChange}
-                      onActiveHeadingChange={setActiveHeadingIdx}
-                      uploadImage={uploadImage}
-                      resolveAssetSrc={resolveAssetSrc}
-                      onOpenLink={handleOpenRelativeLink}
-                      topSlot={
-                        <>
-                          {!zenMode && breadcrumbs.length > 1 && (
-                            <div
-                              data-slot="note-breadcrumbs"
-                              className={cn(
-                                "print-hide inkstone-prose-measure mx-auto flex items-center gap-1.5 px-8 pt-6 text-xs text-muted-foreground/80",
-                                activeDoc.rawFrontmatter === null && "-mb-5",
-                              )}
-                            >
-                              {breadcrumbs.map((segment, index) => (
-                                <span
-                                  key={`${segment}-${index}`}
-                                  className="flex min-w-0 items-center gap-1.5"
-                                >
-                                  {index > 0 && (
-                                    <span className="opacity-45">/</span>
-                                  )}
-                                  <span className="truncate">{segment}</span>
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          <FrontmatterBar
-                            key={activeDoc.path}
-                            data={activeDoc.frontmatterData}
-                            hasRawFrontmatter={
-                              activeDoc.rawFrontmatter !== null
-                            }
-                            parseError={activeDoc.frontmatterError}
-                            compactTop={!zenMode && breadcrumbs.length > 1}
-                            onEditInSource={() => switchMode("source")}
-                          />
-                        </>
-                      }
-                    />
-                  )}
-                </ErrorBoundary>
-              ) : (
-                <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-                  <img
-                    src="/logo.svg"
-                    alt={t("app.brand")}
-                    className="size-14 rounded-2xl opacity-85"
-                  />
-                  <div className="space-y-1">
-                    <p className="text-sm font-medium text-foreground">
-                      {t("app.emptyStateTitle")}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {t("app.emptyStateHint", {
-                        shortcut: formatModShortcut("K"),
-                      })}
-                    </p>
-                  </div>
-                  <Button
+                    className={SIDEBAR_ICON_BTN_CLASS}
+                    disabled={!hasFolders}
+                    aria-label={
+                      anyFolderExpanded
+                        ? t("app.collapseAllFolders")
+                        : t("app.expandAllFolders")
+                    }
                     onClick={() => {
-                      setSidebarOpen(true);
-                      setInlineCreate({ parentDir: "", kind: "file" });
+                      if (anyFolderExpanded) {
+                        fileTreeRef.current?.collapseAll();
+                      } else {
+                        fileTreeRef.current?.expandAll();
+                      }
                     }}
                   >
-                    <FilePlus className="size-4" />
-                    {t("app.newNote")}
+                    {anyFolderExpanded ? (
+                      <ChevronsDownUp className="size-3.5" />
+                    ) : (
+                      <ChevronsUpDown className="size-3.5" />
+                    )}
                   </Button>
-                </div>
-              )}
-            </main>
+                </ActionTooltip>
+              </div>
 
-            {!zenMode && activeDoc && outlineOpen && (
-              <ErrorBoundary
-                resetKey={`${vaultInfo.path}:${activeDoc.path}:outline`}
-                title={t("errorBoundary.outlineTitle")}
-                description={t("errorBoundary.outlineDescription")}
-              >
-                <OutlinePanel
-                  headings={headings}
-                  activeIndex={activeHeadingIdx}
-                  onSelect={(idx) => {
-                    if (viewMode === "source") {
-                      switchMode("edit");
-                      setTimeout(
-                        () => editorRef.current?.scrollToHeading(idx),
-                        50,
-                      );
-                    } else {
-                      editorRef.current?.scrollToHeading(idx);
-                    }
+              <div className="px-2 pt-2 pb-1">
+                <ActionTooltip
+                  label={t("app.searchNotesTooltip")}
+                  shortcut={formatModShortcut("K")}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSearchOpen(true)}
+                    className="group flex w-full items-center gap-2 rounded-md border bg-background/70 px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-sidebar-ring/35 hover:bg-background hover:text-foreground active:bg-sidebar-accent/50"
+                  >
+                    <Search className="size-3.5 transition-colors group-hover:text-foreground" />
+                    <span className="flex-1 text-left">
+                      {t("app.searchNotes")}
+                    </span>
+                    <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">
+                      {formatModShortcut("K")}
+                    </kbd>
+                  </button>
+                </ActionTooltip>
+              </div>
+
+              <FileTree
+                ref={fileTreeRef}
+                key={vaultInfo.path}
+                nodes={tree}
+                activePath={pendingOpenPath ?? activeDoc?.path ?? null}
+                inlineCreate={inlineCreate}
+                onAnyExpandedChange={setAnyFolderExpanded}
+                onCancelCreate={() => setInlineCreate(null)}
+                onCommitCreate={(parentDir, kind, name) =>
+                  void handleCommitCreate(parentDir, kind, name)
+                }
+                onSelectFile={(path, options) =>
+                  void openDocument(vaultInfo.path, path, options)
+                }
+                onStartCreateInFolder={(parentDir, kind) =>
+                  setInlineCreate({ parentDir, kind })
+                }
+                onRename={(oldPath, newName, isFolder) =>
+                  void handleRenameEntry(oldPath, newName, isFolder)
+                }
+                onMove={(oldPath, targetFolder) =>
+                  void handleMoveEntry(oldPath, targetFolder)
+                }
+                onDelete={(path, name, isFolder) =>
+                  requestDeleteEntry(path, name, isFolder)
+                }
+                onReveal={(path) => {
+                  void vaultApi
+                    .revealEntry(vaultInfo.path, path)
+                    .catch((err) => setError(String(err)));
+                }}
+              />
+
+              <div className="print-hide flex h-10 shrink-0 items-center justify-between gap-1 border-t px-2">
+                <VaultSwitcher
+                  current={vaultInfo}
+                  recentVaults={recentVaults}
+                  onSwitchVault={(targetPath) => void openVault(targetPath)}
+                  onPickFolder={() => void pickFolder()}
+                  onRevealCurrent={() => {
+                    void vaultApi
+                      .revealEntry(vaultInfo.path)
+                      .catch((err) => setError(String(err)));
                   }}
                 />
-              </ErrorBoundary>
+                <ActionTooltip
+                  label={t("app.preferences")}
+                  shortcut={formatModShortcut(",")}
+                  side="top"
+                  align="end"
+                >
+                  <Button
+                    variant={settingsOpen ? "secondary" : "ghost"}
+                    size="icon"
+                    className={cn(
+                      SIDEBAR_ICON_BTN_CLASS,
+                      settingsOpen &&
+                        "bg-sidebar-accent text-sidebar-accent-foreground",
+                    )}
+                    aria-label={t("app.preferences")}
+                    onClick={() => settingsController.setSettingsOpen(true)}
+                  >
+                    <Settings className="size-4" />
+                  </Button>
+                </ActionTooltip>
+              </div>
+
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t("app.resizeSidebar")}
+                title={t("app.resizeSidebarTitle")}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  setResizingSidebar(true);
+                }}
+                onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
+                className={cn(
+                  "print-hide absolute top-0 right-[-2px] bottom-0 z-30 w-1 cursor-col-resize transition-colors hover:bg-primary/45",
+                  resizingSidebar && "bg-primary/60",
+                )}
+              />
+            </aside>
+          )}
+
+          <div className="flex min-w-0 flex-1 flex-col">
+            {!zenMode && (
+              <header
+                data-tauri-drag-region="deep"
+                className={cn(
+                  "relative z-50 flex h-10 shrink-0 items-center justify-between gap-2 bg-[var(--tabbar)] pr-3",
+                  hasTrafficLightInset && !sidebarOpen ? "pl-20" : "pl-2",
+                )}
+              >
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px bg-[var(--tabbar-border)]"
+                />
+
+                <div className="flex h-full min-w-0 flex-1 items-center">
+                  <ActionTooltip label={t("app.toggleSidebar")} align="start">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className={cn("relative z-20", HEADER_ICON_BTN_CLASS)}
+                      aria-label={t("app.toggleSidebar")}
+                      onClick={() => setSidebarOpen((open) => !open)}
+                    >
+                      <PanelLeft className="size-4" />
+                    </Button>
+                  </ActionTooltip>
+
+                  {tabBarItems.length > 0 ? (
+                    <TabBar
+                      tabs={tabBarItems}
+                      activePath={activeTabPath}
+                      isMac={IS_MAC}
+                      onSelect={(path) => void activateTab(path)}
+                      onClose={(path) => void closeTab(path)}
+                      onNewTab={() => void openNewBlankTab()}
+                    />
+                  ) : (
+                    <div className="relative z-20 flex items-center gap-1 pl-2">
+                      <span className="truncate text-xs text-muted-foreground">
+                        {vaultInfo.name}
+                      </span>
+                      <ActionTooltip
+                        label={t("tabs.newTabTooltip")}
+                        shortcut={formatModShortcut("T")}
+                      >
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className={HEADER_ICON_BTN_CLASS}
+                          aria-label={t("tabs.newTabTooltip")}
+                          onClick={() => void openNewBlankTab()}
+                        >
+                          <Plus className="size-4" />
+                        </Button>
+                      </ActionTooltip>
+                    </div>
+                  )}
+                </div>
+
+                <div className="relative z-20 flex shrink-0 items-center gap-1.5">
+                  {activeDoc && (
+                    <div
+                      role="tablist"
+                      aria-label={t("app.viewMode")}
+                      className="flex items-center rounded-lg border border-[var(--tabbar-border)] bg-background/40 p-0.5 text-xs dark:bg-white/[0.04]"
+                    >
+                      <ActionTooltip label={t("app.editViewTooltip")}>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={viewMode === "edit"}
+                          onClick={() => switchMode("edit")}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                            viewMode === "edit"
+                              ? "bg-background font-medium text-foreground shadow-xs"
+                              : "text-muted-foreground hover:bg-background/60 hover:text-foreground dark:hover:bg-white/[0.06]",
+                          )}
+                        >
+                          <Pencil className="size-3.5" />
+                          <span>{t("app.edit")}</span>
+                        </button>
+                      </ActionTooltip>
+                      <ActionTooltip label={t("app.sourceViewTooltip")}>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={viewMode === "source"}
+                          onClick={() => switchMode("source")}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                            viewMode === "source"
+                              ? "bg-background font-medium text-foreground shadow-xs"
+                              : "text-muted-foreground hover:bg-background/60 hover:text-foreground dark:hover:bg-white/[0.06]",
+                          )}
+                        >
+                          <Code2 className="size-3.5" />
+                          <span>{t("app.source")}</span>
+                        </button>
+                      </ActionTooltip>
+                    </div>
+                  )}
+
+                  {activeDoc && (
+                    <>
+                      <ActionTooltip
+                        label={
+                          noteLocked
+                            ? t("app.unlockNoteTooltip")
+                            : t("app.lockNoteTooltip")
+                        }
+                      >
+                        <Button
+                          variant={noteLocked ? "secondary" : "ghost"}
+                          size="icon"
+                          className={cn(
+                            "size-7 transition-colors",
+                            noteLocked
+                              ? "text-primary"
+                              : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
+                          )}
+                          aria-label={
+                            noteLocked ? t("app.unlockNote") : t("app.lockNote")
+                          }
+                          aria-pressed={noteLocked}
+                          onClick={() => setNoteLocked((locked) => !locked)}
+                        >
+                          {noteLocked ? (
+                            <Lock className="size-3.5" />
+                          ) : (
+                            <LockOpen className="size-3.5" />
+                          )}
+                        </Button>
+                      </ActionTooltip>
+                      <ActionTooltip label={t("app.toggleOutline")}>
+                        <Button
+                          variant={outlineOpen ? "secondary" : "ghost"}
+                          size="icon"
+                          className={cn(
+                            "size-7 transition-colors",
+                            outlineOpen
+                              ? "text-foreground"
+                              : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
+                          )}
+                          aria-label={t("app.toggleOutline")}
+                          onClick={() => setOutlineOpen((open) => !open)}
+                        >
+                          <ListTree className="size-4" />
+                        </Button>
+                      </ActionTooltip>
+                      <ActionTooltip label={t("app.expandEditor")}>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className={HEADER_ICON_BTN_CLASS}
+                          aria-label={t("app.expandEditor")}
+                          onClick={toggleZenMode}
+                        >
+                          <Maximize2 className="size-3.5" />
+                        </Button>
+                      </ActionTooltip>
+                    </>
+                  )}
+                </div>
+              </header>
             )}
+
+            {zenMode && activeDoc && (
+              <>
+                {IS_MAC_OVERLAY && (
+                  <div
+                    data-tauri-drag-region
+                    className="print-hide fixed top-0 right-56 left-0 z-30 h-9"
+                  />
+                )}
+                <div className="print-hide fixed top-3 right-4 z-40 flex items-center gap-1.5 rounded-lg border bg-popover/90 px-2 py-1 text-xs opacity-25 shadow-sm backdrop-blur-xs transition-opacity hover:opacity-100 focus-within:opacity-100">
+                  <ActionTooltip
+                    label={
+                      noteLocked
+                        ? t("app.unlockNoteTooltip")
+                        : t("app.lockNoteTooltip")
+                    }
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={noteLocked}
+                      onClick={() => setNoteLocked((locked) => !locked)}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                        noteLocked && "bg-accent text-accent-foreground",
+                      )}
+                    >
+                      {noteLocked ? (
+                        <>
+                          <Lock className="size-3" />
+                          <span>{t("app.locked")}</span>
+                        </>
+                      ) : (
+                        <>
+                          <LockOpen className="size-3" />
+                          <span>{t("app.unlocked")}</span>
+                        </>
+                      )}
+                    </button>
+                  </ActionTooltip>
+                  {viewMode === "edit" && !noteLocked && (
+                    <>
+                      <div className="h-3.5 w-px bg-border" />
+                      <ActionTooltip label={t("app.focusTooltip")}>
+                        <button
+                          type="button"
+                          aria-pressed={preferences.typewriterFocus}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            const next = !preferences.typewriterFocus;
+                            settingsController.updatePreferences({
+                              typewriterFocus: next,
+                            });
+                            if (next) {
+                              requestAnimationFrame(() => {
+                                editorRef.current?.focus();
+                              });
+                            }
+                          }}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                            preferences.typewriterFocus &&
+                              "bg-accent text-accent-foreground",
+                          )}
+                        >
+                          <Focus className="size-3" />
+                          <span>{t("app.focus")}</span>
+                        </button>
+                      </ActionTooltip>
+                    </>
+                  )}
+                  <div className="h-3.5 w-px bg-border" />
+                  <ActionTooltip
+                    label={t("app.exitExpandedTooltip")}
+                    shortcut="Esc"
+                    align="end"
+                  >
+                    <button
+                      type="button"
+                      onClick={toggleZenMode}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    >
+                      <Minimize2 className="size-3" />
+                      <span>{t("app.exit")}</span>
+                    </button>
+                  </ActionTooltip>
+                </div>
+              </>
+            )}
+
+            {!zenMode && (
+              <UpdateBanner
+                state={updaterState}
+                onInstall={handleInstallUpdate}
+                onDownloadPage={settingsController.openReleasePage}
+                onDismiss={settingsController.dismissUpdateBanner}
+              />
+            )}
+
+            {error && (
+              <div className="print-hide flex items-center justify-between gap-3 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive">
+                <span className="min-w-0 flex-1 break-words">{error}</span>
+                <button
+                  type="button"
+                  onClick={() => setError(null)}
+                  className="shrink-0 font-medium underline"
+                >
+                  {t("common.dismiss")}
+                </button>
+              </div>
+            )}
+
+            {activeDoc?.conflict && (
+              <div className="print-hide flex items-center justify-between gap-3 border-b bg-amber-500/15 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="size-4 shrink-0" />
+                  <span>{t("app.conflictBanner")}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="h-6 px-2 text-xs"
+                    onClick={() => void reloadActiveFromDisk()}
+                  >
+                    {t("app.reloadFromDisk")}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    className="h-6 px-2 text-xs"
+                    onClick={() => void overwriteDiskWithLocal()}
+                  >
+                    {t("app.keepMyEdits")}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex min-h-0 flex-1">
+              <main className="min-w-0 flex-1">
+                {activeDoc ? (
+                  <ErrorBoundary
+                    resetKey={`${vaultInfo.path}:${activeDoc.path}:${viewMode}`}
+                    title={t("errorBoundary.noteTitle")}
+                    description={t("errorBoundary.noteDescription")}
+                    actionLabel={
+                      viewMode !== "source"
+                        ? t("errorBoundary.openInSource")
+                        : undefined
+                    }
+                    onAction={
+                      viewMode !== "source"
+                        ? () => switchMode("source")
+                        : undefined
+                    }
+                  >
+                    {viewMode === "source" ? (
+                      <Suspense fallback={null}>
+                        <SourceEditor
+                          key={`${vaultInfo.path}:${activeDoc.path}`}
+                          value={activeDoc.rawMarkdown}
+                          lineEnding={activeDoc.lineEnding}
+                          typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
+                          editable={!noteLocked}
+                          onChange={handleSourceChange}
+                        />
+                      </Suspense>
+                    ) : (
+                      <MdEditor
+                        ref={editorRef}
+                        docKey={`${vaultInfo.path}:${activeDoc.path}`}
+                        defaultValue={activeDoc.doc}
+                        externalRevision={activeDoc.externalRevision}
+                        externalValue={activeDoc.doc}
+                        editable={!noteLocked}
+                        showStats={preferences.showStats}
+                        smartTypography={preferences.smartTypography}
+                        autoCjkSpacing={preferences.autoCjkSpacing}
+                        enableSlashMenu={preferences.enableSlashMenu}
+                        focusMode={preferences.typewriterFocus}
+                        readingMinutes={readingStats?.readingMinutes}
+                        onChange={handleEditorChange}
+                        onActiveHeadingChange={setActiveHeadingIdx}
+                        uploadImage={uploadImage}
+                        resolveAssetSrc={resolveAssetSrc}
+                        onOpenLink={handleOpenRelativeLink}
+                        topSlot={
+                          <>
+                            {!zenMode && breadcrumbs.length > 1 && (
+                              <div
+                                data-slot="note-breadcrumbs"
+                                className={cn(
+                                  "print-hide inkstone-prose-measure mx-auto flex items-center gap-1.5 px-8 pt-6 text-xs text-muted-foreground/80",
+                                  activeDoc.rawFrontmatter === null && "-mb-5",
+                                )}
+                              >
+                                {breadcrumbs.map((segment, index) => (
+                                  <span
+                                    key={`${segment}-${index}`}
+                                    className="flex min-w-0 items-center gap-1.5"
+                                  >
+                                    {index > 0 && (
+                                      <span className="opacity-45">/</span>
+                                    )}
+                                    <span className="truncate">{segment}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <FrontmatterBar
+                              key={activeDoc.path}
+                              data={activeDoc.frontmatterData}
+                              hasRawFrontmatter={
+                                activeDoc.rawFrontmatter !== null
+                              }
+                              parseError={activeDoc.frontmatterError}
+                              compactTop={!zenMode && breadcrumbs.length > 1}
+                              onEditInSource={() => switchMode("source")}
+                            />
+                          </>
+                        }
+                      />
+                    )}
+                  </ErrorBoundary>
+                ) : (
+                  <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+                    <img
+                      src="/logo.svg"
+                      alt={t("app.brand")}
+                      className="size-14 rounded-2xl opacity-85"
+                    />
+                    <div className="space-y-1">
+                      <p className="text-sm font-medium text-foreground">
+                        {t("app.emptyStateTitle")}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {t("app.emptyStateHint", {
+                          shortcut: formatModShortcut("K"),
+                        })}
+                      </p>
+                    </div>
+                    <Button
+                      onClick={() => {
+                        setSidebarOpen(true);
+                        setInlineCreate({ parentDir: "", kind: "file" });
+                      }}
+                    >
+                      <FilePlus className="size-4" />
+                      {t("app.newNote")}
+                    </Button>
+                  </div>
+                )}
+              </main>
+
+              {!zenMode && activeDoc && outlineOpen && (
+                <ErrorBoundary
+                  resetKey={`${vaultInfo.path}:${activeDoc.path}:outline`}
+                  title={t("errorBoundary.outlineTitle")}
+                  description={t("errorBoundary.outlineDescription")}
+                >
+                  <OutlinePanel
+                    headings={headings}
+                    activeIndex={activeHeadingIdx}
+                    onSelect={(idx) => {
+                      if (viewMode === "source") {
+                        switchMode("edit");
+                        setTimeout(
+                          () => editorRef.current?.scrollToHeading(idx),
+                          50,
+                        );
+                      } else {
+                        editorRef.current?.scrollToHeading(idx);
+                      }
+                    }}
+                  />
+                </ErrorBoundary>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      </SettingsProvider>
     </ActionTooltipProvider>
   );
 }
