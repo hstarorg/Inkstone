@@ -430,6 +430,20 @@ pub fn default_backups_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("backups"))
 }
 
+pub fn default_history_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Ok(override_dir) = std::env::var("INKSTONE_DATA_DIR") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed).join("history"));
+        }
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("failed to resolve app data dir: {err}"))?;
+    Ok(dir.join("history"))
+}
+
 pub fn get_backup_settings(app: &tauri::AppHandle) -> BackupSettings {
     load(app).backup.sanitized()
 }

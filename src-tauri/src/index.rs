@@ -156,6 +156,24 @@ impl SearchIndex {
         false
     }
 
+    pub fn get_doc_content(&self, rel_path: &str) -> Option<String> {
+        let guard = self.inner.read().ok()?;
+        guard.docs.get(rel_path).map(|d| d.content.clone())
+    }
+
+    pub fn collect_docs_under_path(&self, rel_path: &str) -> Vec<(String, String)> {
+        let Ok(guard) = self.inner.read() else {
+            return Vec::new();
+        };
+        let folder_prefix = format!("{rel_path}/");
+        guard
+            .docs
+            .iter()
+            .filter(|(k, _)| *k == rel_path || k.starts_with(&folder_prefix))
+            .map(|(k, v)| (k.clone(), v.content.clone()))
+            .collect()
+    }
+
     pub fn remove_path(&self, rel_path: &str) {
         if let Ok(mut guard) = self.inner.write() {
             let folder_prefix = format!("{rel_path}/");
