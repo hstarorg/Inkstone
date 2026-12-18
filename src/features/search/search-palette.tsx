@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileText, SearchIcon } from "lucide-react";
+import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
 import { cn } from "@/lib/utils";
 import { vaultApi, type SearchHit } from "@/lib/vault";
 
@@ -14,6 +15,7 @@ export function SearchPalette({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const backdropDismiss = useBackdropDismiss(onClose);
   const [query, setQuery] = useState("");
   const [queryHits, setQueryHits] = useState<SearchHit[]>([]);
   const [selected, setSelected] = useState(0);
@@ -85,11 +87,11 @@ export function SearchPalette({
   return (
     <div
       className="print-hide fixed inset-0 z-[60] flex items-start justify-center bg-black/25 pt-[14vh]"
-      onMouseDown={onClose}
+      onPointerDown={backdropDismiss.onPointerDown}
+      onClick={backdropDismiss.onClick}
     >
       <div
         className="w-full max-w-xl overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
-        onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
         <div className="flex items-center gap-2.5 border-b px-3.5">

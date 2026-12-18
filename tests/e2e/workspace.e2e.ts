@@ -1107,7 +1107,74 @@ describe("Inkstone native desktop E2E workflows", () => {
       '[role="menuitem"]*=Move to Trash',
     );
     await trashMenuItem.waitForDisplayed();
-    await trashMenuItem.click();
+
+    // Simulate the exact real-browser pointer sequence (`pointerdown` on menu item at left sidebar coordinates,
+    // which unmounts the menu and mounts DeleteConfirmDialog's full-screen backdrop under the cursor, immediately
+    // followed by `mousedown` -> `pointerup` -> `mouseup` -> `click` at the exact same coordinates) to verify
+    // the dialog never self-dismisses on bleed-through events.
+    await browser.execute(() => {
+      const item = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[role="menu"] [role="menuitem"]',
+        ),
+      ).find((el) => el.textContent?.includes("Move to Trash"));
+      if (!item) throw new Error("Move to Trash menuitem not found");
+      const rect = item.getBoundingClientRect();
+      const clientX = rect.left + 16;
+      const clientY = rect.top + 10;
+
+      item.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX,
+          clientY,
+          pointerType: "mouse",
+        }),
+      );
+
+      const underCursor =
+        (document.elementFromPoint(clientX, clientY) as HTMLElement | null) ??
+        document.body;
+      underCursor.dispatchEvent(
+        new MouseEvent("mousedown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX,
+          clientY,
+        }),
+      );
+      underCursor.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX,
+          clientY,
+          pointerType: "mouse",
+        }),
+      );
+      underCursor.dispatchEvent(
+        new MouseEvent("mouseup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX,
+          clientY,
+        }),
+      );
+      underCursor.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX,
+          clientY,
+        }),
+      );
+    });
 
     const confirmInput = await $("#delete-confirm-folder-input");
     await confirmInput.waitForDisplayed();

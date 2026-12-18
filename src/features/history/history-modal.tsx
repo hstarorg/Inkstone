@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
 import { useStore } from "@/hooks/use-store";
 import { formatArchiveSize } from "@/lib/backup";
 import {
@@ -142,6 +143,7 @@ export function HistoryModal({
   const { t, i18n } = useTranslation();
   const [controller] = useState(() => new HistoryController());
   const state = useStore(controller, (s) => s);
+  const backdropDismiss = useBackdropDismiss(onClose);
   const liveDocRef = useRef({ currentContent, currentContentHash });
 
   useEffect(() => {
@@ -201,13 +203,13 @@ export function HistoryModal({
   return (
     <div
       className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6"
-      onMouseDown={onClose}
+      onPointerDown={backdropDismiss.onPointerDown}
+      onClick={backdropDismiss.onClick}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t("history.title")}
-        onMouseDown={(event) => event.stopPropagation()}
         className="flex h-[min(640px,86vh)] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl"
       >
         <div className="flex h-13 shrink-0 items-center justify-between gap-4 border-b px-5">

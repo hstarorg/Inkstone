@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { DeleteEntryTarget } from "@/features/workspace/workspace-types";
+import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
 
 export type DeleteTarget = DeleteEntryTarget;
 
@@ -21,6 +22,7 @@ export function DeleteConfirmDialog({
   const [typedName, setTypedName] = useState("");
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const backdropDismiss = useBackdropDismiss(onCancel, !deleting);
 
   const isNonEmptyFolder =
     target.isFolder &&
@@ -73,16 +75,14 @@ export function DeleteConfirmDialog({
   return (
     <div
       className="print-hide fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4"
-      onMouseDown={() => {
-        if (!deleting) onCancel();
-      }}
+      onPointerDown={backdropDismiss.onPointerDown}
+      onClick={backdropDismiss.onClick}
     >
       <div
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="delete-confirm-title"
         aria-describedby="delete-confirm-desc"
-        onMouseDown={(event) => event.stopPropagation()}
         className="w-full max-w-md overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
       >
         <div className="space-y-3 px-5 pt-5 pb-4">
