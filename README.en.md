@@ -86,7 +86,7 @@ pnpm tauri dev
 
 ## Docs & Roadmap
 
-- [docs/ROADMAP.md](./docs/ROADMAP.md) — milestones, explicit non-goals, and acceptance criteria (complete: MVP R1–R4, R6 zero-dependency local version history & diff, R6.5 standard `.zip` vault backup, R7.1–R7.2 packaging & auto-update; upcoming: R7.3 onboarding & `v0.1.0` release)
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — milestones, explicit non-goals, and acceptance criteria (complete: MVP R1–R4, R6 zero-dependency local version history & diff, R6.5 standard `.zip` vault backup, R7.1–R7.2 packaging & auto-update; upcoming: R7.3 smoke testing & `v0.1.0` release)
 - [docs/FORMAT.md](./docs/FORMAT.md) — zero-intrusion vault layout, Markdown dialect baseline, and frontmatter/image/external-change/history/backup contracts
 
 ## License
