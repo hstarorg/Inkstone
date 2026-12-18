@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { LayoutController } from "@/features/workspace/layout-controller";
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import type { VaultGateway } from "@/features/workspace/workspace-types";
+import {
+  handleAppQuitRequest,
+  handleWindowCloseRequest,
+  type WindowLifecycleDeps,
+} from "@/hooks/use-platform-window";
 import { parseMarkdownDocument } from "@/lib/markdown";
 import type {
   BootstrapPayload,
@@ -522,5 +527,96 @@ describe("LayoutController", () => {
     });
 
     layout.dispose();
+  });
+});
+
+describe("Platform window close and application quit lifecycle", () => {
+  function createLifecycleSpies(overrides: Partial<WindowLifecycleDeps> = {}) {
+    const flushAllPendingSaves = vi.fn(async () => {});
+    const hasUnsavedOrConflictTabs = vi.fn(() => false);
+    const confirmCanCloseWindow = vi.fn(async () => true);
+    const onBeforeExit = vi.fn(async () => {});
+    const hideWindow = vi.fn(async () => {});
+    const showAndFocusWindow = vi.fn(async () => {});
+    const destroyWindow = vi.fn(async () => {});
+    const confirmAppExit = vi.fn(async () => {});
+    const cancelAppExit = vi.fn(async () => {});
+
+    const deps: WindowLifecycleDeps = {
+      isMac: true,
+      flushAllPendingSaves,
+      hasUnsavedOrConflictTabs,
+      confirmCanCloseWindow,
+      onBeforeExit,
+      hideWindow,
+      showAndFocusWindow,
+      destroyWindow,
+      confirmAppExit,
+      cancelAppExit,
+      ...overrides,
+    };
+
+    return {
+      deps,
+      flushAllPendingSaves,
+      hasUnsavedOrConflictTabs,
+      confirmCanCloseWindow,
+      onBeforeExit,
+      hideWindow,
+      showAndFocusWindow,
+      destroyWindow,
+      confirmAppExit,
+      cancelAppExit,
+    };
+  }
+
+  it("hides the window to the Dock on macOS titlebar close after flushing saves without destroying the app", async () => {
+    const spies = createLifecycleSpies({ isMac: true });
+    await handleWindowCloseRequest(spies.deps);
+
+    expect(spies.flushAllPendingSaves).toHaveBeenCalledTimes(1);
+    expect(spies.hideWindow).toHaveBeenCalledTimes(1);
+    expect(spies.destroyWindow).not.toHaveBeenCalled();
+    expect(spies.onBeforeExit).not.toHaveBeenCalled();
+    expect(spies.confirmCanCloseWindow).not.toHaveBeenCalled();
+  });
+
+  it("runs exit guards, finalizes backups, and destroys the window on Windows/Linux close", async () => {
+    const blocked = createLifecycleSpies({
+      isMac: false,
+      confirmCanCloseWindow: vi.fn(async () => false),
+    });
+    await handleWindowCloseRequest(blocked.deps);
+    expect(blocked.destroyWindow).not.toHaveBeenCalled();
+    expect(blocked.onBeforeExit).not.toHaveBeenCalled();
+
+    const allowed = createLifecycleSpies({ isMac: false });
+    await handleWindowCloseRequest(allowed.deps);
+    expect(allowed.confirmCanCloseWindow).toHaveBeenCalledTimes(1);
+    expect(allowed.onBeforeExit).toHaveBeenCalledTimes(1);
+    expect(allowed.destroyWindow).toHaveBeenCalledTimes(1);
+    expect(allowed.hideWindow).not.toHaveBeenCalled();
+  });
+
+  it("reveals hidden window on macOS Cmd+Q when conflicts exist, cancels quit on user abort, and confirms exit when approved", async () => {
+    const aborted = createLifecycleSpies({
+      isMac: true,
+      hasUnsavedOrConflictTabs: vi.fn(() => true),
+      confirmCanCloseWindow: vi.fn(async () => false),
+    });
+    await handleAppQuitRequest(aborted.deps);
+    expect(aborted.flushAllPendingSaves).toHaveBeenCalledTimes(1);
+    expect(aborted.showAndFocusWindow).toHaveBeenCalledTimes(1);
+    expect(aborted.cancelAppExit).toHaveBeenCalledTimes(1);
+    expect(aborted.confirmAppExit).not.toHaveBeenCalled();
+    expect(aborted.onBeforeExit).not.toHaveBeenCalled();
+
+    const approved = createLifecycleSpies({ isMac: true });
+    await handleAppQuitRequest(approved.deps);
+    expect(approved.showAndFocusWindow).not.toHaveBeenCalled();
+    expect(approved.confirmCanCloseWindow).toHaveBeenCalledTimes(1);
+    expect(approved.onBeforeExit).toHaveBeenCalledTimes(1);
+    expect(approved.confirmAppExit).toHaveBeenCalledTimes(1);
+    expect(approved.cancelAppExit).not.toHaveBeenCalled();
   });
 });

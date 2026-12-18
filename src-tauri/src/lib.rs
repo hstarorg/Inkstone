@@ -8,10 +8,19 @@ pub mod vault;
 pub mod watcher;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
+
+pub const APP_QUIT_REQUESTED_EVENT: &str = "inkstone://quit-requested";
+
+#[derive(Default)]
+struct QuitGuardState {
+    approved: AtomicBool,
+    in_flight: AtomicBool,
+}
 
 #[derive(Default, Clone)]
 pub struct ActiveVault(Arc<Mutex<Option<String>>>);
@@ -931,6 +940,18 @@ fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
 }
 
 #[tauri::command]
+fn app_confirm_exit(app: tauri::AppHandle, quit_guard: tauri::State<'_, QuitGuardState>) {
+    quit_guard.approved.store(true, Ordering::SeqCst);
+    quit_guard.in_flight.store(false, Ordering::SeqCst);
+    app.exit(0);
+}
+
+#[tauri::command]
+fn app_cancel_exit(quit_guard: tauri::State<'_, QuitGuardState>) {
+    quit_guard.in_flight.store(false, Ordering::SeqCst);
+}
+
+#[tauri::command]
 async fn backup_get_settings(app: tauri::AppHandle) -> Result<backup::BackupSettings, String> {
     tauri::async_runtime::spawn_blocking(move || config::get_backup_settings(&app))
         .await
@@ -1190,10 +1211,11 @@ pub fn run() {
     #[cfg(feature = "e2e-webdriver")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
 
-    builder
+    let app = builder
         .manage(WorkspaceSession::default())
         .manage(StartupPrefetch::default())
         .manage(BackupRunLock::default())
+        .manage(QuitGuardState::default())
         .setup(|app| {
             let handle = app.handle().clone();
             // Paint the native window with the persisted theme color and show it immediately
@@ -1246,6 +1268,8 @@ pub fn run() {
             search_docs,
             app_set_window_theme,
             app_update_capability,
+            app_confirm_exit,
+            app_cancel_exit,
             backup_get_settings,
             backup_set_settings,
             backup_default_excludes,
@@ -1261,6 +1285,42 @@ pub fn run() {
             history_storage_stats,
             history_clear_vault,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| match event {
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } => {
+            if !has_visible_windows {
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::ExitRequested { code, api, .. } => {
+            // Only intercept user-initiated macOS quits (Cmd+Q / Dock Quit / menu Quit, where `code` is `None`)
+            // so the frontend can flush pending saves, resolve external conflicts, and finalize backups first.
+            // Programmatic `app.exit(...)` or `app.restart()` calls carry `Some(code)` and pass straight through.
+            if code.is_none() {
+                let quit_guard = app_handle.state::<QuitGuardState>();
+                if !quit_guard.approved.load(Ordering::SeqCst) {
+                    api.prevent_exit();
+                    if !quit_guard.in_flight.swap(true, Ordering::SeqCst)
+                        && app_handle.emit(APP_QUIT_REQUESTED_EVENT, ()).is_err()
+                    {
+                        quit_guard.in_flight.store(false, Ordering::SeqCst);
+                        quit_guard.approved.store(true, Ordering::SeqCst);
+                        app_handle.exit(0);
+                    }
+                }
+            }
+        }
+        _ => {}
+    });
 }
