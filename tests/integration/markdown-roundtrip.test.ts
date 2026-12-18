@@ -5,6 +5,7 @@ import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdow
 import {
   computeReadingStats,
   extractOutline,
+  findOutlineHeadingByAnchor,
   parseMarkdownDocument,
   resolveVaultImagePath,
   resolveVaultMarkdownLink,
@@ -588,6 +589,52 @@ describe("Document metadata, outline, and vault-relative resource links", () => 
       resolveVaultMarkdownLink("README.md", "https://example.com/a.md"),
     ).toBeNull();
     expect(resolveVaultMarkdownLink("README.md", "./image.png")).toBeNull();
+  });
+
+  it("generates GitHub-compatible GFM heading slugs (punctuation stripping, CJK, and duplicate -1/-2 suffixes) and matches #anchor links", () => {
+    const parsed = parseMarkdownDocument(
+      [
+        "# Hello, World! (v0.1.0)",
+        "",
+        "## Step 1: Build & Test?",
+        "",
+        "## API / C++ — 架构设计",
+        "",
+        "### Overview",
+        "",
+        "### Overview",
+        "",
+        "### Overview",
+        "",
+      ].join("\n"),
+    );
+
+    const outline = extractOutline(parsed.doc);
+    expect(outline.map((h) => h.slug)).toEqual([
+      "hello-world-v010",
+      "step-1-build--test",
+      "api--c--架构设计",
+      "overview",
+      "overview-1",
+      "overview-2",
+    ]);
+
+    expect(findOutlineHeadingByAnchor(outline, "hello-world-v010")?.index).toBe(
+      0,
+    );
+    expect(
+      findOutlineHeadingByAnchor(outline, "#step-1-build--test")?.index,
+    ).toBe(1);
+    expect(
+      findOutlineHeadingByAnchor(
+        outline,
+        `api--c--${encodeURIComponent("架构设计")}`,
+      )?.index,
+    ).toBe(2);
+    expect(findOutlineHeadingByAnchor(outline, "overview")?.index).toBe(3);
+    expect(findOutlineHeadingByAnchor(outline, "overview-1")?.index).toBe(4);
+    expect(findOutlineHeadingByAnchor(outline, "overview-2")?.index).toBe(5);
+    expect(findOutlineHeadingByAnchor(outline, "non-existent")).toBeNull();
   });
 });
 

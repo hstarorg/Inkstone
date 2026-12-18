@@ -22,13 +22,32 @@ export function treeContainsFile(
   nodes: readonly TreeNode[],
   target: string,
 ): boolean {
-  for (const node of nodes) {
-    if (node.kind === "file" && node.path === target) return true;
-    if (node.kind === "folder" && treeContainsFile(node.children, target)) {
-      return true;
+  return findTreeFilePathCaseInsensitive(nodes, target) === target;
+}
+
+export function findTreeFilePathCaseInsensitive(
+  nodes: readonly TreeNode[],
+  target: string,
+): string | null {
+  const lower = target.toLowerCase();
+  let insensitiveMatch: string | null = null;
+
+  const walk = (list: readonly TreeNode[]): string | null => {
+    for (const node of list) {
+      if (node.kind === "file") {
+        if (node.path === target) return node.path;
+        if (!insensitiveMatch && node.path.toLowerCase() === lower) {
+          insensitiveMatch = node.path;
+        }
+      } else {
+        const exact = walk(node.children);
+        if (exact) return exact;
+      }
     }
-  }
-  return false;
+    return null;
+  };
+
+  return walk(nodes) ?? insensitiveMatch;
 }
 
 export function countFolderDescendants(

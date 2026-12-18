@@ -32,6 +32,7 @@ import {
   type EditorSessionCache,
 } from "@/features/editor-pane/editor-session-cache";
 import { i18n } from "@/i18n";
+import { formatModShortcut } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import {
   createAssetImage,
@@ -241,6 +242,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       lightbox && lightbox.docKey === docKey ? lightbox : null;
     const [scrollContainer, setScrollContainer] =
       useState<HTMLDivElement | null>(null);
+    const rootWrapperRef = useRef<HTMLDivElement | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const lastDocKeyRef = useRef(docKey);
     const lastExternalRevisionRef = useRef(externalRevision);
@@ -925,6 +927,52 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       return () => container.removeEventListener("scroll", handleScroll);
     }, [onActiveHeadingChange, editor, docKey]);
 
+    // Highlight links with pointer cursor & tooltip hint when holding Cmd/Ctrl in Edit mode.
+    useEffect(() => {
+      const rootEl = rootWrapperRef.current;
+      if (!rootEl || !editable) {
+        rootEl?.classList.remove("inkstone-mod-pressed");
+        return;
+      }
+
+      const syncModifierState = (pressed: boolean) => {
+        rootEl.classList.toggle("inkstone-mod-pressed", pressed);
+      };
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.metaKey || event.ctrlKey) {
+          syncModifierState(true);
+        }
+      };
+      const onKeyUp = (event: KeyboardEvent) => {
+        syncModifierState(event.metaKey || event.ctrlKey);
+      };
+      const onBlur = () => syncModifierState(false);
+      const onPointerOver = (event: PointerEvent) => {
+        syncModifierState(event.metaKey || event.ctrlKey);
+        const target = event.target as HTMLElement | null;
+        const anchor = target?.closest("a[href]") as HTMLAnchorElement | null;
+        if (!anchor) return;
+        const hint = i18n.t("editor.followLinkHint", {
+          shortcut: formatModShortcut("Click"),
+        });
+        if (anchor.getAttribute("title") !== hint) {
+          anchor.setAttribute("title", hint);
+        }
+      };
+
+      window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("keyup", onKeyUp);
+      window.addEventListener("blur", onBlur);
+      rootEl.addEventListener("pointerover", onPointerOver);
+      return () => {
+        syncModifierState(false);
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("keyup", onKeyUp);
+        window.removeEventListener("blur", onBlur);
+        rootEl.removeEventListener("pointerover", onPointerOver);
+      };
+    }, [activeI18n.language, editable]);
+
     useImperativeHandle(
       ref,
       () => ({
@@ -970,6 +1018,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
 
     return (
       <div
+        ref={rootWrapperRef}
         className={cn(
           "relative flex h-full flex-col",
           !editable && "inkstone-reading-view",

@@ -699,4 +699,44 @@ describe("Platform window close and application quit lifecycle", () => {
     layout.dispose();
     settings.dispose();
   });
+
+  it("handles relative Markdown link navigation cleanly, offering one-click creation for missing target notes without raw OS error dumps", async () => {
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "README.md": "# Welcome\n\nSee [Guide](./docs/Guide.md).\n",
+        "docs/Guide.md": "# Guide\n",
+      },
+    });
+    const ws = new WorkspaceController({ vault: fake.gateway });
+    await ws.bootstrap();
+    expect(ws.getState().activeTabPath).toBe("README.md");
+
+    // 1. Existing target (including case-insensitive path reference `./docs/guide.md`) opens cleanly with no error or missing-link banner.
+    const openedExisting = await ws.openLinkedDocument("docs/guide.md");
+    expect(openedExisting).toBe("docs/Guide.md");
+    expect(ws.getState().activeTabPath).toBe("docs/Guide.md");
+    expect(ws.getState().missingLinkTarget).toBeNull();
+    expect(ws.getState().error).toBeNull();
+
+    // 2. Clicking a link to a not-yet-created note (`docs/roadmap/next.md`) surfaces `missingLinkTarget` instead of a raw OS `No such file` error.
+    const openedMissing = await ws.openLinkedDocument("docs/roadmap/next.md");
+    expect(openedMissing).toBeNull();
+    expect(ws.getState().error).toBeNull();
+    expect(ws.getState().missingLinkTarget).toEqual({
+      path: "docs/roadmap/next.md",
+    });
+
+    // 3. Confirming `createMissingLinkedNote` creates the note on disk, clears the banner, and opens it in editable mode.
+    ws.setNoteLocked(true);
+    ws.switchViewMode("source");
+    const created = await ws.createMissingLinkedNote();
+    expect(created).toBe(true);
+    expect(ws.getState().missingLinkTarget).toBeNull();
+    expect(ws.getState().activeTabPath).toBe("docs/roadmap/next.md");
+    expect(ws.getState().viewMode).toBe("edit");
+    expect(ws.getState().noteLocked).toBe(false);
+    expect(ws.getActiveDoc()?.rawMarkdown).toBe("# next\n\n");
+
+    ws.dispose();
+  });
 });

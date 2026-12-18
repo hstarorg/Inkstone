@@ -66,6 +66,8 @@
     "conflictBanner": "This file changed on disk outside Inkstone while you had unsaved edits.",
     "reloadFromDisk": "Reload from disk",
     "keepMyEdits": "Keep my edits",
+    "missingLinkBanner": "Linked note \"{{path}}\" does not exist yet.",
+    "createLinkedNote": "Create note",
     "confirmQuitConflictOne": "{{names}} has unresolved external changes. Quit anyway and discard unsaved edits?",
     "confirmQuitConflictMany": "{{names}} have unresolved external changes. Quit anyway and discard unsaved edits?",
     "confirmQuitSaveFailed": "{{names}} could not be saved to disk. Quit anyway and discard unsaved edits?",
@@ -309,6 +311,7 @@
       "minRead": "{{count}} min read"
     },
     "closeImagePreview": "Close image preview",
+    "followLinkHint": "{{shortcut}} to follow link",
     "bubbleMenu": {
       "h1": "Heading 1",
       "h2": "Heading 2",

@@ -3,6 +3,7 @@ import type { MdEditorHandle } from "@/components/md-editor";
 import { StatusToast } from "@/components/status-toast";
 import {
   ConflictBanner,
+  MissingLinkBanner,
   WorkspaceErrorBanner,
 } from "@/features/editor-pane/conflict-banner";
 import { EditorPane } from "@/features/editor-pane/editor-pane";
@@ -131,6 +132,7 @@ export function WorkspacePage({
         <WorkspaceHeader hasTrafficLightInset={hasTrafficLightInset} />
         <ZenFloatingBar onFocusEditor={focusEditorNextFrame} />
         <WorkspaceErrorBanner />
+        <MissingLinkBanner onCreatedNoteFocus={focusEditorNextFrame} />
         <ConflictBanner />
         <EditorPane editorRef={editorRef} />
       </div>

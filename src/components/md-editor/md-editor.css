@@ -58,7 +58,8 @@
   cursor: zoom-in;
 }
 
-.inkstone-reading-view .tiptap a {
+.inkstone-reading-view .tiptap a,
+.inkstone-mod-pressed .tiptap a {
   cursor: pointer;
   color: var(--ink-accent);
   text-decoration: underline;
@@ -66,7 +67,8 @@
   text-decoration-color: color-mix(in srgb, var(--ink-accent) 42%, transparent);
 }
 
-.inkstone-reading-view .tiptap a:hover {
+.inkstone-reading-view .tiptap a:hover,
+.inkstone-mod-pressed .tiptap a:hover {
   text-decoration-color: var(--ink-accent);
 }
 

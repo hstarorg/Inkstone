@@ -57,6 +57,9 @@ export {
 };
 export {
   extractOutline,
+  findOutlineHeadingByAnchor,
+  slugifyHeading,
+  slugifyHeadingBase,
   computeReadingStats,
   resolveVaultImagePath,
   resolveVaultMarkdownLink,

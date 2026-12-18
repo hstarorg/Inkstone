@@ -24,6 +24,7 @@ import {
 import {
   countFolderDescendants,
   findFirstFile,
+  findTreeFilePathCaseInsensitive,
   noteDisplayName,
   treeContainsFile,
 } from "@/lib/tree-utils";
@@ -57,6 +58,7 @@ const INITIAL_WORKSPACE_STATE: WorkspaceState = {
   activeTabPath: null,
   pendingOpenPath: null,
   pendingSearchHighlight: null,
+  missingLinkTarget: null,
   viewMode: "edit",
   noteLocked: false,
   activeHeadingIdx: 0,
@@ -479,6 +481,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
           tree: nextTree,
           recentVaults: recent,
           pendingDelete: null,
+          missingLinkTarget: null,
           tabs: restoredTabs,
           tabOrder: validSavedTabs,
           activeTabPath: resolvedActive,
@@ -492,6 +495,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
           tree: nextTree,
           recentVaults: recent,
           pendingDelete: null,
+          missingLinkTarget: null,
           tabs: {},
           tabOrder: [],
           activeTabPath: null,
@@ -561,6 +565,66 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     this.setState({ pendingSearchHighlight: null });
   };
 
+  clearMissingLinkTarget = (): void => {
+    if (this.getState().missingLinkTarget) {
+      this.setState({ missingLinkTarget: null });
+    }
+  };
+
+  createMissingLinkedNote = async (): Promise<boolean> => {
+    const target = this.getState().missingLinkTarget;
+    if (!target) return false;
+    this.setState({ missingLinkTarget: null });
+    const slashIdx = target.path.lastIndexOf("/");
+    const parentDir = slashIdx === -1 ? "" : target.path.slice(0, slashIdx);
+    const fileName =
+      slashIdx === -1 ? target.path : target.path.slice(slashIdx + 1);
+    return this.createEntry(parentDir, "file", fileName);
+  };
+
+  openLinkedDocument = async (relPath: string): Promise<string | null> => {
+    const vaultPath = this.getState().vaultInfo?.path;
+    if (!vaultPath) return null;
+
+    if (this.getState().tabs[relPath]) {
+      this.clearMissingLinkTarget();
+      await this.openDocument(relPath);
+      return this.getState().activeTabPath === relPath ? relPath : null;
+    }
+
+    const matchedInTree = findTreeFilePathCaseInsensitive(
+      this.getState().tree,
+      relPath,
+    );
+    if (matchedInTree) {
+      this.clearMissingLinkTarget();
+      await this.openDocument(matchedInTree);
+      return this.getState().activeTabPath === matchedInTree
+        ? matchedInTree
+        : null;
+    }
+
+    // Re-check disk tree once in case an external tool just created the linked file before watcher debounce fired.
+    const refreshedTree = await this.refreshTree(vaultPath);
+    const matchedAfterRefresh = findTreeFilePathCaseInsensitive(
+      refreshedTree,
+      relPath,
+    );
+    if (matchedAfterRefresh) {
+      this.clearMissingLinkTarget();
+      await this.openDocument(matchedAfterRefresh);
+      return this.getState().activeTabPath === matchedAfterRefresh
+        ? matchedAfterRefresh
+        : null;
+    }
+
+    this.setState({
+      missingLinkTarget: { path: relPath },
+      error: null,
+    });
+    return null;
+  };
+
   openDocument = async (
     relPath: string,
     options?: { newTab?: boolean; highlightTerm?: string },
@@ -612,7 +676,11 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     }
 
     const docGen = ++this.#openDocGen;
-    this.setState({ pendingOpenPath: relPath, error: null });
+    this.setState({
+      pendingOpenPath: relPath,
+      missingLinkTarget: null,
+      error: null,
+    });
     const shouldFlushPrevious = Boolean(
       currentActive &&
       currentActive !== relPath &&

@@ -56,6 +56,10 @@ export interface PendingSearchHighlight {
   seq: number;
 }
 
+export interface MissingLinkTarget {
+  path: string;
+}
+
 export interface WorkspaceState {
   bootstrapping: boolean;
   vaultInfo: VaultInfo | null;
@@ -66,6 +70,7 @@ export interface WorkspaceState {
   activeTabPath: string | null;
   pendingOpenPath: string | null;
   pendingSearchHighlight: PendingSearchHighlight | null;
+  missingLinkTarget: MissingLinkTarget | null;
   viewMode: ViewMode;
   noteLocked: boolean;
   activeHeadingIdx: number;

@@ -4,6 +4,7 @@ import type { MdEditorHandle } from "@/components/md-editor";
 import type { WorkspaceController } from "@/features/workspace/workspace-controller";
 import {
   extractOutline,
+  findOutlineHeadingByAnchor,
   resolveVaultImagePath,
   resolveVaultMarkdownLink,
 } from "@/lib/markdown";
@@ -58,18 +59,11 @@ export function useEditorBridge({
 
   const scrollToHeadingAnchor = useCallback(
     (docPath: string, anchor: string) => {
-      let slug: string;
-      try {
-        slug = decodeURIComponent(anchor).toLowerCase();
-      } catch {
-        slug = anchor.toLowerCase();
-      }
       const targetTab = workspace.getState().tabs[docPath];
       if (!targetTab) return;
-      const match = extractOutline(targetTab.doc).find(
-        (h) =>
-          h.text.toLowerCase().replace(/\s+/g, "-") === slug ||
-          h.text.toLowerCase() === slug,
+      const match = findOutlineHeadingByAnchor(
+        extractOutline(targetTab.doc),
+        anchor,
       );
       if (match) {
         editorRef.current?.scrollToHeading(match.index);
@@ -92,10 +86,10 @@ export function useEditorBridge({
 
       const resolved = resolveVaultMarkdownLink(docPath, trimmed);
       if (resolved) {
-        void workspace.openDocument(resolved.path).then(() => {
-          if (resolved.anchor) {
+        void workspace.openLinkedDocument(resolved.path).then((openedPath) => {
+          if (openedPath && resolved.anchor) {
             requestAnimationFrame(() =>
-              scrollToHeadingAnchor(resolved.path, resolved.anchor!),
+              scrollToHeadingAnchor(openedPath, resolved.anchor!),
             );
           }
         });

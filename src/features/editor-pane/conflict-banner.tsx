@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, FilePlus2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   useWorkspaceController,
@@ -23,6 +23,52 @@ export function WorkspaceErrorBanner() {
       >
         {t("common.dismiss")}
       </button>
+    </div>
+  );
+}
+
+export function MissingLinkBanner({
+  onCreatedNoteFocus,
+}: {
+  onCreatedNoteFocus?: () => void;
+}) {
+  const { t } = useTranslation();
+  const workspace = useWorkspaceController();
+  const missingTarget = useWorkspaceSelector((s) => s.missingLinkTarget);
+
+  if (!missingTarget) return null;
+
+  return (
+    <div className="print-hide flex items-center justify-between gap-3 border-b bg-muted/60 px-4 py-2 text-xs text-foreground">
+      <div className="flex min-w-0 items-center gap-2">
+        <FilePlus2 className="size-4 shrink-0 text-muted-foreground" />
+        <span className="truncate">
+          {t("app.missingLinkBanner", { path: missingTarget.path })}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button
+          variant="default"
+          size="sm"
+          className="h-6 px-2.5 text-xs"
+          onClick={() => {
+            void workspace.createMissingLinkedNote().then((created) => {
+              if (created) {
+                onCreatedNoteFocus?.();
+              }
+            });
+          }}
+        >
+          {t("app.createLinkedNote")}
+        </Button>
+        <button
+          type="button"
+          onClick={() => workspace.clearMissingLinkTarget()}
+          className="shrink-0 text-muted-foreground underline hover:text-foreground"
+        >
+          {t("common.dismiss")}
+        </button>
+      </div>
     </div>
   );
 }

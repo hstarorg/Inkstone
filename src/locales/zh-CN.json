@@ -66,6 +66,8 @@
     "conflictBanner": "此文件在你存在未保存编辑时于 Inkstone 外部被修改。",
     "reloadFromDisk": "从磁盘重新加载",
     "keepMyEdits": "保留我的更改",
+    "missingLinkBanner": "链接的目标笔记“{{path}}”尚不存在。",
+    "createLinkedNote": "新建此笔记",
     "confirmQuitConflictOne": "{{names}} 存在未解决的外部修改。仍要退出并放弃未保存的更改吗？",
     "confirmQuitConflictMany": "{{names}} 存在未解决的外部修改。仍要退出并放弃未保存的更改吗？",
     "confirmQuitSaveFailed": "{{names}} 无法保存到磁盘。仍要退出并放弃未保存的更改吗？",
@@ -309,6 +311,7 @@
       "minRead": "预计阅读 {{count}} 分钟"
     },
     "closeImagePreview": "关闭图片预览",
+    "followLinkHint": "按 {{shortcut}} 打开链接",
     "bubbleMenu": {
       "h1": "一级标题",
       "h2": "二级标题",
