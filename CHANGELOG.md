@@ -12,12 +12,24 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ## [0.1.0] - 2026-12-18
 
-### 新增 · Added
+首个正式里程碑版本（`v0.1.0`），完整交付零侵入本地 Markdown 知识库核心体验、零依赖本地版本历史与词级 Diff 时光机、标准 `.zip` 整库备份以及三平台桌面自动更新闭环。
+First official milestone release (`v0.1.0`), delivering the complete zero-intrusion local Markdown workspace, zero-dependency local version history & word-level Diff time machine, standard `.zip` vault backups, and cross-platform desktop auto-updates.
 
-- **首个正式里程碑版本（v0.1.0）就绪**：补齐版本历史、词级 Diff 回滚、已删笔记找回与整库 `.zip` 备份的原生桌面端到端自动化冒烟验证，完成 GitHub Releases 四平台更新包（macOS Apple Silicon / Intel、Windows x64、Linux x64）的 Ed25519 + BLAKE2b-512 minisign 密码学验签核验，并同步更新中英双语 README 产品截图与路线图范围。
-  **First milestone release (`v0.1.0`) readiness**: Added full native desktop E2E smoke coverage across local version history, inline word-level Diff rollback, deleted-note recovery, and zero-intrusion `.zip` vault backups; cryptographically verified live GitHub Release updater bundles across all desktop platforms (`darwin-aarch64`, `darwin-x86_64`, `windows-x86_64`, `linux-x86_64`) via Ed25519 + BLAKE2b-512 minisign; and updated bilingual README showcase screenshots and roadmap scope.
+### 核心特性一览 · Milestone Highlights
 
-### 修复 · Fixed
+- **零侵入目录知识库与 Markdown 一等公民引擎**：直接打开任意文件夹读写纯 `.md` 文档（不在目录内创建任何隐藏配置或数据库，删除移入系统回收站）；基于 Tiptap v3（所见即所得）+ CodeMirror 6（源码视图）+ 自研 `remark` (`mdast`) 双向转换器，支持 YAML Frontmatter 原样隔离、未知语法无损保真、块级最小 Diff 原子写盘、零排版跳动只读锁、4 套纸墨主题、中英双语界面及毫秒级 Rust 内存全文检索。
+  **Zero-intrusion folder vaults & Markdown-first engine**: Open any folder of `.md` files directly without hidden metadata or SQLite databases (deletions move to OS Trash); powered by Tiptap v3 (WYSIWYG) + CodeMirror 6 (Source) + a custom `remark` (`mdast`) converter with verbatim YAML frontmatter isolation, unknown-syntax preservation, minimal block-diff atomic writes, zero-shift Read-only Lock, 4 paper-and-ink themes, English/Chinese UI, and instant Rust in-memory search.
+- **外部 AI 协作友好、本地版本历史与整库 `.zip` 备份**：实时感知外部 AI 工具或 Git 的磁盘改动（干净标签页静默热重载、未保存草稿冲突横幅保护）；内置无 Git 依赖的内容寻址版本历史（AI 改盘前自动留档、三层抗改名追踪、`+N / -M` 红绿词级高亮 Diff、一键回滚与已删笔记找回）及带排除规则与指纹去重的标准 `.zip` 整库自动备份。
+  **AI collaboration, local version history & `.zip` backups**: Live Rust filesystem watcher for external AI/Git edits (silent clean reload & dirty conflict banner), zero-Git content-addressed version history (automatic pre-AI snapshots, 3-tier rename tracking, `+N / -M` word-level inline Diff, 1-click rollback, deleted-note recovery), and deduplicated `.zip` vault archives.
+
+### 本版新增与优化 · Added & Changed (since v0.0.5)
+
+- **原生桌面全链路 E2E 冒烟与线上签名核验**：新增覆盖版本历史手动快照、外部 AI 改盘词级 Diff 回滚、已删笔记找回与整库 `.zip` 备份的原生桌面 E2E 自动化验证；完成四平台更新包 Ed25519 + BLAKE2b-512 minisign 密码学验签核验，并支持 Release Draft 自动提取 `CHANGELOG.md` 生成发布日志。
+  **Full native E2E smoke suite & release automation**: Added native desktop E2E smoke coverage for version history, inline Diff rollback, deleted-note recovery, and `.zip` vault backups; verified cross-platform Ed25519 + BLAKE2b-512 minisign update signatures; and automated `CHANGELOG.md` release notes extraction in GitHub Release drafts.
+- **范围收敛与双语文档截图**：明确收敛产品边界（不做启动示例库引导、双链 `[[wikilink]]` 与标签系统，保持纯标准 Markdown 目录纯粹性），并为中英双语 README 补齐宣纸浅色写作与端砚深色 Diff 产品界面预览图。
+  **Scope refinement & README showcase**: Streamlined product scope around pure CommonMark + GFM folders (dropping starter vault wizards, wikilinks, and tag indexes) and added light/dark product screenshots to bilingual READMEs.
+
+### 本版修复 · Fixed (since v0.0.5)
 
 - **版本历史脏缓冲区同步、冲突覆盖前保护与 UTF-8 BOM 对齐**：修复含未保存修改时打开版本历史误禁用回滚按钮及后台防抖保存重置弹窗状态的问题；在强制覆盖尚未被文件监听捕获的外部磁盘改动前自动备份外部版本；对齐 UTF-8 BOM 原始字节与内存检索索引哈希，确保含 BOM 文档外部改名平滑迁移历史流，并为已删笔记恢复统一接入冲突安全门。
   **Version history dirty-buffer sync, conflict pre-backup & UTF-8 BOM alignment**: Fixed dirty-editor hash comparisons and background autosave sync in `HistoryModal` without resetting active tab/selection state, preserved unrecorded external disk bytes before forced conflict overwrites, aligned UTF-8 BOM hashes across external renames, and enforced `InstallSafetyGate` consistently on deleted-note restores.
