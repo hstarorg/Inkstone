@@ -395,6 +395,7 @@
     },
     "saveSnapshot": "Save snapshot",
     "savingSnapshot": "Saving…",
+    "snapshotLabelPlaceholder": "Snapshot note (optional, e.g. Before AI edit)…",
     "snapshotSavedToast": "Snapshot saved",
     "restoredToast": "Restored \"{{name}}\"",
     "noActiveNote": "No note is currently open. Switch to \"Deleted notes\" to recover removed files.",

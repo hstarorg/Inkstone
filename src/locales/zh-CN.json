@@ -395,6 +395,7 @@
     },
     "saveSnapshot": "保存快照",
     "savingSnapshot": "保存中…",
+    "snapshotLabelPlaceholder": "快照备注（可选，例如：AI 润色前）…",
     "snapshotSavedToast": "历史快照已保存",
     "restoredToast": "已恢复“{{name}}”",
     "noActiveNote": "当前未打开笔记，可切换至“已删笔记”找回已移除的文件。",

@@ -437,4 +437,54 @@ describe("HistoryController and WorkspaceController version restoration", () => 
 
     controller.dispose();
   });
+
+  it("trims optional manual snapshot labels and steps selection cleanly with up/down keyboard navigation", async () => {
+    const harness = createFakeHistoryDeps();
+    const controller = new HistoryController(harness.deps);
+
+    await controller.openForContext({
+      vaultPath: "/vault",
+      docPath: "notes/idea.md",
+      currentContent: "# Current AI text\n",
+      currentContentHash: "hash-current",
+    });
+
+    // Initial selection is index 1 (`snap-pre-ai`); stepping up (-1) moves to index 0 (`snap-tip`) and clamps at top.
+    expect(controller.getState().selectedSnapshotId).toBe("snap-pre-ai");
+    await controller.stepSelection(-1);
+    expect(controller.getState().selectedSnapshotId).toBe("snap-tip");
+    await controller.stepSelection(-1);
+    expect(controller.getState().selectedSnapshotId).toBe("snap-tip");
+
+    // Stepping down (+1) moves back to index 1 (`snap-pre-ai`) and clamps at bottom.
+    await controller.stepSelection(1);
+    expect(controller.getState().selectedSnapshotId).toBe("snap-pre-ai");
+    await controller.stepSelection(1);
+    expect(controller.getState().selectedSnapshotId).toBe("snap-pre-ai");
+
+    // Saving manual snapshot trims whitespace around label and omits blank-only strings.
+    const flushSaves = async () => ({
+      content: "# Current AI text\n",
+      contentHash: "hash-current",
+    });
+    const createdLabeled = await controller.createManualSnapshot(
+      flushSaves,
+      "  Before AI polish  ",
+    );
+    expect(harness.createSnapshot).toHaveBeenLastCalledWith(
+      "/vault",
+      "notes/idea.md",
+      "Before AI polish",
+    );
+    expect(createdLabeled?.label).toBe("Before AI polish");
+
+    await controller.createManualSnapshot(flushSaves, "   ");
+    expect(harness.createSnapshot).toHaveBeenLastCalledWith(
+      "/vault",
+      "notes/idea.md",
+      undefined,
+    );
+
+    controller.dispose();
+  });
 });
