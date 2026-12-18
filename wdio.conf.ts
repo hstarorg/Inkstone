@@ -15,12 +15,14 @@ const appBinaryPath = path.resolve(
 
 const e2eRootDir = path.join(os.tmpdir(), "inkstone-e2e-workspace");
 const e2eConfigDir = path.join(e2eRootDir, "app-config");
+const e2eDataDir = path.join(e2eRootDir, "app-data");
 const e2eVaultRawDir = path.join(e2eRootDir, "sample-vault");
 const e2eSecondaryVaultRawDir = path.join(e2eRootDir, "secondary-vault");
 
 function seedSampleVault(): string {
   fs.rmSync(e2eRootDir, { recursive: true, force: true });
   fs.mkdirSync(e2eConfigDir, { recursive: true });
+  fs.mkdirSync(e2eDataDir, { recursive: true });
   fs.mkdirSync(path.join(e2eVaultRawDir, "projects"), { recursive: true });
   fs.mkdirSync(path.join(e2eVaultRawDir, ".git"), { recursive: true });
   fs.mkdirSync(e2eSecondaryVaultRawDir, { recursive: true });
@@ -115,6 +117,7 @@ export const config: WebdriverIO.Config = {
         startTimeout: 60000,
         env: {
           INKSTONE_CONFIG_DIR: e2eConfigDir,
+          INKSTONE_DATA_DIR: e2eDataDir,
         },
       },
     ],
@@ -137,6 +140,7 @@ export const config: WebdriverIO.Config = {
     process.env.INKSTONE_E2E_SECONDARY_VAULT_DIR = fs.realpathSync(
       e2eSecondaryVaultRawDir,
     );
+    process.env.INKSTONE_E2E_DATA_DIR = fs.realpathSync(e2eDataDir);
     // Provide a no-op window-state stub in the test WebView so @wdio/tauri-service
     // does not spin for 5s per command waiting for the optional `plugin:wdio` mock bridge.
     await browser.execute(() => {

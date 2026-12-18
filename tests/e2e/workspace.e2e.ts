@@ -3,6 +3,7 @@ import path from "node:path";
 import { $, browser, expect } from "@wdio/globals";
 
 const getVaultDir = () => process.env.INKSTONE_E2E_VAULT_DIR!;
+const getDataDir = () => process.env.INKSTONE_E2E_DATA_DIR!;
 
 async function typeIntoContentEditable(
   selector: string,
@@ -1164,5 +1165,212 @@ describe("Inkstone native desktop E2E workflows", () => {
     await secondaryVaultItem.click();
 
     await $("h1*=Secondary Vault Note").waitForDisplayed({ timeout: 10000 });
+  });
+
+  it("captures manual snapshots, renders inline Diff, restores historical and deleted notes, and creates zero-intrusion ZIP vault backups", async () => {
+    const vaultDir = getVaultDir();
+    const dataDir = getDataDir();
+
+    // Switch back to `sample-vault` so we can verify both active note history and deleted `architecture.md` recovery.
+    const switcherToPrimary = await $("aside").$("button*=secondary-vault");
+    await switcherToPrimary.click();
+    const sampleVaultItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=sample-vault',
+    );
+    await sampleVaultItem.waitForDisplayed();
+    await sampleVaultItem.click();
+
+    const journalBtn = await $("aside").$("button=daily-journal");
+    await journalBtn.waitForDisplayed({ timeout: 10000 });
+    await journalBtn.click();
+    await $("h2*=Source Section").waitForDisplayed();
+
+    const journalPath = path.join(vaultDir, "daily-journal.md");
+
+    // 1. Open Version History and save a manual checkpoint of the pre-AI version.
+    const historyBtn = await $('button[aria-label="Version history"]');
+    await historyBtn.click();
+
+    const historyDialog = await $(
+      '[role="dialog"][aria-label="Version history"]',
+    );
+    await historyDialog.waitForDisplayed();
+
+    const saveSnapshotBtn = await historyDialog.$("button*=Save snapshot");
+    await saveSnapshotBtn.click();
+    await $("span=Manual").waitForDisplayed({ timeout: 10000 });
+
+    const closeHistoryBtn = await historyDialog.$(
+      'button[aria-label="Close version history"]',
+    );
+    await closeHistoryBtn.click();
+    await historyDialog.waitForDisplayed({ reverse: true });
+
+    // 2. Simulate an external AI rewrite on disk and wait for live reload in the editor.
+    fs.writeFileSync(
+      journalPath,
+      "# daily-journal\n\n## AI Rewritten Section\n\nExternal agent replaced paragraph.\n",
+      "utf8",
+    );
+    await $("h2*=AI Rewritten Section").waitForDisplayed({ timeout: 10000 });
+
+    // 3. Reopen Version History: it must auto-select the pre-AI Manual snapshot, show inline diff hunks, and restore cleanly.
+    await browser.execute(() => {
+      document
+        .querySelector<HTMLButtonElement>(
+          'header button[aria-label="Version history"]',
+        )
+        ?.click();
+    });
+    const reopenedHistoryDialog = await $(
+      '[role="dialog"][aria-label="Version history"]',
+    );
+    await reopenedHistoryDialog.waitForDisplayed();
+
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(
+            () =>
+              document.querySelector(
+                '[role="dialog"][aria-label="Version history"]',
+              )?.textContent ?? "",
+          )
+        ).includes("@@ -"),
+      {
+        timeout: 10000,
+        timeoutMsg: "expected inline unified diff hunk header in HistoryModal",
+      },
+    );
+
+    const restoreVersionBtn = await reopenedHistoryDialog.$(
+      "button*=Restore this version",
+    );
+    expect(await restoreVersionBtn.isEnabled()).toBe(true);
+    await restoreVersionBtn.click();
+    await reopenedHistoryDialog.waitForDisplayed({
+      reverse: true,
+      timeout: 10000,
+    });
+
+    await $("h2*=Source Section").waitForDisplayed({ timeout: 10000 });
+    expect(fs.readFileSync(journalPath, "utf8")).toContain(
+      "Appended in CodeMirror source mode.",
+    );
+
+    // 4. Recover `specs/architecture.md` (which was moved to Trash in the previous test) from the Deleted Notes tab.
+    await browser.execute(() => {
+      document
+        .querySelector<HTMLButtonElement>(
+          'header button[aria-label="Version history"]',
+        )
+        ?.click();
+    });
+    const deletedHistoryDialog = await $(
+      '[role="dialog"][aria-label="Version history"]',
+    );
+    await deletedHistoryDialog.waitForDisplayed();
+
+    const deletedTab = await deletedHistoryDialog.$(
+      'button[role="tab"]*=Deleted notes',
+    );
+    await deletedTab.click();
+
+    const deletedSearchInput = await deletedHistoryDialog.$(
+      'input[placeholder="Search deleted or renamed notes…"]',
+    );
+    await deletedSearchInput.waitForDisplayed();
+    await deletedSearchInput.setValue("architecture");
+
+    const deletedItemBtn = await deletedHistoryDialog.$(
+      "button*=specs/architecture.md",
+    );
+    await deletedItemBtn.waitForDisplayed({ timeout: 10000 });
+    await deletedItemBtn.click();
+
+    const restoreDeletedBtn = await deletedHistoryDialog.$(
+      "button*=Restore note",
+    );
+    await restoreDeletedBtn.waitForDisplayed();
+    await restoreDeletedBtn.click();
+    await deletedHistoryDialog.waitForDisplayed({
+      reverse: true,
+      timeout: 10000,
+    });
+
+    const restoredArchPath = path.join(vaultDir, "specs", "architecture.md");
+    await browser.waitUntil(() => fs.existsSync(restoredArchPath), {
+      timeout: 10000,
+      timeoutMsg: "expected specs/architecture.md to be restored to disk",
+    });
+    await $("h1*=Reloaded Disk Winner").waitForDisplayed({ timeout: 10000 });
+
+    // 5. Open Preferences -> Backup, create a standard `.zip` archive via "Back up now", and verify zero vault intrusion.
+    const prefsBtn = await $('button[aria-label="Preferences"]');
+    await prefsBtn.click();
+
+    const prefsDialog = await $('[role="dialog"][aria-label="Preferences"]');
+    await prefsDialog.waitForDisplayed();
+
+    const backupNavTab = await prefsDialog.$('button[role="tab"]*=Backup');
+    await backupNavTab.click();
+
+    const backUpNowBtn = await prefsDialog.$("button*=Back up now");
+    await backUpNowBtn.waitForDisplayed();
+    await backUpNowBtn.click();
+
+    const backupToast = await $('[role="status"]*=Backup saved');
+    await backupToast.waitForDisplayed({ timeout: 15000 });
+
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(
+            () =>
+              document.querySelector(
+                '[role="dialog"][aria-label="Preferences"]',
+              )?.textContent ?? "",
+          )
+        ).includes("Last backup:"),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected manual ZIP backup to show Last backup metadata in Preferences",
+      },
+    );
+
+    // Verify local history stats are also populated in the Backup & History pane.
+    const backupPaneText = await browser.execute(
+      () =>
+        document.querySelector('[role="dialog"][aria-label="Preferences"]')
+          ?.textContent ?? "",
+    );
+    expect(backupPaneText).toContain("snapshots across");
+
+    const closePrefsBtn = await prefsDialog.$(
+      'button[aria-label="Close preferences"]',
+    );
+    await closePrefsBtn.click();
+    await prefsDialog.waitForDisplayed({ reverse: true });
+
+    // Verify `.zip` file exists for `sample-vault` under isolated `INKSTONE_DATA_DIR/backups/`
+    // and Vault root remains 100% free of hidden metadata.
+    const backupsRoot = path.join(dataDir, "backups");
+    const sampleBackupSubdir = fs
+      .readdirSync(backupsRoot)
+      .find((d) => d.startsWith("sample-vault-"));
+    expect(sampleBackupSubdir).toBeDefined();
+    const zipFiles = fs
+      .readdirSync(path.join(backupsRoot, sampleBackupSubdir!))
+      .filter((f) => f.endsWith(".zip"));
+    expect(zipFiles.length).toBeGreaterThanOrEqual(1);
+
+    const vaultEntriesAfterAll = fs.readdirSync(vaultDir).sort();
+    expect(vaultEntriesAfterAll).toEqual([
+      ".git",
+      "README.md",
+      "daily-journal.md",
+      "specs",
+    ]);
   });
 });
