@@ -105,7 +105,10 @@
     "newTabTooltip": "新建标签页",
     "externalConflict": "外部修改冲突",
     "unsavedChanges": "未保存的更改",
-    "closeTab": "关闭 {{name}}"
+    "closeTab": "关闭 {{name}}",
+    "close": "关闭",
+    "closeOthers": "关闭其他标签页",
+    "closeToRight": "关闭右侧标签页"
   },
   "frontmatter": {
     "properties": "属性",

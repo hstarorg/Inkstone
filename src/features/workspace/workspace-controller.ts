@@ -15,9 +15,12 @@ import {
 } from "@/lib/markdown";
 import { ExternalStore } from "@/lib/store";
 import {
+  collectOtherTabPaths,
+  collectTabsToRightPaths,
   createDraftTabId,
   filterPersistedTabPaths,
   isDraftTabId,
+  reorderTabOrder,
   resolveTabOrderOnNewDraftTab,
   resolveTabOrderOnOpen,
 } from "@/lib/tabs";
@@ -850,6 +853,61 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     }
     if (!nextActive || isDraftTabId(nextActive)) {
       this.#onExitZenMode?.();
+    }
+  };
+
+  reorderTabs = (
+    draggedPath: string,
+    targetPath: string,
+    placement: "before" | "after",
+  ): void => {
+    const currentOrder = this.getState().tabOrder;
+    const nextOrder = reorderTabOrder(
+      currentOrder,
+      draggedPath,
+      targetPath,
+      placement,
+    );
+    if (
+      nextOrder.length === currentOrder.length &&
+      nextOrder.every((id, idx) => id === currentOrder[idx])
+    ) {
+      return;
+    }
+    this.#setTabOrderAndPersist(nextOrder);
+  };
+
+  closeOtherTabs = async (keepPath: string): Promise<void> => {
+    const toClose = collectOtherTabPaths(this.getState().tabOrder, keepPath);
+    if (toClose.length === 0) return;
+    if (this.getState().activeTabPath !== keepPath) {
+      await this.activateTab(keepPath);
+    }
+    for (const path of toClose) {
+      const beforeLen = this.getState().tabOrder.length;
+      await this.closeTab(path);
+      if (this.getState().tabOrder.length === beforeLen) {
+        break;
+      }
+    }
+  };
+
+  closeTabsToRight = async (anchorPath: string): Promise<void> => {
+    const toClose = collectTabsToRightPaths(
+      this.getState().tabOrder,
+      anchorPath,
+    );
+    if (toClose.length === 0) return;
+    const currentActive = this.getState().activeTabPath;
+    if (currentActive && toClose.includes(currentActive)) {
+      await this.activateTab(anchorPath);
+    }
+    for (const path of toClose) {
+      const beforeLen = this.getState().tabOrder.length;
+      await this.closeTab(path);
+      if (this.getState().tabOrder.length === beforeLen) {
+        break;
+      }
     }
   };
 

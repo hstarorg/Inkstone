@@ -105,7 +105,10 @@
     "newTabTooltip": "New tab",
     "externalConflict": "External conflict",
     "unsavedChanges": "Unsaved changes",
-    "closeTab": "Close {{name}}"
+    "closeTab": "Close {{name}}",
+    "close": "Close",
+    "closeOthers": "Close others",
+    "closeToRight": "Close tabs to the right"
   },
   "frontmatter": {
     "properties": "Properties",

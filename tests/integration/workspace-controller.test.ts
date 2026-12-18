@@ -121,7 +121,12 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
         };
       }
       const tree = buildTree(bootstrapVaultPath);
-      const openTabs = openTabsByVault.get(bootstrapVaultPath) ?? ["README.md"];
+      const firstInVault = Array.from(
+        vaults.get(bootstrapVaultPath)?.keys() ?? [],
+      ).sort()[0];
+      const openTabs =
+        openTabsByVault.get(bootstrapVaultPath) ??
+        (firstInVault ? [firstInVault] : []);
       const lastDoc =
         lastDocByVault.get(bootstrapVaultPath) ?? openTabs[0] ?? null;
       const activeDoc = lastDoc
@@ -736,6 +741,68 @@ describe("Platform window close and application quit lifecycle", () => {
     expect(ws.getState().viewMode).toBe("edit");
     expect(ws.getState().noteLocked).toBe(false);
     expect(ws.getActiveDoc()?.rawMarkdown).toBe("# next\n\n");
+
+    ws.dispose();
+  });
+
+  it("supports tab drag reordering, Close Tabs to the Right, and Close Others while respecting conflict cancellations", async () => {
+    const confirmCalls: string[] = [];
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "a.md": "# A\n",
+        "b.md": "# B\n",
+        "c.md": "# C\n",
+        "d.md": "# D\n",
+      },
+    });
+    let allowConfirm = false;
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      confirm: (msg) => {
+        confirmCalls.push(msg);
+        return allowConfirm;
+      },
+    });
+
+    await ws.bootstrap();
+    await ws.openDocument("b.md", { newTab: true });
+    await ws.openDocument("c.md", { newTab: true });
+    await ws.openDocument("d.md", { newTab: true });
+    expect(ws.getState().tabOrder).toEqual(["a.md", "b.md", "c.md", "d.md"]);
+
+    // 1. Reorder `d.md` before `b.md` -> ["a.md", "d.md", "b.md", "c.md"] and persists to config.
+    ws.reorderTabs("d.md", "b.md", "before");
+    expect(ws.getState().tabOrder).toEqual(["a.md", "d.md", "b.md", "c.md"]);
+    expect(await fake.gateway.getOpenTabs("/vaults/main")).toEqual([
+      "a.md",
+      "d.md",
+      "b.md",
+      "c.md",
+    ]);
+
+    // 2. Close tabs to the right of `d.md` while active tab (`c.md`) is to the right -> activates `d.md` and closes `b.md`, `c.md`.
+    await ws.activateTab("c.md");
+    await ws.closeTabsToRight("d.md");
+    expect(ws.getState().tabOrder).toEqual(["a.md", "d.md"]);
+    expect(ws.getState().activeTabPath).toBe("d.md");
+
+    // 3. Reopen `b.md` and trigger an external conflict on `b.md`; `closeOtherTabs("a.md")` stops if user cancels prompt.
+    await ws.openDocument("b.md", { newTab: true });
+    ws.handleSourceChange("# B local edit\n");
+    fake.externalWrite("/vaults/main", "b.md", "# B external edit\n");
+    await vi.waitFor(() =>
+      expect(ws.getState().tabs["b.md"]?.conflict).toBe(true),
+    );
+
+    allowConfirm = false;
+    await ws.closeOtherTabs("a.md");
+    expect(confirmCalls).toHaveLength(1);
+    expect(ws.getState().tabOrder).toEqual(["a.md", "b.md"]);
+
+    allowConfirm = true;
+    await ws.closeOtherTabs("a.md");
+    expect(ws.getState().tabOrder).toEqual(["a.md"]);
+    expect(ws.getState().activeTabPath).toBe("a.md");
 
     ws.dispose();
   });
