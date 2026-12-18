@@ -16,6 +16,7 @@ import {
 } from "@codemirror/language";
 import {
   highlightSelectionMatches,
+  openSearchPanel,
   search,
   searchKeymap,
 } from "@codemirror/search";
@@ -396,7 +397,13 @@ export function SourceEditor({
     const view = new EditorView({ state, parent });
     viewRef.current = view;
 
+    const onOpenFind = () => {
+      openSearchPanel(view);
+    };
+    window.addEventListener("inkstone:open-find-in-note", onOpenFind);
+
     return () => {
+      window.removeEventListener("inkstone:open-find-in-note", onOpenFind);
       view.destroy();
       viewRef.current = null;
     };

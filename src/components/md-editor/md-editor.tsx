@@ -453,8 +453,15 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           setLightbox(null);
         }
       };
+      const onOpenFind = () => {
+        setSearchDocKey(docKey);
+      };
       window.addEventListener("keydown", onWindowKeyDown);
-      return () => window.removeEventListener("keydown", onWindowKeyDown);
+      window.addEventListener("inkstone:open-find-in-note", onOpenFind);
+      return () => {
+        window.removeEventListener("keydown", onWindowKeyDown);
+        window.removeEventListener("inkstone:open-find-in-note", onOpenFind);
+      };
     }, [activeLightbox, docKey]);
 
     useEffect(() => {

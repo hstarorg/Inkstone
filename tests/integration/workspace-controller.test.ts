@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { SettingsController } from "@/features/settings/settings-controller";
 import { LayoutController } from "@/features/workspace/layout-controller";
+import { dispatchWorkspaceMenuAction } from "@/features/workspace/use-workspace-shortcuts";
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import type { VaultGateway } from "@/features/workspace/workspace-types";
 import {
@@ -618,5 +620,83 @@ describe("Platform window close and application quit lifecycle", () => {
     expect(approved.onBeforeExit).toHaveBeenCalledTimes(1);
     expect(approved.confirmAppExit).toHaveBeenCalledTimes(1);
     expect(approved.cancelAppExit).not.toHaveBeenCalled();
+  });
+
+  it("routes native macOS menu actions and makes Cmd+W close the active tab before hiding the window when empty", async () => {
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "README.md": "# Menu Test\n\n## Section\n",
+      },
+    });
+    const workspace = new WorkspaceController({ vault: fake.gateway });
+    const layout = new LayoutController({
+      storage: { getItem: () => null, setItem: () => {} },
+    });
+    const settings = new SettingsController({
+      storage: { getItem: () => null, setItem: () => {} },
+      getInitialSystemDark: () => false,
+      observeSystemDark: () => () => {},
+      applyTypography: () => {},
+      applyTheme: () => {},
+      syncNativeWindowTheme: async () => {},
+      startupCheckDelayMs: null,
+    });
+
+    await workspace.bootstrap();
+    expect(workspace.getState().activeTabPath).toBe("README.md");
+
+    const hideMainWindow = vi.fn(async () => {});
+    const openFindInNote = vi.fn();
+    const target = {
+      workspace,
+      layout,
+      settings,
+      isMac: true,
+      hideMainWindow,
+      openFindInNote,
+    };
+
+    // Preferences, View toggles, Search, and Find in Note route cleanly.
+    await dispatchWorkspaceMenuAction("preferences", target);
+    expect(settings.getState().settingsOpen).toBe(true);
+    settings.setSettingsOpen(false);
+
+    await dispatchWorkspaceMenuAction("toggle_view_mode", target);
+    expect(workspace.getState().viewMode).toBe("source");
+    await dispatchWorkspaceMenuAction("toggle_view_mode", target);
+    expect(workspace.getState().viewMode).toBe("edit");
+
+    await dispatchWorkspaceMenuAction("toggle_lock", target);
+    expect(workspace.getState().noteLocked).toBe(true);
+    await dispatchWorkspaceMenuAction("toggle_lock", target);
+    expect(workspace.getState().noteLocked).toBe(false);
+
+    await dispatchWorkspaceMenuAction("toggle_outline", target);
+    expect(layout.getState().outlineOpen).toBe(true);
+
+    await dispatchWorkspaceMenuAction("find_in_note", target);
+    expect(openFindInNote).toHaveBeenCalledTimes(1);
+
+    await dispatchWorkspaceMenuAction("version_history", target);
+    expect(layout.getState().historyOpen).toBe(true);
+    expect(layout.getState().historyInitialTab).toBe("document");
+    layout.closeHistory();
+
+    // First `Cmd+W` (`close_tab_or_window`) closes the active tab WITHOUT hiding the window!
+    await dispatchWorkspaceMenuAction("close_tab_or_window", target);
+    expect(workspace.getState().activeTabPath).toBeNull();
+    expect(hideMainWindow).not.toHaveBeenCalled();
+
+    // When no tabs remain open, `Version History…` opens Deleted Notes recovery, and a second `Cmd+W` hides the window to the Dock.
+    await dispatchWorkspaceMenuAction("version_history", target);
+    expect(layout.getState().historyInitialTab).toBe("deleted");
+    layout.closeHistory();
+
+    await dispatchWorkspaceMenuAction("close_tab_or_window", target);
+    expect(hideMainWindow).toHaveBeenCalledTimes(1);
+
+    workspace.dispose();
+    layout.dispose();
+    settings.dispose();
   });
 });
