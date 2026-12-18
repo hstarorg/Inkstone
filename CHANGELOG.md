@@ -10,6 +10,20 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ---
 
+## [0.1.0] - 2026-12-18
+
+### 新增 · Added
+
+- **首个正式里程碑版本（v0.1.0）就绪**：补齐版本历史、词级 Diff 回滚、已删笔记找回与整库 `.zip` 备份的原生桌面端到端自动化冒烟验证，完成 GitHub Releases 四平台更新包（macOS Apple Silicon / Intel、Windows x64、Linux x64）的 Ed25519 + BLAKE2b-512 minisign 密码学验签核验，并同步更新中英双语 README 产品截图与路线图范围。
+  **First milestone release (`v0.1.0`) readiness**: Added full native desktop E2E smoke coverage across local version history, inline word-level Diff rollback, deleted-note recovery, and zero-intrusion `.zip` vault backups; cryptographically verified live GitHub Release updater bundles across all desktop platforms (`darwin-aarch64`, `darwin-x86_64`, `windows-x86_64`, `linux-x86_64`) via Ed25519 + BLAKE2b-512 minisign; and updated bilingual README showcase screenshots and roadmap scope.
+
+### 修复 · Fixed
+
+- **版本历史脏缓冲区同步、冲突覆盖前保护与 UTF-8 BOM 对齐**：修复含未保存修改时打开版本历史误禁用回滚按钮及后台防抖保存重置弹窗状态的问题；在强制覆盖尚未被文件监听捕获的外部磁盘改动前自动备份外部版本；对齐 UTF-8 BOM 原始字节与内存检索索引哈希，确保含 BOM 文档外部改名平滑迁移历史流，并为已删笔记恢复统一接入冲突安全门。
+  **Version history dirty-buffer sync, conflict pre-backup & UTF-8 BOM alignment**: Fixed dirty-editor hash comparisons and background autosave sync in `HistoryModal` without resetting active tab/selection state, preserved unrecorded external disk bytes before forced conflict overwrites, aligned UTF-8 BOM hashes across external renames, and enforced `InstallSafetyGate` consistently on deleted-note restores.
+
+---
+
 ## [0.0.5] - 2026-12-17
 
 ### 新增 · Added
@@ -110,7 +124,8 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 - **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
   **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
 
-[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.0.5...HEAD
+[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.1.0
 [0.0.5]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.5
 [0.0.4]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.4
 [0.0.3]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.3
