@@ -8,6 +8,10 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ## [Unreleased]
 
+---
+
+## [0.0.5] - 2026-12-17
+
 ### 新增 · Added
 
 - **零依赖本地版本历史与行内词级 Diff 时光机（R6）**：在不依赖 Git 且不在 Vault 内生成任何隐藏文件的前提下，于系统应用数据目录维护内容寻址快照（保留原始字节与 LF/CRLF 行尾、5 分钟窗口合并采样、单篇 50 条上限自动回收）；支持三层抗改名追踪（Vault 根目录 `inode`/`FileID` + 内容指纹识别搬家、应用内重命名联动、外部单文件改名按 SHA-256 自动认亲）、外部程序 / AI 改盘前自动留存旧版、顶栏双栏时光机弹窗（来源徽标、`+N / -M` 红绿词级高亮 Diff 与原文预览切换、手动保存快照、一键无损回滚）、已删历史笔记全局检索恢复，以及偏好设置历史空间统计与一键清理。
@@ -19,10 +23,17 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ### 优化与调整 · Changed
 
-- **侧栏悬浮更新卡片与状态徽标**：将版本更新提示从顶部横幅迁移至侧栏底部悬浮卡片，并在顶栏设置图标提供更新圆点直达「更新」分区。
-  **Sidebar update card & gear badge**: Relocated the update notification to a non-intrusive floating card in the sidebar and routed the settings badge directly to the Updates section.
-- **前端模块化架构重构**：抽离 `ExternalStore`、`WorkspaceController`、`DocumentSaveCoordinator`、`LayoutController` 与 `SettingsController`，将页面与特性组件分层解耦，并增强打字机专注模式的嵌套块聚焦与键盘滚动门控。
-  **Modular controller architecture & focus mode polish**: Extracted dedicated external-store controllers (`WorkspaceController`, `DocumentSaveCoordinator`, `LayoutController`, `SettingsController`) and refined typewriter focus scrolling and nested-block highlighting.
+- **侧栏底栏收纳与悬浮更新卡片**：将知识库切换器与偏好设置入口收敛至侧栏底部（纸墨主题选择器整合进通用设置）；将版本更新提示从正文区顶部横幅迁移至侧栏底部上方轻量悬浮卡片，并在关闭后于设置齿轮保留更新圆点直达「更新」分区。
+  **Sidebar footer consolidation & floating update card**: Moved the vault switcher and Preferences entry to the sidebar footer (with paper-and-ink theme selection integrated into General settings), relocated update notifications out of the editor canvas into a floating sidebar card, and routed the dismissed-update gear badge directly to the Updates section.
+- **前端模块化控制器架构重构**：抽离 `ExternalStore`、`WorkspaceController`、`DocumentSaveCoordinator`、`LayoutController` 与 `SettingsController`，将页面与各功能域组件彻底分层解耦，并扩展桌面端原生 E2E 工作流覆盖。
+  **Modular controller architecture**: Extracted dedicated external-store controllers (`WorkspaceController`, `DocumentSaveCoordinator`, `LayoutController`, `SettingsController`) to decouple page and feature modules, paired with expanded native desktop E2E workflow coverage.
+
+### 修复 · Fixed
+
+- **打字机与专注模式交互修复**：修复开启专注模式时短笔记顶部大幅下移、编辑器失焦阅读时全文变暗的问题；支持列表与提示块等嵌套内容块聚焦，并将打字机自动居中滚动严格限制在键盘输入时触发，彻底消除鼠标点击长文下半屏引发的滚动偏移与多行误选。
+  **Typewriter & focus mode interaction fixes**: Kept short notes top-aligned, prevented unfocused dimming while reading, supported nested block spotlighting, and gated typewriter upward scrolling on keyboard input so mouse clicks below the midline never shift layout or trigger accidental multi-line selection.
+- **右键菜单去重与全局浮层点击瞬时响应**：移除文件树右键菜单中的重复项与多余分割线，将右键菜单通过 Portal 挂载至顶层脱离拖拽树，并统一加固偏好设置分类栏、弹出菜单、搜索结果、气泡工具栏与标签页的左键瞬时响应。
+  **Context menu deduplication & instant popup click response**: Removed duplicate items and extra dividers in the file context menu, portaled the menu outside draggable tree rows, and hardened instant pointer-down responsiveness across Preferences tabs, popup menus, search results, bubble menus, and document tabs.
 
 ---
 
@@ -99,6 +110,8 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 - **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
   **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
 
+[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.0.5...HEAD
+[0.0.5]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.5
 [0.0.4]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.4
 [0.0.3]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.3
 [0.0.2]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.2
