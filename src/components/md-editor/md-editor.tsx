@@ -43,6 +43,11 @@ import { MdEditorBubbleMenu } from "./bubble-menu";
 import { Callout } from "./callout";
 import { CjkAutoSpacing } from "./cjk-spacing-extension";
 import { createLazyLowlightPlugin, lowlight } from "./code-block-highlight";
+import {
+  indentCodeBlockCommand,
+  outdentCodeBlockCommand,
+  selectAllInCodeBlockCommand,
+} from "./code-block-keymap";
 import { CodeBlockView } from "./code-block-view";
 import { FocusMode } from "./focus-mode";
 import { MarkdownClipboard } from "./markdown-clipboard";
@@ -64,6 +69,19 @@ const CodeBlock = CodeBlockLowlight.extend({
     return {
       ...this.parent?.(),
       meta: { default: null },
+    };
+  },
+  addKeyboardShortcuts() {
+    return {
+      ...this.parent?.(),
+      Tab: ({ editor }) =>
+        indentCodeBlockCommand(editor.state, (tr) => editor.view.dispatch(tr)),
+      "Shift-Tab": ({ editor }) =>
+        outdentCodeBlockCommand(editor.state, (tr) => editor.view.dispatch(tr)),
+      "Mod-a": ({ editor }) =>
+        selectAllInCodeBlockCommand(editor.state, (tr) =>
+          editor.view.dispatch(tr),
+        ),
     };
   },
   addNodeView() {

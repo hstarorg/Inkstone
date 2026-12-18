@@ -5,6 +5,11 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
 import { computeInsertedSpaceOffsets } from "@/components/md-editor/cjk-spacing-extension";
+import {
+  indentCodeBlockCommand,
+  outdentCodeBlockCommand,
+  selectAllInCodeBlockCommand,
+} from "@/components/md-editor/code-block-keymap";
 import { buildFocusDecorations } from "@/components/md-editor/focus-mode";
 import {
   flattenBlocksToInline,
@@ -544,5 +549,158 @@ describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
     cache.retainOnly(["/vault:b.md"]);
     expect(cache.getEditSnapshot("/vault:a.md")).toBeUndefined();
     expect(cache.getSourceSnapshot("/vault:a.md")).toBeUndefined();
+  });
+});
+
+describe("Code block Tab indentation, Shift+Tab outdent, and 2-stage Mod+A selection", () => {
+  it("indents and outdents single-line and multi-line selections inside codeBlock without escaping focus, and passes through outside codeBlock", () => {
+    const parsed = parseMarkdownDocument(
+      [
+        "Intro paragraph",
+        "",
+        "```ts",
+        "function greet() {",
+        "const a = 1;",
+        "const b = 2;",
+        "}",
+        "```",
+        "",
+      ].join("\n"),
+    );
+
+    let state = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+    });
+
+    // Outside codeBlock (in Intro paragraph), commands return false so lists/tables handle Tab normally.
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, 3)),
+    );
+    expect(indentCodeBlockCommand(state)).toBe(false);
+    expect(outdentCodeBlockCommand(state)).toBe(false);
+    expect(selectAllInCodeBlockCommand(state)).toBe(false);
+
+    // Locate interior start of the codeBlock.
+    let codeStart = -1;
+    state.doc.descendants((node, pos) => {
+      if (node.type.name === "codeBlock" && codeStart < 0) {
+        codeStart = pos + 1;
+      }
+    });
+    expect(codeStart).toBeGreaterThan(0);
+
+    // 1. Collapsed cursor on line 2 ("const a = 1;") -> Tab inserts 2 spaces at cursor.
+    const line2Offset = "function greet() {\n".length;
+    state = state.apply(
+      state.tr.setSelection(
+        TextSelection.create(state.doc, codeStart + line2Offset),
+      ),
+    );
+    expect(
+      indentCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.nodeAt(codeStart - 1)?.textContent).toBe(
+      "function greet() {\n  const a = 1;\nconst b = 2;\n}",
+    );
+
+    // Shift+Tab on that indented line removes the 2 leading spaces and keeps focus consumed (returns true).
+    expect(
+      outdentCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.nodeAt(codeStart - 1)?.textContent).toBe(
+      "function greet() {\nconst a = 1;\nconst b = 2;\n}",
+    );
+    // Shift+Tab again on an already unindented line still returns true so Shift+Tab never blurs the editor!
+    expect(
+      outdentCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+
+    // 2. Multi-line selection spanning lines 2 and 3 -> Tab indents every touched line and preserves the selection span.
+    const multiFrom = codeStart + line2Offset + 2;
+    const multiTo =
+      codeStart + "function greet() {\nconst a = 1;\nconst ".length;
+    state = state.apply(
+      state.tr.setSelection(
+        TextSelection.create(state.doc, multiFrom, multiTo),
+      ),
+    );
+    expect(
+      indentCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.nodeAt(codeStart - 1)?.textContent).toBe(
+      "function greet() {\n  const a = 1;\n  const b = 2;\n}",
+    );
+    expect(
+      state.doc.textBetween(state.selection.from, state.selection.to, "\n"),
+    ).toBe("nst a = 1;\n  const ");
+
+    // Shift+Tab on the multi-line selection outdents both lines back cleanly.
+    expect(
+      outdentCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.nodeAt(codeStart - 1)?.textContent).toBe(
+      "function greet() {\nconst a = 1;\nconst b = 2;\n}",
+    );
+  });
+
+  it("scopes first Mod+A press inside codeBlock to code contents and lets second Mod+A select the whole document", () => {
+    const parsed = parseMarkdownDocument(
+      [
+        "# Title",
+        "",
+        "```rs",
+        "let x = 1;",
+        "let y = 2;",
+        "```",
+        "",
+        "Outro",
+        "",
+      ].join("\n"),
+    );
+
+    let state = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+    });
+
+    let codeStart = -1;
+    let codeEnd = -1;
+    state.doc.descendants((node, pos) => {
+      if (node.type.name === "codeBlock" && codeStart < 0) {
+        codeStart = pos + 1;
+        codeEnd = pos + node.nodeSize - 1;
+      }
+    });
+
+    // Place cursor inside the codeBlock.
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, codeStart + 4)),
+    );
+
+    // First Mod+A selects strictly [codeStart, codeEnd].
+    expect(
+      selectAllInCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.selection.from).toBe(codeStart);
+    expect(state.selection.to).toBe(codeEnd);
+    expect(
+      state.doc.textBetween(state.selection.from, state.selection.to, "\n"),
+    ).toBe("let x = 1;\nlet y = 2;");
+
+    // Second Mod+A while the whole codeBlock is already selected returns false so ProseMirror's default selectAll selects the entire note.
+    expect(selectAllInCodeBlockCommand(state)).toBe(false);
   });
 });
