@@ -8,6 +8,36 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ## [Unreleased]
 
+---
+
+## [0.1.0] - 2026-12-18
+
+首个正式里程碑版本（`v0.1.0`），完整交付零侵入本地 Markdown 知识库核心体验、零依赖本地版本历史与词级 Diff 时光机、标准 `.zip` 整库备份以及三平台桌面自动更新闭环。
+First official milestone release (`v0.1.0`), delivering the complete zero-intrusion local Markdown workspace, zero-dependency local version history & word-level Diff time machine, standard `.zip` vault backups, and cross-platform desktop auto-updates.
+
+### 核心特性一览 · Milestone Highlights
+
+- **零侵入目录知识库与 Markdown 一等公民引擎**：直接打开任意文件夹读写纯 `.md` 文档（不在目录内创建任何隐藏配置或数据库，删除移入系统回收站）；基于 Tiptap v3（所见即所得）+ CodeMirror 6（源码视图）+ 自研 `remark` (`mdast`) 双向转换器，支持 YAML Frontmatter 原样隔离、未知语法无损保真、块级最小 Diff 原子写盘、零排版跳动只读锁、4 套纸墨主题、中英双语界面及毫秒级 Rust 内存全文检索。
+  **Zero-intrusion folder vaults & Markdown-first engine**: Open any folder of `.md` files directly without hidden metadata or SQLite databases (deletions move to OS Trash); powered by Tiptap v3 (WYSIWYG) + CodeMirror 6 (Source) + a custom `remark` (`mdast`) converter with verbatim YAML frontmatter isolation, unknown-syntax preservation, minimal block-diff atomic writes, zero-shift Read-only Lock, 4 paper-and-ink themes, English/Chinese UI, and instant Rust in-memory search.
+- **外部 AI 协作友好、本地版本历史与整库 `.zip` 备份**：实时感知外部 AI 工具或 Git 的磁盘改动（干净标签页静默热重载、未保存草稿冲突横幅保护）；内置无 Git 依赖的内容寻址版本历史（AI 改盘前自动留档、三层抗改名追踪、`+N / -M` 红绿词级高亮 Diff、一键回滚与已删笔记找回）及带排除规则与指纹去重的标准 `.zip` 整库自动备份。
+  **AI collaboration, local version history & `.zip` backups**: Live Rust filesystem watcher for external AI/Git edits (silent clean reload & dirty conflict banner), zero-Git content-addressed version history (automatic pre-AI snapshots, 3-tier rename tracking, `+N / -M` word-level inline Diff, 1-click rollback, deleted-note recovery), and deduplicated `.zip` vault archives.
+
+### 本版新增与优化 · Added & Changed (since v0.0.5)
+
+- **原生桌面全链路 E2E 冒烟与线上签名核验**：新增覆盖版本历史手动快照、外部 AI 改盘词级 Diff 回滚、已删笔记找回与整库 `.zip` 备份的原生桌面 E2E 自动化验证；完成四平台更新包 Ed25519 + BLAKE2b-512 minisign 密码学验签核验，并支持 Release Draft 自动提取 `CHANGELOG.md` 生成发布日志。
+  **Full native E2E smoke suite & release automation**: Added native desktop E2E smoke coverage for version history, inline Diff rollback, deleted-note recovery, and `.zip` vault backups; verified cross-platform Ed25519 + BLAKE2b-512 minisign update signatures; and automated `CHANGELOG.md` release notes extraction in GitHub Release drafts.
+- **范围收敛与双语文档截图**：明确收敛产品边界（不做启动示例库引导、双链 `[[wikilink]]` 与标签系统，保持纯标准 Markdown 目录纯粹性），并为中英双语 README 补齐宣纸浅色写作与端砚深色 Diff 产品界面预览图。
+  **Scope refinement & README showcase**: Streamlined product scope around pure CommonMark + GFM folders (dropping starter vault wizards, wikilinks, and tag indexes) and added light/dark product screenshots to bilingual READMEs.
+
+### 本版修复 · Fixed (since v0.0.5)
+
+- **版本历史脏缓冲区同步、冲突覆盖前保护与 UTF-8 BOM 对齐**：修复含未保存修改时打开版本历史误禁用回滚按钮及后台防抖保存重置弹窗状态的问题；在强制覆盖尚未被文件监听捕获的外部磁盘改动前自动备份外部版本；对齐 UTF-8 BOM 原始字节与内存检索索引哈希，确保含 BOM 文档外部改名平滑迁移历史流，并为已删笔记恢复统一接入冲突安全门。
+  **Version history dirty-buffer sync, conflict pre-backup & UTF-8 BOM alignment**: Fixed dirty-editor hash comparisons and background autosave sync in `HistoryModal` without resetting active tab/selection state, preserved unrecorded external disk bytes before forced conflict overwrites, aligned UTF-8 BOM hashes across external renames, and enforced `InstallSafetyGate` consistently on deleted-note restores.
+
+---
+
+## [0.0.5] - 2026-12-17
+
 ### 新增 · Added
 
 - **零依赖本地版本历史与行内词级 Diff 时光机（R6）**：在不依赖 Git 且不在 Vault 内生成任何隐藏文件的前提下，于系统应用数据目录维护内容寻址快照（保留原始字节与 LF/CRLF 行尾、5 分钟窗口合并采样、单篇 50 条上限自动回收）；支持三层抗改名追踪（Vault 根目录 `inode`/`FileID` + 内容指纹识别搬家、应用内重命名联动、外部单文件改名按 SHA-256 自动认亲）、外部程序 / AI 改盘前自动留存旧版、顶栏双栏时光机弹窗（来源徽标、`+N / -M` 红绿词级高亮 Diff 与原文预览切换、手动保存快照、一键无损回滚）、已删历史笔记全局检索恢复，以及偏好设置历史空间统计与一键清理。
@@ -19,10 +49,17 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ### 优化与调整 · Changed
 
-- **侧栏悬浮更新卡片与状态徽标**：将版本更新提示从顶部横幅迁移至侧栏底部悬浮卡片，并在顶栏设置图标提供更新圆点直达「更新」分区。
-  **Sidebar update card & gear badge**: Relocated the update notification to a non-intrusive floating card in the sidebar and routed the settings badge directly to the Updates section.
-- **前端模块化架构重构**：抽离 `ExternalStore`、`WorkspaceController`、`DocumentSaveCoordinator`、`LayoutController` 与 `SettingsController`，将页面与特性组件分层解耦，并增强打字机专注模式的嵌套块聚焦与键盘滚动门控。
-  **Modular controller architecture & focus mode polish**: Extracted dedicated external-store controllers (`WorkspaceController`, `DocumentSaveCoordinator`, `LayoutController`, `SettingsController`) and refined typewriter focus scrolling and nested-block highlighting.
+- **侧栏底栏收纳与悬浮更新卡片**：将知识库切换器与偏好设置入口收敛至侧栏底部（纸墨主题选择器整合进通用设置）；将版本更新提示从正文区顶部横幅迁移至侧栏底部上方轻量悬浮卡片，并在关闭后于设置齿轮保留更新圆点直达「更新」分区。
+  **Sidebar footer consolidation & floating update card**: Moved the vault switcher and Preferences entry to the sidebar footer (with paper-and-ink theme selection integrated into General settings), relocated update notifications out of the editor canvas into a floating sidebar card, and routed the dismissed-update gear badge directly to the Updates section.
+- **前端模块化控制器架构重构**：抽离 `ExternalStore`、`WorkspaceController`、`DocumentSaveCoordinator`、`LayoutController` 与 `SettingsController`，将页面与各功能域组件彻底分层解耦，并扩展桌面端原生 E2E 工作流覆盖。
+  **Modular controller architecture**: Extracted dedicated external-store controllers (`WorkspaceController`, `DocumentSaveCoordinator`, `LayoutController`, `SettingsController`) to decouple page and feature modules, paired with expanded native desktop E2E workflow coverage.
+
+### 修复 · Fixed
+
+- **打字机与专注模式交互修复**：修复开启专注模式时短笔记顶部大幅下移、编辑器失焦阅读时全文变暗的问题；支持列表与提示块等嵌套内容块聚焦，并将打字机自动居中滚动严格限制在键盘输入时触发，彻底消除鼠标点击长文下半屏引发的滚动偏移与多行误选。
+  **Typewriter & focus mode interaction fixes**: Kept short notes top-aligned, prevented unfocused dimming while reading, supported nested block spotlighting, and gated typewriter upward scrolling on keyboard input so mouse clicks below the midline never shift layout or trigger accidental multi-line selection.
+- **右键菜单去重与全局浮层点击瞬时响应**：移除文件树右键菜单中的重复项与多余分割线，将右键菜单通过 Portal 挂载至顶层脱离拖拽树，并统一加固偏好设置分类栏、弹出菜单、搜索结果、气泡工具栏与标签页的左键瞬时响应。
+  **Context menu deduplication & instant popup click response**: Removed duplicate items and extra dividers in the file context menu, portaled the menu outside draggable tree rows, and hardened instant pointer-down responsiveness across Preferences tabs, popup menus, search results, bubble menus, and document tabs.
 
 ---
 
@@ -99,6 +136,9 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 - **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
   **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
 
+[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.1.0
+[0.0.5]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.5
 [0.0.4]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.4
 [0.0.3]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.3
 [0.0.2]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.2

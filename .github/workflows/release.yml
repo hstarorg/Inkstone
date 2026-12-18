@@ -29,8 +29,11 @@ jobs:
       tag_name: ${{ steps.resolve_version.outputs.tag_name }}
       prerelease: ${{ steps.resolve_version.outputs.prerelease }}
       should_publish: ${{ steps.resolve_version.outputs.should_publish }}
+      release_body: ${{ steps.extract_changelog.outputs.release_body }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Resolve release version
         id: resolve_version
@@ -92,6 +95,71 @@ jobs:
             const cargoUpdated = cargoRaw.replace(/^(\[package\][\s\S]*?^version\s*=\s*")[^"]+(")/m, `$1${version}$2`);
             if (!cargoUpdated.includes(`version = "${version}"`)) throw new Error(`Failed to update ${cargoPath}`);
             fs.writeFileSync(cargoPath, cargoUpdated);
+          '
+
+      - name: Extract release notes from CHANGELOG.md
+        id: extract_changelog
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.resolve_version.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { execSync } = require("child_process");
+
+            const version = process.env.RELEASE_VERSION;
+            const changelog = fs.existsSync("./CHANGELOG.md")
+              ? fs.readFileSync("./CHANGELOG.md", "utf8")
+              : "";
+
+            function extractSection(label) {
+              const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const re = new RegExp(
+                `^## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|^\\[Unreleased\\]:|$(?![\\r\\n]))`,
+                "m"
+              );
+              const match = changelog.match(re);
+              if (!match) return "";
+              return match[1]
+                .replace(/^\s*---\s*$/gm, "")
+                .trim();
+            }
+
+            let notes = extractSection(version);
+            if (!notes) {
+              notes = extractSection("Unreleased");
+            }
+            if (!notes) {
+              try {
+                const prevTag = execSync("git describe --tags --abbrev=0", {
+                  encoding: "utf8",
+                  stdio: ["ignore", "pipe", "ignore"],
+                }).trim();
+                const log = execSync(
+                  `git log ${prevTag}..HEAD --no-merges --pretty=format:"- %s (%h)"`,
+                  { encoding: "utf8" }
+                ).trim();
+                if (log) {
+                  notes = `### Changes since ${prevTag}\n\n${log}`;
+                }
+              } catch {
+                // Ignore if no previous git tags exist.
+              }
+            }
+
+            const header = [
+              "Download the installer for your platform from the assets below.",
+              "",
+              "> **macOS note:** Builds are currently unsigned. On first launch, if macOS shows *\"Apple could not verify \x27Inkstone\x27 is free of malware\"*, click **Done**, then open **System Settings → Privacy & Security → Security** and click **Open Anyway** — or run `xattr -cr /Applications/Inkstone.app` in Terminal once.",
+            ].join("\n");
+
+            const fullBody = notes ? `${header}\n\n---\n\n${notes}` : header;
+            const delimiter = `EOF_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `release_body<<${delimiter}\n${fullBody}\n${delimiter}\n`
+            );
+            console.log(`Extracted release notes for v${version} (${fullBody.length} chars)`);
           '
 
       - uses: dtolnay/rust-toolchain@stable
@@ -189,10 +257,7 @@ jobs:
         with:
           tagName: ${{ needs.check.outputs.tag_name }}
           releaseName: "Inkstone ${{ needs.check.outputs.tag_name }}"
-          releaseBody: |
-            Download the installer for your platform from the assets below.
-
-            > **macOS note:** Builds are currently unsigned. On first launch, if macOS shows *"Apple could not verify 'Inkstone' is free of malware"*, click **Done**, then open **System Settings → Privacy & Security → Security** and click **Open Anyway** — or run `xattr -cr /Applications/Inkstone.app` in Terminal once.
+          releaseBody: ${{ needs.check.outputs.release_body }}
           releaseDraft: true
           prerelease: ${{ needs.check.outputs.prerelease == 'true' }}
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}

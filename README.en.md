@@ -6,6 +6,12 @@
 
 Inkstone treats a plain folder of `.md` files on your disk as the single source of truth — like a simplified Obsidian with zero hidden vault clutter. Open any existing Markdown directory (including Git repositories or AI agent workspaces), move fluidly between Typora-style WYSIWYG editing, raw Markdown source, and a zero-shift read-only lock, and let external editors, Git, and AI tools work directly on the exact same files.
 
+## Screenshots
+
+| Xuan Paper (Light) · WYSIWYG Workspace & Live Outline               | Inkstone (Dark) · Local Version History & Inline Word Diff                        |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| ![Inkstone Xuan Paper workspace](./docs/assets/workspace-light.png) | ![Inkstone dark version history inline diff](./docs/assets/history-diff-dark.png) |
+
 ## Core Principles
 
 - **Zero-intrusion folder vaults** — open any folder directly; no `inkstone.json`, no `.inkstone/`, and no SQLite database inside your vault. App preferences live in the OS config directory, search runs purely in Rust memory, and deleted files move safely to the OS Trash.
@@ -86,7 +92,7 @@ pnpm tauri dev
 
 ## Docs & Roadmap
 
-- [docs/ROADMAP.md](./docs/ROADMAP.md) — milestones, explicit non-goals, and acceptance criteria (complete: MVP R1–R4, R6 zero-dependency local version history & diff, R6.5 standard `.zip` vault backup, R7.1–R7.2 packaging & auto-update; upcoming: R7.3 onboarding & `v0.1.0` release)
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — milestones, explicit non-goals, and acceptance criteria (MVP R1–R4, R6 zero-dependency local version history & diff, R6.5 standard `.zip` vault backup, and R7 release polish complete)
 - [docs/FORMAT.md](./docs/FORMAT.md) — zero-intrusion vault layout, Markdown dialect baseline, and frontmatter/image/external-change/history/backup contracts
 
 ## License
