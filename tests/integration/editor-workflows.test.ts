@@ -17,6 +17,11 @@ import {
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
 import { buildSourceCodeDecorations } from "@/components/source-code-decorations";
+import {
+  computeScrollRatio,
+  EditorSessionCache,
+  resolveScrollTopFromRatio,
+} from "@/features/editor-pane/editor-session-cache";
 import { applyCjkSpacingToDoc, spaceCjkLatin } from "@/lib/cjk-spacing";
 import {
   parseMarkdownBody,
@@ -470,5 +475,74 @@ describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
       tableDimmed.some((t) => t.includes("Name") && t.includes("Role")),
     ).toBe(true);
     expect(tableDimmed.some((t) => t.includes("RowTwo"))).toBe(false);
+  });
+
+  it("caches per-tab ProseMirror/CodeMirror EditorStates, syncs Edit <-> Source scroll ratios, and evicts closed tabs", () => {
+    const cache = new EditorSessionCache<EditorState, CmEditorState>();
+    const docA = ProseMirrorNode.fromJSON(
+      schema,
+      parseMarkdownBody("# Tab A\n\nParagraph in Tab A.\n"),
+    );
+    const stateA = EditorState.create({
+      schema,
+      doc: docA,
+      selection: TextSelection.create(docA, 5),
+    });
+    const cmStateA = CmEditorState.create({
+      doc: "# Tab A\n\nParagraph in Tab A.\n",
+      selection: { anchor: 12 },
+    });
+
+    const ratio = computeScrollRatio(450, 1450, 450);
+    expect(ratio).toBeCloseTo(0.45, 5);
+    expect(resolveScrollTopFromRatio(ratio, 2600, 600)).toBe(900);
+    expect(computeScrollRatio(0, 400, 500)).toBe(0);
+    expect(resolveScrollTopFromRatio(0.5, 400, 500)).toBe(0);
+
+    // 1. Save Edit snapshot for Tab A, switch away, and verify exact EditorState (selection/plugins) & scrollTop restore.
+    cache.saveEditSnapshot("/vault:a.md", {
+      state: stateA,
+      externalRevision: 2,
+      scrollTop: 450,
+      scrollRatio: ratio,
+    });
+    const restoredEdit = cache.getEditSnapshot("/vault:a.md");
+    expect(restoredEdit?.state).toBe(stateA);
+    expect(restoredEdit?.state.selection.from).toBe(5);
+    expect(restoredEdit?.scrollTop).toBe(450);
+
+    // 2. Live scroll update in Edit view followed by Edit -> Source view switch transfers proportional scroll ratio once.
+    cache.updateLiveScroll("/vault:a.md", "edit", 750, 0.75);
+    cache.notifyViewModeSwitch("/vault:a.md", "source");
+    expect(
+      cache.consumePendingCrossViewRatio("/vault:a.md", "edit"),
+    ).toBeNull();
+    expect(
+      cache.consumePendingCrossViewRatio("/vault:a.md", "source"),
+    ).toBeCloseTo(0.75, 5);
+    // Consuming a second time returns null so subsequent same-view tab switches use exact pixel scrollTop.
+    expect(
+      cache.consumePendingCrossViewRatio("/vault:a.md", "source"),
+    ).toBeNull();
+
+    // 3. Save Source snapshot and verify Source -> Edit transfer works symmetrically.
+    cache.saveSourceSnapshot("/vault:a.md", {
+      state: cmStateA,
+      rawMarkdown: cmStateA.doc.toString(),
+      scrollTop: 320,
+      scrollRatio: 0.4,
+    });
+    expect(
+      cache.getSourceSnapshot("/vault:a.md")?.state.selection.main.head,
+    ).toBe(12);
+    cache.notifyViewModeSwitch("/vault:a.md", "edit");
+    expect(
+      cache.consumePendingCrossViewRatio("/vault:a.md", "edit"),
+    ).toBeCloseTo(0.4, 5);
+
+    // 4. Closing Tab A evicts its cached EditorStates cleanly.
+    cache.retainOnly(["/vault:b.md"]);
+    expect(cache.getEditSnapshot("/vault:a.md")).toBeUndefined();
+    expect(cache.getSourceSnapshot("/vault:a.md")).toBeUndefined();
   });
 });

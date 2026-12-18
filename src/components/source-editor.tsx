@@ -42,6 +42,11 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { buildSourceCodeDecorations } from "@/components/source-code-decorations";
+import {
+  computeScrollRatio,
+  resolveScrollTopFromRatio,
+  type EditorSessionCache,
+} from "@/features/editor-pane/editor-session-cache";
 import type { LineEnding } from "@/lib/markdown";
 
 const externalSync = Annotation.define<boolean>();
@@ -303,50 +308,56 @@ function normalizeLf(text: string): string {
 }
 
 export function SourceEditor({
+  docKey = "__default__",
   value,
   lineEnding,
   typographyKey,
   editable = true,
+  sessionCache,
   onChange,
 }: {
+  docKey?: string;
   value: string;
   lineEnding?: LineEnding;
   typographyKey?: string;
   editable?: boolean;
+  sessionCache?: EditorSessionCache<unknown, EditorState>;
   onChange: (next: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
-  const initialValueRef = useRef(value);
-  const initialEditableRef = useRef(editable);
-  const initialPlaceholderRef = useRef(t("sourceEditor.placeholder"));
-  const initialPhrasesRef = useRef(
-    t("sourceEditor.phrases", { returnObjects: true }) as Record<
-      string,
-      string
-    >,
-  );
+  const docKeyRef = useRef(docKey);
+  const lastDocKeyRef = useRef(docKey);
+  const valueRef = useRef(value);
+  const editableRef = useRef(editable);
+  const sessionCacheRef = useRef(sessionCache);
   const lineEndingRef = useRef<LineEnding>(
     lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n"),
   );
 
   useEffect(() => {
+    docKeyRef.current = docKey;
+    valueRef.current = value;
+    editableRef.current = editable;
+    sessionCacheRef.current = sessionCache;
     onChangeRef.current = onChange;
-  }, [onChange]);
+  }, [docKey, editable, onChange, sessionCache, value]);
 
   useEffect(() => {
     lineEndingRef.current =
       lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n");
   }, [lineEnding, value]);
 
-  useEffect(() => {
-    const parent = containerRef.current;
-    if (!parent) return;
-
-    const state = EditorState.create({
-      doc: initialValueRef.current,
+  const buildFreshState = (
+    docText: string,
+    isEditable: boolean,
+    placeholderText: string,
+    phrasesMap: Record<string, string>,
+  ) =>
+    EditorState.create({
+      doc: docText,
       extensions: [
         lineNumbers(),
         highlightActiveLineGutter(),
@@ -361,12 +372,12 @@ export function SourceEditor({
         highlightSelectionMatches(),
         EditorView.lineWrapping,
         editableCompartment.of([
-          EditorState.readOnly.of(!initialEditableRef.current),
-          EditorView.editable.of(initialEditableRef.current),
+          EditorState.readOnly.of(!isEditable),
+          EditorView.editable.of(isEditable),
         ]),
         i18nCompartment.of([
-          placeholder(initialPlaceholderRef.current),
-          EditorState.phrases.of(initialPhrasesRef.current),
+          placeholder(placeholderText),
+          EditorState.phrases.of(phrasesMap),
         ]),
         markdown({ base: markdownLanguage }),
         markdownCodeBlockDecorations,
@@ -394,8 +405,89 @@ export function SourceEditor({
       ],
     });
 
-    const view = new EditorView({ state, parent });
+  useEffect(() => {
+    const parent = containerRef.current;
+    if (!parent) return;
+
+    const cache = sessionCacheRef.current;
+    const initialKey = docKeyRef.current;
+    const initialValue = valueRef.current;
+    const initialEditable = editableRef.current;
+    const placeholderText = t("sourceEditor.placeholder");
+    const phrasesMap = t("sourceEditor.phrases", {
+      returnObjects: true,
+    }) as Record<string, string>;
+
+    const cached = cache?.getSourceSnapshot(initialKey);
+    const crossViewRatio =
+      cache?.consumePendingCrossViewRatio(initialKey, "source") ?? null;
+
+    const initialState = cached
+      ? cached.state
+      : buildFreshState(
+          initialValue,
+          initialEditable,
+          placeholderText,
+          phrasesMap,
+        );
+
+    const view = new EditorView({ state: initialState, parent });
     viewRef.current = view;
+    lastDocKeyRef.current = initialKey;
+
+    if (cached) {
+      const currentLf = view.state.doc.sliceString(0, undefined, "\n");
+      if (normalizeLf(initialValue) !== currentLf) {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: initialValue },
+          annotations: [
+            externalSync.of(true),
+            Transaction.addToHistory.of(false),
+          ],
+        });
+      }
+      view.dispatch({
+        effects: [
+          editableCompartment.reconfigure([
+            EditorState.readOnly.of(!initialEditable),
+            EditorView.editable.of(initialEditable),
+          ]),
+          i18nCompartment.reconfigure([
+            placeholder(placeholderText),
+            EditorState.phrases.of(phrasesMap),
+          ]),
+        ],
+      });
+    }
+
+    const applyInitialScroll = () => {
+      const scroller = view.scrollDOM;
+      if (crossViewRatio !== null) {
+        scroller.scrollTop = resolveScrollTopFromRatio(
+          crossViewRatio,
+          scroller.scrollHeight,
+          scroller.clientHeight,
+        );
+      } else if (cached) {
+        scroller.scrollTop = cached.scrollTop;
+      }
+    };
+    applyInitialScroll();
+    const rafId = requestAnimationFrame(applyInitialScroll);
+
+    const onScroll = () => {
+      const activeCache = sessionCacheRef.current;
+      if (!activeCache) return;
+      const scroller = view.scrollDOM;
+      const top = scroller.scrollTop;
+      const ratio = computeScrollRatio(
+        top,
+        scroller.scrollHeight,
+        scroller.clientHeight,
+      );
+      activeCache.updateLiveScroll(docKeyRef.current, "source", top, ratio);
+    };
+    view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
 
     const onOpenFind = () => {
       openSearchPanel(view);
@@ -403,11 +495,119 @@ export function SourceEditor({
     window.addEventListener("inkstone:open-find-in-note", onOpenFind);
 
     return () => {
+      cancelAnimationFrame(rafId);
+      view.scrollDOM.removeEventListener("scroll", onScroll);
       window.removeEventListener("inkstone:open-find-in-note", onOpenFind);
+
+      const activeCache = sessionCacheRef.current;
+      if (activeCache) {
+        const scroller = view.scrollDOM;
+        const top = scroller.scrollTop;
+        const ratio = computeScrollRatio(
+          top,
+          scroller.scrollHeight,
+          scroller.clientHeight,
+        );
+        activeCache.saveSourceSnapshot(lastDocKeyRef.current, {
+          state: view.state,
+          rawMarkdown: view.state.doc.sliceString(
+            0,
+            undefined,
+            lineEndingRef.current,
+          ),
+          scrollTop: top,
+          scrollRatio: ratio,
+        });
+      }
+
       view.destroy();
       viewRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Swap tabs in place inside the existing CodeMirror instance, preserving per-tab undo stack, selection & scroll.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || lastDocKeyRef.current === docKey) return;
+
+    const cache = sessionCacheRef.current;
+    const scroller = view.scrollDOM;
+    if (cache) {
+      const prevTop = scroller.scrollTop;
+      const prevRatio = computeScrollRatio(
+        prevTop,
+        scroller.scrollHeight,
+        scroller.clientHeight,
+      );
+      cache.saveSourceSnapshot(lastDocKeyRef.current, {
+        state: view.state,
+        rawMarkdown: view.state.doc.sliceString(
+          0,
+          undefined,
+          lineEndingRef.current,
+        ),
+        scrollTop: prevTop,
+        scrollRatio: prevRatio,
+      });
+    }
+
+    lastDocKeyRef.current = docKey;
+    lineEndingRef.current =
+      lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n");
+
+    const placeholderText = t("sourceEditor.placeholder");
+    const phrasesMap = t("sourceEditor.phrases", {
+      returnObjects: true,
+    }) as Record<string, string>;
+
+    const cached = cache?.getSourceSnapshot(docKey);
+    const crossViewRatio =
+      cache?.consumePendingCrossViewRatio(docKey, "source") ?? null;
+
+    if (cached) {
+      view.setState(cached.state);
+      const currentLf = view.state.doc.sliceString(0, undefined, "\n");
+      if (normalizeLf(value) !== currentLf) {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: value },
+          annotations: [
+            externalSync.of(true),
+            Transaction.addToHistory.of(false),
+          ],
+        });
+      }
+      view.dispatch({
+        effects: [
+          editableCompartment.reconfigure([
+            EditorState.readOnly.of(!editable),
+            EditorView.editable.of(editable),
+          ]),
+          i18nCompartment.reconfigure([
+            placeholder(placeholderText),
+            EditorState.phrases.of(phrasesMap),
+          ]),
+        ],
+      });
+    } else {
+      view.setState(
+        buildFreshState(value, editable, placeholderText, phrasesMap),
+      );
+    }
+
+    if (crossViewRatio !== null) {
+      scroller.scrollTop = resolveScrollTopFromRatio(
+        crossViewRatio,
+        scroller.scrollHeight,
+        scroller.clientHeight,
+      );
+    } else if (cached) {
+      scroller.scrollTop = cached.scrollTop;
+    } else {
+      scroller.scrollTop = 0;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docKey]);
 
   // Sync external document reloads or formatting transforms without marking the tab dirty.
   useEffect(() => {

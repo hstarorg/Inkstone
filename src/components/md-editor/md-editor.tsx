@@ -26,6 +26,11 @@ import { TaskItem, TaskList } from "@tiptap/extension-list";
 import NodeRange from "@tiptap/extension-node-range";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import { GripVertical, X } from "lucide-react";
+import {
+  computeScrollRatio,
+  resolveScrollTopFromRatio,
+  type EditorSessionCache,
+} from "@/features/editor-pane/editor-session-cache";
 import { i18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import {
@@ -135,6 +140,7 @@ export interface MdEditorProps {
   uploadImage?: UploadImage;
   resolveAssetSrc?: ResolveAssetSrc;
   onOpenLink?: (href: string) => void;
+  sessionCache?: EditorSessionCache<EditorState, unknown>;
   topSlot?: React.ReactNode;
   className?: string;
   contentClassName?: string;
@@ -192,6 +198,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       uploadImage,
       resolveAssetSrc = (src) => src,
       onOpenLink,
+      sessionCache,
       topSlot,
       className,
       contentClassName,
@@ -218,6 +225,10 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     const editableRef = useRef(editable);
     const onOpenLinkRef = useRef(onOpenLink);
     const docKeyRef = useRef(docKey);
+    const sessionCacheRef = useRef(sessionCache);
+    useLayoutEffect(() => {
+      sessionCacheRef.current = sessionCache;
+    }, [sessionCache]);
 
     useLayoutEffect(() => {
       docKeyRef.current = docKey;
@@ -328,44 +339,104 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       editor.commands.setImageUploadHandler(uploadImage);
     }, [editor, resolveAssetSrc, uploadImage]);
 
-    // Swap documents in place with a fresh ProseMirror EditorState so switching files
-    // avoids destroying/recreating Tiptap while isolating each note's undo history.
+    // Persist the outgoing tab's ProseMirror EditorState (including cursor selection & undo stack)
+    // and scroll offset, and restore cached state on returning to an already-open tab.
     useLayoutEffect(() => {
       if (!editor || editor.isDestroyed) return;
-      if (lastDocKeyRef.current === docKey) return;
-      lastDocKeyRef.current = docKey;
-      lastExternalRevisionRef.current = externalRevision;
-      editor.commands.setAssetSrcResolver(resolveAssetSrc);
-      editor.commands.setImageUploadHandler(uploadImage);
+      const cache = sessionCacheRef.current;
+      const container = scrollContainerRef.current;
 
-      suppressingUpdateRef.current = true;
-      try {
-        const content = defaultValue ?? {
-          type: "doc",
-          content: [{ type: "paragraph" }],
-        };
-        const nextDoc = editor.schema.nodeFromJSON(content);
-        const freshState = EditorState.create({
-          doc: nextDoc,
-          plugins: editor.state.plugins,
-        });
-        editor.view.updateState(freshState);
-        const activeFocus = editable && focusMode;
-        if (activeFocus) {
-          editor.commands.setFocusMode(true);
+      const prevDocKey = lastDocKeyRef.current;
+      if (prevDocKey !== docKey) {
+        if (cache) {
+          const prevScrollTop = container?.scrollTop ?? 0;
+          const prevRatio = container
+            ? computeScrollRatio(
+                prevScrollTop,
+                container.scrollHeight,
+                container.clientHeight,
+              )
+            : 0;
+          cache.saveEditSnapshot(prevDocKey, {
+            state: editor.state,
+            externalRevision: lastExternalRevisionRef.current,
+            scrollTop: prevScrollTop,
+            scrollRatio: prevRatio,
+          });
         }
-        editor.view.dom.classList.toggle("focus-typewriter", activeFocus);
-        editor.view.dispatch(
-          editor.state.tr
-            .setMeta("externalReload", true)
-            .setMeta("addToHistory", false),
-        );
-      } finally {
-        suppressingUpdateRef.current = false;
-      }
 
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTop = 0;
+        lastDocKeyRef.current = docKey;
+        lastExternalRevisionRef.current = externalRevision;
+        editor.commands.setAssetSrcResolver(resolveAssetSrc);
+        editor.commands.setImageUploadHandler(uploadImage);
+
+        const cached = cache?.getEditSnapshot(docKey);
+        const crossViewRatio = cache?.consumePendingCrossViewRatio(
+          docKey,
+          "edit",
+        );
+
+        suppressingUpdateRef.current = true;
+        try {
+          if (cached) {
+            editor.view.updateState(cached.state);
+            if (cached.externalRevision !== externalRevision && defaultValue) {
+              const nextDoc = editor.schema.nodeFromJSON(defaultValue);
+              editor.view.dispatch(
+                editor.state.tr
+                  .replaceWith(
+                    0,
+                    editor.state.doc.content.size,
+                    nextDoc.content,
+                  )
+                  .setMeta("externalReload", true)
+                  .setMeta("addToHistory", false),
+              );
+            } else {
+              editor.view.dispatch(
+                editor.state.tr
+                  .setMeta("externalReload", true)
+                  .setMeta("addToHistory", false),
+              );
+            }
+          } else {
+            const content = defaultValue ?? {
+              type: "doc",
+              content: [{ type: "paragraph" }],
+            };
+            const nextDoc = editor.schema.nodeFromJSON(content);
+            const freshState = EditorState.create({
+              doc: nextDoc,
+              plugins: editor.state.plugins,
+            });
+            editor.view.updateState(freshState);
+            editor.view.dispatch(
+              editor.state.tr
+                .setMeta("externalReload", true)
+                .setMeta("addToHistory", false),
+            );
+          }
+
+          const activeFocus = editable && focusMode;
+          editor.commands.setFocusMode(activeFocus);
+          editor.view.dom.classList.toggle("focus-typewriter", activeFocus);
+        } finally {
+          suppressingUpdateRef.current = false;
+        }
+
+        if (container) {
+          if (crossViewRatio !== null && crossViewRatio !== undefined) {
+            container.scrollTop = resolveScrollTopFromRatio(
+              crossViewRatio,
+              container.scrollHeight,
+              container.clientHeight,
+            );
+          } else if (cached) {
+            container.scrollTop = cached.scrollTop;
+          } else {
+            container.scrollTop = 0;
+          }
+        }
       }
     }, [
       defaultValue,
@@ -377,6 +448,99 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       resolveAssetSrc,
       uploadImage,
     ]);
+
+    // When `MdEditor` mounts (e.g. switching back from Source view to Edit view on the active tab),
+    // restore any cached Edit state & apply cross-view scroll synchronization, and save state on unmount.
+    useLayoutEffect(() => {
+      if (!editor || editor.isDestroyed) return;
+      const cache = sessionCacheRef.current;
+      const initialKey = docKeyRef.current;
+      const container = scrollContainerRef.current;
+
+      if (cache) {
+        const cached = cache.getEditSnapshot(initialKey);
+        const crossViewRatio = cache.consumePendingCrossViewRatio(
+          initialKey,
+          "edit",
+        );
+
+        if (cached) {
+          suppressingUpdateRef.current = true;
+          try {
+            editor.view.updateState(cached.state);
+            if (
+              cached.externalRevision !== lastExternalRevisionRef.current &&
+              defaultValue
+            ) {
+              const nextDoc = editor.schema.nodeFromJSON(defaultValue);
+              editor.view.dispatch(
+                editor.state.tr
+                  .replaceWith(
+                    0,
+                    editor.state.doc.content.size,
+                    nextDoc.content,
+                  )
+                  .setMeta("externalReload", true)
+                  .setMeta("addToHistory", false),
+              );
+            }
+          } finally {
+            suppressingUpdateRef.current = false;
+          }
+        }
+
+        if (container) {
+          if (crossViewRatio !== null) {
+            container.scrollTop = resolveScrollTopFromRatio(
+              crossViewRatio,
+              container.scrollHeight,
+              container.clientHeight,
+            );
+          } else if (cached) {
+            container.scrollTop = cached.scrollTop;
+          }
+        }
+      }
+
+      return () => {
+        const activeCache = sessionCacheRef.current;
+        if (!activeCache || editor.isDestroyed) return;
+        const scroller = scrollContainerRef.current;
+        const top = scroller?.scrollTop ?? 0;
+        const ratio = scroller
+          ? computeScrollRatio(
+              top,
+              scroller.scrollHeight,
+              scroller.clientHeight,
+            )
+          : 0;
+        activeCache.saveEditSnapshot(docKeyRef.current, {
+          state: editor.state,
+          externalRevision: lastExternalRevisionRef.current,
+          scrollTop: top,
+          scrollRatio: ratio,
+        });
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [editor]);
+
+    // Track live scroll ratio in the session cache so switching Edit -> Source lands at the matching position.
+    useEffect(() => {
+      if (!scrollContainer) return;
+      const onScroll = () => {
+        const cache = sessionCacheRef.current;
+        if (!cache) return;
+        const top = scrollContainer.scrollTop;
+        const ratio = computeScrollRatio(
+          top,
+          scrollContainer.scrollHeight,
+          scrollContainer.clientHeight,
+        );
+        cache.updateLiveScroll(docKeyRef.current, "edit", top, ratio);
+      };
+      scrollContainer.addEventListener("scroll", onScroll, { passive: true });
+      return () => scrollContainer.removeEventListener("scroll", onScroll);
+    }, [scrollContainer]);
 
     // Only autofocus when explicitly requested and no other input owns focus.
     const didAutofocusRef = useRef(false);
