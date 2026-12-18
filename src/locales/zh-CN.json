@@ -120,7 +120,8 @@
   "search": {
     "placeholder": "查找笔记或全文搜索…",
     "noMatches": "未找到匹配的笔记",
-    "emptyVault": "当前文件夹暂无 Markdown 文件"
+    "emptyVault": "当前文件夹暂无 Markdown 文件",
+    "createNoteAction": "新建笔记 \"{{path}}\""
   },
   "theme": {
     "heading": "纸墨主题",

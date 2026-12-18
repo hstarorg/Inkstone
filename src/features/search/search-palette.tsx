@@ -1,23 +1,85 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileText, SearchIcon } from "lucide-react";
+import { FilePlus2, FileText, SearchIcon } from "lucide-react";
 import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
 import { cn } from "@/lib/utils";
 import { vaultApi, type SearchHit } from "@/lib/vault";
 
+export interface SearchCreateTarget {
+  parentDir: string;
+  fileName: string;
+  displayPath: string;
+}
+
+const INVALID_CREATE_SEGMENT_RE = /[<>:"|?*]/;
+const WINDOWS_RESERVED_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+export function parseSearchCreateTarget(
+  rawQuery: string,
+): SearchCreateTarget | null {
+  const normalized = rawQuery
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "");
+  if (!normalized || normalized.length > 160) return null;
+
+  const segments = normalized.split("/");
+  for (const seg of segments) {
+    const cleanSeg = seg.trim();
+    if (
+      !cleanSeg ||
+      cleanSeg === "." ||
+      cleanSeg === ".." ||
+      cleanSeg.startsWith(".") ||
+      INVALID_CREATE_SEGMENT_RE.test(cleanSeg)
+    ) {
+      return null;
+    }
+    const stem = cleanSeg.replace(/\.(md|markdown)$/i, "");
+    if (!stem || WINDOWS_RESERVED_STEM_RE.test(stem)) {
+      return null;
+    }
+  }
+
+  const normalizedSegments = segments.map((s) => s.trim());
+  const rawLast = normalizedSegments[normalizedSegments.length - 1];
+  const fileName = /\.(md|markdown)$/i.test(rawLast)
+    ? rawLast
+    : `${rawLast}.md`;
+  const parentDir = normalizedSegments.slice(0, -1).join("/");
+  const displayPath = parentDir ? `${parentDir}/${fileName}` : fileName;
+
+  return { parentDir, fileName, displayPath };
+}
+
+export function resolveHitHighlightTerm(
+  hit: SearchHit,
+  rawQuery: string,
+): string | undefined {
+  if (hit.matchKind !== "content") return undefined;
+  const candidate = (hit.snippetMatch || rawQuery).trim();
+  return candidate.length > 0 ? candidate : undefined;
+}
+
 export function SearchPalette({
   initialHits,
   onOpen,
+  onCreateNote,
   onClose,
 }: {
   initialHits: SearchHit[];
-  onOpen: (path: string, options?: { newTab?: boolean }) => void;
+  onOpen: (
+    path: string,
+    options?: { newTab?: boolean; highlightTerm?: string },
+  ) => void;
+  onCreateNote?: (parentDir: string, fileName: string) => Promise<boolean>;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const backdropDismiss = useBackdropDismiss(onClose);
   const [query, setQuery] = useState("");
   const [queryHits, setQueryHits] = useState<SearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState(0);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeqRef = useRef(0);
@@ -25,6 +87,10 @@ export function SearchPalette({
 
   const trimmedQuery = query.trim();
   const hits = trimmedQuery ? queryHits : initialHits;
+  const createTarget =
+    trimmedQuery && !searching && hits.length === 0 && onCreateNote
+      ? parseSearchCreateTarget(trimmedQuery)
+      : null;
 
   useEffect(() => {
     itemRefs.current[selected]?.scrollIntoView({ block: "nearest" });
@@ -38,16 +104,19 @@ export function SearchPalette({
     }
     let cancelled = false;
     debounce.current = setTimeout(() => {
+      setSearching(true);
       vaultApi
         .searchDocs(query, 30)
         .then((results) => {
           if (cancelled || seq !== requestSeqRef.current) return;
           setQueryHits(results);
+          setSearching(false);
           setSelected(0);
         })
         .catch(() => {
           if (cancelled || seq !== requestSeqRef.current) return;
           setQueryHits([]);
+          setSearching(false);
         });
     }, 80);
     return () => {
@@ -58,7 +127,16 @@ export function SearchPalette({
 
   const openHit = (hit: SearchHit | undefined, newTab = false) => {
     if (!hit) return;
-    onOpen(hit.path, { newTab });
+    onOpen(hit.path, {
+      newTab,
+      highlightTerm: resolveHitHighlightTerm(hit, trimmedQuery),
+    });
+    onClose();
+  };
+
+  const triggerCreateNote = () => {
+    if (!createTarget || !onCreateNote) return;
+    void onCreateNote(createTarget.parentDir, createTarget.fileName);
     onClose();
   };
 
@@ -80,7 +158,11 @@ export function SearchPalette({
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      openHit(hits[selected], event.metaKey || event.ctrlKey);
+      if (hits.length > 0) {
+        openHit(hits[selected], event.metaKey || event.ctrlKey);
+      } else if (createTarget) {
+        triggerCreateNote();
+      }
     }
   };
 
@@ -103,7 +185,10 @@ export function SearchPalette({
               const next = event.target.value;
               setQuery(next);
               if (!next.trim()) {
+                setSearching(false);
                 setSelected(0);
+              } else {
+                setSearching(true);
               }
             }}
             placeholder={t("search.placeholder")}
@@ -115,9 +200,44 @@ export function SearchPalette({
         </div>
         <div className="max-h-96 overflow-y-auto p-1.5">
           {hits.length === 0 ? (
-            <p className="px-3 py-8 text-center text-sm text-muted-foreground">
-              {query.trim() ? t("search.noMatches") : t("search.emptyVault")}
-            </p>
+            createTarget ? (
+              <div className="space-y-1">
+                <p className="px-3 pt-3 pb-1 text-xs text-muted-foreground">
+                  {t("search.noMatches")}
+                </p>
+                <button
+                  type="button"
+                  onPointerDown={(event) => {
+                    if (event.button === 0) {
+                      event.preventDefault();
+                      triggerCreateNote();
+                    }
+                  }}
+                  onClick={(event) => {
+                    if (event.detail === 0) {
+                      triggerCreateNote();
+                    }
+                  }}
+                  className="flex w-full items-center justify-between gap-2.5 rounded-lg bg-accent px-3 py-2.5 text-left text-accent-foreground transition-colors"
+                >
+                  <span className="pointer-events-none flex min-w-0 items-center gap-2.5">
+                    <FilePlus2 className="size-4 shrink-0 text-primary" />
+                    <span className="truncate text-sm font-medium">
+                      {t("search.createNoteAction", {
+                        path: createTarget.displayPath,
+                      })}
+                    </span>
+                  </span>
+                  <kbd className="pointer-events-none shrink-0 rounded border bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    ↵
+                  </kbd>
+                </button>
+              </div>
+            ) : (
+              <p className="px-3 py-8 text-center text-sm text-muted-foreground">
+                {trimmedQuery ? t("search.noMatches") : t("search.emptyVault")}
+              </p>
+            )
           ) : (
             hits.map((hit, index) => (
               <button

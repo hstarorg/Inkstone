@@ -50,6 +50,12 @@ export interface StartupMetrics {
   firstPaintMs: number | null;
 }
 
+export interface PendingSearchHighlight {
+  path: string;
+  term: string;
+  seq: number;
+}
+
 export interface WorkspaceState {
   bootstrapping: boolean;
   vaultInfo: VaultInfo | null;
@@ -59,6 +65,7 @@ export interface WorkspaceState {
   tabOrder: string[];
   activeTabPath: string | null;
   pendingOpenPath: string | null;
+  pendingSearchHighlight: PendingSearchHighlight | null;
   viewMode: ViewMode;
   noteLocked: boolean;
   activeHeadingIdx: number;

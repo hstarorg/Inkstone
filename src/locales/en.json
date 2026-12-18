@@ -120,7 +120,8 @@
   "search": {
     "placeholder": "Find a note or search full text…",
     "noMatches": "No matching notes found",
-    "emptyVault": "No Markdown files in this folder yet"
+    "emptyVault": "No Markdown files in this folder yet",
+    "createNoteAction": "Create note \"{{path}}\""
   },
   "theme": {
     "heading": "Paper & ink theme",

@@ -54,6 +54,7 @@ export function EditorPane({
     vaultPath,
     tabOrder,
     activeDoc,
+    pendingSearchHighlight,
     viewMode,
     noteLocked,
     activeHeadingIdx,
@@ -61,6 +62,7 @@ export function EditorPane({
     vaultPath: s.vaultInfo?.path ?? null,
     tabOrder: s.tabOrder,
     activeDoc: s.activeTabPath ? (s.tabs[s.activeTabPath] ?? null) : null,
+    pendingSearchHighlight: s.pendingSearchHighlight,
     viewMode: s.viewMode,
     noteLocked: s.noteLocked,
     activeHeadingIdx: s.activeHeadingIdx,
@@ -91,6 +93,23 @@ export function EditorPane({
     }
     sessionCache.retainOnly(tabOrder.map((path) => `${vaultPath}:${path}`));
   }, [sessionCache, tabOrder, vaultPath]);
+
+  const activeHighlight =
+    activeDoc &&
+    pendingSearchHighlight &&
+    pendingSearchHighlight.path === activeDoc.path
+      ? pendingSearchHighlight
+      : null;
+
+  useEffect(() => {
+    if (viewMode !== "edit" || !activeHighlight) return;
+    const { term, seq } = activeHighlight;
+    const rafId = requestAnimationFrame(() => {
+      editorRef.current?.revealSearchTerm(term);
+      workspace.clearPendingSearchHighlight(seq);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [activeDocKey, activeHighlight, editorRef, viewMode, workspace]);
 
   const { uploadImage, resolveAssetSrc, handleOpenRelativeLink } =
     useEditorBridge({
@@ -150,6 +169,8 @@ export function EditorPane({
                   typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
                   editable={!noteLocked}
                   sessionCache={sessionCache}
+                  pendingHighlight={activeHighlight}
+                  onConsumeHighlight={workspace.clearPendingSearchHighlight}
                   onChange={workspace.handleSourceChange}
                 />
               </Suspense>

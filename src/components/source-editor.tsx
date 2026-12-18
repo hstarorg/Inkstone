@@ -314,6 +314,8 @@ export function SourceEditor({
   typographyKey,
   editable = true,
   sessionCache,
+  pendingHighlight,
+  onConsumeHighlight,
   onChange,
 }: {
   docKey?: string;
@@ -322,6 +324,8 @@ export function SourceEditor({
   typographyKey?: string;
   editable?: boolean;
   sessionCache?: EditorSessionCache<unknown, EditorState>;
+  pendingHighlight?: { term: string; seq: number } | null;
+  onConsumeHighlight?: (seq: number) => void;
   onChange: (next: string) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -652,6 +656,24 @@ export function SourceEditor({
       ]),
     });
   }, [i18n.language, t]);
+
+  // Reveal and scroll to full-text search matches opened from SearchPalette.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !pendingHighlight) return;
+    const needle = pendingHighlight.term.trim().toLowerCase();
+    if (needle) {
+      const hay = view.state.doc.toString().toLowerCase();
+      const idx = hay.indexOf(needle);
+      if (idx !== -1) {
+        view.dispatch({
+          selection: { anchor: idx, head: idx + needle.length },
+          effects: EditorView.scrollIntoView(idx, { y: "center" }),
+        });
+      }
+    }
+    onConsumeHighlight?.(pendingHighlight.seq);
+  }, [docKey, onConsumeHighlight, pendingHighlight]);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">

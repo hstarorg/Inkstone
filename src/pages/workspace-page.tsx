@@ -84,6 +84,13 @@ export function WorkspacePage({
         <SearchPalette
           initialHits={recentSearchHits}
           onOpen={(path, options) => void workspace.openDocument(path, options)}
+          onCreateNote={async (parentDir, fileName) => {
+            const ok = await workspace.createEntry(parentDir, "file", fileName);
+            if (ok) {
+              focusEditorNextFrame();
+            }
+            return ok;
+          }}
           onClose={() => layout.setSearchOpen(false)}
         />
       )}

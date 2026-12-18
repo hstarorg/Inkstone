@@ -115,6 +115,7 @@ const ToggleableTypography = Typography.extend({
 
 export interface MdEditorHandle {
   scrollToHeading: (index: number) => void;
+  revealSearchTerm: (term: string) => void;
   focus: () => void;
 }
 
@@ -206,13 +207,18 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     ref,
   ) {
     const { t, i18n: activeI18n } = useTranslation();
-    const [searchDocKey, setSearchDocKey] = useState<string | null>(null);
+    const [searchPanelState, setSearchPanelState] = useState<{
+      docKey: string;
+      initialTerm: string;
+      autoFocusInput: boolean;
+      seedSeq: number;
+    } | null>(null);
     const [lightbox, setLightbox] = useState<{
       docKey: string;
       src: string;
       alt: string;
     } | null>(null);
-    const searchOpen = searchDocKey === docKey;
+    const searchOpen = searchPanelState?.docKey === docKey;
     const activeLightbox =
       lightbox && lightbox.docKey === docKey ? lightbox : null;
     const [scrollContainer, setScrollContainer] =
@@ -611,14 +617,24 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           event.key.toLowerCase() === "f"
         ) {
           event.preventDefault();
-          setSearchDocKey(docKey);
+          setSearchPanelState((prev) => ({
+            docKey,
+            initialTerm: prev?.docKey === docKey ? prev.initialTerm : "",
+            autoFocusInput: true,
+            seedSeq: (prev?.seedSeq ?? 0) + 1,
+          }));
         } else if (event.key === "Escape" && activeLightbox) {
           event.preventDefault();
           setLightbox(null);
         }
       };
       const onOpenFind = () => {
-        setSearchDocKey(docKey);
+        setSearchPanelState((prev) => ({
+          docKey,
+          initialTerm: prev?.docKey === docKey ? prev.initialTerm : "",
+          autoFocusInput: true,
+          seedSeq: (prev?.seedSeq ?? 0) + 1,
+        }));
       };
       window.addEventListener("keydown", onWindowKeyDown);
       window.addEventListener("inkstone:open-find-in-note", onOpenFind);
@@ -905,6 +921,26 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             target.scrollIntoView({ behavior: "smooth", block: "start" });
           }
         },
+        revealSearchTerm(term: string) {
+          const clean = term.trim();
+          if (!clean || !editor || editor.isDestroyed) return;
+          const currentKey = docKeyRef.current;
+          setSearchPanelState((prev) => ({
+            docKey: currentKey,
+            initialTerm: clean,
+            autoFocusInput: false,
+            seedSeq: (prev?.seedSeq ?? 0) + 1,
+          }));
+          editor.commands.setSearchTerm(clean);
+          editor.commands.findNext();
+          requestAnimationFrame(() => {
+            const container = scrollContainerRef.current;
+            const activeMark = container?.querySelector<HTMLElement>(
+              ".search-match-active",
+            );
+            activeMark?.scrollIntoView({ block: "center" });
+          });
+        },
         focus() {
           if (editor && !editor.isDestroyed) {
             editor.commands.focus();
@@ -932,12 +968,15 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             </div>
           </DragHandle>
         )}
-        {editor && searchOpen && (
+        {editor && searchOpen && searchPanelState && (
           <SearchPanel
+            key={`${searchPanelState.docKey}:${searchPanelState.seedSeq}`}
             editor={editor}
             editable={editable}
+            initialTerm={searchPanelState.initialTerm}
+            autoFocusInput={searchPanelState.autoFocusInput}
             onClose={() => {
-              setSearchDocKey(null);
+              setSearchPanelState(null);
               if (editable) editor.commands.focus();
             }}
           />

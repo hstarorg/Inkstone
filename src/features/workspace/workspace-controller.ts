@@ -56,6 +56,7 @@ const INITIAL_WORKSPACE_STATE: WorkspaceState = {
   tabOrder: [],
   activeTabPath: null,
   pendingOpenPath: null,
+  pendingSearchHighlight: null,
   viewMode: "edit",
   noteLocked: false,
   activeHeadingIdx: 0,
@@ -84,6 +85,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   #openVaultGen = 0;
   #openDocGen = 0;
   #draftTabSeq = 0;
+  #searchHighlightSeq = 0;
   #vaultHydrating = false;
   #bootstrappedOnce = false;
   #activeSessionGen = 0;
@@ -281,6 +283,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         tabs: nextTabs,
         activeTabPath: payload.path,
         pendingOpenPath: null,
+        pendingSearchHighlight: null,
         activeHeadingIdx: 0,
       });
     }
@@ -551,20 +554,44 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     });
   };
 
+  clearPendingSearchHighlight = (seq?: number): void => {
+    const current = this.getState().pendingSearchHighlight;
+    if (!current) return;
+    if (seq !== undefined && current.seq !== seq) return;
+    this.setState({ pendingSearchHighlight: null });
+  };
+
   openDocument = async (
     relPath: string,
-    options?: { newTab?: boolean },
+    options?: { newTab?: boolean; highlightTerm?: string },
   ): Promise<void> => {
     const vaultPath = this.getState().vaultInfo?.path;
     if (!vaultPath) return;
+
+    const trimmedTerm = options?.highlightTerm?.trim() ?? "";
+    const makeHighlight = (targetPath: string) =>
+      trimmedTerm
+        ? {
+            path: targetPath,
+            term: trimmedTerm,
+            seq: ++this.#searchHighlightSeq,
+          }
+        : null;
 
     const currentActive = this.getState().activeTabPath;
     if (
       this.getState().tabs[relPath] &&
       this.getState().tabOrder.includes(relPath)
     ) {
+      const nextHighlight = makeHighlight(relPath);
+      if (currentActive === relPath) {
+        this.setState({
+          pendingOpenPath: null,
+          ...(nextHighlight ? { pendingSearchHighlight: nextHighlight } : {}),
+        });
+        return;
+      }
       this.setState({ pendingOpenPath: null });
-      if (currentActive === relPath) return;
       if (currentActive && !isDraftTabId(currentActive)) {
         this.#syncSourceTabBeforeLeaving(currentActive);
         await this.flushTabSave(currentActive);
@@ -578,6 +605,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       this.#setTabOrderAndPersist(nextOrder, {
         activeTabPath: relPath,
         activeHeadingIdx: 0,
+        pendingSearchHighlight: nextHighlight,
       });
       void this.#vault.setLastDoc(vaultPath, relPath);
       return;
@@ -642,6 +670,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         tabs: nextTabs,
         activeTabPath: payload.path,
         pendingOpenPath: null,
+        pendingSearchHighlight: makeHighlight(payload.path),
         activeHeadingIdx: 0,
       });
       void this.#vault.setLastDoc(vaultPath, payload.path);
