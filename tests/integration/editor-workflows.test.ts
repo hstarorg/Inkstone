@@ -20,8 +20,13 @@ import {
   CODE_PASTE_REGEX,
 } from "@/components/md-editor/markdown-code";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
+import {
+  getActiveTableColumnAlign,
+  setTableColumnAlignCommand,
+} from "@/components/md-editor/markdown-table";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
 import { buildSourceCodeDecorations } from "@/components/source-code-decorations";
+import { formatSourceImageMarkdown } from "@/components/source-editor";
 import {
   computeScrollRatio,
   EditorSessionCache,
@@ -702,5 +707,97 @@ describe("Code block Tab indentation, Shift+Tab outdent, and 2-stage Mod+A selec
 
     // Second Mod+A while the whole codeBlock is already selected returns false so ProseMirror's default selectAll selects the entire note.
     expect(selectAllInCodeBlockCommand(state)).toBe(false);
+  });
+});
+
+describe("GFM table column alignment command & Source mode image Markdown insertion", () => {
+  it("sets, updates, and toggles off GFM table column alignment (`:---`, `:---:`, `---:`) across header and body cells with round-trip idempotency", () => {
+    const parsed = parseMarkdownDocument(
+      [
+        "| Feature | Status | Score |",
+        "| --- | --- | --- |",
+        "| Search | Done | 100 |",
+        "| Tabs | Done | 98 |",
+        "",
+      ].join("\n"),
+    );
+
+    let state = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+    });
+
+    // Locate a cell in column 1 ("Status") and column 2 ("Score").
+    const cellPositions: number[] = [];
+    state.doc.descendants((node, pos) => {
+      if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+        cellPositions.push(pos + 1);
+      }
+    });
+    // Row 0 has indices 0, 1, 2; Row 1 has indices 3, 4, 5.
+    const row1Col1Inside = cellPositions[4];
+    const row0Col2Inside = cellPositions[2];
+
+    // Place cursor in Row 1, Column 1 ("Done") and center-align Column 1.
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, row1Col1Inside)),
+    );
+    expect(getActiveTableColumnAlign(state)).toBeNull();
+    expect(
+      setTableColumnAlignCommand(state, "center", (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(getActiveTableColumnAlign(state)).toBe("center");
+
+    // Place cursor in Row 0, Column 2 ("Score") and right-align Column 2.
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, row0Col2Inside)),
+    );
+    expect(
+      setTableColumnAlignCommand(state, "right", (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(getActiveTableColumnAlign(state)).toBe("right");
+
+    const md1 = serializeMarkdownDocument({
+      doc: state.doc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(md1).toMatch(/: -{3,}:|:---+:|:----:/);
+    expect(md1).toMatch(/\| :-+: \| -+: \|/);
+
+    // Round-trip idempotency (`md1 === md2`) holds strictly.
+    const reparsed = parseMarkdownDocument(md1);
+    const md2 = serializeMarkdownDocument({
+      doc: ProseMirrorNode.fromJSON(schema, reparsed.doc).toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(md2).toBe(md1);
+
+    // Clicking the already-active alignment ("right" on Column 2) toggles it back to default unaligned (`null`).
+    expect(
+      setTableColumnAlignCommand(state, "right", (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(getActiveTableColumnAlign(state)).toBeNull();
+  });
+
+  it("formats pasted/dropped asset paths as clean relative Markdown image syntax in Source mode", () => {
+    expect(formatSourceImageMarkdown(["assets/9f86d081884c7d65.png"])).toBe(
+      "![](assets/9f86d081884c7d65.png)",
+    );
+    expect(
+      formatSourceImageMarkdown([
+        "../assets/a1b2c3d4e5f60718.png",
+        "../assets/1122334455667788.webp",
+      ]),
+    ).toBe(
+      "![](../assets/a1b2c3d4e5f60718.png)\n![](../assets/1122334455667788.webp)",
+    );
   });
 });

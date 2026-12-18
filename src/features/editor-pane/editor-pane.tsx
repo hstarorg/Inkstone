@@ -168,6 +168,7 @@ export function EditorPane({
                   lineEnding={activeDoc.lineEnding}
                   typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
                   editable={!noteLocked}
+                  uploadImage={uploadImage}
                   sessionCache={sessionCache}
                   pendingHighlight={activeHighlight}
                   onConsumeHighlight={workspace.clearPendingSearchHighlight}

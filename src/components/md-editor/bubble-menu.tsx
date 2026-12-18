@@ -5,6 +5,9 @@ import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   Bold,
   Check,
   Code,
@@ -21,6 +24,11 @@ import {
   Trash2,
   type LucideIcon,
 } from "lucide-react";
+import {
+  getActiveTableColumnAlign,
+  setTableColumnAlignCommand,
+  type TableColumnAlign,
+} from "./markdown-table";
 import { cn } from "@/lib/utils";
 
 type BubbleActionKey =
@@ -141,6 +149,16 @@ function ActionButton({
   );
 }
 
+const TABLE_ALIGN_ACTIONS: {
+  align: Exclude<TableColumnAlign, null>;
+  key: "alignLeft" | "alignCenter" | "alignRight";
+  icon: LucideIcon;
+}[] = [
+  { align: "left", key: "alignLeft", icon: AlignLeft },
+  { align: "center", key: "alignCenter", icon: AlignCenter },
+  { align: "right", key: "alignRight", icon: AlignRight },
+];
+
 const TABLE_ACTIONS: {
   key: TableActionKey;
   run: (e: Editor) => void;
@@ -216,6 +234,9 @@ export function MdEditorBubbleMenu({
       marks: MARK_ACTIONS.map((action) => action.isActive(editor)),
       link: editor.isActive("link"),
       table: editor.isActive("table"),
+      tableAlign: editor.isActive("table")
+        ? getActiveTableColumnAlign(editor.state)
+        : null,
       selectionEmpty: editor.state.selection.empty,
     }),
   });
@@ -248,6 +269,33 @@ export function MdEditorBubbleMenu({
 
   const tableControls = (
     <>
+      {TABLE_ALIGN_ACTIONS.map((item) => {
+        const label = t(`editor.bubbleMenu.${item.key}`);
+        const active = state.tableAlign === item.align;
+        const Icon = item.icon;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            aria-label={label}
+            aria-pressed={active}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              setTableColumnAlignCommand(editor.state, item.align, (tr) =>
+                editor.view.dispatch(tr),
+              );
+              editor.commands.focus();
+            }}
+            className={cn(
+              "rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground",
+              active && "bg-accent text-accent-foreground",
+            )}
+          >
+            <Icon className="size-3.5" />
+          </button>
+        );
+      })}
+      <div className="mx-0.5 h-5 w-px bg-border" />
       {TABLE_ACTIONS.map((action) => {
         const label = t(`editor.bubbleMenu.${action.key}`);
         return (

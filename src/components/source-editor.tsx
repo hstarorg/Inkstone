@@ -41,6 +41,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import type { UploadImage } from "@/components/md-editor/asset-image";
 import { buildSourceCodeDecorations } from "@/components/source-code-decorations";
 import {
   computeScrollRatio,
@@ -307,12 +308,17 @@ function normalizeLf(text: string): string {
   return text.replace(/\r\n?/g, "\n");
 }
 
+export function formatSourceImageMarkdown(paths: readonly string[]): string {
+  return paths.map((src) => `![](${src})`).join("\n");
+}
+
 export function SourceEditor({
   docKey = "__default__",
   value,
   lineEnding,
   typographyKey,
   editable = true,
+  uploadImage,
   sessionCache,
   pendingHighlight,
   onConsumeHighlight,
@@ -323,6 +329,7 @@ export function SourceEditor({
   lineEnding?: LineEnding;
   typographyKey?: string;
   editable?: boolean;
+  uploadImage?: UploadImage;
   sessionCache?: EditorSessionCache<unknown, EditorState>;
   pendingHighlight?: { term: string; seq: number } | null;
   onConsumeHighlight?: (seq: number) => void;
@@ -332,6 +339,7 @@ export function SourceEditor({
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
+  const uploadImageRef = useRef(uploadImage);
   const docKeyRef = useRef(docKey);
   const lastDocKeyRef = useRef(docKey);
   const valueRef = useRef(value);
@@ -345,14 +353,63 @@ export function SourceEditor({
     docKeyRef.current = docKey;
     valueRef.current = value;
     editableRef.current = editable;
+    uploadImageRef.current = uploadImage;
     sessionCacheRef.current = sessionCache;
     onChangeRef.current = onChange;
-  }, [docKey, editable, onChange, sessionCache, value]);
+  }, [docKey, editable, onChange, sessionCache, uploadImage, value]);
 
   useEffect(() => {
     lineEndingRef.current =
       lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n");
   }, [lineEnding, value]);
+
+  const handleSourceImageFiles = (
+    view: EditorView,
+    files: FileList | null | undefined,
+    dropPos?: number | null,
+  ): boolean => {
+    const activeUpload = uploadImageRef.current;
+    if (!editableRef.current || !activeUpload) return false;
+    const images = Array.from(files ?? []).filter((f) =>
+      f.type.startsWith("image/"),
+    );
+    if (images.length === 0) return false;
+
+    const targetKey = docKeyRef.current;
+    void Promise.all(images.map((file) => activeUpload(file)))
+      .then((uploadedPaths) => {
+        if (
+          viewRef.current !== view ||
+          !editableRef.current ||
+          docKeyRef.current !== targetKey ||
+          uploadedPaths.length === 0
+        ) {
+          return;
+        }
+        const snippet = formatSourceImageMarkdown(uploadedPaths);
+        if (typeof dropPos === "number") {
+          const clamped = Math.max(0, Math.min(dropPos, view.state.doc.length));
+          view.dispatch({
+            changes: { from: clamped, to: clamped, insert: snippet },
+            selection: { anchor: clamped + snippet.length },
+          });
+        } else {
+          const sel = view.state.selection.main;
+          view.dispatch({
+            changes: { from: sel.from, to: sel.to, insert: snippet },
+            selection: { anchor: sel.from + snippet.length },
+          });
+        }
+        view.focus();
+      })
+      .catch((err) => {
+        console.error(
+          "Failed to save pasted/dropped image in Source mode:",
+          err,
+        );
+      });
+    return true;
+  };
 
   const buildFreshState = (
     docText: string,
@@ -394,6 +451,33 @@ export function SourceEditor({
           ...historyKeymap,
         ]),
         inkstoneSourceTheme,
+        EditorView.domEventHandlers({
+          paste(event, view) {
+            const handled = handleSourceImageFiles(
+              view,
+              event.clipboardData?.files,
+            );
+            if (handled) {
+              event.preventDefault();
+            }
+            return handled;
+          },
+          drop(event, view) {
+            const pos = view.posAtCoords({
+              x: event.clientX,
+              y: event.clientY,
+            });
+            const handled = handleSourceImageFiles(
+              view,
+              event.dataTransfer?.files,
+              pos,
+            );
+            if (handled) {
+              event.preventDefault();
+            }
+            return handled;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (
             !update.docChanged ||
