@@ -1,8 +1,10 @@
 import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  ArrowDownAZ,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   FilePlus,
   FolderPlus,
   Search,
@@ -27,6 +29,7 @@ import {
   useWorkspaceSelector,
 } from "@/features/workspace/use-workspace";
 import { formatModShortcut } from "@/lib/platform";
+import { resolveParentDirectory, sortTreeNodes } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 
 const SIDEBAR_ICON_BTN_CLASS =
@@ -61,6 +64,7 @@ export function WorkspaceSidebar({
     resizingSidebar,
     zenMode,
     anyFolderExpanded,
+    fileTreeSort,
     inlineCreate,
   } = useLayoutSelector((s) => ({
     sidebarOpen: s.sidebarOpen,
@@ -68,6 +72,7 @@ export function WorkspaceSidebar({
     resizingSidebar: s.resizingSidebar,
     zenMode: s.zenMode,
     anyFolderExpanded: s.anyFolderExpanded,
+    fileTreeSort: s.fileTreeSort,
     inlineCreate: s.inlineCreate,
   }));
 
@@ -85,9 +90,19 @@ export function WorkspaceSidebar({
 
   useSidebarResize(resizingSidebar, layout);
 
+  const sortedTree = useMemo(
+    () => sortTreeNodes(tree, fileTreeSort),
+    [tree, fileTreeSort],
+  );
+
   const hasFolders = useMemo(
-    () => tree.some((node) => node.kind === "folder"),
-    [tree],
+    () => sortedTree.some((node) => node.kind === "folder"),
+    [sortedTree],
+  );
+
+  const defaultParentDir = useMemo(
+    () => resolveParentDirectory(activeDocPath),
+    [activeDocPath],
   );
 
   const handleCommitCreate = useCallback(
@@ -127,7 +142,10 @@ export function WorkspaceSidebar({
             className={SIDEBAR_ICON_BTN_CLASS}
             aria-label={t("app.newNote")}
             onClick={() =>
-              layout.setInlineCreate({ parentDir: "", kind: "file" })
+              layout.setInlineCreate({
+                parentDir: defaultParentDir,
+                kind: "file",
+              })
             }
           >
             <FilePlus className="size-3.5" />
@@ -140,10 +158,42 @@ export function WorkspaceSidebar({
             className={SIDEBAR_ICON_BTN_CLASS}
             aria-label={t("app.newFolder")}
             onClick={() =>
-              layout.setInlineCreate({ parentDir: "", kind: "folder" })
+              layout.setInlineCreate({
+                parentDir: defaultParentDir,
+                kind: "folder",
+              })
             }
           >
             <FolderPlus className="size-3.5" />
+          </Button>
+        </ActionTooltip>
+        <ActionTooltip
+          label={
+            fileTreeSort === "name"
+              ? t("app.sortByName")
+              : t("app.sortByModified")
+          }
+        >
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn(
+              SIDEBAR_ICON_BTN_CLASS,
+              fileTreeSort === "modified" &&
+                "bg-sidebar-accent/70 text-sidebar-accent-foreground",
+            )}
+            aria-label={
+              fileTreeSort === "name"
+                ? t("app.sortByName")
+                : t("app.sortByModified")
+            }
+            onClick={layout.toggleFileTreeSort}
+          >
+            {fileTreeSort === "name" ? (
+              <ArrowDownAZ className="size-3.5" />
+            ) : (
+              <Clock className="size-3.5" />
+            )}
           </Button>
         </ActionTooltip>
         <ActionTooltip
@@ -203,7 +253,7 @@ export function WorkspaceSidebar({
       <FileTree
         ref={fileTreeRef}
         key={vaultInfo.path}
-        nodes={tree}
+        nodes={sortedTree}
         activePath={activeDocPath}
         inlineCreate={inlineCreate}
         onAnyExpandedChange={layout.setAnyFolderExpanded}

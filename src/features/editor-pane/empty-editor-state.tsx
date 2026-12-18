@@ -25,7 +25,7 @@ export function EmptyEditorState() {
           })}
         </p>
       </div>
-      <Button onClick={layout.startCreateNoteFromShortcut}>
+      <Button onClick={() => layout.startCreateNoteFromShortcut()}>
         <FilePlus className="size-4" />
         {t("app.newNote")}
       </Button>

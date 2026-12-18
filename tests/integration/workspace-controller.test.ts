@@ -526,12 +526,17 @@ describe("LayoutController", () => {
     expect(layout.getState().sidebarOpen).toBe(false);
     expect(layout.getState().outlineOpen).toBe(true);
 
-    layout.startCreateNoteFromShortcut();
+    layout.startCreateNoteFromShortcut("projects/2026");
     expect(layout.getState().sidebarOpen).toBe(true);
     expect(layout.getState().inlineCreate).toEqual({
-      parentDir: "",
+      parentDir: "projects/2026",
       kind: "file",
     });
+
+    expect(layout.getState().fileTreeSort).toBe("name");
+    layout.toggleFileTreeSort();
+    expect(layout.getState().fileTreeSort).toBe("modified");
+    expect(saved.get("inkstone:file-tree-sort")).toBe("modified");
 
     layout.dispose();
   });
@@ -665,6 +670,18 @@ describe("Platform window close and application quit lifecycle", () => {
     await dispatchWorkspaceMenuAction("preferences", target);
     expect(settings.getState().settingsOpen).toBe(true);
     settings.setSettingsOpen(false);
+
+    // Open a nested note (`docs/guide.md`) and verify `new_note` targets `docs` instead of always root.
+    await workspace.createEntry("docs", "file", "guide.md");
+    expect(workspace.getState().activeTabPath).toBe("docs/guide.md");
+    await dispatchWorkspaceMenuAction("new_note", target);
+    expect(layout.getState().inlineCreate).toEqual({
+      parentDir: "docs",
+      kind: "file",
+    });
+    layout.setInlineCreate(null);
+    await workspace.openDocument("README.md");
+    expect(workspace.getState().activeTabPath).toBe("README.md");
 
     await dispatchWorkspaceMenuAction("toggle_view_mode", target);
     expect(workspace.getState().viewMode).toBe("source");

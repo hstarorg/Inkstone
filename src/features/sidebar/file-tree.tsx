@@ -29,6 +29,8 @@ import {
 import { cn } from "@/lib/utils";
 import type { TreeNode } from "@/lib/vault";
 
+export const DRAG_AUTO_EXPAND_DELAY_MS = 500;
+
 export type InlineCreateState = InlineCreateTarget;
 
 export interface FileTreeHandle {
@@ -269,6 +271,20 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
     useEffect(() => {
       onAnyExpandedChange?.(anyVisibleExpanded);
     }, [anyVisibleExpanded, onAnyExpandedChange]);
+
+    // Auto-expand a collapsed folder when dragging an entry over it for 500ms.
+    useEffect(() => {
+      if (!dragOverFolder || isFolderOpen(dragOverFolder)) return;
+      const targetPath = dragOverFolder;
+      const timer = setTimeout(() => {
+        setUserExpanded((prev) => {
+          const next = new Map(prev);
+          next.set(targetPath, true);
+          return next;
+        });
+      }, DRAG_AUTO_EXPAND_DELAY_MS);
+      return () => clearTimeout(timer);
+    }, [dragOverFolder, isFolderOpen]);
 
     const toggleFolder = (path: string) => {
       setUserExpanded((prev) => {

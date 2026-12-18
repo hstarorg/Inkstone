@@ -35,6 +35,8 @@
     "emptyStateHint": "Press {{shortcut}} to search across all Markdown files",
     "newNote": "New note",
     "newFolder": "New folder",
+    "sortByName": "Sort: Name (A–Z)",
+    "sortByModified": "Sort: Recently modified",
     "collapseAllFolders": "Collapse all folders",
     "expandAllFolders": "Expand all folders",
     "searchNotes": "Search notes…",

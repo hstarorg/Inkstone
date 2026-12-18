@@ -44,9 +44,10 @@ export function EditorPane({
 }) {
   const { t } = useTranslation();
   const preferences = useSettingsSelector((s) => s.preferences);
-  const { zenMode, outlineOpen } = useLayoutSelector((s) => ({
+  const { zenMode, outlineOpen, sidebarOpen } = useLayoutSelector((s) => ({
     zenMode: s.zenMode,
     outlineOpen: s.outlineOpen,
+    sidebarOpen: s.sidebarOpen,
   }));
 
   const workspace = useWorkspaceController();
@@ -138,7 +139,7 @@ export function EditorPane({
   if (!vaultPath) return null;
 
   const hasBreadcrumbs = Boolean(
-    activeDoc && !zenMode && activeDoc.path.includes("/"),
+    activeDoc && !zenMode && (activeDoc.path.includes("/") || !sidebarOpen),
   );
 
   return (
@@ -198,9 +199,21 @@ export function EditorPane({
                 topSlot={
                   <>
                     <NoteBreadcrumbs
+                      key={activeDoc.path}
                       docPath={activeDoc.path}
                       hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
                       zenMode={zenMode}
+                      showWhenRoot={!sidebarOpen}
+                      onRename={
+                        !noteLocked
+                          ? (newName) =>
+                              void workspace.renameEntry(
+                                activeDoc.path,
+                                newName,
+                                false,
+                              )
+                          : undefined
+                      }
                     />
                     <FrontmatterBar
                       key={activeDoc.path}

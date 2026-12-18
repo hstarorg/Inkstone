@@ -1,8 +1,10 @@
 import type { HistoryModalTab } from "@/lib/history";
 import { ExternalStore } from "@/lib/store";
+import type { FileTreeSortOrder } from "@/lib/tree-utils";
 import type { InlineCreateTarget } from "@/features/workspace/workspace-types";
 
 export const SIDEBAR_WIDTH_KEY = "inkstone:sidebar-width";
+export const FILE_TREE_SORT_KEY = "inkstone:file-tree-sort";
 export const DEFAULT_SIDEBAR_WIDTH = 256;
 export const MIN_SIDEBAR_WIDTH = 180;
 export const MAX_SIDEBAR_WIDTH = 440;
@@ -17,6 +19,7 @@ export interface LayoutState {
   historyOpen: boolean;
   historyInitialTab: HistoryModalTab;
   anyFolderExpanded: boolean;
+  fileTreeSort: FileTreeSortOrder;
   inlineCreate: InlineCreateTarget | null;
 }
 
@@ -50,6 +53,22 @@ export function loadSidebarWidth(storage?: Pick<Storage, "getItem">): number {
   return DEFAULT_SIDEBAR_WIDTH;
 }
 
+export function loadFileTreeSort(
+  storage?: Pick<Storage, "getItem">,
+): FileTreeSortOrder {
+  try {
+    const target =
+      storage ?? (typeof localStorage !== "undefined" ? localStorage : null);
+    const raw = target?.getItem(FILE_TREE_SORT_KEY);
+    if (raw === "modified" || raw === "name") {
+      return raw;
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+  return "name";
+}
+
 export class LayoutController extends ExternalStore<LayoutState> {
   readonly #storage?: Pick<Storage, "getItem" | "setItem">;
   #preZenPanels = { sidebar: true, outline: false };
@@ -65,6 +84,7 @@ export class LayoutController extends ExternalStore<LayoutState> {
       historyOpen: false,
       historyInitialTab: "document",
       anyFolderExpanded: false,
+      fileTreeSort: loadFileTreeSort(deps.storage),
       inlineCreate: null,
     });
     this.#storage = deps.storage;
@@ -157,15 +177,34 @@ export class LayoutController extends ExternalStore<LayoutState> {
     this.setState({ anyFolderExpanded: expanded });
   };
 
+  setFileTreeSort = (sortOrder: FileTreeSortOrder): void => {
+    if (this.getState().fileTreeSort === sortOrder) return;
+    this.setState({ fileTreeSort: sortOrder });
+    try {
+      const target =
+        this.#storage ??
+        (typeof localStorage !== "undefined" ? localStorage : null);
+      target?.setItem(FILE_TREE_SORT_KEY, sortOrder);
+    } catch {
+      // Ignore storage write errors.
+    }
+  };
+
+  toggleFileTreeSort = (): void => {
+    this.setFileTreeSort(
+      this.getState().fileTreeSort === "name" ? "modified" : "name",
+    );
+  };
+
   setInlineCreate = (inlineCreate: InlineCreateTarget | null): void => {
     this.setState({ inlineCreate });
   };
 
-  startCreateNoteFromShortcut = (): void => {
+  startCreateNoteFromShortcut = (parentDir = ""): void => {
     this.setState({
       zenMode: false,
       sidebarOpen: true,
-      inlineCreate: { parentDir: "", kind: "file" },
+      inlineCreate: { parentDir, kind: "file" },
     });
   };
 

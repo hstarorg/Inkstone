@@ -6,6 +6,8 @@ import {
   findFirstFile,
   folderDisplayName,
   noteDisplayName,
+  resolveParentDirectory,
+  sortTreeNodes,
   treeContainsFile,
 } from "@/lib/tree-utils";
 import type { TreeNode } from "@/lib/vault";
@@ -200,5 +202,65 @@ describe("tree-utils & cross-platform shortcut helpers", () => {
         false,
       ),
     ).toBe(false);
+  });
+
+  it("resolves parent directories and sorts tree nodes by Name (A–Z) or Recently Modified while keeping folders first", () => {
+    expect(resolveParentDirectory("projects/2026/roadmap.md")).toBe(
+      "projects/2026",
+    );
+    expect(resolveParentDirectory("README.md")).toBe("");
+    expect(resolveParentDirectory(null)).toBe("");
+
+    const unsorted: TreeNode[] = [
+      {
+        kind: "file",
+        name: "zebra.md",
+        displayName: "zebra",
+        path: "zebra.md",
+        mtimeMs: 900,
+      },
+      {
+        kind: "folder",
+        name: "docs",
+        path: "docs",
+        children: [
+          {
+            kind: "file",
+            name: "alpha.md",
+            displayName: "alpha",
+            path: "docs/alpha.md",
+            mtimeMs: 100,
+          },
+          {
+            kind: "file",
+            name: "beta.md",
+            displayName: "beta",
+            path: "docs/beta.md",
+            mtimeMs: 500,
+          },
+        ],
+      },
+      {
+        kind: "file",
+        name: "apple.md",
+        displayName: "apple",
+        path: "apple.md",
+        mtimeMs: 200,
+      },
+    ];
+
+    const byName = sortTreeNodes(unsorted, "name");
+    expect(byName.map((n) => n.path)).toEqual(["docs", "apple.md", "zebra.md"]);
+
+    const byModified = sortTreeNodes(unsorted, "modified");
+    expect(byModified.map((n) => n.path)).toEqual([
+      "docs",
+      "zebra.md",
+      "apple.md",
+    ]);
+    const docsFolder = byModified[0];
+    expect(
+      docsFolder.kind === "folder" && docsFolder.children.map((c) => c.path),
+    ).toEqual(["docs/beta.md", "docs/alpha.md"]);
   });
 });

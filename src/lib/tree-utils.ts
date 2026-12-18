@@ -9,6 +9,57 @@ export function noteDisplayName(relPath: string): string {
   return file.replace(/\.(md|markdown)$/i, "");
 }
 
+export function resolveParentDirectory(
+  relPath: string | null | undefined,
+): string {
+  if (!relPath) return "";
+  const normalized = relPath.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  return idx === -1 ? "" : normalized.slice(0, idx);
+}
+
+export type FileTreeSortOrder = "name" | "modified";
+
+function compareByNameCaseInsensitive(a: string, b: string): number {
+  const al = a.toLowerCase();
+  const bl = b.toLowerCase();
+  if (al < bl) return -1;
+  if (al > bl) return 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function sortTreeNodes(
+  nodes: readonly TreeNode[],
+  sortOrder: FileTreeSortOrder,
+): TreeNode[] {
+  const folders: TreeNode[] = [];
+  const files: FileNode[] = [];
+
+  for (const node of nodes) {
+    if (node.kind === "folder") {
+      folders.push({
+        ...node,
+        children: sortTreeNodes(node.children, sortOrder),
+      });
+    } else {
+      files.push(node);
+    }
+  }
+
+  folders.sort((a, b) => compareByNameCaseInsensitive(a.name, b.name));
+
+  if (sortOrder === "modified") {
+    files.sort((a, b) => {
+      if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
+      return compareByNameCaseInsensitive(a.name, b.name);
+    });
+  } else {
+    files.sort((a, b) => compareByNameCaseInsensitive(a.name, b.name));
+  }
+
+  return [...folders, ...files];
+}
+
 export function findFirstFile(nodes: readonly TreeNode[]): string | null {
   for (const node of nodes) {
     if (node.kind === "file") return node.path;

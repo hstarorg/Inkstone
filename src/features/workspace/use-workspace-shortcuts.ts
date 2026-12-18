@@ -6,6 +6,7 @@ import type { LayoutController } from "@/features/workspace/layout-controller";
 import type { WorkspaceController } from "@/features/workspace/workspace-controller";
 import { IS_MAC, IS_TAURI, isPrimaryModifierEvent } from "@/lib/platform";
 import { isDraftTabId } from "@/lib/tabs";
+import { resolveParentDirectory } from "@/lib/tree-utils";
 
 export const APP_MENU_ACTION_EVENT = "inkstone://menu-action";
 
@@ -54,7 +55,10 @@ export async function dispatchWorkspaceMenuAction(
       return true;
     case "new_note":
       if (hasVault) {
-        layout.startCreateNoteFromShortcut();
+        const activeParentDir = hasActiveDoc
+          ? resolveParentDirectory(wsState.activeTabPath)
+          : "";
+        layout.startCreateNoteFromShortcut(activeParentDir);
       }
       return true;
     case "new_tab":
@@ -198,7 +202,10 @@ export function useWorkspaceShortcuts({
         void workspace.openNewBlankTab();
       } else if (key === "n" && hasVault) {
         event.preventDefault();
-        layout.startCreateNoteFromShortcut();
+        const activeParentDir = hasActiveDoc
+          ? resolveParentDirectory(wsState.activeTabPath)
+          : "";
+        layout.startCreateNoteFromShortcut(activeParentDir);
       } else if (key === "w") {
         if (wsState.activeTabPath) {
           event.preventDefault();

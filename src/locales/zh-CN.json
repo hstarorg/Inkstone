@@ -35,6 +35,8 @@
     "emptyStateHint": "按 {{shortcut}} 搜索所有 Markdown 文件",
     "newNote": "新建笔记",
     "newFolder": "新建文件夹",
+    "sortByName": "排序：按名称（A–Z）",
+    "sortByModified": "排序：最近修改优先",
     "collapseAllFolders": "折叠全部文件夹",
     "expandAllFolders": "展开全部文件夹",
     "searchNotes": "搜索笔记…",
