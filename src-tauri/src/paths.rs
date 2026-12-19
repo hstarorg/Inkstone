@@ -117,7 +117,7 @@ pub fn canonicalize_clean(path: &Path) -> Result<PathBuf, String> {
         .map_err(|err| err.to_string())
 }
 
-fn canonicalize_allowing_missing(path: &Path) -> Option<PathBuf> {
+pub fn canonicalize_allowing_missing(path: &Path) -> Option<PathBuf> {
     if let Ok(clean) = canonicalize_clean(path) {
         return Some(clean);
     }

@@ -23,6 +23,7 @@ export interface CachedEditViewSnapshot<TEditorState = unknown> {
   externalRevision: number;
   scrollTop: number;
   scrollRatio: number;
+  ownerInstanceId?: number;
 }
 
 export interface CachedSourceViewSnapshot<TSourceState = unknown> {
@@ -30,6 +31,7 @@ export interface CachedSourceViewSnapshot<TSourceState = unknown> {
   rawMarkdown: string;
   scrollTop: number;
   scrollRatio: number;
+  ownerInstanceId?: number;
 }
 
 interface TabSessionRecord<TEditorState, TSourceState> {

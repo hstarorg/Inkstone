@@ -154,11 +154,22 @@ fn synchronizes_search_index_across_in_app_crud_and_external_watcher_changes() {
     assert!(session.search_docs("COMMIT_EDITMSG", 10).is_empty());
     assert_eq!(session.search_docs("delta", 10).len(), 1);
 
-    // 5. Folder rename updates all nested indexed paths atomically.
+    // 5. Folder rename updates all nested indexed paths atomically AND suppresses delayed watcher events on the old child paths.
     session.rename_entry(vault, "guides", "handbook").unwrap();
     let delta_hits = session.search_docs("delta", 10);
     assert_eq!(delta_hits.len(), 1);
     assert_eq!(delta_hits[0].path, "handbook/cli-workflow.md");
+    assert_eq!(
+        session.watcher.process_paths(
+            &session.search_index,
+            vault_root,
+            vec![
+                vault_root.join("guides/cli-workflow.md"),
+                vault_root.join("handbook/cli-workflow.md"),
+            ],
+        ),
+        None
+    );
 
     // 6. External file deletion cleans up the index and emits structural event.
     let moved_cli = vault_root.join("handbook/cli-workflow.md");

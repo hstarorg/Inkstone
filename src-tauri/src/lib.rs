@@ -399,16 +399,37 @@ impl WorkspaceSession {
         new_path: &str,
     ) -> Result<String, String> {
         let active = self.active_vault.verify(vault)?;
-        if let Ok(old_target) = paths::resolve_vault_path(Path::new(&active), old_path) {
+        let was_dir = paths::resolve_vault_path(Path::new(&active), old_path)
+            .map(|p| p.is_dir())
+            .unwrap_or(false);
+        if was_dir {
+            if let Ok(old_target) = paths::resolve_vault_path(Path::new(&active), old_path) {
+                self.watcher.expect_self_write_dir_prefix(&old_target);
+            }
+        } else if let Ok(old_target) = paths::resolve_vault_path(Path::new(&active), old_path) {
             self.watcher.expect_self_write(&old_target, None);
         }
-        if let Ok(new_target) = paths::resolve_vault_path(Path::new(&active), new_path) {
-            self.watcher.expect_self_write(&new_target, None);
-        }
+
         let (renamed, old_abs, new_abs) = vault::rename_entry(&active, old_path, new_path)?;
         let old_norm = paths::normalize_rel_posix(old_path)?;
-        self.watcher.expect_self_write(&old_abs, None);
-        self.watcher.expect_self_write(&new_abs, None);
+        if was_dir {
+            self.watcher.expect_self_write_dir_prefix(&old_abs);
+            let mut nested = Vec::new();
+            collect_markdown_files_for_pre_delete(&new_abs, &renamed, &mut nested);
+            for (doc_rel, bytes) in nested {
+                if let Ok(child_abs) = paths::resolve_vault_path(Path::new(&active), &doc_rel) {
+                    self.watcher
+                        .expect_self_write(&child_abs, Some(paths::sha256_hex(&bytes)));
+                }
+            }
+            self.watcher.expect_self_write(&new_abs, None);
+        } else {
+            self.watcher.expect_self_write(&old_abs, None);
+            let hash = std::fs::read(&new_abs)
+                .ok()
+                .map(|bytes| paths::sha256_hex(&bytes));
+            self.watcher.expect_self_write(&new_abs, hash);
+        }
         self.search_index.rename_path(&old_norm, &renamed);
         if let Some(h_root) = self.resolved_history_root() {
             let _ = self
@@ -428,8 +449,14 @@ impl WorkspaceSession {
     {
         let active = self.active_vault.verify(vault)?;
         let norm = paths::normalize_rel_posix(path)?;
+        let mut was_dir = false;
         if let Ok(target) = paths::resolve_vault_path(Path::new(&active), &norm) {
-            self.watcher.expect_self_write(&target, None);
+            was_dir = target.is_dir();
+            if was_dir {
+                self.watcher.expect_self_write_dir_prefix(&target);
+            } else {
+                self.watcher.expect_self_write(&target, None);
+            }
             if let Some(h_root) = self.resolved_history_root() {
                 if target.is_file() && paths::is_markdown_file(&target) {
                     if let Ok(bytes) = std::fs::read(&target) {
@@ -437,7 +464,7 @@ impl WorkspaceSession {
                             .history
                             .record_before_delete(&h_root, &active, &norm, &bytes, None);
                     }
-                } else if target.is_dir() {
+                } else if was_dir {
                     let mut nested = Vec::new();
                     collect_markdown_files_for_pre_delete(&target, &norm, &mut nested);
                     for (doc_rel, bytes) in nested {
@@ -449,7 +476,11 @@ impl WorkspaceSession {
             }
         }
         let abs = vault::delete_entry_with(&active, &norm, remover)?;
-        self.watcher.expect_self_write(&abs, None);
+        if was_dir {
+            self.watcher.expect_self_write_dir_prefix(&abs);
+        } else {
+            self.watcher.expect_self_write(&abs, None);
+        }
         self.search_index.remove_path(&norm);
         Ok(())
     }

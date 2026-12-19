@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   defaultKeymap,
@@ -42,7 +42,10 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { UploadImage } from "@/components/md-editor/asset-image";
-import { buildSourceCodeDecorations } from "@/components/source-code-decorations";
+import {
+  buildSourceCodeDecorations,
+  formatSourceImageMarkdown,
+} from "@/components/source-code-decorations";
 import {
   computeScrollRatio,
   resolveScrollTopFromRatio,
@@ -53,6 +56,7 @@ import type { LineEnding } from "@/lib/markdown";
 const externalSync = Annotation.define<boolean>();
 const i18nCompartment = new Compartment();
 const editableCompartment = new Compartment();
+let nextSourceEditorInstanceId = 1;
 
 const markdownCodeBlockDecorations = ViewPlugin.fromClass(
   class {
@@ -308,10 +312,6 @@ function normalizeLf(text: string): string {
   return text.replace(/\r\n?/g, "\n");
 }
 
-export function formatSourceImageMarkdown(paths: readonly string[]): string {
-  return paths.map((src) => `![](${src})`).join("\n");
-}
-
 export function SourceEditor({
   docKey = "__default__",
   value,
@@ -336,6 +336,7 @@ export function SourceEditor({
   onChange: (next: string) => void;
 }) {
   const { t, i18n } = useTranslation();
+  const [instanceId] = useState(() => nextSourceEditorInstanceId++);
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -507,23 +508,27 @@ export function SourceEditor({
     }) as Record<string, string>;
 
     const cached = cache?.getSourceSnapshot(initialKey);
+    const canReuseCachedState = Boolean(
+      cached && cached.ownerInstanceId === instanceId,
+    );
     const crossViewRatio =
       cache?.consumePendingCrossViewRatio(initialKey, "source") ?? null;
 
-    const initialState = cached
-      ? cached.state
-      : buildFreshState(
-          initialValue,
-          initialEditable,
-          placeholderText,
-          phrasesMap,
-        );
+    const initialState =
+      canReuseCachedState && cached
+        ? cached.state
+        : buildFreshState(
+            initialValue,
+            initialEditable,
+            placeholderText,
+            phrasesMap,
+          );
 
     const view = new EditorView({ state: initialState, parent });
     viewRef.current = view;
     lastDocKeyRef.current = initialKey;
 
-    if (cached) {
+    if (canReuseCachedState) {
       const currentLf = view.state.doc.sliceString(0, undefined, "\n");
       if (normalizeLf(initialValue) !== currentLf) {
         view.dispatch({
@@ -545,6 +550,15 @@ export function SourceEditor({
             EditorState.phrases.of(phrasesMap),
           ]),
         ],
+      });
+    } else if (cached) {
+      const sel = cached.state.selection.main;
+      const maxLen = view.state.doc.length;
+      view.dispatch({
+        selection: {
+          anchor: Math.min(sel.anchor, maxLen),
+          head: Math.min(sel.head, maxLen),
+        },
       });
     }
 
@@ -605,6 +619,7 @@ export function SourceEditor({
           ),
           scrollTop: top,
           scrollRatio: ratio,
+          ownerInstanceId: instanceId,
         });
       }
 
@@ -637,6 +652,7 @@ export function SourceEditor({
         ),
         scrollTop: prevTop,
         scrollRatio: prevRatio,
+        ownerInstanceId: instanceId,
       });
     }
 
@@ -650,10 +666,13 @@ export function SourceEditor({
     }) as Record<string, string>;
 
     const cached = cache?.getSourceSnapshot(docKey);
+    const canReuseCachedState = Boolean(
+      cached && cached.ownerInstanceId === instanceId,
+    );
     const crossViewRatio =
       cache?.consumePendingCrossViewRatio(docKey, "source") ?? null;
 
-    if (cached) {
+    if (canReuseCachedState && cached) {
       view.setState(cached.state);
       const currentLf = view.state.doc.sliceString(0, undefined, "\n");
       if (normalizeLf(value) !== currentLf) {
@@ -681,6 +700,16 @@ export function SourceEditor({
       view.setState(
         buildFreshState(value, editable, placeholderText, phrasesMap),
       );
+      if (cached) {
+        const sel = cached.state.selection.main;
+        const maxLen = view.state.doc.length;
+        view.dispatch({
+          selection: {
+            anchor: Math.min(sel.anchor, maxLen),
+            head: Math.min(sel.head, maxLen),
+          },
+        });
+      }
     }
 
     if (crossViewRatio !== null) {

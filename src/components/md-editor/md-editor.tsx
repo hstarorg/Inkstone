@@ -9,7 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { InputRule } from "@tiptap/core";
-import { EditorState } from "@tiptap/pm/state";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
 import {
   EditorContent,
   ReactNodeViewRenderer,
@@ -64,6 +64,8 @@ import { Search } from "./search";
 import { SearchPanel } from "./search-panel";
 import { SlashCommand } from "./slash-menu";
 import "./md-editor.css";
+
+let nextMdEditorInstanceId = 1;
 
 const CodeBlock = CodeBlockLowlight.extend({
   addAttributes() {
@@ -226,6 +228,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     ref,
   ) {
     const { t, i18n: activeI18n } = useTranslation();
+    const [instanceId] = useState(() => nextMdEditorInstanceId++);
     const [searchPanelState, setSearchPanelState] = useState<{
       docKey: string;
       initialTerm: string;
@@ -365,6 +368,55 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       editor.commands.setImageUploadHandler(uploadImage);
     }, [editor, resolveAssetSrc, uploadImage]);
 
+    const restoreCachedEditState = (
+      cached: NonNullable<
+        ReturnType<EditorSessionCache<EditorState, unknown>["getEditSnapshot"]>
+      >,
+    ) => {
+      if (cached.ownerInstanceId === instanceId) {
+        const reboundState = cached.state.reconfigure({
+          plugins: editor!.state.plugins,
+        });
+        editor!.view.updateState(reboundState);
+        return;
+      }
+
+      // When MdEditor remounted (e.g. returning from Source mode or EmptyEditorState),
+      // build a fresh EditorState from the current live instance's schema & plugins so
+      // no node or plugin state references a destroyed Editor instance.
+      const shouldUseFreshPropDoc =
+        cached.externalRevision !== lastExternalRevisionRef.current &&
+        Boolean(defaultValue);
+      const rawDocJson = shouldUseFreshPropDoc
+        ? defaultValue!
+        : (defaultValue ?? cached.state.doc.toJSON());
+      const doc = editor!.schema.nodeFromJSON(rawDocJson);
+      const maxPos = doc.content.size;
+      const clampedFrom = Math.max(
+        0,
+        Math.min(cached.state.selection.from, maxPos),
+      );
+      const clampedTo = Math.max(
+        clampedFrom,
+        Math.min(cached.state.selection.to, maxPos),
+      );
+      let selection: TextSelection | undefined;
+      try {
+        selection = TextSelection.between(
+          doc.resolve(clampedFrom),
+          doc.resolve(clampedTo),
+        ) as TextSelection;
+      } catch {
+        selection = undefined;
+      }
+      const freshState = EditorState.create({
+        doc,
+        selection,
+        plugins: editor!.state.plugins,
+      });
+      editor!.view.updateState(freshState);
+    };
+
     // Persist the outgoing tab's ProseMirror EditorState (including cursor selection & undo stack)
     // and scroll offset, and restore cached state on returning to an already-open tab.
     useLayoutEffect(() => {
@@ -388,6 +440,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             externalRevision: lastExternalRevisionRef.current,
             scrollTop: prevScrollTop,
             scrollRatio: prevRatio,
+            ownerInstanceId: instanceId,
           });
         }
 
@@ -405,8 +458,12 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         suppressingUpdateRef.current = true;
         try {
           if (cached) {
-            editor.view.updateState(cached.state);
-            if (cached.externalRevision !== externalRevision && defaultValue) {
+            restoreCachedEditState(cached);
+            if (
+              cached.ownerInstanceId === instanceId &&
+              cached.externalRevision !== externalRevision &&
+              defaultValue
+            ) {
               const nextDoc = editor.schema.nodeFromJSON(defaultValue);
               editor.view.dispatch(
                 editor.state.tr
@@ -464,6 +521,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           }
         }
       }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [
       defaultValue,
       docKey,
@@ -493,8 +551,9 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         if (cached) {
           suppressingUpdateRef.current = true;
           try {
-            editor.view.updateState(cached.state);
+            restoreCachedEditState(cached);
             if (
+              cached.ownerInstanceId === instanceId &&
               cached.externalRevision !== lastExternalRevisionRef.current &&
               defaultValue
             ) {
@@ -506,6 +565,12 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
                     editor.state.doc.content.size,
                     nextDoc.content,
                   )
+                  .setMeta("externalReload", true)
+                  .setMeta("addToHistory", false),
+              );
+            } else {
+              editor.view.dispatch(
+                editor.state.tr
                   .setMeta("externalReload", true)
                   .setMeta("addToHistory", false),
               );
@@ -545,6 +610,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           externalRevision: lastExternalRevisionRef.current,
           scrollTop: top,
           scrollRatio: ratio,
+          ownerInstanceId: instanceId,
         });
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps

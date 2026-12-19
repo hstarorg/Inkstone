@@ -1110,8 +1110,8 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     await this.flushAllPendingSaves();
     try {
       const renamed = await this.#vault.renameEntry(vault, oldPath, newPath);
-      await this.refreshTree(vault);
       this.#remapOpenTabsPath(oldPath, renamed, isFolder);
+      await this.refreshTree(vault);
     } catch (renameError) {
       this.setState({ error: String(renameError) });
     }
@@ -1129,9 +1129,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     await this.flushAllPendingSaves();
     try {
       const moved = await this.#vault.renameEntry(vault, oldPath, newPath);
-      await this.refreshTree(vault);
       const isFolder = !/\.(md|markdown)$/i.test(oldPath);
       this.#remapOpenTabsPath(oldPath, moved, isFolder);
+      await this.refreshTree(vault);
     } catch (moveError) {
       this.setState({ error: String(moveError) });
     }

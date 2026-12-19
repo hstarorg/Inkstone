@@ -199,7 +199,7 @@ export function EditorPane({
                 topSlot={
                   <>
                     <NoteBreadcrumbs
-                      key={activeDoc.path}
+                      key={`breadcrumbs:${activeDoc.path}`}
                       docPath={activeDoc.path}
                       hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
                       zenMode={zenMode}
@@ -216,7 +216,7 @@ export function EditorPane({
                       }
                     />
                     <FrontmatterBar
-                      key={activeDoc.path}
+                      key={`frontmatter:${activeDoc.path}`}
                       data={activeDoc.frontmatterData}
                       hasRawFrontmatter={activeDoc.rawFrontmatter !== null}
                       parseError={activeDoc.frontmatterError}

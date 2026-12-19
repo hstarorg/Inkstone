@@ -1254,7 +1254,7 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     const journalPath = path.join(vaultDir, "daily-journal.md");
 
-    // 1. Open Version History and save a manual checkpoint of the pre-AI version.
+    // 1. Open Version History and save a labeled manual checkpoint of the pre-AI version.
     const historyBtn = await $('button[aria-label="Version history"]');
     await historyBtn.click();
 
@@ -1263,9 +1263,18 @@ describe("Inkstone native desktop E2E workflows", () => {
     );
     await historyDialog.waitForDisplayed();
 
+    const snapshotLabelInput = await historyDialog.$(
+      'input[aria-label="Snapshot note (optional, e.g. Before AI edit)…"]',
+    );
+    await snapshotLabelInput.waitForDisplayed();
+    await snapshotLabelInput.setValue("Pre-AI Baseline");
+
     const saveSnapshotBtn = await historyDialog.$("button*=Save snapshot");
     await saveSnapshotBtn.click();
     await $("span=Manual").waitForDisplayed({ timeout: 10000 });
+    await historyDialog.$("span=Pre-AI Baseline").waitForDisplayed({
+      timeout: 5000,
+    });
 
     const closeHistoryBtn = await historyDialog.$(
       'button[aria-label="Close version history"]',
@@ -1439,5 +1448,140 @@ describe("Inkstone native desktop E2E workflows", () => {
       "daily-journal.md",
       "specs",
     ]);
+  });
+
+  it("creates notes from 0-result search, renames via breadcrumbs, closes other tabs via tab context menu, and preserves view switches cleanly", async () => {
+    const vaultDir = getVaultDir();
+
+    // 1. Open Search Palette, type a non-existent nested note path, and create it immediately via Enter / action button.
+    const searchTrigger = await $("button*=Search notes…");
+    await searchTrigger.click();
+
+    const searchInput = await $(
+      'input[placeholder="Find a note or search full text…"]',
+    );
+    await searchInput.waitForDisplayed();
+    await searchInput.setValue("specs/quick-draft");
+
+    const createFromSearchBtn = await $("button*=specs/quick-draft.md");
+    await createFromSearchBtn.waitForDisplayed({ timeout: 5000 });
+    await browser.keys("Enter");
+
+    const quickDraftPath = path.join(vaultDir, "specs", "quick-draft.md");
+    await browser.waitUntil(() => fs.existsSync(quickDraftPath), {
+      timeout: 10000,
+      timeoutMsg: "expected specs/quick-draft.md to be created from search",
+    });
+    await $("h1*=quick-draft").waitForDisplayed();
+
+    // 2. Switch Edit -> Source -> Edit on the active note and confirm zero ErrorBoundary crash and live ProseMirror schema integrity.
+    const sourceTab = await $('button[role="tab"]*=Source');
+    await sourceTab.click();
+    await $('.cm-content[contenteditable="true"]').waitForDisplayed();
+
+    const editTab = await $('button[role="tab"]*=Edit');
+    await editTab.click();
+    await $("h1*=quick-draft").waitForDisplayed();
+
+    // 3. Click the filename segment in NoteBreadcrumbs and rename `specs/quick-draft.md` -> `specs/search-created.md`.
+    const breadcrumbsBar = await $('[data-slot="note-breadcrumbs"]');
+    await breadcrumbsBar.waitForDisplayed();
+    const breadcrumbFileBtn = await breadcrumbsBar.$("button=quick-draft.md");
+    await breadcrumbFileBtn.waitForDisplayed();
+    await breadcrumbFileBtn.click();
+
+    const breadcrumbInput = await $(
+      '[data-slot="note-breadcrumbs"] input[aria-label="Rename"]',
+    );
+    await breadcrumbInput.waitForDisplayed();
+    await breadcrumbInput.setValue("search-created");
+    await browser.keys("Enter");
+
+    const renamedPath = path.join(vaultDir, "specs", "search-created.md");
+    await browser.waitUntil(
+      () => fs.existsSync(renamedPath) && !fs.existsSync(quickDraftPath),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected breadcrumb rename to move quick-draft.md to search-created.md",
+      },
+    );
+
+    await browser.waitUntil(
+      async () => {
+        const nodes = await browser.execute(() =>
+          Array.from(
+            document.querySelectorAll('[data-slot="note-breadcrumbs"]'),
+          ).map((el) => el.textContent ?? ""),
+        );
+        return nodes.length === 1 && nodes[0].includes("search-created.md");
+      },
+      {
+        timeout: 5000,
+        timeoutMsg:
+          "expected exactly one updated NoteBreadcrumbs element after rename",
+      },
+    );
+
+    // 4. Open a second tab via Cmd/Ctrl+Click in the sidebar, then right-click `search-created` tab and trigger "Close others".
+    await browser.execute(() => {
+      const readmeBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      ).find((b) => b.textContent?.trim() === "README");
+      readmeBtn?.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          metaKey: true,
+          ctrlKey: true,
+        }),
+      );
+    });
+
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(
+          () =>
+            document.querySelectorAll(
+              'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+            ).length,
+        )) >= 2,
+      {
+        timeout: 5000,
+        timeoutMsg: "expected at least 2 open tabs before Close others",
+      },
+    );
+
+    await browser.execute(() => {
+      const targetTab = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+        ),
+      ).find((el) => el.textContent?.includes("search-created"));
+      if (!targetTab) throw new Error("search-created tab not found");
+      const rect = targetTab.getBoundingClientRect();
+      targetTab.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + 16,
+          clientY: rect.top + 12,
+        }),
+      );
+    });
+
+    const closeOthersItem = await $('[role="menu"]').$("button*=Close others");
+    await closeOthersItem.waitForDisplayed();
+    await closeOthersItem.click();
+
+    const remainingTabs = await browser.execute(() =>
+      Array.from(
+        document.querySelectorAll(
+          'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+        ),
+      ).map((el) => el.textContent?.trim() ?? ""),
+    );
+    expect(remainingTabs).toHaveLength(1);
+    expect(remainingTabs[0]).toContain("search-created");
   });
 });

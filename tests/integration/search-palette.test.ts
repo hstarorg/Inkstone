@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseSearchCreateTarget,
   resolveHitHighlightTerm,
-} from "@/features/search/search-palette";
+} from "@/features/search/search-utils";
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import type { VaultGateway } from "@/features/workspace/workspace-types";
 import { buildRecentSearchHits, type TreeNode } from "@/lib/vault";

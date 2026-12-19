@@ -29,7 +29,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { TreeNode } from "@/lib/vault";
 
-export const DRAG_AUTO_EXPAND_DELAY_MS = 500;
+const DRAG_AUTO_EXPAND_DELAY_MS = 500;
 
 export type InlineCreateState = InlineCreateTarget;
 

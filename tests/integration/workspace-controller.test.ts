@@ -195,15 +195,23 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
     },
     renameEntry: async (vault, oldPath, newPath) => {
       const fileMap = vaults.get(vault)!;
+      const changedPaths: string[] = [];
       for (const [k, v] of Array.from(fileMap.entries())) {
         if (k === oldPath) {
           fileMap.delete(k);
           fileMap.set(newPath, v);
+          changedPaths.push(k, newPath);
         } else if (k.startsWith(`${oldPath}/`)) {
+          const nextChild = `${newPath}${k.slice(oldPath.length)}`;
           fileMap.delete(k);
-          fileMap.set(`${newPath}${k.slice(oldPath.length)}`, v);
+          fileMap.set(nextChild, v);
+          changedPaths.push(k, nextChild);
         }
       }
+      // Simulate FSEvents delivering a nested child change notification while `listTree` is still in flight!
+      queueMicrotask(() => {
+        fsListener?.({ changedPaths, structural: true });
+      });
       return newPath;
     },
     deleteEntry: async (vault, path) => {

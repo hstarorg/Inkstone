@@ -1,8 +1,14 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState as CmEditorState } from "@codemirror/state";
 import { getSchema } from "@tiptap/core";
+import { history as pmHistory, undo as pmUndo } from "@tiptap/pm/history";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { EditorState, TextSelection } from "@tiptap/pm/state";
+import {
+  EditorState,
+  Plugin,
+  PluginKey,
+  TextSelection,
+} from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
 import { computeInsertedSpaceOffsets } from "@/components/md-editor/cjk-spacing-extension";
 import {
@@ -25,8 +31,10 @@ import {
   setTableColumnAlignCommand,
 } from "@/components/md-editor/markdown-table";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
-import { buildSourceCodeDecorations } from "@/components/source-code-decorations";
-import { formatSourceImageMarkdown } from "@/components/source-editor";
+import {
+  buildSourceCodeDecorations,
+  formatSourceImageMarkdown,
+} from "@/components/source-code-decorations";
 import {
   computeScrollRatio,
   EditorSessionCache,
@@ -554,6 +562,91 @@ describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
     cache.retainOnly(["/vault:b.md"]);
     expect(cache.getEditSnapshot("/vault:a.md")).toBeUndefined();
     expect(cache.getSourceSnapshot("/vault:a.md")).toBeUndefined();
+  });
+
+  it("rebinds cached ProseMirror EditorState within the same mounted instance and rebuilds against the live Schema across remounts", () => {
+    const historyPlugin = pmHistory();
+    const ephemeralKey = new PluginKey("ephemeralUiPlugin");
+    let firstMountAlive = true;
+
+    const firstUiPlugin = new Plugin({
+      key: ephemeralKey,
+      state: {
+        init: () => "instance-1",
+        apply: (_tr, val) => {
+          if (!firstMountAlive) {
+            throw new Error("stale destroyed UI plugin invoked after remount!");
+          }
+          return val;
+        },
+      },
+    });
+
+    const parsed = parseMarkdownDocument("# Hello\n");
+    let cachedState = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+      plugins: [historyPlugin, firstUiPlugin],
+    });
+    cachedState = cachedState.apply(
+      cachedState.tr.setSelection(TextSelection.create(cachedState.doc, 6)),
+    );
+    cachedState = cachedState.apply(cachedState.tr.insertText(" World"));
+    expect(cachedState.doc.textContent).toBe("Hello World");
+    expect(cachedState.selection.from).toBe(12);
+
+    // 1. Same-mount tab switch (ownerInstanceId matches): reconfigure preserves undo stack & selection.
+    let sameMountState = cachedState.reconfigure({
+      plugins: [historyPlugin, firstUiPlugin],
+    });
+    expect(sameMountState.doc.textContent).toBe("Hello World");
+    expect(
+      pmUndo(sameMountState, (tr) => {
+        sameMountState = sameMountState.apply(tr);
+      }),
+    ).toBe(true);
+    expect(sameMountState.doc.textContent).toBe("Hello");
+
+    // 2. Cross-mount restore (Edit -> Source -> Edit): Tiptap creates a brand-new Schema instance and brand-new Plugin instances.
+    firstMountAlive = false;
+    const remountSchema = getSchema(createHeadlessMarkdownExtensions());
+    expect(remountSchema).not.toBe(schema);
+
+    const secondUiPlugin = new Plugin({
+      key: ephemeralKey,
+      state: {
+        init: () => "instance-2",
+        apply: (_tr, val) => val,
+      },
+    });
+
+    // Materializing doc through `remountSchema.nodeFromJSON(cachedState.doc.toJSON())` guarantees schema identity and never invokes `firstUiPlugin`.
+    const remountDoc = remountSchema.nodeFromJSON(cachedState.doc.toJSON());
+    const clampedFrom = Math.min(
+      cachedState.selection.from,
+      remountDoc.content.size,
+    );
+    const clampedTo = Math.min(
+      cachedState.selection.to,
+      remountDoc.content.size,
+    );
+    let remountState = EditorState.create({
+      doc: remountDoc,
+      selection: TextSelection.between(
+        remountDoc.resolve(clampedFrom),
+        remountDoc.resolve(clampedTo),
+      ),
+      plugins: [pmHistory(), secondUiPlugin],
+    });
+    expect(remountState.doc.type.schema).toBe(remountSchema);
+    expect(remountState.doc.textContent).toBe("Hello World");
+    expect(remountState.selection.from).toBe(cachedState.selection.from);
+
+    // Subsequent typing on the remounted instance succeeds cleanly with zero cross-schema RangeError.
+    remountState = remountState.apply(
+      remountState.tr.insertText("!", remountState.selection.from),
+    );
+    expect(remountState.doc.textContent).toBe("Hello World!");
   });
 });
 
