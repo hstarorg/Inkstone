@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::{Emitter, Manager};
+#[cfg(target_os = "macos")]
+use tauri::Emitter;
+use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 pub const APP_QUIT_REQUESTED_EVENT: &str = "inkstone://quit-requested";
@@ -1487,39 +1489,44 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    app.run(|app_handle, event| match event {
-        #[cfg(target_os = "macos")]
-        tauri::RunEvent::Reopen {
-            has_visible_windows,
-            ..
-        } => {
-            if !has_visible_windows {
-                if let Some(window) = app_handle.get_webview_window("main") {
-                    let _ = window.unminimize();
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
-        }
-        #[cfg(target_os = "macos")]
-        tauri::RunEvent::ExitRequested { code, api, .. } => {
-            // Only intercept user-initiated macOS quits (Cmd+Q / Dock Quit / menu Quit, where `code` is `None`)
-            // so the frontend can flush pending saves, resolve external conflicts, and finalize backups first.
-            // Programmatic `app.exit(...)` or `app.restart()` calls carry `Some(code)` and pass straight through.
-            if code.is_none() {
-                let quit_guard = app_handle.state::<QuitGuardState>();
-                if !quit_guard.approved.load(Ordering::SeqCst) {
-                    api.prevent_exit();
-                    if !quit_guard.in_flight.swap(true, Ordering::SeqCst)
-                        && app_handle.emit(APP_QUIT_REQUESTED_EVENT, ()).is_err()
-                    {
-                        quit_guard.in_flight.store(false, Ordering::SeqCst);
-                        quit_guard.approved.store(true, Ordering::SeqCst);
-                        app_handle.exit(0);
+    app.run(|app_handle, event| {
+        #[cfg(not(target_os = "macos"))]
+        let _ = app_handle;
+
+        match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } => {
+                if !has_visible_windows {
+                    if let Some(window) = app_handle.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
                     }
                 }
             }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::ExitRequested { code, api, .. } => {
+                // Only intercept user-initiated macOS quits (Cmd+Q / Dock Quit / menu Quit, where `code` is `None`)
+                // so the frontend can flush pending saves, resolve external conflicts, and finalize backups first.
+                // Programmatic `app.exit(...)` or `app.restart()` calls carry `Some(code)` and pass straight through.
+                if code.is_none() {
+                    let quit_guard = app_handle.state::<QuitGuardState>();
+                    if !quit_guard.approved.load(Ordering::SeqCst) {
+                        api.prevent_exit();
+                        if !quit_guard.in_flight.swap(true, Ordering::SeqCst)
+                            && app_handle.emit(APP_QUIT_REQUESTED_EVENT, ()).is_err()
+                        {
+                            quit_guard.in_flight.store(false, Ordering::SeqCst);
+                            quit_guard.approved.store(true, Ordering::SeqCst);
+                            app_handle.exit(0);
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
-        _ => {}
     });
 }
