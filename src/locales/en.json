@@ -402,6 +402,10 @@
       "htmlComment": "HTML comment (preserved)",
       "rawMarkdown": "Raw Markdown / HTML",
       "editRaw": "Edit raw"
+    },
+    "table": {
+      "addRow": "Add row",
+      "addColumn": "Add column"
     }
   },
   "history": {

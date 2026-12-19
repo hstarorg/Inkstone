@@ -402,6 +402,10 @@
       "htmlComment": "HTML 注释（原样保留）",
       "rawMarkdown": "原始 Markdown / HTML",
       "editRaw": "编辑源码"
+    },
+    "table": {
+      "addRow": "添加行",
+      "addColumn": "添加列"
     }
   },
   "history": {

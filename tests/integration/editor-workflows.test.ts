@@ -34,9 +34,15 @@ import {
 } from "@/components/md-editor/markdown-code";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
 import {
+  appendTableColumnAtCommand,
+  appendTableRowAtCommand,
   getActiveTableColumnAlign,
   setTableColumnAlignCommand,
 } from "@/components/md-editor/markdown-table";
+import {
+  parseHtmlTableToInlineTable,
+  parseTsvToInlineTable,
+} from "@/components/md-editor/table-paste";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
 import {
   computeMatchReplacement,
@@ -1394,5 +1400,148 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       },
     });
     expect(strikeCm.doc.toString()).toBe("~~[done]()~~ item");
+  });
+
+  it("parses pasted HTML tables and TSV grids into strict inline* GFM tables with round-trip idempotency and preserves alignment on quick-add", () => {
+    // 1. HTML table paste (nested <p>, <br>, inline marks, text-align styles, colspan padding, missing <th> header).
+    const spreadsheetHtml = `
+      <meta charset="utf-8">
+      <table>
+        <colgroup><col width="120"><col width="90"><col width="140"></colgroup>
+        <tbody>
+          <tr>
+            <td><p><strong>Feature</strong></p></td>
+            <td style="text-align: center"><div>Status</div></td>
+            <td align="right"><p>Notes</p></td>
+          </tr>
+          <tr>
+            <td><p>Table</p><p>Paste</p></td>
+            <td style="text-align: center"><span style="font-weight: 700">Ready</span><br><em>v2</em></td>
+            <td><code>inline*</code> &amp; <a href="https://inkstone.app">Docs</a></td>
+          </tr>
+          <tr>
+            <td colspan="2">Merged summary</td>
+            <td><s>legacy</s></td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+
+    const htmlTableJson = parseHtmlTableToInlineTable(spreadsheetHtml);
+    expect(htmlTableJson).not.toBeNull();
+
+    const htmlDocJson = { type: "doc", content: [htmlTableJson!] };
+    const pmHtmlDoc = ProseMirrorNode.fromJSON(schema, htmlDocJson);
+    // `.check()` strictly enforces `inline*` on every `tableHeader` and `tableCell`.
+    expect(() => pmHtmlDoc.check()).not.toThrow();
+
+    const mdFromHtml = serializeMarkdownDocument({
+      doc: pmHtmlDoc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    const normalizeTableSpacing = (md: string) =>
+      md
+        .split("\n")
+        .map((line) => line.replace(/ +/g, " ").trim())
+        .join("\n");
+
+    const normalizedHtmlMd = normalizeTableSpacing(mdFromHtml);
+    expect(normalizedHtmlMd).toContain("| **Feature** | Status | Notes |");
+    expect(mdFromHtml).toMatch(/\|\s*-+\s*\|\s*:-+:\s*\|\s*-+:\s*\|/);
+    expect(normalizedHtmlMd).toContain(
+      "| Table Paste | **Ready** *v2* | `inline*` & [Docs](https://inkstone.app) |",
+    );
+    expect(normalizedHtmlMd).toContain("| Merged summary | | ~~legacy~~ |");
+
+    // Golden round-trip idempotency (`md1 === md2`).
+    const reparsedHtmlMd = parseMarkdownDocument(mdFromHtml);
+    const mdFromHtml2 = serializeMarkdownDocument({
+      doc: reparsedHtmlMd.doc,
+      rawFrontmatter: reparsedHtmlMd.rawFrontmatter,
+      lineEnding: reparsedHtmlMd.lineEnding,
+    });
+    expect(mdFromHtml2).toBe(mdFromHtml);
+
+    // Non-standalone HTML (prose + table) returns null so ProseMirror handles mixed HTML normally.
+    expect(
+      parseHtmlTableToInlineTable(
+        "<p>Intro paragraph</p><table><tr><td>A</td><td>B</td></tr></table>",
+      ),
+    ).toBeNull();
+
+    // 2. Excel / Numbers TSV paste (with quoted multiline cell, inline Markdown, uneven row lengths).
+    const tsvPayload = [
+      "Module\tLatency\tCommand",
+      '"Rust\nWatcher"\t12ms\t`cargo test`',
+      "Search\t4ms",
+      "",
+    ].join("\r\n");
+
+    const tsvTableJson = parseTsvToInlineTable(
+      tsvPayload,
+      flattenBlocksToInline,
+    );
+    expect(tsvTableJson).not.toBeNull();
+    const pmTsvDoc = ProseMirrorNode.fromJSON(schema, {
+      type: "doc",
+      content: [tsvTableJson!],
+    });
+    expect(() => pmTsvDoc.check()).not.toThrow();
+
+    const mdFromTsv = serializeMarkdownDocument({
+      doc: pmTsvDoc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    const normalizedTsvMd = normalizeTableSpacing(mdFromTsv);
+    expect(normalizedTsvMd).toContain("| Module | Latency | Command |");
+    expect(normalizedTsvMd).toContain("| Rust Watcher | 12ms | `cargo test` |");
+    expect(normalizedTsvMd).toContain("| Search | 4ms | |");
+
+    const reparsedTsvMd = parseMarkdownDocument(mdFromTsv);
+    expect(
+      serializeMarkdownDocument({
+        doc: reparsedTsvMd.doc,
+        rawFrontmatter: null,
+        lineEnding: "\n",
+      }),
+    ).toBe(mdFromTsv);
+
+    // Tab-indented code snippets must NOT be mistaken for TSV tables.
+    expect(
+      parseTsvToInlineTable(
+        "\tconst a = 1;\n\tconst b = 2;\n",
+        flattenBlocksToInline,
+      ),
+    ).toBeNull();
+
+    // 3. Quick-add row/column commands preserve header column alignment and place cursor inside the new cell.
+    let tableState = EditorState.create({
+      schema,
+      doc: pmHtmlDoc,
+    });
+    expect(
+      appendTableRowAtCommand(tableState, 0, (tr) => {
+        tableState = tableState.apply(tr);
+      }),
+    ).toBe(true);
+
+    const afterRowTable = tableState.doc.firstChild!;
+    expect(afterRowTable.childCount).toBe(4);
+    const appendedRow = afterRowTable.child(3);
+    expect(appendedRow.child(0).attrs.align).toBeNull();
+    expect(appendedRow.child(1).attrs.align).toBe("center");
+    expect(appendedRow.child(2).attrs.align).toBe("right");
+
+    expect(
+      appendTableColumnAtCommand(tableState, 0, (tr) => {
+        tableState = tableState.apply(tr);
+      }),
+    ).toBe(true);
+    const afterColTable = tableState.doc.firstChild!;
+    expect(afterColTable.child(0).childCount).toBe(4);
+    expect(afterColTable.child(0).child(3).type.name).toBe("tableHeader");
+    expect(afterColTable.child(3).child(3).type.name).toBe("tableCell");
   });
 });

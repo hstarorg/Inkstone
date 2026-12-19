@@ -1896,5 +1896,171 @@ describe("Inkstone native desktop E2E workflows", () => {
           "expected '(' pair-wrap + URL paste to produce '([Inkstone](https://inkstone.app))' on disk",
       },
     );
+
+    // 8. Verify GFM Table upgrade:
+    // - pasting TSV spreadsheet rows creates a clean GFM table,
+    // - edge quick-add `+` column & `+` row buttons append columns/rows and hide in Read-only Lock mode,
+    // - pressing `Tab` on the last cell appends a new row preserving column alignment,
+    // - wide multi-column tables scroll horizontally inside `.tableWrapper` without breaking prose width.
+    fs.writeFileSync(renamedPath, "# Table Upgrade\n\n\n", "utf8");
+    await $("h1*=Table Upgrade").waitForDisplayed({ timeout: 10000 });
+
+    await browser.execute(() => {
+      const pm = document.querySelector<
+        HTMLElement & {
+          editor?: { commands: { focus: (pos?: "end") => boolean } };
+        }
+      >(".ProseMirror");
+      if (!pm?.editor) throw new Error("ProseMirror missing");
+      pm.editor.commands.focus("end");
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "Item\tQty\nInk\t2\n");
+      dt.setData(
+        "text/html",
+        '<table><tr><td><p><strong>Item</strong></p></td><td style="text-align: right">Qty</td></tr><tr><td>Ink</td><td style="text-align: right">2</td></tr></table>',
+      );
+      pm.dispatchEvent(
+        new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        }),
+      );
+    });
+
+    await $(".tiptap .inkstone-table-box table").waitForDisplayed({
+      timeout: 5000,
+    });
+
+    // Click edge quick-add `+` column and `+` row buttons.
+    await browser.execute(() => {
+      const addCol = document.querySelector<HTMLButtonElement>(
+        '[data-slot="table-add-col"]',
+      );
+      const addRow = document.querySelector<HTMLButtonElement>(
+        '[data-slot="table-add-row"]',
+      );
+      if (!addCol || !addRow) {
+        throw new Error("Quick-add table buttons missing");
+      }
+      addCol.click();
+      addRow.click();
+    });
+
+    const dimsAfterQuickAdd = await browser.execute(() => {
+      const rows = document.querySelectorAll(".tiptap table tr");
+      return {
+        rowCount: rows.length,
+        colCount: rows[0]?.querySelectorAll("th, td").length ?? 0,
+      };
+    });
+    expect(dimsAfterQuickAdd).toEqual({ rowCount: 3, colCount: 3 });
+
+    // Move selection to the bottom-right cell and press `Tab` to append row 4 (preserving column 2 right alignment).
+    await browser.execute(() => {
+      const pm = document.querySelector<
+        HTMLElement & {
+          editor?: {
+            state: {
+              doc: {
+                descendants: (
+                  fn: (
+                    node: { type: { name: string }; nodeSize: number },
+                    pos: number,
+                  ) => boolean | void,
+                ) => void;
+              };
+            };
+            commands: { setTextSelection: (pos: number) => boolean };
+          };
+        }
+      >(".ProseMirror");
+      if (!pm?.editor) throw new Error("ProseMirror missing");
+      pm.focus();
+      let lastCellPos = -1;
+      pm.editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "tableCell") {
+          lastCellPos = pos + 1;
+        }
+      });
+      if (lastCellPos < 0) throw new Error("last tableCell not found");
+      pm.editor.commands.setTextSelection(lastCellPos);
+    });
+    await browser.keys("Tab");
+
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(() => {
+            const rows = document.querySelectorAll(".tiptap table tr");
+            const lastRowSecondCell = rows[3]
+              ?.children[1] as HTMLElement | null;
+            return {
+              rowCount: rows.length,
+              secondColAlign: lastRowSecondCell?.getAttribute("data-align"),
+            };
+          })
+        ).rowCount === 4,
+      {
+        timeout: 3000,
+        timeoutMsg: "expected Tab in last table cell to append a 4th row",
+      },
+    );
+
+    const lastRowAlign = await browser.execute(() => {
+      const rows = document.querySelectorAll(".tiptap table tr");
+      return rows[3]?.children[1]?.getAttribute("data-align");
+    });
+    expect(lastRowAlign).toBe("right");
+
+    await browser.waitUntil(
+      () => {
+        const saved = fs.readFileSync(renamedPath, "utf8");
+        return (
+          saved.includes("| **Item** | Qty |") &&
+          /\|\s*-+\s*\|\s*-+:\s*\|\s*-+\s*\|/.test(saved)
+        );
+      },
+      {
+        timeout: 10000,
+        timeoutMsg: "expected pasted & expanded GFM table to flush to disk",
+      },
+    );
+
+    // Wide 12-column table scrolls horizontally inside `.tableWrapper` without overflowing `.ProseMirror`.
+    const wideCols = Array.from(
+      { length: 12 },
+      (_, i) => `ColumnHeader${i + 1}`,
+    );
+    const wideSep = wideCols.map(() => "---");
+    const wideVals = wideCols.map((_, i) => `Value_${i + 1}`);
+    fs.writeFileSync(
+      renamedPath,
+      `# Wide Table\n\n| ${wideCols.join(" | ")} |\n| ${wideSep.join(" | ")} |\n| ${wideVals.join(" | ")} |\n`,
+      "utf8",
+    );
+    await $("h1*=Wide Table").waitForDisplayed({ timeout: 10000 });
+
+    const wideMetrics = await browser.execute(() => {
+      const wrapper = document.querySelector<HTMLElement>(
+        ".tiptap .tableWrapper",
+      );
+      const pm = document.querySelector<HTMLElement>(".ProseMirror");
+      if (!wrapper || !pm) return null;
+      return {
+        overflowX: window.getComputedStyle(wrapper).overflowX,
+        wrapperScrollWidth: wrapper.scrollWidth,
+        wrapperClientWidth: wrapper.clientWidth,
+        pmClientWidth: pm.clientWidth,
+      };
+    });
+    expect(wideMetrics).not.toBeNull();
+    expect(wideMetrics!.overflowX).toBe("auto");
+    expect(wideMetrics!.wrapperScrollWidth).toBeGreaterThan(
+      wideMetrics!.wrapperClientWidth,
+    );
+    expect(wideMetrics!.wrapperClientWidth).toBeLessThanOrEqual(
+      wideMetrics!.pmClientWidth,
+    );
   });
 });

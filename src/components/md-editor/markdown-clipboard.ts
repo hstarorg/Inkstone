@@ -4,6 +4,10 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { parseMarkdownBody, serializeMarkdownBody } from "@/lib/markdown";
 import { parseStandalonePasteUrl } from "./smart-input";
+import {
+  parseHtmlTableToInlineTable,
+  parseTsvToInlineTable,
+} from "./table-paste";
 
 const MARKDOWN_PATTERNS = [
   /^#{1,6}[ \t]/m,
@@ -254,20 +258,53 @@ export const MarkdownClipboard = Extension.create({
               }
             }
 
-            if (clipboard.getData("text/html")) return false;
-            if (!text || !looksLikeMarkdown(text)) return false;
+            const inTableCell =
+              editor.isActive("tableCell") || editor.isActive("tableHeader");
+            const html = clipboard.getData("text/html");
+
+            if (!inTableCell) {
+              const pastedTable =
+                (html ? parseHtmlTableToInlineTable(html) : null) ??
+                (text
+                  ? parseTsvToInlineTable(text, flattenBlocksToInline)
+                  : null);
+              if (pastedTable) {
+                event.preventDefault();
+                editor.commands.insertContent(pastedTable);
+                return true;
+              }
+            }
+
+            if (html) return false;
+            if (!text) return false;
+
+            if (inTableCell && (text.includes("\n") || text.includes("\t"))) {
+              const flattened = text
+                .replace(/[\r\n\t]+/g, " ")
+                .replace(/ {2,}/g, " ")
+                .trim();
+              if (!looksLikeMarkdown(flattened)) {
+                if (!flattened) return true;
+                event.preventDefault();
+                editor.commands.insertContent({
+                  type: "text",
+                  text: flattened,
+                });
+                return true;
+              }
+            }
+
+            if (!looksLikeMarkdown(text)) return false;
 
             try {
               const doc = parseMarkdownBody(text);
               const content = doc.content;
               if (!content || content.length === 0) return false;
 
-              if (
-                editor.isActive("tableCell") ||
-                editor.isActive("tableHeader")
-              ) {
+              if (inTableCell) {
                 const inline = flattenBlocksToInline(content);
                 if (inline.length === 0) return false;
+                event.preventDefault();
                 editor.commands.insertContent(inline);
                 return true;
               }
