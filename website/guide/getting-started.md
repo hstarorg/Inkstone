@@ -1,30 +1,30 @@
-# Getting Started
+# 快速开始
 
-Inkstone treats ordinary folders and plain `.md` files on your computer as the single source of truth. There is no proprietary database, account login, or migration step required.
+砚台（Inkstone）将电脑上的普通文件夹与纯 Markdown（`.md`）文件作为唯一数据源——无需注册账号、无需导入私有数据库，也没有任何格式锁定。
 
-## 1. Open Any Folder
+## 1. 直接打开任意目录
 
-Launch Inkstone and select any folder containing Markdown files — such as a personal notes folder, a project documentation directory, or an AI agent workspace.
+启动 Inkstone，选择任意包含 `.md` 文档的文件夹（例如个人笔记库、项目文档目录或 AI Agent 工作区）即可开始读写。
 
-- **Zero Vault Pollution**: `git status` stays completely clean. Preferences, history snapshots, and backups live strictly in your OS application directories.
-- **OS Trash Integration**: Deleting a note or folder moves it to your operating system Trash / Recycle Bin.
+- **零目录污染**：打开或浏览文档绝不改写原文件，也不生成任何隐藏目录；应用配置、历史快照与备份包全部隔离在操作系统应用数据目录中。
+- **系统级回收站**：删除笔记或文件夹统一移入操作系统废纸篓 / 回收站，安全且不污染 Git。
 
-## 2. Write, Read & Switch Views
+## 2. 双视图与只读锁定
 
-Inkstone provides two core views paired with an instant read-only lock:
+Inkstone 收敛为最纯粹的双视图与轻量只读锁设计：
 
-- **Edit View (WYSIWYG)**: Clean live typography with `/` slash commands, bubble formatting toolbar, typewriter focus mode, smart CJK spacing, and in-note find & replace (`Cmd/Ctrl + F`).
-- **Source View**: Raw Markdown editing powered by CodeMirror 6 with line numbers, fenced code block cards, and exact CRLF/LF preservation.
-- **Read-Only Lock**: Lock any note in place with zero layout shift to prevent accidental edits, click links directly, and inspect images in a lightbox.
+- **编辑视图（Edit）**：Typora 风格的所见即所得体验，支持 `/` 斜杠菜单（含中文与拼音检索）、气泡工具栏、聚焦打字机模式、中英文自动空格与页内查找替换（`Cmd/Ctrl + F`）。
+- **源码视图（Source）**：基于 CodeMirror 6 的原始 Markdown 编辑器，保留原文件 CRLF/LF 行尾并支持代码块卡片高亮。
+- **只读锁定（Lock）**：零排版位移一键锁定当前笔记，拦截误触输入，同时开启单击跳转链接与图片点击灯箱放大预览。
 
-## 3. Essential Shortcuts
+## 3. 常用快捷键
 
-| Shortcut       | Action                                         |
-| -------------- | ---------------------------------------------- |
-| `Cmd/Ctrl + K` | Quick file switcher & instant full-text search |
-| `Cmd/Ctrl + F` | Find and replace in current note               |
-| `Cmd/Ctrl + N` | Create a new Markdown note                     |
-| `Cmd/Ctrl + T` | Open a new tab                                 |
-| `Cmd/Ctrl + W` | Close active tab                               |
-| `Cmd/Ctrl + S` | Flush pending changes to disk immediately      |
-| `Cmd/Ctrl + ,` | Open Preferences                               |
+| 快捷键         | 功能说明                               |
+| -------------- | -------------------------------------- |
+| `Cmd/Ctrl + K` | 按文件名快速跳转与毫秒级中英文全文搜索 |
+| `Cmd/Ctrl + F` | 当前文档内查找与替换                   |
+| `Cmd/Ctrl + N` | 新建 Markdown 笔记                     |
+| `Cmd/Ctrl + T` | 新建空白标签页                         |
+| `Cmd/Ctrl + W` | 关闭当前标签页                         |
+| `Cmd/Ctrl + S` | 立即将当前修改刷入磁盘                 |
+| `Cmd/Ctrl + ,` | 打开偏好设置                           |

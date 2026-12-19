@@ -1,86 +1,86 @@
-# Why Inkstone & Editor Craft
+# 为什么选择砚台 · 编辑器工艺详解
 
-Inkstone is built on a simple conviction: **in the AI and Git era, plain `.md` files in real folders are the most durable knowledge medium ever created** — provided your editor treats them with surgical respect.
+砚台（Inkstone）建立在一个清晰的信念之上：**在 AI 与 Git 普及的时代，操作系统里的真实目录与纯文本 `.md` 文档，是人类与 AI 协同最持久、最自由的知识载体**——前提是你的编辑器对源文件怀有手术刀级的敬畏。
 
-Below is a look at the engineering decisions that set Inkstone apart from typical WYSIWYG wrappers and heavy note-taking suites.
+以下为你拆解 Inkstone 在编辑器底层与架构边界上所做的核心工艺。
 
 ---
 
-## 1. Block-Level Minimal Git Diffs (LCS Preservation)
+## 1. 块级最小 Git Diff（LCS 原样保留算法）
 
-### The Problem with Typical WYSIWYG Markdown Editors
+### 传统所见即所得编辑器的通病
 
-Most rich-text Markdown editors parse an entire `.md` document into an internal tree and serialize the entire tree back on save. Fixing a single typo on line 40 often produces a 200-line `git diff` because the serializer normalized `* item` to `- item`, collapsed extra blank lines, or re-indented untouched tables.
+绝大多数富文本或所见即所得 Markdown 编辑器在保存时，会将整篇文档解析为内部语法树再**全量重新序列化**。你明明只改了第 40 行的一个错别字，`git diff` 却出现几百行变更——原本手写的 `* 列表` 全被改成了 `- 列表`，多余的分隔空行被吞掉，未修改的表格和转义符被重新排版。
 
-### How Inkstone Solves It
+### 砚台的解法
 
-Inkstone owns a custom **`remark` (`mdast`) ↔ `ProseMirror Doc`** bidirectional converter with **Longest Common Subsequence (LCS) block preservation**:
+Inkstone 放弃了黑盒落盘插件，自研了 **`remark` (`mdast`) ↔ `ProseMirror Doc`** 双向转换层，并引入基于 **最长公共子序列（LCS）的块级原样保留机制**：
 
-1. On load, Inkstone records the exact byte slice, leading/trailing whitespace, and inter-block separators of every top-level Markdown block.
-2. On save, untouched blocks — even if you dragged and reordered paragraphs above them — are emitted **using their original raw text slices**, while original `CRLF` or `LF` line endings are preserved.
-3. Only the specific block you actually edited is re-serialized.
+1. **读取切片记录**：加载文档时，精确记录每个顶层 Markdown 块的原始字节切片、首尾空白与块间分隔符。
+2. **未触碰块原字节拼回**：写盘时，所有未被你修改的顶层块（哪怕你通过拖拽手柄调整了段落顺序）直接采用**原始字节切片**输出，并严格保留该文件原有的 `CRLF` 或 `LF` 行尾风格。
+3. **仅重序列化变更块**：只有真正发生编辑的那一个段落才重新生成标准 Markdown。
 
 ```diff
   ---
-  title: Architecture Notes
-  # Hand-written YAML comments stay untouched!
+  title: 架构设计笔记
+  # 手写的 YAML 注释与字段顺序 100% 原样保留
   tags: [rust, markdown]
   ---
 
-  * Existing list using asterisks stays with asterisks
-  * Untouched spacing and formatting remain byte-identical
+  * 原有使用星号的无序列表保持星号不变
+  * 未触碰段落的空行间距与缩进原字节不动
 
-- Old paragraph before your edit.
-+ Updated paragraph with surgical precision.
+- 修改前的那一行旧文字。
++ 仅这一处发生编辑，产生手术刀般干净的 Git Diff。
 ```
 
-Furthermore, **Dirty-Only Write** guarantees that opening, reading, scrolling, or switching tabs never touches disk — `git status` remains 100% clean until you make an intentional edit.
+同时配合 **严格脏写（Dirty-Only Write）**：打开文档、滚动阅读、切换标签页或锁定浏览绝不触发写盘，确保 `git status` 永远一尘不染。
 
 ---
 
-## 2. Four Iron Laws of Markdown First-Class Citizenship
+## 2. Markdown 一等公民的 4 条工程铁律
 
-Every feature in Inkstone's Tiptap v3 editor is governed by four non-negotiable engineering invariants:
+Inkstone 基于 Tiptap v3 构建交互层，但在底层设立了 4 条不可逾越的红线：
 
-1. **Schema Locked to Pure Markdown**: Only nodes and marks cleanly expressible in CommonMark + GFM exist in the schema. Table cells are strictly constrained to single-line inline content (`inline*`) so tables can never be corrupted into unserializable multi-block HTML, and non-Markdown rich-text bloat (font colors, arbitrary alignments, multi-column layouts) is banned at the schema level.
-2. **Strict YAML Frontmatter Isolation**: Frontmatter is split out before body parsing, rendered as a clean collapsible properties bar, and spliced back byte-for-byte when untouched.
-3. **Zero Silent Data Loss**: Unrecognized Markdown extensions, inline HTML, and `<!-- HTML comments -->` are captured in dedicated `RawBlock` / `RawInline` preservation nodes — visible and editable when needed, hidden cleanly in Read-Only mode, and never silently stripped.
-4. **CI Golden Corpus Idempotency**: Every build runs 26+ complex real-world `.md` documents through round-trip assertions enforcing strict idempotency:
+1. **Schema 严格锁死在纯 Markdown 边界内**：剔除字体颜色、背景色板、段落对齐、多栏排版等 Markdown 无法干净表达的富文本冗余属性；将表格单元格严格限制为 `content: 'inline*'`（单行内联内容，回车自动跳至下一格，`Shift+Enter` 转为安全 `<br>`），从根源杜绝粘贴多段落把 GFM 表格破坏成乱码。
+2. **YAML Frontmatter 原字节隔离**：读取时将顶部 Frontmatter 与正文彻底拆离，在正文上方渲染为清爽的可折叠属性栏；未修改 Frontmatter 时原字节拼回文件头部。
+3. **未知语法与 HTML 注释零丢失**：外部工具或 AI 写入的 `<!-- HTML 注释 -->`、`<details>` 等扩展块由专用的 `RawBlock` / `RawInline` 保真节点承载（编辑态可双击查看源码，只读态自动隐藏纯注释），**绝不静默丢弃任何字节**。
+4. **CI 黄金样本集 100% 往返幂等门禁**：内置 26+ 篇覆盖复杂嵌套列表、表格管道符、代码块套反引号、GitHub Alerts、中英混排的黄金样本，每次构建强制断言：
    ```ts
    serialize(parse(serialize(parse(raw)))) === serialize(parse(raw));
    ```
 
 ---
 
-## 3. Dual-Engine Session Cache & Zero-Shift Read-Only Lock
+## 3. 双引擎会话缓存与零位移只读锁
 
-Instead of splitting the screen into cramped left/right panes, Inkstone unifies **Edit View (Tiptap WYSIWYG)**, **Source View (CodeMirror 6)**, and **Read-Only Lock**:
+Inkstone 没有采用占用一半屏幕的“左源码、右预览”老旧分栏，而是通过内存级会话缓存将 **编辑视图（Edit）**、**源码视图（Source）** 与 **只读锁定（Lock）** 融为一体：
 
-- **Per-Tab State Retention**: `EditorSessionCache` retains live ProseMirror and CodeMirror `EditorState` snapshots per open tab (strictly bounded to open tabs and evicted on close). Switching tabs preserves your cursor selection, scroll offset, and independent Undo/Redo stack.
-- **Cross-View Proportional Scroll Sync**: Switching from Edit to Source (or back) maps your live scroll ratio so you land at the exact same passage.
-- **Fenced Code Cards in Source Mode**: Even in raw Markdown mode, CodeMirror decorations render fenced code blocks as subtle bordered cards with syntax highlighting and custom-drawn cursors (avoiding macOS WebKit's oversized CJK caret bug).
-- **Zero-Jitter Read-Only Lock**: Locking a note toggles editability in place without remounting the DOM — zero pixel jump, instant protection against stray keystrokes, one-click link opening, and full-screen image lightbox preview.
-
----
-
-## 4. Tactile Polish for CJK & Technical Writers
-
-Small daily frictions compound over thousands of words. Inkstone polishes the details generic editors overlook:
-
-- **IME-Safe CJK Auto-Spacing**: Waits for `compositionend` (safe for Chinese/Japanese Pinyin & Kana input), computes exact single-space insertion offsets so **the cursor never jumps to the end of the paragraph**, and automatically skips inline `code` and `link` marks.
-- **Bilingual & Pinyin Slash Menu**: Press `/` and filter blocks in English, Chinese, or Pinyin shorthand (e.g., `/table`, `/biaoge`, `/bg` for tables; `/callout`, `/tishi` for GitHub Alerts `> [!NOTE]`).
-- **Composable Inline Code Marks**: Custom `MarkdownCode` mark configured with `excludes: ""` so real-world technical constructs like ``[`code`](https://...)`` and ``**`bold code`**`` survive schema validation intact.
-- **Thoughtful Code Blocks**: On-demand lazy grammar loading for instant startup, multi-line `Tab` / `Shift-Tab` indentation, collapsible headers with line counts, and **two-stage `Cmd/Ctrl + A`** (first press selects only inside the active code block; second press selects the document).
-- **Physics-Damped Typewriter Focus**: Smooth `requestAnimationFrame` exponential glide keeps the active line centered at 40% viewport height while typing, and yields immediately the moment you touch the mouse wheel or pointer.
+- **跨标签页 `EditorState` 驻留**：`EditorSessionCache` 在单编辑器实例上按打开的标签页缓存独立的 ProseMirror 与 CodeMirror 6 状态（关闭标签立即回收内存）。在多个文档间来回切换时，光标选区、滚动像素偏移与各自的 Undo/Redo 撤销历史完整保留。
+- **跨视图阅读进度同步**：从所见即所得切到源码视图（或切回）时，自动按实时滚动比例映射位置，无需重新翻找刚才看到哪一行。
+- **源码模式代码块卡片与自绘光标**：即便在 CodeMirror 6 纯文本源码模式下，围栏代码块也会渲染为带圆角边框与独立底色的代码卡片；同时采用自绘光标层，彻底解决 macOS WKWebView 原生控件下中文光标异常粗大的顽疾。
+- **零排版抖动的只读锁定**：点击顶部锁图标即可原地冻结编辑态（零 DOM 重挂载、零像素跳动），防误触改字的同时，自动激活**单击跳转内外部链接**与**点击图片全屏灯箱放大**。
 
 ---
 
-## 5. Zero-Intrusion AI Collaboration & Local Time Machine
+## 4. 专为中文输入法（CJK）与技术写作打磨的细节
 
-Inkstone does not bundle an opinionated LLM sidebar; instead, it makes your Markdown folder the safest place for external AI agents (Claude Code, Cursor, Codex, scripts) to work alongside you:
+真正决定一款编辑器“好不好写”的，往往是高频肌肉记忆下的微小细节：
 
-- **Zero Vault Pollution**: All preferences (`app_config_dir`), history snapshots (`app_data_dir/history`), and `.zip` backups (`app_data_dir/backups`) live outside your vault. Even deletions go straight to your **OS Trash / Recycle Bin**.
-- **Pre-Reload AI Safety Snapshots**: A native Rust watcher (`notify`) monitors your vault. When an external AI agent rewrites a file on disk:
-  - If your tab has **no unsaved edits**, Inkstone automatically snapshots the previous version into local history and hot-reloads the new content seamlessly.
-  - If your tab has **unsaved edits**, Inkstone blocks silent overwrites and presents a clear conflict resolution banner.
-- **Word-Level Diffs & 3-Tier Rename Tracking**: Powered by pure Rust (`similar`, zero Git or SQLite dependency), you can inspect inline red/green word-level diffs, roll back with one click, recover deleted notes, and retain history even when files or the entire vault folder are renamed externally (tracked via OS directory `inode` / NTFS `FileID` and SHA-256 content fingerprints).
+- **IME 合成安全的中英文自动空格**：深度适配中文拼音等输入法合成周期（`compositionend`），通过精确计算单空格插入偏移量，**彻底消除自动加空格导致光标跳到段尾的常见 Bug**，并自动跳过行内代码与链接文本。
+- **支持中文与拼音的 `/` 斜杠菜单**：输入 `/` 即可用英文、中文或拼音首字母秒插块结构（如输入 `/biaoge` 或 `/bg` 插入表格，`/daiban` 插入任务清单，`/tishi` 插入 GitHub 风格 `> [!NOTE]` 提示块并支持点击图标循环切换 5 种状态）。
+- **允许嵌套的行内代码标记**：重写 `MarkdownCode` 扩展（`excludes: ""`），完美支持技术文档中常见的 ``[`code`](url)`` 带链接代码与 ``**`加粗代码`**``，不会像默认富文本Schema那样吞掉格式。
+- **懂程序员的代码块手感**：语法高亮库按需懒加载保证首屏瞬开；支持代码块折叠与行数提示、多行选中 `Tab` / `Shift-Tab` 缩进，以及**两段式 `Cmd/Ctrl + A`**（第一次按键仅全选当前代码块内容，再按一次才全选全文）。
+- **物理阻尼打字机聚焦模式**：开启聚焦模式后，除当前段落外柔和淡化，并通过 `requestAnimationFrame` 指数衰减动画将光标平滑锚定在视口黄金高度；一旦检测到鼠标滚轮或点击，动画在 0 毫秒内即刻让出控制权。
+
+---
+
+## 5. 零侵入 AI 协作安全网与本地时光机
+
+Inkstone 明确不做内置 AI 聊天侧栏，而是把所有精力放在**让你放心地把同一个本地目录同时交给人类、Git 与外部 AI Agent（如 Claude Code、Cursor、Codex）**：
+
+- **100% 目录零污染**：应用配置、本地历史快照与整库备份包全部存放在操作系统标准应用目录中，删除文件直接进**操作系统废纸篓 / 回收站**。你的知识库里永远只有你自己的 `.md` 和 `assets/` 图片。
+- **外部 AI 改盘前自动留档保护**：Rust 后端通过 `notify` 实时监听磁盘变动：
+  - 若当前笔记**无未保存修改**，外部 AI 改写文件后，Inkstone 会在热重载前**自动将旧版本存入本地历史**，随后静默刷新画面。
+  - 若当前笔记**有未保存草稿**，立即触发冲突保护横幅，由你决定保留当前编辑还是加载磁盘新版，绝不静默覆盖。
+- **零 Git 依赖的词级 Diff 与三层抗改名追踪**：哪怕在没有初始化 Git 的普通文件夹里，纯 Rust `similar` 引擎也能随时展示任意历史快照与当前文档的**红绿行内词级 Diff** 并一键原子回滚；依靠操作系统目录唯一 ID（`inode` / NTFS `FileID`）与内容 SHA-256 指纹，即使你在外部 Finder 改名了文件、搬移了整个知识库文件夹，甚至误删了笔记，历史记录依然能自动认亲或全局检索找回。
