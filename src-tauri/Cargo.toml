@@ -29,6 +29,7 @@ notify-debouncer-mini = "0.5"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 similar = { version = "3", features = ["inline", "unicode"] }
 file-id = "0.2"
+image = { version = "0.25", default-features = false, features = ["png", "tiff"] }
 tauri-plugin-wdio-webdriver = { version = "1.5", optional = true }
 tauri-plugin-process = "2"
 
@@ -47,6 +48,10 @@ strip = true
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
+arboard = "3.7"
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios", target_os = "emscripten"))))'.dependencies]
+arboard = { version = "3.7", features = ["wayland-data-control"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

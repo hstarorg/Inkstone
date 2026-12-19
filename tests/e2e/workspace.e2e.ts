@@ -268,6 +268,49 @@ describe("Inkstone native desktop E2E workflows", () => {
             ?.getAttribute("contenteditable"),
         )) === "true",
     );
+
+    // Paste a screenshot-style clipboard image (populated via DataTransfer.items -> asset_save)
+    // and verify it saves into `assets/<sha256_16>.png` and renders + persists relative Markdown.
+    await browser.execute(() => {
+      const pm = document.querySelector<HTMLElement>(".ProseMirror");
+      if (!pm) throw new Error("ProseMirror root missing");
+      pm.focus();
+      const onePxPng = new Uint8Array([
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0,
+        1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 10, 73, 68, 65,
+        84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73,
+        69, 78, 68, 174, 66, 96, 130,
+      ]);
+      const dt = new DataTransfer();
+      dt.items.add(
+        new File([onePxPng], "screenshot.png", { type: "image/png" }),
+      );
+      const pasteEvent = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt,
+      });
+      pm.dispatchEvent(pasteEvent);
+    });
+
+    await browser.waitUntil(
+      () =>
+        /!\[\]\(assets\/[0-9a-f]{16}\.png\)/.test(
+          fs.readFileSync(newFileOnDisk, "utf8"),
+        ),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected pasted image to save to assets/<hash>.png and flush relative Markdown to disk",
+      },
+    );
+    const assetsDir = path.join(vaultDir, "assets");
+    expect(fs.existsSync(assetsDir)).toBe(true);
+    expect(
+      fs
+        .readdirSync(assetsDir)
+        .some((name) => /^[0-9a-f]{16}\.png$/.test(name)),
+    ).toBe(true);
   });
 
   it("searches full-text via Rust in-memory index, switches paper-and-ink themes, and live-reloads external disk edits", async () => {
@@ -1445,6 +1488,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(vaultEntriesAfterAll).toEqual([
       ".git",
       "README.md",
+      "assets",
       "daily-journal.md",
       "specs",
     ]);

@@ -42,6 +42,11 @@ import {
 } from "@/features/editor-pane/editor-session-cache";
 import { applyCjkSpacingToDoc, spaceCjkLatin } from "@/lib/cjk-spacing";
 import {
+  extractImageFilesFromDataTransfer,
+  inferImageExtension,
+  shouldAttemptNativeClipboardImagePaste,
+} from "@/lib/clipboard-images";
+import {
   parseMarkdownBody,
   parseMarkdownDocument,
   serializeMarkdownDocument,
@@ -891,6 +896,104 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       ]),
     ).toBe(
       "![](../assets/a1b2c3d4e5f60718.png)\n![](../assets/1122334455667788.webp)",
+    );
+  });
+
+  it("extracts clipboard images across items-only screenshots, empty-MIME copied files, standalone HTML data URLs, and native OS fallback gates", async () => {
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const screenshotFile = new File([pngBytes], "image.png", {
+      type: "image/png",
+      lastModified: 100,
+    });
+
+    // 1. Screenshot in WKWebView / WebView2: `files` is empty, image lives only in `items`.
+    const itemsOnlyTransfer = {
+      files: [] as unknown as FileList,
+      items: [
+        {
+          kind: "file",
+          type: "image/png",
+          getAsFile: () => screenshotFile,
+        },
+      ] as unknown as DataTransferItemList,
+      getData: () => "",
+    };
+    const fromItems = extractImageFilesFromDataTransfer(itemsOnlyTransfer);
+    expect(fromItems).toHaveLength(1);
+    expect(inferImageExtension(fromItems[0])).toBe("png");
+
+    // 2. Finder / Explorer / Nautilus file copy where WebView sets empty `file.type` or `image/tiff` and places the same file in both `items` and `files`.
+    const untypedWebp = new File([pngBytes], "diagram.WEBP", {
+      type: "",
+      lastModified: 200,
+    });
+    const tiffCapture = new File([pngBytes], "paste.tiff", {
+      type: "image/tiff",
+      lastModified: 201,
+    });
+    const duplicatedTransfer = {
+      files: [untypedWebp, tiffCapture] as unknown as FileList,
+      items: [
+        { kind: "file", type: "", getAsFile: () => untypedWebp },
+        { kind: "file", type: "image/tiff", getAsFile: () => tiffCapture },
+      ] as unknown as DataTransferItemList,
+      getData: () => "",
+    };
+    const deduped = extractImageFilesFromDataTransfer(duplicatedTransfer);
+    expect(deduped).toHaveLength(2);
+    expect(inferImageExtension(deduped[0])).toBe("webp");
+    expect(inferImageExtension(deduped[1])).toBe("tiff");
+
+    // 3. Standalone `<img src="data:image/png;base64,...">` HTML clipboard without `files`/`items`.
+    const b64 = btoa(String.fromCharCode(...pngBytes));
+    const htmlDataTransfer = {
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      getData: (type: string) =>
+        type === "text/html"
+          ? `<html><body><img src="data:image/png;base64,${b64}" /></body></html>`
+          : "",
+    };
+    const fromHtml = extractImageFilesFromDataTransfer(htmlDataTransfer);
+    expect(fromHtml).toHaveLength(1);
+    expect(inferImageExtension(fromHtml[0])).toBe("png");
+    expect(new Uint8Array(await fromHtml[0].arrayBuffer())).toEqual(pngBytes);
+
+    // Rich HTML containing prose text must NOT be hijacked as a standalone image paste.
+    const mixedHtmlTransfer = {
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      getData: (type: string) =>
+        type === "text/html"
+          ? `<p>Hello world <img src="data:image/png;base64,${b64}" /></p>`
+          : type === "text/plain"
+            ? "Hello world"
+            : "",
+    };
+    expect(extractImageFilesFromDataTransfer(mixedHtmlTransfer)).toHaveLength(
+      0,
+    );
+    expect(shouldAttemptNativeClipboardImagePaste(mixedHtmlTransfer)).toBe(
+      false,
+    );
+
+    // 4. Empty WebView DataTransfer (e.g. Finder / Explorer / Linux file manager copied image file) triggers native Rust clipboard fallback, while plain text paste never does.
+    const emptyWebTransfer = {
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      types: [],
+      getData: () => "",
+    };
+    expect(shouldAttemptNativeClipboardImagePaste(emptyWebTransfer)).toBe(true);
+
+    const plainTextTransfer = {
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      types: ["text/plain"],
+      getData: (type: string) => (type === "text/plain" ? "just text" : ""),
+    };
+    expect(shouldAttemptNativeClipboardImagePaste(plainTextTransfer)).toBe(
+      false,
     );
   });
 });

@@ -41,7 +41,10 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import type { UploadImage } from "@/components/md-editor/asset-image";
+import type {
+  PasteNativeClipboardImages,
+  UploadImage,
+} from "@/components/md-editor/asset-image";
 import {
   buildSourceCodeDecorations,
   formatSourceImageMarkdown,
@@ -51,6 +54,10 @@ import {
   resolveScrollTopFromRatio,
   type EditorSessionCache,
 } from "@/features/editor-pane/editor-session-cache";
+import {
+  extractImageFilesFromDataTransfer,
+  shouldAttemptNativeClipboardImagePaste,
+} from "@/lib/clipboard-images";
 import type { LineEnding } from "@/lib/markdown";
 
 const externalSync = Annotation.define<boolean>();
@@ -319,6 +326,7 @@ export function SourceEditor({
   typographyKey,
   editable = true,
   uploadImage,
+  pasteNativeClipboardImages,
   sessionCache,
   pendingHighlight,
   onConsumeHighlight,
@@ -330,6 +338,7 @@ export function SourceEditor({
   typographyKey?: string;
   editable?: boolean;
   uploadImage?: UploadImage;
+  pasteNativeClipboardImages?: PasteNativeClipboardImages;
   sessionCache?: EditorSessionCache<unknown, EditorState>;
   pendingHighlight?: { term: string; seq: number } | null;
   onConsumeHighlight?: (seq: number) => void;
@@ -341,6 +350,7 @@ export function SourceEditor({
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const uploadImageRef = useRef(uploadImage);
+  const pasteNativeClipboardRef = useRef(pasteNativeClipboardImages);
   const docKeyRef = useRef(docKey);
   const lastDocKeyRef = useRef(docKey);
   const valueRef = useRef(value);
@@ -355,53 +365,69 @@ export function SourceEditor({
     valueRef.current = value;
     editableRef.current = editable;
     uploadImageRef.current = uploadImage;
+    pasteNativeClipboardRef.current = pasteNativeClipboardImages;
     sessionCacheRef.current = sessionCache;
     onChangeRef.current = onChange;
-  }, [docKey, editable, onChange, sessionCache, uploadImage, value]);
+  }, [
+    docKey,
+    editable,
+    onChange,
+    pasteNativeClipboardImages,
+    sessionCache,
+    uploadImage,
+    value,
+  ]);
 
   useEffect(() => {
     lineEndingRef.current =
       lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n");
   }, [lineEnding, value]);
 
+  const insertSourceImagePaths = (
+    view: EditorView,
+    targetKey: string,
+    uploadedPaths: string[],
+    dropPos?: number | null,
+  ) => {
+    if (
+      viewRef.current !== view ||
+      !editableRef.current ||
+      docKeyRef.current !== targetKey ||
+      uploadedPaths.length === 0
+    ) {
+      return;
+    }
+    const snippet = formatSourceImageMarkdown(uploadedPaths);
+    if (typeof dropPos === "number") {
+      const clamped = Math.max(0, Math.min(dropPos, view.state.doc.length));
+      view.dispatch({
+        changes: { from: clamped, to: clamped, insert: snippet },
+        selection: { anchor: clamped + snippet.length },
+      });
+    } else {
+      const sel = view.state.selection.main;
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: snippet },
+        selection: { anchor: sel.from + snippet.length },
+      });
+    }
+    view.focus();
+  };
+
   const handleSourceImageFiles = (
     view: EditorView,
-    files: FileList | null | undefined,
+    images: File[],
     dropPos?: number | null,
   ): boolean => {
     const activeUpload = uploadImageRef.current;
-    if (!editableRef.current || !activeUpload) return false;
-    const images = Array.from(files ?? []).filter((f) =>
-      f.type.startsWith("image/"),
-    );
-    if (images.length === 0) return false;
+    if (!editableRef.current || !activeUpload || images.length === 0) {
+      return false;
+    }
 
     const targetKey = docKeyRef.current;
     void Promise.all(images.map((file) => activeUpload(file)))
       .then((uploadedPaths) => {
-        if (
-          viewRef.current !== view ||
-          !editableRef.current ||
-          docKeyRef.current !== targetKey ||
-          uploadedPaths.length === 0
-        ) {
-          return;
-        }
-        const snippet = formatSourceImageMarkdown(uploadedPaths);
-        if (typeof dropPos === "number") {
-          const clamped = Math.max(0, Math.min(dropPos, view.state.doc.length));
-          view.dispatch({
-            changes: { from: clamped, to: clamped, insert: snippet },
-            selection: { anchor: clamped + snippet.length },
-          });
-        } else {
-          const sel = view.state.selection.main;
-          view.dispatch({
-            changes: { from: sel.from, to: sel.to, insert: snippet },
-            selection: { anchor: sel.from + snippet.length },
-          });
-        }
-        view.focus();
+        insertSourceImagePaths(view, targetKey, uploadedPaths, dropPos);
       })
       .catch((err) => {
         console.error(
@@ -454,25 +480,49 @@ export function SourceEditor({
         inkstoneSourceTheme,
         EditorView.domEventHandlers({
           paste(event, view) {
-            const handled = handleSourceImageFiles(
-              view,
-              event.clipboardData?.files,
+            if (!editableRef.current) return false;
+            const clipboardImages = extractImageFilesFromDataTransfer(
+              event.clipboardData,
             );
-            if (handled) {
-              event.preventDefault();
+            if (clipboardImages.length > 0) {
+              const handled = handleSourceImageFiles(view, clipboardImages);
+              if (handled) {
+                event.preventDefault();
+              }
+              return handled;
             }
-            return handled;
+
+            const nativePaste = pasteNativeClipboardRef.current;
+            if (
+              nativePaste &&
+              shouldAttemptNativeClipboardImagePaste(event.clipboardData)
+            ) {
+              event.preventDefault();
+              const targetKey = docKeyRef.current;
+              void nativePaste()
+                .then((uploadedPaths) => {
+                  insertSourceImagePaths(view, targetKey, uploadedPaths);
+                })
+                .catch((err) => {
+                  console.error(
+                    "Failed to paste native clipboard image in Source mode:",
+                    err,
+                  );
+                });
+              return true;
+            }
+
+            return false;
           },
           drop(event, view) {
             const pos = view.posAtCoords({
               x: event.clientX,
               y: event.clientY,
             });
-            const handled = handleSourceImageFiles(
-              view,
-              event.dataTransfer?.files,
-              pos,
+            const droppedImages = extractImageFilesFromDataTransfer(
+              event.dataTransfer,
             );
+            const handled = handleSourceImageFiles(view, droppedImages, pos);
             if (handled) {
               event.preventDefault();
             }

@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 import {
   createAssetImage,
   createImageDropPaste,
+  type PasteNativeClipboardImages,
   type ResolveAssetSrc,
   type UploadImage,
 } from "./asset-image";
@@ -160,6 +161,7 @@ export interface MdEditorProps {
   focusMode?: boolean;
   readingMinutes?: number;
   uploadImage?: UploadImage;
+  pasteNativeClipboardImages?: PasteNativeClipboardImages;
   resolveAssetSrc?: ResolveAssetSrc;
   onOpenLink?: (href: string) => void;
   sessionCache?: EditorSessionCache<EditorState, unknown>;
@@ -218,6 +220,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       focusMode = false,
       readingMinutes,
       uploadImage,
+      pasteNativeClipboardImages,
       resolveAssetSrc = (src) => src,
       onOpenLink,
       sessionCache,
@@ -279,7 +282,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       immediatelyRender: true,
       extensions: [
         createAssetImage(resolveAssetSrc),
-        createImageDropPaste(uploadImage),
+        createImageDropPaste(uploadImage, pasteNativeClipboardImages),
         StarterKit.configure({
           codeBlock: false,
           code: false,
@@ -366,7 +369,10 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       if (!editor || editor.isDestroyed) return;
       editor.commands.setAssetSrcResolver(resolveAssetSrc);
       editor.commands.setImageUploadHandler(uploadImage);
-    }, [editor, resolveAssetSrc, uploadImage]);
+      editor.commands.setNativeClipboardPasteHandler(
+        pasteNativeClipboardImages,
+      );
+    }, [editor, pasteNativeClipboardImages, resolveAssetSrc, uploadImage]);
 
     const restoreCachedEditState = (
       cached: NonNullable<
@@ -448,6 +454,9 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         lastExternalRevisionRef.current = externalRevision;
         editor.commands.setAssetSrcResolver(resolveAssetSrc);
         editor.commands.setImageUploadHandler(uploadImage);
+        editor.commands.setNativeClipboardPasteHandler(
+          pasteNativeClipboardImages,
+        );
 
         const cached = cache?.getEditSnapshot(docKey);
         const crossViewRatio = cache?.consumePendingCrossViewRatio(

@@ -644,6 +644,21 @@ impl WorkspaceSession {
         Ok(markdown_rel)
     }
 
+    pub fn paste_clipboard_assets(
+        &self,
+        vault: &str,
+        doc_path: &str,
+    ) -> Result<Vec<String>, String> {
+        let active = self.active_vault.verify(vault)?;
+        let saved = assets::paste_system_clipboard_images(&active, doc_path)?;
+        let mut markdown_paths = Vec::with_capacity(saved.len());
+        for (markdown_rel, abs) in saved {
+            self.watcher.expect_self_write(&abs, None);
+            markdown_paths.push(markdown_rel);
+        }
+        Ok(markdown_paths)
+    }
+
     pub fn search_docs(&self, query: &str, limit: usize) -> Vec<index::SearchHit> {
         self.search_index.search(query, limit)
     }
@@ -1033,6 +1048,18 @@ async fn asset_save(
 ) -> Result<String, String> {
     let session = session.inner().clone();
     tauri::async_runtime::spawn_blocking(move || session.save_asset(&vault, &doc_path, &data, &ext))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn asset_paste_clipboard(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    doc_path: String,
+) -> Result<Vec<String>, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.paste_clipboard_assets(&vault, &doc_path))
         .await
         .map_err(|err| err.to_string())?
 }
@@ -1466,6 +1493,7 @@ pub fn run() {
             entry_delete,
             entry_reveal,
             asset_save,
+            asset_paste_clipboard,
             search_docs,
             app_set_window_theme,
             app_update_capability,

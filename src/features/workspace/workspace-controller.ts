@@ -1243,9 +1243,31 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     const vault = this.getState().vaultInfo?.path;
     const docPath = this.getState().activeTabPath;
     if (!vault || !docPath || isDraftTabId(docPath)) {
-      throw new Error(i18n.t("app.noActiveDocument"));
+      const msg = i18n.t("app.noActiveDocument");
+      this.setState({ error: msg });
+      throw new Error(msg);
     }
-    return this.#vault.saveAsset(vault, docPath, base64Data, ext);
+    try {
+      return await this.#vault.saveAsset(vault, docPath, base64Data, ext);
+    } catch (err) {
+      this.setState({ error: String(err) });
+      throw err;
+    }
+  };
+
+  pasteNativeClipboardImages = async (): Promise<string[]> => {
+    if (!this.#vault.pasteClipboardAssets) return [];
+    const vault = this.getState().vaultInfo?.path;
+    const docPath = this.getState().activeTabPath;
+    if (!vault || !docPath || isDraftTabId(docPath)) {
+      return [];
+    }
+    try {
+      return await this.#vault.pasteClipboardAssets(vault, docPath);
+    } catch (err) {
+      this.setState({ error: String(err) });
+      throw err;
+    }
   };
 
   handleFsChanged = (event: FsChangedEvent): void => {

@@ -2,6 +2,7 @@ import { useCallback, type RefObject } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { MdEditorHandle } from "@/components/md-editor";
 import type { WorkspaceController } from "@/features/workspace/workspace-controller";
+import { inferImageExtension } from "@/lib/clipboard-images";
 import {
   extractOutline,
   findOutlineHeadingByAnchor,
@@ -9,15 +10,6 @@ import {
   resolveVaultMarkdownLink,
 } from "@/lib/markdown";
 import { isDraftTabId } from "@/lib/tabs";
-
-const EXT_BY_MIME: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/gif": "gif",
-  "image/webp": "webp",
-  "image/svg+xml": "svg",
-  "image/avif": "avif",
-};
 
 function toBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -42,9 +34,14 @@ export function useEditorBridge({
 }) {
   const uploadImage = useCallback(
     async (file: File) => {
-      const ext = EXT_BY_MIME[file.type] ?? file.name.split(".").pop() ?? "png";
+      const ext = inferImageExtension(file) ?? "png";
       return workspace.saveImageAsset(toBase64(await file.arrayBuffer()), ext);
     },
+    [workspace],
+  );
+
+  const pasteNativeClipboardImages = useCallback(
+    () => workspace.pasteNativeClipboardImages(),
     [workspace],
   );
 
@@ -100,6 +97,7 @@ export function useEditorBridge({
 
   return {
     uploadImage,
+    pasteNativeClipboardImages,
     resolveAssetSrc,
     handleOpenRelativeLink,
   };

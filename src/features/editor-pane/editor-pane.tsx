@@ -112,13 +112,17 @@ export function EditorPane({
     return () => cancelAnimationFrame(rafId);
   }, [activeDocKey, activeHighlight, editorRef, viewMode, workspace]);
 
-  const { uploadImage, resolveAssetSrc, handleOpenRelativeLink } =
-    useEditorBridge({
-      workspace,
-      vaultPath,
-      activeDocPath: activeDoc?.path ?? null,
-      editorRef,
-    });
+  const {
+    uploadImage,
+    pasteNativeClipboardImages,
+    resolveAssetSrc,
+    handleOpenRelativeLink,
+  } = useEditorBridge({
+    workspace,
+    vaultPath,
+    activeDocPath: activeDoc?.path ?? null,
+    editorRef,
+  });
 
   const headings = useMemo(() => {
     if (!outlineOpen || !activeDoc) return [];
@@ -170,6 +174,7 @@ export function EditorPane({
                   typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
                   editable={!noteLocked}
                   uploadImage={uploadImage}
+                  pasteNativeClipboardImages={pasteNativeClipboardImages}
                   sessionCache={sessionCache}
                   pendingHighlight={activeHighlight}
                   onConsumeHighlight={workspace.clearPendingSearchHighlight}
@@ -193,6 +198,7 @@ export function EditorPane({
                 onChange={workspace.handleEditorChange}
                 onActiveHeadingChange={workspace.setActiveHeadingIdx}
                 uploadImage={uploadImage}
+                pasteNativeClipboardImages={pasteNativeClipboardImages}
                 resolveAssetSrc={resolveAssetSrc}
                 onOpenLink={handleOpenRelativeLink}
                 sessionCache={sessionCache}
