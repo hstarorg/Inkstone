@@ -785,3 +785,203 @@
 .tiptap .hljs-strong {
   font-weight: 600;
 }
+
+/* KaTeX inline ($...$) and display ($$...$$) mathematics */
+.tiptap .inkstone-math-inline {
+  display: inline-block;
+  vertical-align: baseline;
+  padding: 0 0.15em;
+  border-radius: 0.25rem;
+  transition: background-color 0.12s ease;
+}
+
+.tiptap:not(.inkstone-reading-view *) .inkstone-math-inline {
+  cursor: pointer;
+}
+
+.tiptap:not(.inkstone-reading-view *) .inkstone-math-inline:hover {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.tiptap .inkstone-math-inline.ProseMirror-selectednode {
+  background: color-mix(in srgb, var(--ink-accent) 14%, transparent);
+  outline: 1.5px solid color-mix(in srgb, var(--ink-accent) 60%, transparent);
+  outline-offset: 1px;
+}
+
+.tiptap .inkstone-math-inline[data-status="loading"],
+.tiptap .inkstone-math-inline[data-status="empty"] {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  color: var(--muted-foreground);
+}
+
+.tiptap .inkstone-math-inline[data-status="error"] {
+  padding: 0.05em 0.35em;
+  border: 1px dashed color-mix(in srgb, #dc2626 45%, transparent);
+  background: color-mix(in srgb, #dc2626 8%, transparent);
+  color: color-mix(in srgb, #dc2626 85%, var(--foreground));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+}
+
+.tiptap .inkstone-math-block {
+  position: relative;
+  margin-block: 0.9em;
+  border-radius: 0.55rem;
+  border: 1px solid transparent;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.tiptap .inkstone-math-block-editing {
+  border-color: var(--code-border);
+  background: var(--code-bg);
+  overflow: hidden;
+}
+
+.tiptap .inkstone-math-block-selected {
+  border-color: color-mix(in srgb, var(--ink-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--ink-accent) 5%, transparent);
+}
+
+.tiptap .inkstone-math-block-editor {
+  border-bottom: 1px solid var(--code-border);
+}
+
+.tiptap .inkstone-math-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.32rem 0.65rem;
+  border-bottom: 1px solid var(--code-border);
+  background: var(--code-header-bg);
+  user-select: none;
+}
+
+.tiptap .inkstone-math-block-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--code-muted);
+}
+
+.tiptap .inkstone-math-done-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.16rem 0.48rem;
+  border-radius: 0.3rem;
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--code-fg);
+  background: color-mix(in srgb, var(--code-fg) 8%, transparent);
+  cursor: pointer;
+}
+
+.tiptap .inkstone-math-done-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--code-fg) 14%, transparent);
+}
+
+.tiptap .inkstone-math-done-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.tiptap .inkstone-math-textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  padding: 0.7rem 0.9rem;
+  background: transparent;
+  color: var(--code-fg);
+  caret-color: var(--ink-accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+  line-height: 1.6;
+}
+
+.tiptap .inkstone-math-textarea:focus {
+  outline: none;
+}
+
+.tiptap .inkstone-math-display-surface {
+  position: relative;
+  overflow-x: auto;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+}
+
+.tiptap .inkstone-math-block-editing .inkstone-math-display-surface {
+  background: color-mix(in srgb, var(--background) 78%, var(--code-bg));
+  border-radius: 0;
+}
+
+.tiptap .inkstone-math-display-clickable {
+  cursor: pointer;
+}
+
+.tiptap .inkstone-math-display-clickable:hover {
+  background: color-mix(in srgb, currentColor 3.5%, transparent);
+}
+
+.tiptap .inkstone-math-hover-badge {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.5rem;
+  padding: 0.08rem 0.32rem;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: var(--muted-foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.68rem;
+  line-height: 1.2;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.tiptap .inkstone-math-display-clickable:hover .inkstone-math-hover-badge {
+  opacity: 0.85;
+}
+
+.tiptap .inkstone-math-katex-output .katex-display {
+  margin: 0.25em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.tiptap .inkstone-math-empty-hint {
+  margin: 0;
+  padding: 0.45rem 0;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+
+.tiptap .inkstone-math-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.4rem;
+  border: 1px solid color-mix(in srgb, #dc2626 32%, transparent);
+  background: color-mix(in srgb, #dc2626 8%, transparent);
+  color: color-mix(in srgb, #dc2626 82%, var(--foreground));
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.tiptap .inkstone-math-error-detail,
+.tiptap .inkstone-math-raw-fallback {
+  margin: 0.25rem 0 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  color: inherit !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem !important;
+  line-height: 1.4 !important;
+  white-space: pre-wrap !important;
+  word-break: break-word;
+}

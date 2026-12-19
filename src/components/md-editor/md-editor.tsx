@@ -61,6 +61,7 @@ import {
   MarkdownTableHeader,
   MarkdownTableRow,
 } from "./markdown-table";
+import { MathBlock, MathInline } from "./math";
 import { RawBlock, RawInline } from "./raw-markdown";
 import { extractSingleLineSelectionSearchSeed, Search } from "./search";
 import { SearchPanel } from "./search-panel";
@@ -318,6 +319,8 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         Search,
         FocusMode,
         Callout,
+        MathBlock,
+        MathInline,
         RawBlock,
         RawInline,
         SlashCommand.configure({ enabled: enableSlashMenu }),

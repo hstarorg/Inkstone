@@ -17,6 +17,7 @@ export interface ReadingStats {
 function collectPlainText(node?: JSONContent): string {
   if (!node) return "";
   if (node.type === "text") return node.text ?? "";
+  if (node.type === "mathInline") return String(node.attrs?.latex ?? "");
   if (node.type === "hardBreak") return " ";
   return (node.content ?? []).map(collectPlainText).join("");
 }

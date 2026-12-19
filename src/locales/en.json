@@ -362,6 +362,7 @@
       "quote": "Quote",
       "codeBlock": "Code block",
       "mermaid": "Mermaid diagram",
+      "mathBlock": "Math block (LaTeX)",
       "callout": "Alert / Callout",
       "divider": "Divider"
     },
@@ -427,6 +428,16 @@
       "emptyHint": "Write Mermaid syntax above to render a live diagram…",
       "syntaxError": "Mermaid syntax error",
       "clickToEditHint": "Click diagram to edit Mermaid source"
+    },
+    "math": {
+      "blockLabel": "LaTeX Math",
+      "blockPlaceholder": "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
+      "inlinePlaceholder": "E = mc^2",
+      "applyInline": "Apply formula",
+      "remove": "Remove formula",
+      "emptyHint": "Write LaTeX above to preview the equation…",
+      "syntaxError": "LaTeX syntax error",
+      "clickToEditHint": "Click equation to edit LaTeX"
     }
   },
   "history": {

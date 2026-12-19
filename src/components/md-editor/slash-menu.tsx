@@ -16,6 +16,7 @@ import {
   ListTodo,
   Minus,
   Pilcrow,
+  Sigma,
   Table,
   TextQuote,
   Workflow,
@@ -132,6 +133,22 @@ const COMMANDS: SlashCommandItem[] = [
         })
         .run();
     },
+  },
+  {
+    key: "mathBlock",
+    keywords:
+      "math equation formula latex katex sigma calculus 公式 数学 数学公式 块级公式 gongshi shuxue gs",
+    icon: Sigma,
+    run: (editor, range) =>
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({
+          type: "mathBlock",
+          attrs: { latex: "" },
+        })
+        .run(),
   },
   {
     key: "callout",

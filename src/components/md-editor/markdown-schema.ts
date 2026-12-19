@@ -4,6 +4,7 @@ import { TaskItem, TaskList } from "@tiptap/extension-list";
 import StarterKit from "@tiptap/starter-kit";
 import { CalloutBase } from "./callout";
 import { MarkdownCode } from "./markdown-code";
+import { MathBlockBase, MathInlineBase } from "./math";
 import {
   MarkdownTable,
   MarkdownTableCell,
@@ -43,6 +44,8 @@ export function createHeadlessMarkdownExtensions() {
     TaskItem.configure({ nested: true }),
     Image.configure({ inline: true }),
     CalloutBase,
+    MathBlockBase,
+    MathInlineBase,
     RawBlockBase,
     RawInline,
   ];

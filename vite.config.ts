@@ -17,7 +17,11 @@ export default defineConfig(async () => ({
       output: {
         manualChunks(id) {
           if (id.includes("node_modules")) {
-            if (id.includes("@mermaid-js") || id.includes("/mermaid/")) {
+            if (
+              id.includes("@mermaid-js") ||
+              id.includes("/mermaid/") ||
+              id.includes("/katex/")
+            ) {
               return undefined;
             }
             if (

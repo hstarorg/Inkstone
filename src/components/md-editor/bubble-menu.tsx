@@ -30,6 +30,7 @@ import {
 import { IS_MAC, resolvePlatformKind } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { updateSelectedImageAltCommand } from "./asset-image";
+import { updateSelectedMathInlineCommand } from "./math";
 import {
   getActiveTableColumnAlign,
   setTableColumnAlignCommand,
@@ -356,6 +357,114 @@ function ImageBubbleControls({
   );
 }
 
+function MathInlineBubbleControls({
+  editor,
+  initialLatex,
+}: {
+  editor: Editor;
+  initialLatex: string;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(initialLatex);
+  const originalRef = useRef(initialLatex);
+
+  const applyAndExit = () => {
+    if (!draft.trim()) {
+      editor.chain().focus().deleteSelection().run();
+      return;
+    }
+    updateSelectedMathInlineCommand(
+      editor.state,
+      draft,
+      (tr) => editor.view.dispatch(tr),
+      { moveCursorAfter: true },
+    );
+    editor.view.focus();
+  };
+
+  return (
+    <div
+      data-slot="math-inline-bubble-controls"
+      className="flex items-center gap-1"
+      onBlur={(event) => {
+        const next = event.relatedTarget as Node | null;
+        if (
+          next &&
+          (event.currentTarget.contains(next) ||
+            editor.view.dom === next ||
+            editor.view.dom.contains(next))
+        ) {
+          return;
+        }
+        editor.view.dispatch(
+          editor.state.tr
+            .setMeta("bubbleMenu", "hide")
+            .setMeta("addToHistory", false),
+        );
+      }}
+    >
+      <span className="px-1 font-mono text-xs font-semibold text-muted-foreground select-none">
+        $
+      </span>
+      <input
+        data-slot="math-inline-input"
+        value={draft}
+        spellCheck={false}
+        onChange={(event) => {
+          const nextVal = event.target.value;
+          setDraft(nextVal);
+          if (nextVal.trim().length > 0) {
+            updateSelectedMathInlineCommand(editor.state, nextVal, (tr) =>
+              editor.view.dispatch(tr),
+            );
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            applyAndExit();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            setDraft(originalRef.current);
+            updateSelectedMathInlineCommand(
+              editor.state,
+              originalRef.current,
+              (tr) => editor.view.dispatch(tr),
+            );
+            editor.view.focus();
+          }
+        }}
+        placeholder={t("editor.math.inlinePlaceholder")}
+        className="h-7 w-48 rounded-md bg-muted/45 px-2 font-mono text-xs focus:bg-muted/70 focus:outline-none"
+      />
+      <span className="px-1 font-mono text-xs font-semibold text-muted-foreground select-none">
+        $
+      </span>
+      <button
+        type="button"
+        aria-label={t("editor.math.applyInline")}
+        title={t("editor.math.applyInline")}
+        disabled={!draft.trim()}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={applyAndExit}
+        className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-35"
+      >
+        <Check className="size-3.5" />
+      </button>
+      <button
+        type="button"
+        aria-label={t("editor.math.remove")}
+        title={t("editor.math.remove")}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => editor.chain().focus().deleteSelection().run()}
+        className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
+      >
+        <Trash2 className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
 export function MdEditorBubbleMenu({
   editor,
   scrollTarget,
@@ -479,6 +588,10 @@ export function MdEditorBubbleMenu({
         isNodeSelection(sel) && sel.node.type.name === "image"
           ? sel.node
           : null;
+      const mathInlineNode =
+        isNodeSelection(sel) && sel.node.type.name === "mathInline"
+          ? sel.node
+          : null;
       const imageDom = imageNode
         ? (editor.view.nodeDOM(sel.from) as HTMLElement | null)
         : null;
@@ -496,6 +609,11 @@ export function MdEditorBubbleMenu({
         imageSrc: imageNode ? String(imageNode.attrs.src ?? "") : "",
         imageAlt: imageNode ? String(imageNode.attrs.alt ?? "") : "",
         imageBroken: imageDom?.dataset.status === "broken",
+        mathInlineSelected: mathInlineNode !== null,
+        mathInlinePos: mathInlineNode ? sel.from : -1,
+        mathInlineLatex: mathInlineNode
+          ? String(mathInlineNode.attrs.latex ?? "")
+          : "",
       };
     },
   });
@@ -599,7 +717,8 @@ export function MdEditorBubbleMenu({
         }
         if (
           isNodeSelection(state.selection) &&
-          state.selection.node.type.name === "image"
+          (state.selection.node.type.name === "image" ||
+            state.selection.node.type.name === "mathInline")
         ) {
           return true;
         }
@@ -613,7 +732,13 @@ export function MdEditorBubbleMenu({
       }}
       className="print-hide z-50 flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
     >
-      {state.imageSelected && !linkOpen ? (
+      {state.mathInlineSelected && !linkOpen ? (
+        <MathInlineBubbleControls
+          key={`math-inline:${state.mathInlinePos}`}
+          editor={editor}
+          initialLatex={state.mathInlineLatex}
+        />
+      ) : state.imageSelected && !linkOpen ? (
         <ImageBubbleControls
           key={`${state.imagePos}:${state.imageSrc}:${state.imageAlt}`}
           editor={editor}

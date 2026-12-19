@@ -362,6 +362,7 @@
       "quote": "引用",
       "codeBlock": "代码块",
       "mermaid": "Mermaid 图表",
+      "mathBlock": "数学公式块 (LaTeX)",
       "callout": "提示块",
       "divider": "分割线"
     },
@@ -427,6 +428,16 @@
       "emptyHint": "在上方编写 Mermaid 语法以实时渲染图表…",
       "syntaxError": "Mermaid 语法错误",
       "clickToEditHint": "点击图表编辑 Mermaid 源码"
+    },
+    "math": {
+      "blockLabel": "LaTeX 数学公式",
+      "blockPlaceholder": "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
+      "inlinePlaceholder": "E = mc^2",
+      "applyInline": "应用公式",
+      "remove": "移除公式",
+      "emptyHint": "在上方输入 LaTeX 语法以实时预览公式…",
+      "syntaxError": "LaTeX 语法错误",
+      "clickToEditHint": "点击公式编辑 LaTeX 源码"
     }
   },
   "history": {

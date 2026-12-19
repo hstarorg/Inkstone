@@ -2312,5 +2312,106 @@ describe("Inkstone native desktop E2E workflows", () => {
           "expected /mermaid slash insertion to flush ```mermaid starter fence to disk",
       },
     );
+
+    // 11. Verify KaTeX mathematics ($...$ inline & $$...$$ display):
+    // - renders inline & display equations via lazy-loaded KaTeX with zero dirty writes while keeping currency `$10 and $20` as plain text,
+    // - clicking an inline formula opens the `$ ... $` bubble editor to update LaTeX live and flush to disk,
+    // - `/gs` (Pinyin for `/math` 公式) inserts a display math block that renders KaTeX and flushes `$$\n...\n$$` to disk.
+    const rawMathDoc = [
+      "# KaTeX Notes",
+      "",
+      "Budget is $10 and $20, while energy is $E = mc^2$ inline.",
+      "",
+      "$$",
+      "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
+      "$$",
+      "",
+    ].join("\n");
+    fs.writeFileSync(renamedPath, rawMathDoc, "utf8");
+    await $("h1*=KaTeX Notes").waitForDisplayed({ timeout: 10000 });
+
+    await $(
+      '.tiptap [data-slot="math-inline"][data-status="rendered"] .katex',
+    ).waitForDisplayed({ timeout: 10000 });
+    await $(
+      '.tiptap [data-slot="math-block-display"] .katex-display',
+    ).waitForDisplayed({ timeout: 10000 });
+
+    const mathDomSnapshot = await browser.execute(() => ({
+      inlineMathCount: document.querySelectorAll(
+        '.tiptap [data-slot="math-inline"]',
+      ).length,
+      paragraphText: document.querySelector(".tiptap p")?.textContent ?? "",
+    }));
+    // Currency `$10 and $20` must NOT be parsed as inline math; only `$E = mc^2$` is a `mathInline` node.
+    expect(mathDomSnapshot.inlineMathCount).toBe(1);
+    expect(mathDomSnapshot.paragraphText).toContain("Budget is $10 and $20");
+    expect(fs.readFileSync(renamedPath, "utf8")).toBe(rawMathDoc);
+
+    // Click the inline `$E = mc^2$` formula to open the floating LaTeX bar and update it to `a^2 + b^2 = c^2`.
+    await $('.tiptap [data-slot="math-inline"]').click();
+    const inlineMathBubble = await $(
+      '[data-slot="math-inline-bubble-controls"]',
+    );
+    await inlineMathBubble.waitForDisplayed({ timeout: 5000 });
+
+    const inlineMathInput = await inlineMathBubble.$(
+      '[data-slot="math-inline-input"]',
+    );
+    await inlineMathInput.click();
+    await inlineMathInput.setValue("a^2 + b^2 = c^2");
+    await browser.keys("Enter");
+
+    await browser.waitUntil(
+      () =>
+        fs
+          .readFileSync(renamedPath, "utf8")
+          .includes("$a^2 + b^2 = c^2$ inline."),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected inline math edit to flush '$a^2 + b^2 = c^2$' to disk while preserving untouched currency & display math",
+      },
+    );
+
+    // Slash menu `/gs` (Pinyin for `/math` 公式) inserts a display math block, focuses its LaTeX textarea, and flushes `$$\n...\n$$` to disk.
+    fs.writeFileSync(renamedPath, "# Slash Math\n", "utf8");
+    await $("h1*=Slash Math").waitForDisplayed({ timeout: 10000 });
+    await browser.execute(() => {
+      const pm = document.querySelector<
+        HTMLElement & {
+          editor?: { commands: { focus: (pos?: "end") => boolean } };
+        }
+      >(".ProseMirror");
+      if (!pm?.editor) throw new Error("ProseMirror missing");
+      pm.focus();
+      pm.editor.commands.focus("end");
+    });
+    await browser.keys(["Enter", "/", "g", "s"]);
+
+    const slashMathBtn = await $("button*=Math block");
+    await slashMathBtn.waitForDisplayed({ timeout: 5000 });
+    await slashMathBtn.click();
+
+    const mathBlockTextarea = await $('[data-slot="math-block-input"]');
+    await mathBlockTextarea.waitForDisplayed({ timeout: 5000 });
+    await mathBlockTextarea.setValue("\\sum_{i=1}^n i = \\frac{n(n+1)}{2}");
+    await browser.keys("Escape");
+
+    await $(
+      '.tiptap [data-type="math-block"][data-editing="false"] [data-slot="math-block-display"] .katex-display',
+    ).waitForDisplayed({ timeout: 5000 });
+
+    await browser.waitUntil(
+      () =>
+        fs
+          .readFileSync(renamedPath, "utf8")
+          .includes("$$\n\\sum_{i=1}^n i = \\frac{n(n+1)}{2}\n$$"),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected /math block insertion to flush '$$\\n\\\\sum_{i=1}^n i = \\\\frac{n(n+1)}{2}\\n$$' to disk",
+      },
+    );
   });
 });

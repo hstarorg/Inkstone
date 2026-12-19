@@ -335,6 +335,35 @@ const GOLDEN_SAMPLES: { name: string; markdown: string }[] = [
       "",
     ].join("\n"),
   },
+  {
+    name: "27. KaTeX inline ($...$) and block ($$...$$) mathematics with GFM table",
+    markdown: [
+      "# Mathematical Foundations",
+      "",
+      "Inline energy $E = mc^2$, subscripts $x_1 + x_2 = y_i$, and bold **$\\alpha + \\beta$**.",
+      "",
+      "$$",
+      "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
+      "$$",
+      "",
+      "| Distribution | Density |",
+      "| :--- | :--- |",
+      "| Normal | $\\mathcal{N}(\\mu, \\sigma^2)$ |",
+      "| Conditional | $P(A \\| B)$ |",
+      "",
+    ].join("\n"),
+  },
+  {
+    name: "28. Currency amounts ($10 and $20) mixed with real inline math ($x$)",
+    markdown: [
+      "Subscription costs $10 and $20 per seat (range $5-$10), whereas variable $x$ satisfies $f(x) = x^2$.",
+      "",
+      "Single-line display block:",
+      "",
+      "$$\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}$$",
+      "",
+    ].join("\n"),
+  },
 ];
 
 describe("Markdown golden corpus round-trip idempotency", () => {
@@ -779,5 +808,57 @@ describe("Markdown converter & frontmatter edge-case workflows", () => {
     expect(md1).toContain("line 1<br>line 2");
     expect(md1).toContain("**bold**<br>next");
     expect(md2).toBe(md1);
+  });
+
+  it("distinguishes Pandoc/GitHub inline math ($...$) from currency ($10 and $20) and preserves untouched math blocks verbatim", () => {
+    const raw = [
+      "Prices are $10 and $20 today, or $5-$15 range, plus shell $HOME.",
+      "",
+      "Formula $x_1 + x_2$ and single-line display:",
+      "",
+      "$$E = mc^2$$",
+      "",
+      "Edit this trailing line.",
+      "",
+    ].join("\n");
+
+    const parsed = parseMarkdownDocument(raw);
+    // First paragraph must contain ONLY plain text (zero false-positive mathInline nodes!).
+    const firstPara = parsed.doc.content?.[0];
+    expect(firstPara?.type).toBe("paragraph");
+    expect(firstPara?.content?.every((child) => child.type === "text")).toBe(
+      true,
+    );
+
+    // Second paragraph parses `$x_1 + x_2$` as `mathInline` without `_1 + x_` turning into italic!
+    const secondPara = parsed.doc.content?.[1];
+    expect(
+      secondPara?.content?.some(
+        (child) =>
+          child.type === "mathInline" && child.attrs?.latex === "x_1 + x_2",
+      ),
+    ).toBe(true);
+
+    // Standalone `$$E = mc^2$$` promotes to `mathBlock`.
+    expect(parsed.doc.content?.[2]).toMatchObject({
+      type: "mathBlock",
+      attrs: { latex: "E = mc^2" },
+    });
+
+    // Editing only the trailing paragraph preserves both the unescaped `$10 and $20` paragraph and `$$E = mc^2$$` byte-for-byte!
+    const editedDoc = structuredClone(parsed.doc);
+    editedDoc.content![3] = {
+      type: "paragraph",
+      content: [{ type: "text", text: "Updated trailing line." }],
+    };
+    const preserved = serializeMarkdownDocument({
+      doc: editedDoc,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+      blockMap: parsed.blockMap,
+    });
+    expect(preserved).toBe(
+      raw.replace("Edit this trailing line.", "Updated trailing line."),
+    );
   });
 });

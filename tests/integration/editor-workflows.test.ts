@@ -46,6 +46,15 @@ import {
   parseTsvToInlineTable,
 } from "@/components/md-editor/table-paste";
 import {
+  getCachedKatexHtml,
+  renderKatexHtml,
+} from "@/components/md-editor/katex-renderer";
+import {
+  BLOCK_MATH_INPUT_REGEX,
+  INLINE_MATH_INPUT_REGEX,
+  updateSelectedMathInlineCommand,
+} from "@/components/md-editor/math";
+import {
   getCachedMermaidDiagram,
   isMermaidLanguage,
   renderMermaidDiagram,
@@ -1731,6 +1740,119 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       lineEnding: parsed2.lineEnding,
     });
     expect(md1).toBe(rawMd);
+    expect(md2).toBe(md1);
+  });
+
+  it("renders inline & display KaTeX math with trust:false safety, caches HTML, filters /math slash queries, and updates inline math selection cleanly", async () => {
+    // 1. Slash menu `/math` matches English, LaTeX, Chinese, and Pinyin queries.
+    for (const q of [
+      "math",
+      "latex",
+      "katex",
+      "gs",
+      "gongshi",
+      "公式",
+      "数学",
+    ]) {
+      expect(
+        filterSlashCommands(q).some((item) => item.key === "mathBlock"),
+      ).toBe(true);
+    }
+
+    // 2. Input-rule regexes match valid `$...$` / `$$ ` and reject space-padded `$ 10 $`.
+    expect(INLINE_MATH_INPUT_REGEX.exec("Energy $E = mc^2$")?.[1]).toBe(
+      "E = mc^2",
+    );
+    expect(INLINE_MATH_INPUT_REGEX.exec("Price $ 10 $")).toBeNull();
+    expect(INLINE_MATH_INPUT_REGEX.exec("Escaped \\$x$")).toBeNull();
+    expect(BLOCK_MATH_INPUT_REGEX.test("$$ ")).toBe(true);
+
+    // 3. KaTeX renders inline & display equations, populates cache, blocks untrusted `\href{javascript:...}`, and reports syntax errors cleanly.
+    const inlineOut = await renderKatexHtml("E = mc^2", false);
+    expect(inlineOut.ok).toBe(true);
+    if (inlineOut.ok) {
+      expect(inlineOut.html).toContain('class="katex"');
+      expect(inlineOut.html).not.toContain("katex-display");
+    }
+    expect(getCachedKatexHtml("E = mc^2", false)).toContain('class="katex"');
+
+    const blockOut = await renderKatexHtml(
+      "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
+      true,
+    );
+    expect(blockOut.ok).toBe(true);
+    if (blockOut.ok) {
+      expect(blockOut.html).toContain("katex-display");
+    }
+
+    const untrustedOut = await renderKatexHtml(
+      "\\href{javascript:alert(1)}{click}",
+      false,
+    );
+    expect(untrustedOut.ok).toBe(true);
+    if (untrustedOut.ok) {
+      expect(untrustedOut.html).not.toContain("<a ");
+      expect(untrustedOut.html).not.toContain("href=");
+    }
+
+    const syntaxErr = await renderKatexHtml("\\frac{1}{", true);
+    expect(syntaxErr.ok).toBe(false);
+    if (!syntaxErr.ok) {
+      expect(syntaxErr.error).toContain("KaTeX parse error");
+    }
+
+    // 4. `updateSelectedMathInlineCommand` updates `mathInline` attrs, escapes pipes safely in GFM table cells, and moves cursor after on commit.
+    const parsed = parseMarkdownDocument(
+      "Solve $x + 1 = 0$ in $\\mathbb{R}$.\n\n| Expr |\n| --- |\n| $a + b$ |\n",
+    );
+    expect(
+      extractOutline(
+        parseMarkdownDocument("## Euler $e^{i\\pi} + 1 = 0$\n").doc,
+      )[0]?.text,
+    ).toBe("Euler e^{i\\pi} + 1 = 0");
+
+    const pmDoc = ProseMirrorNode.fromJSON(schema, parsed.doc);
+    let firstMathPos = -1;
+    let tableMathPos = -1;
+    pmDoc.descendants((node, pos) => {
+      if (node.type.name === "mathInline") {
+        if (firstMathPos < 0) firstMathPos = pos;
+        else tableMathPos = pos;
+      }
+    });
+    expect(firstMathPos).toBeGreaterThan(0);
+    expect(tableMathPos).toBeGreaterThan(firstMathPos);
+
+    let state = EditorState.create({
+      schema,
+      doc: pmDoc,
+      selection: NodeSelection.create(pmDoc, tableMathPos),
+    });
+
+    // Update table cell formula to include an unescaped pipe `P(A | B)` -> serializer escapes pipe so GFM table round-trips cleanly!
+    expect(
+      updateSelectedMathInlineCommand(
+        state,
+        "P(A | B)",
+        (tr) => {
+          state = state.apply(tr);
+        },
+        { moveCursorAfter: true },
+      ),
+    ).toBe(true);
+    expect(state.selection).toBeInstanceOf(TextSelection);
+
+    const md1 = serializeMarkdownDocument({
+      doc: state.doc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(md1).toContain("$P(A \\| B)$");
+    const md2 = serializeMarkdownDocument({
+      doc: parseMarkdownDocument(md1).doc,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
     expect(md2).toBe(md1);
   });
 });

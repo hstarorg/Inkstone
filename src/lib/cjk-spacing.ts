@@ -22,7 +22,13 @@ export function spaceCjkLatin(text: string): string {
     .join("");
 }
 
-const SKIP_NODE_TYPES = new Set(["codeBlock", "rawBlock", "rawInline"]);
+const SKIP_NODE_TYPES = new Set([
+  "codeBlock",
+  "rawBlock",
+  "rawInline",
+  "mathBlock",
+  "mathInline",
+]);
 
 export function applyCjkSpacingToDoc(doc: JSONContent): {
   doc: JSONContent;

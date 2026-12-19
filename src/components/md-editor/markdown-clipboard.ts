@@ -19,9 +19,17 @@ const MARKDOWN_PATTERNS = [
   /\[[^[\]\n]+\]\([^()\n]+\)/,
   /^[ \t]*[-*_]{3,}[ \t]*$/m,
   /^\|[^\n]*\|/m,
+  /^\$\$[\s\S]*\$\$$/m,
+  /(?:^|[^$\\])\$[^\s$](?:[^$\n]*[^\s$])?\$(?![0-9])/,
 ];
 
-const INLINE_TYPES = new Set(["text", "image", "rawInline", "hardBreak"]);
+const INLINE_TYPES = new Set([
+  "text",
+  "image",
+  "rawInline",
+  "mathInline",
+  "hardBreak",
+]);
 
 function looksLikeMarkdown(text: string): boolean {
   return MARKDOWN_PATTERNS.some((pattern) => pattern.test(text));
@@ -162,8 +170,19 @@ export function flattenBlocksToInline(blocks: JSONContent[]): JSONContent[] {
         case "text":
         case "image":
         case "rawInline":
+        case "mathInline":
           out.push(node);
           break;
+        case "mathBlock": {
+          const latex = String(node.attrs?.latex ?? "")
+            .replace(/\r?\n/g, " ")
+            .trim();
+          if (latex) {
+            pushSpace();
+            out.push({ type: "mathInline", attrs: { latex } });
+          }
+          break;
+        }
         case "hardBreak":
           pushSpace();
           break;
