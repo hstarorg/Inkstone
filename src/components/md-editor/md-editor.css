@@ -346,10 +346,10 @@
   display: none;
 }
 
-.tiptap .code-block-header select,
+.tiptap .code-block-lang-trigger,
 .tiptap .code-block-copy {
   font-size: 0.72rem;
-  padding: 0.12rem 0.35rem;
+  padding: 0.14rem 0.42rem;
   border-radius: 0.3rem;
   border: 1px solid transparent;
   background: transparent;
@@ -357,13 +357,16 @@
   cursor: pointer;
 }
 
-.tiptap .code-block-header select option {
-  background: var(--popover);
-  color: var(--popover-foreground);
+.tiptap .code-block-lang-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-.tiptap .code-block-header select:hover,
-.tiptap .code-block-header select:focus,
+.tiptap .code-block-lang-trigger:hover,
+.tiptap .code-block-lang-trigger:focus-visible,
+.tiptap .code-block-lang-trigger-open,
 .tiptap .code-block-copy:hover {
   border-color: var(--code-border);
   background: color-mix(in srgb, var(--code-fg) 8%, transparent);

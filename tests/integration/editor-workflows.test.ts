@@ -16,6 +16,10 @@ import {
   outdentCodeBlockCommand,
   selectAllInCodeBlockCommand,
 } from "@/components/md-editor/code-block-keymap";
+import {
+  buildCodeLanguageOptions,
+  filterCodeLanguageOptions,
+} from "@/components/md-editor/code-block-languages";
 import { buildFocusDecorations } from "@/components/md-editor/focus-mode";
 import {
   flattenBlocksToInline,
@@ -995,5 +999,50 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     expect(shouldAttemptNativeClipboardImagePaste(plainTextTransfer)).toBe(
       false,
     );
+  });
+
+  it("ranks and filters code block languages by exact name, common aliases (ts/py/sh/yml), prefix, and preserves custom fence identifiers", () => {
+    const registered = [
+      "bash",
+      "javascript",
+      "markdown",
+      "plaintext",
+      "python",
+      "rust",
+      "typescript",
+      "yaml",
+    ];
+    const options = buildCodeLanguageOptions(registered, "plain", "mermaid");
+
+    // Plain option comes first, followed by preserved custom fence language ("mermaid"), without duplicate "plaintext".
+    expect(options[0]).toMatchObject({ value: null, label: "plain" });
+    expect(options[1]).toMatchObject({
+      value: "mermaid",
+      label: "mermaid",
+      isCustom: true,
+    });
+    expect(options.some((opt) => opt.value === "plaintext")).toBe(false);
+
+    // Alias queries rank their canonical grammar #1 (`ts` -> `typescript`, `py` -> `python`, `sh` -> `bash`, `yml` -> `yaml`).
+    expect(filterCodeLanguageOptions(options, "ts")[0]?.value).toBe(
+      "typescript",
+    );
+    expect(filterCodeLanguageOptions(options, "tsx")[0]?.value).toBe(
+      "typescript",
+    );
+    expect(filterCodeLanguageOptions(options, "py")[0]?.value).toBe("python");
+    expect(filterCodeLanguageOptions(options, "sh")[0]?.value).toBe("bash");
+    expect(filterCodeLanguageOptions(options, "yml")[0]?.value).toBe("yaml");
+    expect(filterCodeLanguageOptions(options, "rs")[0]?.value).toBe("rust");
+    expect(filterCodeLanguageOptions(options, "plain")[0]?.value).toBeNull();
+
+    // Typing an unlisted valid fence identifier (e.g. "svelte" or "zig") offers a custom fallback option so users can set arbitrary fence tags.
+    const customFiltered = filterCodeLanguageOptions(options, "zig");
+    expect(customFiltered).toHaveLength(1);
+    expect(customFiltered[0]).toMatchObject({
+      value: "zig",
+      label: "zig",
+      isCustom: true,
+    });
   });
 });
