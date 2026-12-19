@@ -831,4 +831,80 @@ describe("Platform window close and application quit lifecycle", () => {
 
     ws.dispose();
   });
+
+  it("handles image assets in the file tree: preserves extensions on rename, moves images cleanly, counts folder images on delete, and refreshes tree after saving pasted assets", async () => {
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "README.md": "# Home\n",
+        "assets/9f86d081.png": "PNG",
+      },
+    });
+    fake.gateway.saveAsset = async (vault, _docPath, _data, ext) => {
+      const savedRel = `assets/new-pasted.${ext}`;
+      fake.externalWrite(vault, savedRel, "PNG2");
+      return savedRel;
+    };
+
+    const ws = new WorkspaceController({ vault: fake.gateway });
+    await ws.bootstrap();
+
+    // Attempting to open an image as a Markdown note tab is safely ignored.
+    await ws.openDocument("assets/9f86d081.png", { newTab: true });
+    expect(ws.getState().tabOrder).toEqual(["README.md"]);
+
+    // Renaming an image without typing an extension preserves `.png`.
+    await ws.renameEntry("assets/9f86d081.png", "architecture-flow", false);
+    const assetsNodeAfterRename = ws
+      .getState()
+      .tree.find((n) => n.kind === "folder" && n.path === "assets");
+    expect(
+      assetsNodeAfterRename?.kind === "folder" &&
+        assetsNodeAfterRename.children.map((c) => c.path),
+    ).toEqual(["assets/architecture-flow.png"]);
+
+    // Saving a pasted image refreshes the file tree immediately.
+    const savedRel = await ws.saveImageAsset("ZmFrZQ==", "png");
+    expect(savedRel).toBe("assets/new-pasted.png");
+    const assetsNodeAfterSave = ws
+      .getState()
+      .tree.find((n) => n.kind === "folder" && n.path === "assets");
+    expect(
+      assetsNodeAfterSave?.kind === "folder" &&
+        assetsNodeAfterSave.children.map((c) => c.path),
+    ).toEqual(["assets/architecture-flow.png", "assets/new-pasted.png"]);
+
+    // Requesting deletion on `assets` reports nested image counts accurately, and requesting deletion on an image flags `isImage`.
+    ws.requestDeleteEntry("assets", "assets", true);
+    expect(ws.getState().pendingDelete).toMatchObject({
+      path: "assets",
+      isFolder: true,
+      isImage: false,
+      nestedNoteCount: 0,
+      nestedImageCount: 2,
+      nestedFolderCount: 0,
+    });
+    ws.cancelDeleteEntry();
+
+    ws.requestDeleteEntry(
+      "assets/architecture-flow.png",
+      "architecture-flow.png",
+      false,
+    );
+    expect(ws.getState().pendingDelete).toMatchObject({
+      path: "assets/architecture-flow.png",
+      isFolder: false,
+      isImage: true,
+    });
+    await ws.confirmDeleteEntry();
+
+    const assetsNodeAfterDelete = ws
+      .getState()
+      .tree.find((n) => n.kind === "folder" && n.path === "assets");
+    expect(
+      assetsNodeAfterDelete?.kind === "folder" &&
+        assetsNodeAfterDelete.children.map((c) => c.path),
+    ).toEqual(["assets/new-pasted.png"]);
+
+    ws.dispose();
+  });
 });

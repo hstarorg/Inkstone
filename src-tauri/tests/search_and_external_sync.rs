@@ -181,7 +181,19 @@ fn synchronizes_search_index_across_in_app_crud_and_external_watcher_changes() {
     assert!(ext_del_event.structural);
     assert!(session.search_docs("delta", 10).is_empty());
 
-    // 7. In-app folder deletion removes remaining indexed notes under that folder.
+    // 7. External image addition emits a structural tree-refresh event without polluting the Markdown search index.
+    fs::create_dir_all(vault_root.join("assets")).unwrap();
+    let ext_img = vault_root.join("assets/external-shot.webp");
+    fs::write(&ext_img, b"RIFF....WEBP").unwrap();
+    let ext_img_event = session
+        .watcher
+        .process_paths(&session.search_index, vault_root, vec![ext_img])
+        .expect("external image creation must emit structural event");
+    assert!(ext_img_event.structural);
+    assert!(ext_img_event.changed_paths.is_empty());
+    assert!(session.search_docs("external-shot", 10).is_empty());
+
+    // 8. In-app folder deletion removes remaining indexed notes under that folder.
     session
         .delete_entry_with(vault, "handbook", |abs| {
             fs::remove_dir_all(abs).map_err(|e| e.to_string())

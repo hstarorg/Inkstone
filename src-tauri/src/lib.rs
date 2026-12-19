@@ -640,6 +640,9 @@ impl WorkspaceSession {
     ) -> Result<String, String> {
         let active = self.active_vault.verify(vault)?;
         let (markdown_rel, abs) = assets::save_asset(&active, doc_path, base64_data, ext)?;
+        if let Some(assets_dir) = abs.parent() {
+            self.watcher.expect_self_write(assets_dir, None);
+        }
         self.watcher.expect_self_write(&abs, None);
         Ok(markdown_rel)
     }
@@ -653,6 +656,9 @@ impl WorkspaceSession {
         let saved = assets::paste_system_clipboard_images(&active, doc_path)?;
         let mut markdown_paths = Vec::with_capacity(saved.len());
         for (markdown_rel, abs) in saved {
+            if let Some(assets_dir) = abs.parent() {
+                self.watcher.expect_self_write(assets_dir, None);
+            }
             self.watcher.expect_self_write(&abs, None);
             markdown_paths.push(markdown_rel);
         }

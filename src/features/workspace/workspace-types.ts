@@ -24,7 +24,9 @@ export interface DeleteEntryTarget {
   path: string;
   displayName: string;
   isFolder: boolean;
+  isImage: boolean;
   nestedNoteCount: number;
+  nestedImageCount: number;
   nestedFolderCount: number;
   hasUnsavedChanges: boolean;
 }

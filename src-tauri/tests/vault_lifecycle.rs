@@ -58,7 +58,10 @@ fn filters_ignored_entries_and_sorts_folders_before_files_case_insensitively() {
         fs::write(dir.path().join(ignored).join("hidden.md"), "# Ignored").unwrap();
     }
     fs::write(dir.path().join(".DS_Store"), b"binary").unwrap();
-    fs::write(dir.path().join("cover.png"), b"not-markdown").unwrap();
+    fs::write(dir.path().join("archive.zip"), b"not-markdown-or-image").unwrap();
+    fs::create_dir_all(dir.path().join("assets")).unwrap();
+    fs::write(dir.path().join("assets/diagram.PNG"), b"image-bytes").unwrap();
+    fs::write(dir.path().join("assets/notes.txt"), b"ignored-txt").unwrap();
 
     fs::create_dir_all(dir.path().join("zeta")).unwrap();
     fs::write(dir.path().join("zeta/log.markdown"), "# Markdown ext").unwrap();
@@ -72,7 +75,7 @@ fn filters_ignored_entries_and_sorts_folders_before_files_case_insensitively() {
     let info = session.open_vault(dir.path().to_str().unwrap()).unwrap();
     let tree = session.list_tree(&info.path).unwrap();
 
-    assert_eq!(tree.len(), 4);
+    assert_eq!(tree.len(), 5);
     match &tree[0] {
         TreeNode::Folder {
             name,
@@ -91,6 +94,27 @@ fn filters_ignored_entries_and_sorts_folders_before_files_case_insensitively() {
             path,
             children,
         } => {
+            assert_eq!(name, "assets");
+            assert_eq!(path, "assets");
+            assert_eq!(children.len(), 1);
+            match &children[0] {
+                TreeNode::File {
+                    display_name, path, ..
+                } => {
+                    assert_eq!(display_name, "diagram.PNG");
+                    assert_eq!(path, "assets/diagram.PNG");
+                }
+                _ => panic!("expected image file inside assets"),
+            }
+        }
+        _ => panic!("expected assets folder second"),
+    }
+    match &tree[2] {
+        TreeNode::Folder {
+            name,
+            path,
+            children,
+        } => {
             assert_eq!(name, "zeta");
             assert_eq!(path, "zeta");
             assert_eq!(children.len(), 1);
@@ -104,26 +128,38 @@ fn filters_ignored_entries_and_sorts_folders_before_files_case_insensitively() {
                 _ => panic!("expected .markdown file inside zeta"),
             }
         }
-        _ => panic!("expected zeta folder second"),
+        _ => panic!("expected zeta folder third"),
     }
-    match &tree[2] {
+    match &tree[3] {
         TreeNode::File {
             display_name, path, ..
         } => {
             assert_eq!(display_name, "architecture");
             assert_eq!(path, "architecture.md");
         }
-        _ => panic!("expected architecture.md third"),
+        _ => panic!("expected architecture.md fourth"),
     }
-    match &tree[3] {
+    match &tree[4] {
         TreeNode::File {
             display_name, path, ..
         } => {
             assert_eq!(display_name, "zoo");
             assert_eq!(path, "zoo.md");
         }
-        _ => panic!("expected zoo.md fourth"),
+        _ => panic!("expected zoo.md fifth"),
     }
+
+    // Search index only indexes Markdown notes, never image files.
+    assert!(session.search_docs("diagram", 10).is_empty());
+    // First-file selection skips images and returns the first Markdown note.
+    assert_eq!(
+        inkstone_lib::vault::find_first_file(&tree[1..]),
+        Some("zeta/log.markdown".to_string())
+    );
+    assert!(!inkstone_lib::vault::tree_contains_file(
+        &tree,
+        "assets/diagram.PNG"
+    ));
 }
 
 #[test]

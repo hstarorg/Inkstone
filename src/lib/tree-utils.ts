@@ -1,12 +1,38 @@
 import type { FileNode, SearchHit, TreeNode } from "@/lib/vault";
 
+const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i;
+const MARKDOWN_FILE_RE = /\.(md|markdown)$/i;
+
+export function isMarkdownPath(relPath: string): boolean {
+  return MARKDOWN_FILE_RE.test(relPath);
+}
+
+export function isImagePath(relPath: string): boolean {
+  return IMAGE_FILE_RE.test(relPath);
+}
+
+export function resolveRenamedFileName(
+  oldPath: string,
+  newName: string,
+  isFolder: boolean,
+): string {
+  if (isFolder) return newName;
+  if (isImagePath(oldPath)) {
+    const oldFile = oldPath.split("/").pop() ?? oldPath;
+    const dotIdx = oldFile.lastIndexOf(".");
+    const origExt = dotIdx === -1 ? "" : oldFile.slice(dotIdx);
+    return isImagePath(newName) ? newName : `${newName}${origExt}`;
+  }
+  return isMarkdownPath(newName) ? newName : `${newName}.md`;
+}
+
 export function folderDisplayName(path: string): string {
   return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
 }
 
 export function noteDisplayName(relPath: string): string {
   const file = relPath.split("/").pop() ?? relPath;
-  return file.replace(/\.(md|markdown)$/i, "");
+  return file.replace(MARKDOWN_FILE_RE, "");
 }
 
 export function resolveParentDirectory(
@@ -62,7 +88,10 @@ export function sortTreeNodes(
 
 export function findFirstFile(nodes: readonly TreeNode[]): string | null {
   for (const node of nodes) {
-    if (node.kind === "file") return node.path;
+    if (node.kind === "file") {
+      if (isMarkdownPath(node.path)) return node.path;
+      continue;
+    }
     const nested = findFirstFile(node.children);
     if (nested) return nested;
   }
@@ -73,19 +102,24 @@ export function treeContainsFile(
   nodes: readonly TreeNode[],
   target: string,
 ): boolean {
-  return findTreeFilePathCaseInsensitive(nodes, target) === target;
+  return (
+    isMarkdownPath(target) &&
+    findTreeFilePathCaseInsensitive(nodes, target) === target
+  );
 }
 
 export function findTreeFilePathCaseInsensitive(
   nodes: readonly TreeNode[],
   target: string,
 ): string | null {
+  if (!isMarkdownPath(target)) return null;
   const lower = target.toLowerCase();
   let insensitiveMatch: string | null = null;
 
   const walk = (list: readonly TreeNode[]): string | null => {
     for (const node of list) {
       if (node.kind === "file") {
+        if (!isMarkdownPath(node.path)) continue;
         if (node.path === target) return node.path;
         if (!insensitiveMatch && node.path.toLowerCase() === lower) {
           insensitiveMatch = node.path;
@@ -104,28 +138,34 @@ export function findTreeFilePathCaseInsensitive(
 export function countFolderDescendants(
   nodes: readonly TreeNode[],
   folderPath: string,
-): { notes: number; folders: number } {
+): { notes: number; images: number; folders: number } {
   const countSubtree = (
     children: readonly TreeNode[],
-  ): { notes: number; folders: number } => {
+  ): { notes: number; images: number; folders: number } => {
     let notes = 0;
+    let images = 0;
     let folders = 0;
     for (const child of children) {
       if (child.kind === "file") {
-        notes += 1;
+        if (isImagePath(child.path)) {
+          images += 1;
+        } else {
+          notes += 1;
+        }
       } else {
         folders += 1;
         const sub = countSubtree(child.children);
         notes += sub.notes;
+        images += sub.images;
         folders += sub.folders;
       }
     }
-    return { notes, folders };
+    return { notes, images, folders };
   };
 
   const walk = (
     list: readonly TreeNode[],
-  ): { notes: number; folders: number } | null => {
+  ): { notes: number; images: number; folders: number } | null => {
     for (const node of list) {
       if (node.kind !== "folder") continue;
       if (node.path === folderPath) {
@@ -137,15 +177,20 @@ export function countFolderDescendants(
     return null;
   };
 
-  return walk(nodes) ?? { notes: 0, folders: 0 };
+  return walk(nodes) ?? { notes: 0, images: 0, folders: 0 };
 }
 
-function collectFileNodes(nodes: readonly TreeNode[], out: FileNode[]): void {
+function collectMarkdownFileNodes(
+  nodes: readonly TreeNode[],
+  out: FileNode[],
+): void {
   for (const node of nodes) {
     if (node.kind === "file") {
-      out.push(node);
+      if (isMarkdownPath(node.path)) {
+        out.push(node);
+      }
     } else {
-      collectFileNodes(node.children, out);
+      collectMarkdownFileNodes(node.children, out);
     }
   }
 }
@@ -155,7 +200,7 @@ export function buildRecentSearchHits(
   limit = 30,
 ): SearchHit[] {
   const files: FileNode[] = [];
-  collectFileNodes(nodes, files);
+  collectMarkdownFileNodes(nodes, files);
   files.sort((a, b) => {
     if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
     const aPath = a.path.toLowerCase();

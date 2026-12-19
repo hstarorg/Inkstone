@@ -26,7 +26,9 @@ export function DeleteConfirmDialog({
 
   const isNonEmptyFolder =
     target.isFolder &&
-    (target.nestedNoteCount > 0 || target.nestedFolderCount > 0);
+    (target.nestedNoteCount > 0 ||
+      target.nestedImageCount > 0 ||
+      target.nestedFolderCount > 0);
   const nameMatches = typedName.trim() === target.displayName;
   const canConfirm = !deleting && (!isNonEmptyFolder || nameMatches);
 
@@ -56,6 +58,12 @@ export function DeleteConfirmDialog({
       : target.nestedNoteCount === 1
         ? t("dialogs.delete.noteOne")
         : t("dialogs.delete.noteMany", { count: target.nestedNoteCount });
+  const imagesLabel =
+    target.nestedImageCount === 0
+      ? ""
+      : target.nestedImageCount === 1
+        ? t("dialogs.delete.imageOne")
+        : t("dialogs.delete.imageMany", { count: target.nestedImageCount });
   const foldersLabel =
     target.nestedFolderCount === 0
       ? ""
@@ -64,13 +72,20 @@ export function DeleteConfirmDialog({
         : t("dialogs.delete.subfolderMany", {
             count: target.nestedFolderCount,
           });
+  const summaryParts = [notesLabel, imagesLabel, foldersLabel].filter(Boolean);
   const folderSummary =
-    notesLabel && foldersLabel
-      ? t("dialogs.delete.listJoin", {
-          notes: notesLabel,
-          folders: foldersLabel,
+    summaryParts.length === 3
+      ? t("dialogs.delete.listJoinThree", {
+          first: summaryParts[0],
+          second: summaryParts[1],
+          third: summaryParts[2],
         })
-      : notesLabel || foldersLabel;
+      : summaryParts.length === 2
+        ? t("dialogs.delete.listJoin", {
+            notes: summaryParts[0],
+            folders: summaryParts[1],
+          })
+        : (summaryParts[0] ?? "");
 
   return (
     <div
@@ -97,7 +112,9 @@ export function DeleteConfirmDialog({
               >
                 {target.isFolder
                   ? t("dialogs.delete.titleFolder")
-                  : t("dialogs.delete.titleNote")}
+                  : target.isImage
+                    ? t("dialogs.delete.titleImage")
+                    : t("dialogs.delete.titleNote")}
               </h2>
               <p
                 id="delete-confirm-desc"
@@ -105,7 +122,9 @@ export function DeleteConfirmDialog({
               >
                 {target.isFolder
                   ? t("dialogs.delete.descriptionFolder")
-                  : t("dialogs.delete.descriptionNote")}
+                  : target.isImage
+                    ? t("dialogs.delete.descriptionImage")
+                    : t("dialogs.delete.descriptionNote")}
               </p>
             </div>
           </div>

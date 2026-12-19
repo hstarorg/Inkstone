@@ -1,8 +1,8 @@
 use crate::history::HistoryManager;
 use crate::index::SearchIndex;
 use crate::paths::{
-    canonicalize_allowing_missing, canonicalize_clean, is_ignored_name, is_markdown_file, mtime_ms,
-    sha256_hex, to_rel_posix,
+    canonicalize_allowing_missing, canonicalize_clean, is_ignored_name, is_image_file,
+    is_markdown_file, mtime_ms, sha256_hex, to_rel_posix,
 };
 use notify_debouncer_mini::notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebouncedEvent, Debouncer};
@@ -329,6 +329,8 @@ fn collect_fs_changes(
             if was_new {
                 structural = true;
             }
+        } else if path.is_file() && is_image_file(&path) {
+            structural = true;
         }
     }
 

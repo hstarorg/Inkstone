@@ -28,7 +28,10 @@ import {
   countFolderDescendants,
   findFirstFile,
   findTreeFilePathCaseInsensitive,
+  isImagePath,
+  isMarkdownPath,
   noteDisplayName,
+  resolveRenamedFileName,
   treeContainsFile,
 } from "@/lib/tree-utils";
 import type { InstallSafetyGate } from "@/lib/updater";
@@ -633,7 +636,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     options?: { newTab?: boolean; highlightTerm?: string },
   ): Promise<void> => {
     const vaultPath = this.getState().vaultInfo?.path;
-    if (!vaultPath) return;
+    if (!vaultPath || !isMarkdownPath(relPath)) return;
 
     const trimmedTerm = options?.highlightTerm?.trim() ?? "";
     const makeHighlight = (targetPath: string) =>
@@ -1102,8 +1105,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
 
     const slash = oldPath.lastIndexOf("/");
     const parent = slash === -1 ? "" : oldPath.slice(0, slash);
-    const finalName =
-      isFolder || /\.(md|markdown)$/i.test(newName) ? newName : `${newName}.md`;
+    const finalName = resolveRenamedFileName(oldPath, newName, isFolder);
     const newPath = parent ? `${parent}/${finalName}` : finalName;
     if (newPath === oldPath) return;
 
@@ -1129,7 +1131,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     await this.flushAllPendingSaves();
     try {
       const moved = await this.#vault.renameEntry(vault, oldPath, newPath);
-      const isFolder = !/\.(md|markdown)$/i.test(oldPath);
+      const isFolder = !isMarkdownPath(oldPath) && !isImagePath(oldPath);
       this.#remapOpenTabsPath(oldPath, moved, isFolder);
       await this.refreshTree(vault);
     } catch (moveError) {
@@ -1146,7 +1148,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     if (!vaultInfo) return;
     const counts = isFolder
       ? countFolderDescendants(tree, path)
-      : { notes: 0, folders: 0 };
+      : { notes: 0, images: 0, folders: 0 };
     const hasUnsavedChanges = tabOrder.some(
       (p) =>
         (p === path || (isFolder && p.startsWith(`${path}/`))) &&
@@ -1157,7 +1159,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         path,
         displayName,
         isFolder,
+        isImage: !isFolder && isImagePath(path),
         nestedNoteCount: counts.notes,
+        nestedImageCount: counts.images,
         nestedFolderCount: counts.folders,
         hasUnsavedChanges,
       },
@@ -1248,7 +1252,14 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       throw new Error(msg);
     }
     try {
-      return await this.#vault.saveAsset(vault, docPath, base64Data, ext);
+      const markdownRel = await this.#vault.saveAsset(
+        vault,
+        docPath,
+        base64Data,
+        ext,
+      );
+      void this.refreshTree(vault);
+      return markdownRel;
     } catch (err) {
       this.setState({ error: String(err) });
       throw err;
@@ -1263,7 +1274,11 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       return [];
     }
     try {
-      return await this.#vault.pasteClipboardAssets(vault, docPath);
+      const saved = await this.#vault.pasteClipboardAssets(vault, docPath);
+      if (saved.length > 0) {
+        void this.refreshTree(vault);
+      }
+      return saved;
     } catch (err) {
       this.setState({ error: String(err) });
       throw err;

@@ -1,5 +1,6 @@
 use crate::paths::{
     atomic_write, normalize_rel_posix, relative_markdown_path, resolve_vault_path, sha256_hex,
+    ALLOWED_IMAGE_EXTS,
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -10,9 +11,6 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 const MAX_ASSET_BYTES: usize = 25 * 1024 * 1024;
-const ALLOWED_IMAGE_EXTS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico",
-];
 const CLIPBOARD_IMAGE_FILE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico", "tif", "tiff",
 ];

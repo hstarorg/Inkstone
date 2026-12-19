@@ -2,11 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import { formatModShortcut, isPrimaryModifierEvent } from "@/lib/platform";
 import { ExternalStore, shallowEqual } from "@/lib/store";
 import {
+  buildRecentSearchHits,
   countFolderDescendants,
   findFirstFile,
   folderDisplayName,
+  isImagePath,
+  isMarkdownPath,
   noteDisplayName,
   resolveParentDirectory,
+  resolveRenamedFileName,
   sortTreeNodes,
   treeContainsFile,
 } from "@/lib/tree-utils";
@@ -70,6 +74,13 @@ const SAMPLE_TREE: TreeNode[] = [
             displayName: "spec",
             path: "projects/2026/spec.markdown",
             mtimeMs: 200,
+          },
+          {
+            kind: "file",
+            name: "diagram.png",
+            displayName: "diagram.png",
+            path: "projects/2026/diagram.png",
+            mtimeMs: 500,
           },
         ],
       },
@@ -152,26 +163,54 @@ describe("tree-utils & cross-platform shortcut helpers", () => {
     expect(treeContainsFile(SAMPLE_TREE, "projects/2026/spec.markdown")).toBe(
       true,
     );
+    expect(treeContainsFile(SAMPLE_TREE, "projects/2026/diagram.png")).toBe(
+      false,
+    );
     expect(treeContainsFile(SAMPLE_TREE, "README.md")).toBe(true);
     expect(treeContainsFile(SAMPLE_TREE, "projects")).toBe(false);
     expect(treeContainsFile(SAMPLE_TREE, "missing.md")).toBe(false);
 
     expect(countFolderDescendants(SAMPLE_TREE, "projects")).toEqual({
       notes: 3,
+      images: 1,
       folders: 1,
     });
     expect(countFolderDescendants(SAMPLE_TREE, "projects/2026")).toEqual({
       notes: 2,
+      images: 1,
       folders: 0,
     });
     expect(countFolderDescendants(SAMPLE_TREE, "empty-dir")).toEqual({
       notes: 0,
+      images: 0,
       folders: 0,
     });
     expect(countFolderDescendants(SAMPLE_TREE, "non-existent")).toEqual({
       notes: 0,
+      images: 0,
       folders: 0,
     });
+
+    const recentHits = buildRecentSearchHits(SAMPLE_TREE, 10);
+    expect(recentHits.map((h) => h.path)).toEqual([
+      "README.md",
+      "projects/overview.md",
+      "projects/2026/spec.markdown",
+      "projects/2026/roadmap.md",
+    ]);
+
+    expect(isMarkdownPath("notes/today.md")).toBe(true);
+    expect(isMarkdownPath("assets/hero.png")).toBe(false);
+    expect(isImagePath("assets/hero.WEBP")).toBe(true);
+    expect(isImagePath("notes/today.md")).toBe(false);
+    expect(resolveRenamedFileName("assets/9f86.png", "diagram", false)).toBe(
+      "diagram.png",
+    );
+    expect(
+      resolveRenamedFileName("assets/9f86.png", "diagram.webp", false),
+    ).toBe("diagram.webp");
+    expect(resolveRenamedFileName("notes/a.md", "b", false)).toBe("b.md");
+    expect(resolveRenamedFileName("assets", "images", true)).toBe("images");
   });
 
   it("formats and matches platform primary modifier shortcuts cleanly", () => {
