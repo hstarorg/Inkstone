@@ -16,6 +16,7 @@ export type SlashCommandKey =
   | "image"
   | "quote"
   | "codeBlock"
+  | "mermaid"
   | "callout"
   | "divider";
 

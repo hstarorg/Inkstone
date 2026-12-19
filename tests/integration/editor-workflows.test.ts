@@ -45,6 +45,12 @@ import {
   parseHtmlTableToInlineTable,
   parseTsvToInlineTable,
 } from "@/components/md-editor/table-paste";
+import {
+  getCachedMermaidDiagram,
+  isMermaidLanguage,
+  renderMermaidDiagram,
+  sanitizeMermaidSvg,
+} from "@/components/md-editor/mermaid-renderer";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
 import {
   computeMatchReplacement,
@@ -1050,13 +1056,13 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       "typescript",
       "yaml",
     ];
-    const options = buildCodeLanguageOptions(registered, "plain", "mermaid");
+    const options = buildCodeLanguageOptions(registered, "plain", "solidity");
 
-    // Plain option comes first, followed by preserved custom fence language ("mermaid"), without duplicate "plaintext".
+    // Plain option comes first, followed by preserved custom fence language ("solidity"), without duplicate "plaintext".
     expect(options[0]).toMatchObject({ value: null, label: "plain" });
     expect(options[1]).toMatchObject({
-      value: "mermaid",
-      label: "mermaid",
+      value: "solidity",
+      label: "solidity",
       isCustom: true,
     });
     expect(options.some((opt) => opt.value === "plaintext")).toBe(false);
@@ -1644,6 +1650,87 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       rawFrontmatter: reparsed.rawFrontmatter,
       lineEnding: reparsed.lineEnding,
     });
+    expect(md2).toBe(md1);
+  });
+
+  it("renders Mermaid diagrams across light/dark themes, caches SVG output, sanitizes dangerous SVG payloads, and preserves ```mermaid fences verbatim", async () => {
+    // 1. Language detection, language combobox aliases, and Slash menu `/mermaid` queries.
+    expect(isMermaidLanguage("mermaid")).toBe(true);
+    expect(isMermaidLanguage(" MERMAID ")).toBe(true);
+    expect(isMermaidLanguage("mmd")).toBe(true);
+    expect(isMermaidLanguage("typescript")).toBe(false);
+    expect(isMermaidLanguage(null)).toBe(false);
+
+    const langOptions = buildCodeLanguageOptions(
+      ["rust", "python"],
+      "plain",
+      "",
+    );
+    expect(filterCodeLanguageOptions(langOptions, "mmd")[0]?.value).toBe(
+      "mermaid",
+    );
+    expect(filterCodeLanguageOptions(langOptions, "flowchart")[0]?.value).toBe(
+      "mermaid",
+    );
+
+    for (const q of ["mermaid", "mmd", "lct", "流程图", "架构图"]) {
+      expect(
+        filterSlashCommands(q).some((item) => item.key === "mermaid"),
+      ).toBe(true);
+    }
+
+    // 2. Async Mermaid v13 rendering in light & dark modes + synchronous cache lookup + structured syntax error handling.
+    const diagramSource = "flowchart LR\n  A[Inkstone UI] --> B[Rust Core]";
+    const lightRes = await renderMermaidDiagram(diagramSource, { dark: false });
+    expect(lightRes.ok).toBe(true);
+    if (lightRes.ok) {
+      expect(lightRes.svg).toContain("<svg");
+      expect(lightRes.svg).toContain("Inkstone UI");
+    }
+    expect(getCachedMermaidDiagram(diagramSource, false)?.svg).toContain(
+      "<svg",
+    );
+
+    const darkRes = await renderMermaidDiagram(diagramSource, { dark: true });
+    expect(darkRes.ok).toBe(true);
+    if (darkRes.ok) {
+      expect(darkRes.svg).toContain("<svg");
+    }
+    expect(getCachedMermaidDiagram(diagramSource, true)?.svg).toContain("<svg");
+
+    const badRes = await renderMermaidDiagram("flowchart LR\n  A -->", {
+      dark: false,
+    });
+    expect(badRes.ok).toBe(false);
+    if (!badRes.ok) {
+      expect(badRes.error.length).toBeGreaterThan(0);
+    }
+
+    // 3. Defense-in-depth SVG sanitizer strips script elements, inline event handlers, and javascript: hrefs.
+    const dirtySvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><a href="javascript:evil()"><text>Safe</text></a></svg>';
+    const cleanSvg = sanitizeMermaidSvg(dirtySvg);
+    expect(cleanSvg).toContain("<text>Safe</text>");
+    expect(cleanSvg).not.toContain("<script");
+    expect(cleanSvg).not.toContain("onload");
+    expect(cleanSvg).not.toContain("javascript:");
+
+    // 4. Golden round-trip idempotency (`md1 === md2`) for ```mermaid fenced code blocks.
+    const rawMd =
+      "# Architecture\n\n```mermaid\nflowchart TD\n  UI --> Tauri\n  Tauri --> Disk\n```\n";
+    const parsed1 = parseMarkdownDocument(rawMd);
+    const md1 = serializeMarkdownDocument({
+      doc: parsed1.doc,
+      rawFrontmatter: parsed1.rawFrontmatter,
+      lineEnding: parsed1.lineEnding,
+    });
+    const parsed2 = parseMarkdownDocument(md1);
+    const md2 = serializeMarkdownDocument({
+      doc: parsed2.doc,
+      rawFrontmatter: parsed2.rawFrontmatter,
+      lineEnding: parsed2.lineEnding,
+    });
+    expect(md1).toBe(rawMd);
     expect(md2).toBe(md1);
   });
 });

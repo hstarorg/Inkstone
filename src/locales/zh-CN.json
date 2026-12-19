@@ -361,6 +361,7 @@
       "image": "图片",
       "quote": "引用",
       "codeBlock": "代码块",
+      "mermaid": "Mermaid 图表",
       "callout": "提示块",
       "divider": "分割线"
     },
@@ -416,6 +417,16 @@
       "applyAlt": "保存替代文本",
       "preview": "放大预览",
       "remove": "移除图片"
+    },
+    "mermaid": {
+      "modeGroupLabel": "Mermaid 视图模式",
+      "preview": "预览",
+      "split": "分栏",
+      "code": "源码",
+      "rendering": "正在渲染图表…",
+      "emptyHint": "在上方编写 Mermaid 语法以实时渲染图表…",
+      "syntaxError": "Mermaid 语法错误",
+      "clickToEditHint": "点击图表编辑 Mermaid 源码"
     }
   },
   "history": {

@@ -416,4 +416,16 @@
     color: #78716c !important;
     border-right-color: #d6d3d1 !important;
   }
+
+  .tiptap
+    .code-block[data-mermaid="true"]:not([data-mermaid-fallback="true"])
+    .code-block-body {
+    display: none !important;
+  }
+
+  .tiptap .code-block[data-mermaid="true"] .mermaid-preview-panel {
+    display: block !important;
+    background: #ffffff !important;
+    border-top: none !important;
+  }
 }

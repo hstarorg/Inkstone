@@ -361,6 +361,7 @@
       "image": "Image",
       "quote": "Quote",
       "codeBlock": "Code block",
+      "mermaid": "Mermaid diagram",
       "callout": "Alert / Callout",
       "divider": "Divider"
     },
@@ -416,6 +417,16 @@
       "applyAlt": "Save alt text",
       "preview": "Preview image",
       "remove": "Remove image"
+    },
+    "mermaid": {
+      "modeGroupLabel": "Mermaid view mode",
+      "preview": "Preview",
+      "split": "Split",
+      "code": "Code",
+      "rendering": "Rendering diagram…",
+      "emptyHint": "Write Mermaid syntax above to render a live diagram…",
+      "syntaxError": "Mermaid syntax error",
+      "clickToEditHint": "Click diagram to edit Mermaid source"
     }
   },
   "history": {

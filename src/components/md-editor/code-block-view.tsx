@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -12,9 +13,20 @@ import { TextSelection } from "@tiptap/pm/state";
 import {
   NodeViewContent,
   NodeViewWrapper,
+  useEditorState,
   type ReactNodeViewProps,
 } from "@tiptap/react";
-import { Check, ChevronDown, ChevronRight, Copy, Search } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Copy,
+  Eye,
+  Rows2,
+  Search,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   areCodeBlockGrammarsLoaded,
@@ -25,8 +37,43 @@ import {
   COMMON_LANGUAGE_ALIASES,
   filterCodeLanguageOptions,
 } from "./code-block-languages";
+import {
+  getCachedMermaidDiagram,
+  isMermaidLanguage,
+  renderMermaidDiagram,
+} from "./mermaid-renderer";
 
 const FALLBACK_COMMON_LANGUAGES = Object.keys(COMMON_LANGUAGE_ALIASES).sort();
+
+type MermaidPinnedMode = "split" | "code" | null;
+type MermaidEffectiveMode = "preview" | "split" | "code";
+
+function readDocumentDarkClass(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.classList.contains("dark")
+  );
+}
+
+function subscribeDocumentDarkClass(onStoreChange: () => void): () => void {
+  if (typeof document === "undefined") return () => {};
+  const observer = new MutationObserver(onStoreChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class", "data-theme"],
+  });
+  return () => observer.disconnect();
+}
+
+const NOOP_SUBSCRIBE = () => () => {};
+
+function useMermaidDarkAppearance(enabled: boolean): boolean {
+  return useSyncExternalStore(
+    enabled ? subscribeDocumentDarkClass : NOOP_SUBSCRIBE,
+    readDocumentDarkClass,
+    () => false,
+  );
+}
 
 export function CodeBlockView({
   node,
@@ -49,11 +96,153 @@ export function CodeBlockView({
     top?: number;
     bottom?: number;
   } | null>(null);
+  const [pinnedMode, setPinnedMode] = useState<MermaidPinnedMode>(null);
+  const [editorFocused, setEditorFocused] = useState(() =>
+    editor.isDestroyed ? false : editor.view.hasFocus(),
+  );
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const language = (node.attrs.language as string | null) ?? "";
+  const isMermaid = isMermaidLanguage(language);
+  const codeText = node.textContent;
+  const trimmedCode = codeText.trim();
+  const isDark = useMermaidDarkAppearance(isMermaid);
+  const targetRenderKey = `${isDark ? "dark" : "light"}\u0000${trimmedCode}`;
+  const cachedMermaid =
+    isMermaid && trimmedCode
+      ? getCachedMermaidDiagram(trimmedCode, isDark)
+      : null;
+
+  const [asyncMermaid, setAsyncMermaid] = useState<{
+    key: string;
+    svg: string;
+    error: string | null;
+  } | null>(null);
+
+  const mermaidState = useMemo(() => {
+    if (!isMermaid || !trimmedCode) {
+      return { svg: "", error: null, rendering: false };
+    }
+    if (cachedMermaid) {
+      return { svg: cachedMermaid.svg, error: null, rendering: false };
+    }
+    if (asyncMermaid?.key === targetRenderKey) {
+      return {
+        svg: asyncMermaid.svg,
+        error: asyncMermaid.error,
+        rendering: false,
+      };
+    }
+    return {
+      svg: asyncMermaid?.svg ?? "",
+      error: null,
+      rendering: true,
+    };
+  }, [asyncMermaid, cachedMermaid, isMermaid, targetRenderKey, trimmedCode]);
+
+  useEffect(() => {
+    if (editor.isDestroyed) return;
+    const onFocus = () => setEditorFocused(true);
+    const onBlur = () => setEditorFocused(false);
+    editor.on("focus", onFocus);
+    editor.on("blur", onBlur);
+    return () => {
+      editor.off("focus", onFocus);
+      editor.off("blur", onBlur);
+    };
+  }, [editor]);
+
+  const selectionSnapshot = useEditorState({
+    editor,
+    selector: ({ editor: activeEditor }) => {
+      const editable = activeEditor.isEditable;
+      if (!isMermaid || !editable) {
+        return { editable, selectionInside: false };
+      }
+      const pos = typeof getPos === "function" ? getPos() : undefined;
+      if (typeof pos !== "number") {
+        return { editable, selectionInside: false };
+      }
+      const blockNode = activeEditor.state.doc.nodeAt(pos);
+      const size = blockNode?.nodeSize ?? node.nodeSize;
+      const { from, to } = activeEditor.state.selection;
+      return {
+        editable,
+        selectionInside: from >= pos + 1 && to <= pos + size - 1,
+      };
+    },
+  });
+
+  const cursorInside =
+    selectionSnapshot.editable &&
+    selectionSnapshot.selectionInside &&
+    (editorFocused || pickerOpen);
+
+  const effectiveMermaidMode: MermaidEffectiveMode | null = useMemo(() => {
+    if (!isMermaid) return null;
+    if (!selectionSnapshot.editable) {
+      return trimmedCode.length > 0 ? "preview" : "code";
+    }
+    if (trimmedCode.length === 0) {
+      return pinnedMode === "code" ? "code" : "split";
+    }
+    if (pinnedMode !== null) {
+      return pinnedMode;
+    }
+    return cursorInside ? "split" : "preview";
+  }, [
+    cursorInside,
+    isMermaid,
+    pinnedMode,
+    selectionSnapshot.editable,
+    trimmedCode.length,
+  ]);
+
+  const hasExistingSvg = Boolean(mermaidState.svg);
+
+  useEffect(() => {
+    if (!isMermaid || !trimmedCode || cachedMermaid) return;
+
+    let cancelled = false;
+    const delayMs = hasExistingSvg ? 160 : 0;
+
+    const timer = window.setTimeout(() => {
+      void renderMermaidDiagram(trimmedCode, { dark: isDark }).then(
+        (outcome) => {
+          if (cancelled) return;
+          if (outcome.ok) {
+            setAsyncMermaid({
+              key: targetRenderKey,
+              svg: outcome.svg,
+              error: null,
+            });
+          } else {
+            setAsyncMermaid((prev) => ({
+              key: targetRenderKey,
+              svg: prev?.svg ?? "",
+              error: outcome.error,
+            }));
+          }
+        },
+      );
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    cachedMermaid,
+    hasExistingSvg,
+    isDark,
+    isMermaid,
+    targetRenderKey,
+    trimmedCode,
+  ]);
 
   useEffect(() => {
     if (grammarsReady) return;
@@ -69,11 +258,12 @@ export function CodeBlockView({
   }, [grammarsReady]);
 
   const languages = useMemo(() => {
-    const listed = extension.options.lowlight.listLanguages() as string[];
+    const listed = grammarsReady
+      ? (extension.options.lowlight.listLanguages() as string[])
+      : (extension.options.lowlight.listLanguages() as string[]);
     return listed.length > 0 ? [...listed].sort() : FALLBACK_COMMON_LANGUAGES;
   }, [extension, grammarsReady]);
 
-  const language = (node.attrs.language as string | null) ?? "";
   const plainLabel = t("editor.codeBlock.plain");
 
   const allOptions = useMemo(
@@ -163,6 +353,9 @@ export function CodeBlockView({
   const selectLanguage = useCallback(
     (nextValue: string | null) => {
       updateAttributes({ language: nextValue });
+      if (!isMermaidLanguage(nextValue)) {
+        setPinnedMode(null);
+      }
       if (collapsed) {
         setPickerOpen(false);
         setQuery("");
@@ -229,22 +422,37 @@ export function CodeBlockView({
   }, [pickerOpen, updateDropdownPosition]);
 
   const lineCount = useMemo(() => {
-    const text = node.textContent;
-    if (!text) return 1;
-    return text.split("\n").length;
-  }, [node.textContent]);
+    if (!codeText) return 1;
+    return codeText.split("\n").length;
+  }, [codeText]);
 
   const copyCode = () => {
-    void navigator.clipboard.writeText(node.textContent).then(() => {
+    void navigator.clipboard.writeText(codeText).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     });
   };
 
+  const showMermaidPreviewPanel =
+    isMermaid &&
+    !collapsed &&
+    (effectiveMermaidMode === "preview" || effectiveMermaidMode === "split");
+
+  // Keep raw source visible as a fallback if pure preview mode encounters invalid Mermaid syntax with no rendered SVG.
+  const mermaidFallbackToSource =
+    isMermaid &&
+    effectiveMermaidMode === "preview" &&
+    !mermaidState.svg &&
+    !mermaidState.rendering &&
+    Boolean(mermaidState.error);
+
   return (
     <NodeViewWrapper
       className="code-block"
       data-collapsed={collapsed ? "true" : "false"}
+      data-mermaid={isMermaid ? "true" : undefined}
+      data-mermaid-mode={effectiveMermaidMode ?? undefined}
+      data-mermaid-fallback={mermaidFallbackToSource ? "true" : undefined}
     >
       <div className="code-block-header" contentEditable={false}>
         <div className="code-block-header-left">
@@ -265,7 +473,7 @@ export function CodeBlockView({
               <ChevronDown className="size-3.5" />
             )}
           </button>
-          {editor.isEditable ? (
+          {selectionSnapshot.editable ? (
             <>
               <button
                 ref={triggerRef}
@@ -434,20 +642,91 @@ export function CodeBlockView({
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={copyCode}
-          aria-label={t("editor.codeBlock.copy")}
-          title={t("editor.codeBlock.copy")}
-          className="code-block-copy"
-        >
-          {copied ? (
-            <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-          ) : (
-            <Copy className="size-3.5" />
+
+        <div className="flex items-center gap-1">
+          {isMermaid && !collapsed && selectionSnapshot.editable && (
+            <div
+              data-slot="mermaid-mode-bar"
+              className="mermaid-mode-bar"
+              role="group"
+              aria-label={t("editor.mermaid.modeGroupLabel")}
+            >
+              <button
+                type="button"
+                aria-label={t("editor.mermaid.preview")}
+                aria-pressed={effectiveMermaidMode === "preview"}
+                title={t("editor.mermaid.preview")}
+                disabled={trimmedCode.length === 0}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setPinnedMode(null);
+                  if (!editor.isDestroyed) {
+                    editor.view.dom.blur();
+                  }
+                }}
+                className={cn(
+                  "mermaid-mode-btn",
+                  effectiveMermaidMode === "preview" &&
+                    "mermaid-mode-btn-active",
+                )}
+              >
+                <Eye className="size-3" />
+                <span>{t("editor.mermaid.preview")}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={t("editor.mermaid.split")}
+                aria-pressed={effectiveMermaidMode === "split"}
+                title={t("editor.mermaid.split")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setPinnedMode("split");
+                  focusCodeInterior();
+                }}
+                className={cn(
+                  "mermaid-mode-btn",
+                  effectiveMermaidMode === "split" && "mermaid-mode-btn-active",
+                )}
+              >
+                <Rows2 className="size-3" />
+                <span>{t("editor.mermaid.split")}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={t("editor.mermaid.code")}
+                aria-pressed={effectiveMermaidMode === "code"}
+                title={t("editor.mermaid.code")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setPinnedMode("code");
+                  focusCodeInterior();
+                }}
+                className={cn(
+                  "mermaid-mode-btn",
+                  effectiveMermaidMode === "code" && "mermaid-mode-btn-active",
+                )}
+              >
+                <Code2 className="size-3" />
+                <span>{t("editor.mermaid.code")}</span>
+              </button>
+            </div>
           )}
-        </button>
+          <button
+            type="button"
+            onClick={copyCode}
+            aria-label={t("editor.codeBlock.copy")}
+            title={t("editor.codeBlock.copy")}
+            className="code-block-copy"
+          >
+            {copied ? (
+              <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <Copy className="size-3.5" />
+            )}
+          </button>
+        </div>
       </div>
+
       <div className="code-block-body">
         <div
           className="code-block-gutter"
@@ -466,6 +745,73 @@ export function CodeBlockView({
           />
         </div>
       </div>
+
+      {showMermaidPreviewPanel && (
+        <div
+          data-slot="mermaid-preview-panel"
+          className="mermaid-preview-panel"
+          contentEditable={false}
+        >
+          {trimmedCode.length === 0 ? (
+            <p className="mermaid-empty-hint">
+              {t("editor.mermaid.emptyHint")}
+            </p>
+          ) : (
+            <>
+              {mermaidState.error && (
+                <div
+                  data-slot="mermaid-error"
+                  className="mermaid-error-banner"
+                  role="status"
+                >
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium">
+                      {t("editor.mermaid.syntaxError")}
+                    </p>
+                    <pre className="mermaid-error-detail">
+                      {mermaidState.error}
+                    </pre>
+                  </div>
+                </div>
+              )}
+              {mermaidState.svg ? (
+                <div
+                  data-slot="mermaid-diagram"
+                  title={
+                    selectionSnapshot.editable &&
+                    effectiveMermaidMode === "preview"
+                      ? t("editor.mermaid.clickToEditHint")
+                      : undefined
+                  }
+                  onClick={() => {
+                    if (
+                      selectionSnapshot.editable &&
+                      effectiveMermaidMode === "preview"
+                    ) {
+                      focusCodeInterior();
+                    }
+                  }}
+                  className={cn(
+                    "mermaid-diagram-surface",
+                    selectionSnapshot.editable &&
+                      effectiveMermaidMode === "preview" &&
+                      "mermaid-diagram-clickable",
+                    mermaidState.error && "opacity-55",
+                  )}
+                  dangerouslySetInnerHTML={{ __html: mermaidState.svg }}
+                />
+              ) : (
+                mermaidState.rendering && (
+                  <p className="mermaid-empty-hint">
+                    {t("editor.mermaid.rendering")}
+                  </p>
+                )
+              )}
+            </>
+          )}
+        </div>
+      )}
     </NodeViewWrapper>
   );
 }

@@ -18,6 +18,7 @@ import {
   Pilcrow,
   Table,
   TextQuote,
+  Workflow,
 } from "lucide-react";
 import { i18n } from "@/i18n";
 import {
@@ -112,6 +113,25 @@ const COMMANDS: SlashCommandItem[] = [
     icon: Code,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).toggleCodeBlock().run(),
+  },
+  {
+    key: "mermaid",
+    keywords:
+      "mermaid mmd diagram flowchart sequence graph architecture 流程图 时序图 架构图 图表 liuchengtu shixutu jiagoutu tubiao lct",
+    icon: Workflow,
+    run: (editor, range) => {
+      const starter = "flowchart LR\n  A[Start] --> B[End]";
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({
+          type: "codeBlock",
+          attrs: { language: "mermaid" },
+          content: [{ type: "text", text: starter }],
+        })
+        .run();
+    },
   },
   {
     key: "callout",

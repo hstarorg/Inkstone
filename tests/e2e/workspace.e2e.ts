@@ -2200,5 +2200,117 @@ describe("Inkstone native desktop E2E workflows", () => {
     const brokenText = await brokenPlaceholder.getText();
     expect(brokenText).toContain("Image not found");
     expect(brokenText).toContain("../assets/does-not-exist.png");
+
+    // 10. Verify Mermaid diagram lazy rendering, click-to-edit split mode, mode toggle, and `/lct` (`/mermaid`) slash insertion.
+    const rawMermaidDoc =
+      "# Mermaid Spec\n\n```mermaid\nflowchart LR\n  Client[React UI] --> Core[Rust Core]\n```\n\nTrailing paragraph\n";
+    fs.writeFileSync(renamedPath, rawMermaidDoc, "utf8");
+    await $("h1*=Mermaid Spec").waitForDisplayed({ timeout: 10000 });
+
+    const diagramSurface = await $(
+      '.tiptap .code-block[data-mermaid="true"] [data-slot="mermaid-diagram"] svg',
+    );
+    await diagramSurface.waitForDisplayed({ timeout: 10000 });
+
+    const initialMermaidDom = await browser.execute(() => {
+      const block = document.querySelector<HTMLElement>(
+        '.tiptap .code-block[data-mermaid="true"]',
+      );
+      const body = block?.querySelector<HTMLElement>(".code-block-body");
+      const svgText =
+        block?.querySelector('[data-slot="mermaid-diagram"] svg')
+          ?.textContent ?? "";
+      return {
+        mode: block?.getAttribute("data-mermaid-mode"),
+        bodyDisplay: body ? window.getComputedStyle(body).display : null,
+        hasReactUiLabel: svgText.includes("React UI"),
+      };
+    });
+    expect(initialMermaidDom).toEqual({
+      mode: "preview",
+      bodyDisplay: "none",
+      hasReactUiLabel: true,
+    });
+    // Viewing a rendered Mermaid diagram must never mark the file dirty or modify disk bytes.
+    expect(fs.readFileSync(renamedPath, "utf8")).toBe(rawMermaidDoc);
+
+    // Clicking the rendered diagram enters Split edit mode (editable source on top + live diagram preview below).
+    await $(
+      '.tiptap .code-block[data-mermaid="true"] [data-slot="mermaid-diagram"]',
+    ).click();
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(() =>
+          document
+            .querySelector('.tiptap .code-block[data-mermaid="true"]')
+            ?.getAttribute("data-mermaid-mode"),
+        )) === "split",
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected clicking Mermaid diagram to switch block into 'split' edit mode",
+      },
+    );
+
+    const splitBodyDisplay = await browser.execute(() => {
+      const body = document.querySelector<HTMLElement>(
+        '.tiptap .code-block[data-mermaid="true"] .code-block-body',
+      );
+      return body ? window.getComputedStyle(body).display : null;
+    });
+    expect(splitBodyDisplay).toBe("flex");
+
+    // Clicking the `Preview` pill in the Mermaid header folds the code editor back to pure diagram preview.
+    await $(
+      '[data-slot="mermaid-mode-bar"] button[aria-label="Preview"]',
+    ).click();
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(() =>
+          document
+            .querySelector('.tiptap .code-block[data-mermaid="true"]')
+            ?.getAttribute("data-mermaid-mode"),
+        )) === "preview",
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected clicking Preview button to fold Mermaid block back to 'preview' mode",
+      },
+    );
+
+    // Slash menu `/lct` (Pinyin for `/mermaid` 流程图) inserts a ready-to-edit ```mermaid starter block and flushes to disk.
+    fs.writeFileSync(renamedPath, "# Slash Mermaid\n", "utf8");
+    await $("h1*=Slash Mermaid").waitForDisplayed({ timeout: 10000 });
+    await browser.execute(() => {
+      const pm = document.querySelector<
+        HTMLElement & {
+          editor?: { commands: { focus: (pos?: "end") => boolean } };
+        }
+      >(".ProseMirror");
+      if (!pm?.editor) throw new Error("ProseMirror missing");
+      pm.focus();
+      pm.editor.commands.focus("end");
+    });
+    await browser.keys(["Enter", "/", "l", "c", "t"]);
+
+    const slashMermaidBtn = await $("button*=Mermaid diagram");
+    await slashMermaidBtn.waitForDisplayed({ timeout: 5000 });
+    await slashMermaidBtn.click();
+
+    await $(
+      '.tiptap .code-block[data-mermaid="true"] [data-slot="mermaid-diagram"] svg',
+    ).waitForDisplayed({ timeout: 10000 });
+
+    await browser.waitUntil(
+      () =>
+        fs
+          .readFileSync(renamedPath, "utf8")
+          .includes("```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```"),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected /mermaid slash insertion to flush ```mermaid starter fence to disk",
+      },
+    );
   });
 });
