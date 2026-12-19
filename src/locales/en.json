@@ -386,6 +386,8 @@
       "expand": "Expand code block",
       "collapse": "Collapse code block",
       "languageAriaLabel": "Code language",
+      "searchLanguagePlaceholder": "Filter languages…",
+      "noMatchingLanguage": "No matching language",
       "plain": "plain",
       "lineOne": "1 line",
       "lineMany": "{{count}} lines",

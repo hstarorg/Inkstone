@@ -1627,5 +1627,62 @@ describe("Inkstone native desktop E2E workflows", () => {
     );
     expect(remainingTabs).toHaveLength(1);
     expect(remainingTabs[0]).toContain("search-created");
+
+    // 5. Verify searchable code block language Combobox: filter by alias `py`, press Enter to select `python`,
+    // confirm focus returns inside the code block, and verify ```python fence flushes to disk.
+    fs.writeFileSync(
+      renamedPath,
+      "# Code Picker\n\n```\ndef greet():\n    return 42\n```\n",
+      "utf8",
+    );
+    await $("h1*=Code Picker").waitForDisplayed({ timeout: 10000 });
+
+    const langTrigger = await $('button[aria-label="Code language"]');
+    await langTrigger.waitForDisplayed();
+    expect((await langTrigger.getText()).trim()).toBe("plain");
+    await langTrigger.click();
+
+    const langFilterInput = await $('input[aria-label="Filter languages…"]');
+    await langFilterInput.waitForDisplayed();
+    await langFilterInput.setValue("py");
+    await browser.keys("Enter");
+
+    await browser.waitUntil(
+      async () => (await langTrigger.getText()).trim() === "python",
+      {
+        timeout: 5000,
+        timeoutMsg:
+          "expected alias query 'py' + Enter to set code block language to python",
+      },
+    );
+
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() => {
+          const active = document.activeElement;
+          const pm = document.querySelector<
+            HTMLElement & {
+              editor?: { isActive: (name: string) => boolean };
+            }
+          >(".ProseMirror");
+          return Boolean(
+            (active === pm || active?.closest(".ProseMirror")) &&
+            pm?.editor?.isActive("codeBlock"),
+          );
+        }),
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected focus and selection to return inside ProseMirror codeBlock after selecting language",
+      },
+    );
+
+    await browser.waitUntil(
+      () => fs.readFileSync(renamedPath, "utf8").includes("```python\n"),
+      {
+        timeout: 10000,
+        timeoutMsg: "expected ```python fence to flush to disk",
+      },
+    );
   });
 });

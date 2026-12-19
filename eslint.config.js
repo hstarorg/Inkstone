@@ -7,7 +7,14 @@ import prettier from "eslint-config-prettier";
 
 export default tseslint.config(
   {
-    ignores: ["dist", "src-tauri/target", "src-tauri/gen", "src/components/ui"],
+    ignores: [
+      "dist",
+      "website/.vitepress/dist",
+      "website/.vitepress/cache",
+      "src-tauri/target",
+      "src-tauri/gen",
+      "src/components/ui",
+    ],
   },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],

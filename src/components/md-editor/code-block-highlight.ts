@@ -127,6 +127,12 @@ export function createLazyLowlightPlugin(name: string): Plugin<DecorationSet> {
           transaction.docChanged &&
           ([oldNodeName, newNodeName].includes(name) ||
             newNodes.length !== oldNodes.length ||
+            newNodes.some(
+              (nextNode, idx) =>
+                nextNode.node.attrs.language !==
+                  oldNodes[idx]?.node.attrs.language ||
+                nextNode.node.textContent !== oldNodes[idx]?.node.textContent,
+            ) ||
             transaction.steps.some((step) => {
               const rangeStep = step as unknown as {
                 from?: number;
