@@ -10,6 +10,8 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+website/.vitepress/dist
+website/.vitepress/cache
 *.local
 
 # Editor directories and files
