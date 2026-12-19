@@ -15,6 +15,7 @@ export type AppMenuActionId =
   | "new_note"
   | "new_tab"
   | "open_folder"
+  | "manage_vaults"
   | "save"
   | "version_history"
   | "close_tab_or_window"
@@ -68,6 +69,11 @@ export async function dispatchWorkspaceMenuAction(
       return true;
     case "open_folder":
       await workspace.pickAndOpenFolder();
+      return true;
+    case "manage_vaults":
+      if (hasVault) {
+        layout.openVaultManager();
+      }
       return true;
     case "save":
       if (hasActiveDoc) {
@@ -167,6 +173,7 @@ export function useWorkspaceShortcuts({
         layoutState.zenMode &&
         !layoutState.searchOpen &&
         !layoutState.historyOpen &&
+        !layoutState.vaultManagerOpen &&
         !settings.getState().settingsOpen
       ) {
         event.preventDefault();

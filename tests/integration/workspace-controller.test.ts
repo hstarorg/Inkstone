@@ -146,8 +146,35 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
     },
     open: async (path: string) => {
       if (!vaults.has(path)) throw new Error(`Missing vault ${path}`);
+      const existingIdx = recentVaults.indexOf(path);
+      if (existingIdx !== -1) recentVaults.splice(existingIdx, 1);
+      recentVaults.unshift(path);
       return { path, name: path.split("/").pop() ?? path };
     },
+    create: async (parentDir: string, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed || /[\\/:*?"<>|]/.test(trimmed) || trimmed.startsWith(".")) {
+        throw new Error(`Invalid vault name: ${name}`);
+      }
+      const fullPath = `${parentDir.replace(/\/+$/, "")}/${trimmed}`;
+      if (vaults.has(fullPath)) {
+        throw new Error(`folder already exists: ${trimmed}`);
+      }
+      vaults.set(fullPath, new Map());
+      recentVaults.unshift(fullPath);
+      return { path: fullPath, name: trimmed };
+    },
+    close: async () => {
+      bootstrapVaultPath = null;
+    },
+    removeRecent: async (path: string) => {
+      const idx = recentVaults.indexOf(path);
+      if (idx !== -1) recentVaults.splice(idx, 1);
+      openTabsByVault.delete(path);
+      lastDocByVault.delete(path);
+      return [...recentVaults];
+    },
+    revealVault: async () => {},
     recent: async () => [...recentVaults],
     getLastDoc: async (vault) => lastDocByVault.get(vault) ?? null,
     setLastDoc: async (vault, path) => {
@@ -906,5 +933,113 @@ describe("Platform window close and application quit lifecycle", () => {
     ).toEqual(["assets/new-pasted.png"]);
 
     ws.dispose();
+  });
+
+  it("manages vaults non-destructively: creates new vaults, removes inactive or active vaults safely with dirty-save and conflict guards, and dispatches Manage Vaults menu action", async () => {
+    const fake = createFakeVault({
+      "/vaults/personal": {
+        "inbox.md": "# Personal Inbox\n",
+      },
+      "/vaults/work": {
+        "roadmap.md": "# Work Roadmap\n",
+      },
+    });
+    const beforeSwitchVaults: string[] = [];
+    let allowDiscardConflict = false;
+
+    const layout = new LayoutController();
+    const settings = new SettingsController({ startupCheckDelayMs: null });
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      confirm: () => allowDiscardConflict,
+      pickFolderDialog: async () => "/Users/jay/Documents",
+      onBeforeSwitchVault: async (prev) => {
+        beforeSwitchVaults.push(prev);
+      },
+    });
+
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/personal");
+    expect(ws.getState().recentVaults).toEqual([
+      "/vaults/personal",
+      "/vaults/work",
+    ]);
+
+    // Native menu action `manage_vaults` opens the Vault Manager modal.
+    expect(layout.getState().vaultManagerOpen).toBe(false);
+    await dispatchWorkspaceMenuAction("manage_vaults", {
+      workspace: ws,
+      layout,
+      settings,
+      isMac: true,
+      hideMainWindow: async () => {},
+      openFindInNote: () => {},
+    });
+    expect(layout.getState().vaultManagerOpen).toBe(true);
+
+    // Removing an inactive vault removes it from recentVaults without disturbing the active vault or disk files.
+    const removedInactive = await ws.removeRecentVault("/vaults/work");
+    expect(removedInactive).toBe(true);
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/personal");
+    expect(ws.getState().recentVaults).toEqual(["/vaults/personal"]);
+    expect(fake.readDiskRaw("/vaults/work", "roadmap.md")).toBe(
+      "# Work Roadmap\n",
+    );
+
+    // Create a brand new vault under a picked directory; pending dirty edits in the current vault are flushed first.
+    ws.handleSourceChange("# Personal Inbox\n\nSaved before vault creation.\n");
+    const pickedParent = await ws.pickDirectory();
+    expect(pickedParent).toBe("/Users/jay/Documents");
+
+    const createdOk = await ws.createVault(pickedParent!, "Research");
+    expect(createdOk).toBe(true);
+    expect(fake.readDiskRaw("/vaults/personal", "inbox.md")).toBe(
+      "# Personal Inbox\n\nSaved before vault creation.\n",
+    );
+    expect(beforeSwitchVaults).toEqual(["/vaults/personal"]);
+    expect(ws.getState().vaultInfo).toEqual({
+      path: "/Users/jay/Documents/Research",
+      name: "Research",
+    });
+    expect(ws.getState().tree).toEqual([]);
+    expect(ws.getState().tabOrder).toEqual([]);
+    expect(ws.getState().recentVaults).toEqual([
+      "/Users/jay/Documents/Research",
+      "/vaults/personal",
+    ]);
+
+    // Switch back to `/vaults/personal`, trigger an external conflict, and verify removing the active vault respects conflict cancellation.
+    await ws.openVault("/vaults/personal");
+    ws.handleSourceChange("# Personal Inbox\n\nLocal conflicting edit\n");
+    fake.externalWrite(
+      "/vaults/personal",
+      "inbox.md",
+      "# Personal Inbox\n\nExternal AI edit\n",
+    );
+    await vi.waitFor(() => expect(ws.getActiveDoc()?.conflict).toBe(true));
+
+    allowDiscardConflict = false;
+    const cancelledRemove = await ws.removeRecentVault("/vaults/personal");
+    expect(cancelledRemove).toBe(false);
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/personal");
+    expect(ws.getState().recentVaults).toContain("/vaults/personal");
+
+    // Once user confirms discarding the conflicted edit, removing the active vault closes the workspace cleanly without deleting disk files.
+    allowDiscardConflict = true;
+    const confirmedRemove = await ws.removeRecentVault("/vaults/personal");
+    expect(confirmedRemove).toBe(true);
+    expect(ws.getState().vaultInfo).toBeNull();
+    expect(ws.getState().tabOrder).toEqual([]);
+    expect(ws.getState().recentVaults).toEqual([
+      "/Users/jay/Documents/Research",
+    ]);
+    expect(fake.readDiskRaw("/vaults/personal", "inbox.md")).toBe(
+      "# Personal Inbox\n\nExternal AI edit\n",
+    );
+
+    ws.dispose();
+    layout.dispose();
+    settings.dispose();
   });
 });

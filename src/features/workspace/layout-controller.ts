@@ -18,6 +18,7 @@ export interface LayoutState {
   searchOpen: boolean;
   historyOpen: boolean;
   historyInitialTab: HistoryModalTab;
+  vaultManagerOpen: boolean;
   anyFolderExpanded: boolean;
   fileTreeSort: FileTreeSortOrder;
   inlineCreate: InlineCreateTarget | null;
@@ -83,6 +84,7 @@ export class LayoutController extends ExternalStore<LayoutState> {
       searchOpen: false,
       historyOpen: false,
       historyInitialTab: "document",
+      vaultManagerOpen: false,
       anyFolderExpanded: false,
       fileTreeSort: loadFileTreeSort(deps.storage),
       inlineCreate: null,
@@ -171,6 +173,18 @@ export class LayoutController extends ExternalStore<LayoutState> {
       historyOpen: !currentlyOpen,
       ...(!currentlyOpen ? { historyInitialTab: defaultTab } : {}),
     });
+  };
+
+  openVaultManager = (): void => {
+    this.setState({ vaultManagerOpen: true });
+  };
+
+  closeVaultManager = (): void => {
+    this.setState({ vaultManagerOpen: false });
+  };
+
+  setVaultManagerOpen = (open: boolean): void => {
+    this.setState({ vaultManagerOpen: open });
   };
 
   setAnyFolderExpanded = (expanded: boolean): void => {

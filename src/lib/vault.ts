@@ -64,7 +64,13 @@ export interface BootstrapPayload {
 export const vaultApi = {
   bootstrap: () => invoke<BootstrapPayload>("vault_bootstrap"),
   open: (path: string) => invoke<VaultInfo>("vault_open", { path }),
+  create: (parentDir: string, name: string) =>
+    invoke<VaultInfo>("vault_create", { parentDir, name }),
+  close: () => invoke<void>("vault_close"),
   recent: () => invoke<string[]>("vault_recent"),
+  removeRecent: (path: string) =>
+    invoke<string[]>("vault_remove_recent", { path }),
+  revealVault: (path: string) => invoke<void>("vault_reveal", { path }),
   getLastDoc: (vault: string) =>
     invoke<string | null>("vault_get_last_doc", { vault }),
   setLastDoc: (vault: string, path: string | null) =>

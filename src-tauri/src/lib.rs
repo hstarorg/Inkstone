@@ -69,6 +69,7 @@ fn build_macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<t
             &MenuItem::with_id(app, "new_note", "New Note", true, Some("CmdOrCtrl+N"))?,
             &MenuItem::with_id(app, "new_tab", "New Tab", true, Some("CmdOrCtrl+T"))?,
             &MenuItem::with_id(app, "open_folder", "Open Folder…", true, None::<&str>)?,
+            &MenuItem::with_id(app, "manage_vaults", "Manage Vaults…", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?,
             &MenuItem::with_id(
@@ -179,6 +180,10 @@ struct QuitGuardState {
 pub struct ActiveVault(Arc<Mutex<Option<String>>>);
 
 impl ActiveVault {
+    pub fn get(&self) -> Option<String> {
+        self.0.lock().ok().and_then(|guard| guard.clone())
+    }
+
     pub fn set(&self, canonical_path: Option<String>) {
         if let Ok(mut guard) = self.0.lock() {
             *guard = canonical_path;
@@ -304,6 +309,26 @@ impl WorkspaceSession {
         });
 
         Ok((info, canonical, generation))
+    }
+
+    pub fn create_vault(&self, parent_dir: &str, name: &str) -> Result<vault::VaultInfo, String> {
+        let (info, _) = vault::create_vault_dir(parent_dir, name)?;
+        self.open_vault(&info.path)
+    }
+
+    pub fn create_vault_fast(
+        &self,
+        parent_dir: &str,
+        name: &str,
+    ) -> Result<(vault::VaultInfo, PathBuf, u64), String> {
+        let (info, _) = vault::create_vault_dir(parent_dir, name)?;
+        self.open_vault_fast(&info.path)
+    }
+
+    pub fn close_vault(&self) {
+        self.active_vault.set(None);
+        self.watcher.stop();
+        self.search_index.clear();
     }
 
     pub fn list_tree(&self, vault: &str) -> Result<Vec<vault::TreeNode>, String> {
@@ -757,6 +782,17 @@ fn compute_bootstrap(app: &tauri::AppHandle, session: &WorkspaceSession) -> Boot
         .filter(|path| Path::new(path).is_dir())
         .collect();
 
+    if cfg.active_vault_closed {
+        return BootstrapPayload {
+            recent_vaults,
+            vault: None,
+            tree: Vec::new(),
+            open_tabs: Vec::new(),
+            active_doc: None,
+            rust_elapsed_ms: started.elapsed().as_millis() as u64,
+        };
+    }
+
     let Some(first_vault) = recent_vaults.first().cloned() else {
         return BootstrapPayload {
             recent_vaults,
@@ -865,6 +901,80 @@ async fn vault_open(
         allow_vault_assets(&app, &info.path);
         spawn_vault_watcher(app, session, canonical, generation);
         Ok(info)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn vault_create(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    parent_dir: String,
+    name: String,
+) -> Result<vault::VaultInfo, String> {
+    let session = session.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let (info, canonical, generation) = session.create_vault_fast(&parent_dir, &name)?;
+        config::record_recent_vault(&app, &info.path);
+        allow_vault_assets(&app, &info.path);
+        spawn_vault_watcher(app, session, canonical, generation);
+        Ok(info)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn vault_close(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+) -> Result<(), String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        session.close_vault();
+        config::set_active_vault_closed(&app, true);
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn vault_remove_recent(app: tauri::AppHandle, path: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || config::remove_recent_vault(&app, &path))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn vault_reveal(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    path: String,
+) -> Result<(), String> {
+    let active_vault = session.active_vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let canonical = paths::canonicalize_clean(Path::new(&path))?;
+        if !canonical.is_dir() {
+            return Err(format!("path is not a directory: {path}"));
+        }
+        let is_active = active_vault
+            .get()
+            .and_then(|cur| paths::canonicalize_clean(Path::new(&cur)).ok())
+            .is_some_and(|cur| cur == canonical);
+        let is_known_recent = config::load(&app).recent_vaults.iter().any(|entry| {
+            entry == &path
+                || paths::canonicalize_clean(Path::new(entry))
+                    .ok()
+                    .is_some_and(|c| c == canonical)
+        });
+        if !is_active && !is_known_recent {
+            return Err("requested path is not a registered vault".to_string());
+        }
+        app.opener()
+            .reveal_item_in_dir(&canonical)
+            .map_err(|err| err.to_string())
     })
     .await
     .map_err(|err| err.to_string())?
@@ -1520,7 +1630,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             vault_bootstrap,
             vault_open,
+            vault_create,
+            vault_close,
             vault_recent,
+            vault_remove_recent,
+            vault_reveal,
             vault_get_last_doc,
             vault_set_last_doc,
             vault_get_open_tabs,

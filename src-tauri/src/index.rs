@@ -72,6 +72,22 @@ impl SearchIndex {
         generation
     }
 
+    pub fn clear(&self) {
+        {
+            let mut sync = self
+                .rebuild_sync
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            sync.target_gen = sync.target_gen.saturating_add(1);
+            sync.completed_gen = sync.target_gen;
+        }
+        if let Ok(mut guard) = self.inner.write() {
+            guard.docs.clear();
+        }
+        self.rebuild_sync.1.notify_all();
+    }
+
     pub fn is_current_gen(&self, generation: u64) -> bool {
         self.rebuild_sync
             .0

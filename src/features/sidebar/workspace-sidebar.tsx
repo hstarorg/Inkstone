@@ -324,8 +324,7 @@ export function WorkspaceSidebar({
           current={vaultInfo}
           recentVaults={recentVaults}
           onSwitchVault={(targetPath) => void workspace.openVault(targetPath)}
-          onPickFolder={() => void workspace.pickAndOpenFolder()}
-          onRevealCurrent={() => workspace.revealEntry()}
+          onManageVaults={layout.openVaultManager}
         />
         <ActionTooltip
           label={t("app.preferences")}

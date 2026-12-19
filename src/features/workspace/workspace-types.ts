@@ -84,7 +84,11 @@ export interface WorkspaceState {
 export interface VaultGateway {
   bootstrap(): Promise<BootstrapPayload>;
   open(path: string): Promise<VaultInfo>;
+  create?(parentDir: string, name: string): Promise<VaultInfo>;
+  close?(): Promise<void>;
   recent(): Promise<string[]>;
+  removeRecent?(path: string): Promise<string[]>;
+  revealVault?(path: string): Promise<void>;
   getLastDoc(vault: string): Promise<string | null>;
   setLastDoc(vault: string, path: string | null): Promise<void>;
   getOpenTabs(vault: string): Promise<string[]>;

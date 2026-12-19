@@ -1,9 +1,9 @@
 use crate::backup::{BackupSettings, VaultBackupRecord};
-use crate::paths::atomic_write;
+use crate::paths::{atomic_write, canonicalize_clean};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::Manager;
 
@@ -24,6 +24,8 @@ static CONFIG_CACHE: Mutex<ConfigCache> = Mutex::new(ConfigCache {
 pub struct AppConfig {
     #[serde(default)]
     pub recent_vaults: Vec<String>,
+    #[serde(default)]
+    pub active_vault_closed: bool,
     #[serde(default)]
     pub last_docs: HashMap<String, String>,
     #[serde(default)]
@@ -63,6 +65,34 @@ pub fn theme_background_rgb(theme_id: Option<&str>, system_dark: bool) -> (u8, u
     }
 }
 
+fn matches_vault_entry(entry: &str, target: &str, target_canonical: Option<&Path>) -> bool {
+    if entry == target {
+        return true;
+    }
+    if let Some(canon_target) = target_canonical {
+        if let Ok(canon_entry) = canonicalize_clean(Path::new(entry)) {
+            return canon_entry == canon_target;
+        }
+    }
+    false
+}
+
+fn remove_vault_from_config(config: &mut AppConfig, vault_path: &str) -> bool {
+    let target_canonical = canonicalize_clean(Path::new(vault_path)).ok();
+    let matches = |entry: &str| matches_vault_entry(entry, vault_path, target_canonical.as_deref());
+    let prev_recent_len = config.recent_vaults.len();
+    let prev_docs_len = config.last_docs.len();
+    let prev_tabs_len = config.open_tabs.len();
+
+    config.recent_vaults.retain(|p| !matches(p));
+    config.last_docs.retain(|k, _| !matches(k));
+    config.open_tabs.retain(|k, _| !matches(k));
+
+    config.recent_vaults.len() != prev_recent_len
+        || config.last_docs.len() != prev_docs_len
+        || config.open_tabs.len() != prev_tabs_len
+}
+
 pub struct ConfigStore {
     path: PathBuf,
     cache: Mutex<ConfigCache>,
@@ -96,6 +126,42 @@ impl ConfigStore {
             config.recent_vaults.retain(|p| p != vault_path);
             config.recent_vaults.insert(0, vault_path.to_string());
             config.recent_vaults.truncate(MAX_RECENT_VAULTS);
+            config.active_vault_closed = false;
+            self.save_unlocked(config, unreadable);
+        }
+    }
+
+    pub fn remove_recent_vault(&self, vault_path: &str) -> Vec<String> {
+        let Ok(mut cache) = self.cache.lock() else {
+            return Vec::new();
+        };
+        let _ = self.ensure_loaded(&mut cache);
+        let unreadable = cache.unreadable;
+        let Some(config) = cache.config.as_mut() else {
+            return Vec::new();
+        };
+        if remove_vault_from_config(config, vault_path) {
+            self.save_unlocked(config, unreadable);
+        }
+        config
+            .recent_vaults
+            .iter()
+            .filter(|path| Path::new(path).is_dir())
+            .cloned()
+            .collect()
+    }
+
+    pub fn set_active_vault_closed(&self, closed: bool) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        let _ = self.ensure_loaded(&mut cache);
+        let unreadable = cache.unreadable;
+        if let Some(config) = cache.config.as_mut() {
+            if config.active_vault_closed == closed {
+                return;
+            }
+            config.active_vault_closed = closed;
             self.save_unlocked(config, unreadable);
         }
     }
@@ -104,7 +170,7 @@ impl ConfigStore {
         self.load()
             .recent_vaults
             .into_iter()
-            .filter(|path| std::path::Path::new(path).is_dir())
+            .filter(|path| Path::new(path).is_dir())
             .collect()
     }
 
@@ -336,6 +402,42 @@ pub fn record_recent_vault(app: &tauri::AppHandle, vault_path: &str) {
         config.recent_vaults.retain(|p| p != vault_path);
         config.recent_vaults.insert(0, vault_path.to_string());
         config.recent_vaults.truncate(MAX_RECENT_VAULTS);
+        config.active_vault_closed = false;
+        save_unlocked(app, config, unreadable);
+    }
+}
+
+pub fn remove_recent_vault(app: &tauri::AppHandle, vault_path: &str) -> Vec<String> {
+    let Ok(mut cache) = CONFIG_CACHE.lock() else {
+        return Vec::new();
+    };
+    let _ = ensure_loaded(&mut cache, app);
+    let unreadable = cache.unreadable;
+    let Some(config) = cache.config.as_mut() else {
+        return Vec::new();
+    };
+    if remove_vault_from_config(config, vault_path) {
+        save_unlocked(app, config, unreadable);
+    }
+    config
+        .recent_vaults
+        .iter()
+        .filter(|path| Path::new(path).is_dir())
+        .cloned()
+        .collect()
+}
+
+pub fn set_active_vault_closed(app: &tauri::AppHandle, closed: bool) {
+    let Ok(mut cache) = CONFIG_CACHE.lock() else {
+        return;
+    };
+    let _ = ensure_loaded(&mut cache, app);
+    let unreadable = cache.unreadable;
+    if let Some(config) = cache.config.as_mut() {
+        if config.active_vault_closed == closed {
+            return;
+        }
+        config.active_vault_closed = closed;
         save_unlocked(app, config, unreadable);
     }
 }

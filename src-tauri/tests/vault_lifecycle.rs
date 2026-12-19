@@ -256,3 +256,48 @@ fn rejects_case_only_rename_collision_when_distinct_cased_files_exist() {
         assert_eq!(fs::read_to_string(&upper).unwrap(), "upper");
     }
 }
+
+#[test]
+fn creates_new_vault_folder_safely_and_closes_active_vault_cleanly() {
+    let parent = tempfile::tempdir().unwrap();
+    let parent_str = parent.path().to_str().unwrap();
+    let session = WorkspaceSession::default();
+
+    for invalid_name in [
+        "",
+        "   ",
+        ".",
+        "..",
+        ".hidden",
+        "nested/path",
+        "CON",
+        "bad:name",
+    ] {
+        assert!(
+            session.create_vault(parent_str, invalid_name).is_err(),
+            "expected invalid vault name '{invalid_name}' to be rejected"
+        );
+    }
+
+    let created = session
+        .create_vault(parent_str, "  Personal Notes  ")
+        .unwrap();
+    assert_eq!(created.name, "Personal Notes");
+    let created_dir = parent.path().join("Personal Notes");
+    assert!(created_dir.is_dir());
+    assert_eq!(fs::read_dir(&created_dir).unwrap().count(), 0);
+
+    // Duplicate or case-colliding vault creation under the same parent must fail without clobbering.
+    assert!(session.create_vault(parent_str, "Personal Notes").is_err());
+    assert!(session.create_vault(parent_str, "personal notes").is_err());
+
+    session
+        .create_doc(&created.path, "inbox", Some("# Inbox\n\nneedle-token\n"))
+        .unwrap();
+    assert_eq!(session.search_docs("needle-token", 10).len(), 1);
+
+    session.close_vault();
+    assert!(session.list_tree(&created.path).is_err());
+    assert!(session.search_docs("needle-token", 10).is_empty());
+    assert!(created_dir.join("inbox.md").is_file());
+}

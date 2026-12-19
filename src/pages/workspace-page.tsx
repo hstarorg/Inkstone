@@ -19,6 +19,7 @@ import {
   useWorkspaceController,
   useWorkspaceSelector,
 } from "@/features/workspace/use-workspace";
+import { VaultManagerModal } from "@/features/workspace/vault-manager";
 import { useTrafficLightInset } from "@/hooks/use-platform-window";
 import { isDraftTabId } from "@/lib/tabs";
 import { buildRecentSearchHits } from "@/lib/tree-utils";
@@ -40,13 +41,13 @@ export function WorkspacePage({
   const hasTrafficLightInset = useTrafficLightInset();
 
   const layout = useLayoutController();
-  const { searchOpen, historyOpen, historyInitialTab } = useLayoutSelector(
-    (s) => ({
+  const { searchOpen, historyOpen, historyInitialTab, vaultManagerOpen } =
+    useLayoutSelector((s) => ({
       searchOpen: s.searchOpen,
       historyOpen: s.historyOpen,
       historyInitialTab: s.historyInitialTab,
-    }),
-  );
+      vaultManagerOpen: s.vaultManagerOpen,
+    }));
 
   const workspace = useWorkspaceController();
   const {
@@ -119,6 +120,10 @@ export function WorkspacePage({
           onConfirm={() => void workspace.confirmDeleteEntry()}
           onCancel={workspace.cancelDeleteEntry}
         />
+      )}
+
+      {vaultManagerOpen && (
+        <VaultManagerModal onClose={layout.closeVaultManager} />
       )}
 
       <StatusToast message={toastMessage} />
