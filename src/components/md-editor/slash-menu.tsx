@@ -9,6 +9,7 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Image as ImageIcon,
   Info,
   List,
   ListOrdered,
@@ -89,6 +90,16 @@ const COMMANDS: SlashCommandItem[] = [
         .run(),
   },
   {
+    key: "image",
+    keywords:
+      "image img picture photo figure media insert upload 图片 插图 配图 选图 tupian tp chatu",
+    icon: ImageIcon,
+    run: (editor, range) => {
+      editor.chain().focus().deleteRange(range).run();
+      editor.commands.pickAndInsertImages();
+    },
+  },
+  {
     key: "quote",
     keywords: "quote blockquote citation 引用 yinyong",
     icon: TextQuote,
@@ -125,7 +136,7 @@ const COMMANDS: SlashCommandItem[] = [
   },
 ];
 
-function filterCommands(query: string): SlashCommandItem[] {
+export function filterSlashCommands(query: string): SlashCommandItem[] {
   const q = query.toLowerCase().trim();
   if (!q) return COMMANDS;
   return COMMANDS.filter((item) => {
@@ -196,7 +207,7 @@ export const SlashCommand = Extension.create<
           !editor.isActive("tableCell") &&
           !editor.isActive("tableHeader"),
         command: ({ editor, range, props }) => props.run(editor, range),
-        items: ({ query }) => filterCommands(query),
+        items: ({ query }) => filterSlashCommands(query),
         render: () => {
           let component: ReactRenderer<SlashListRef, SlashListProps> | null =
             null;

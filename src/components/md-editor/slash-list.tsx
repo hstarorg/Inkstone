@@ -13,6 +13,7 @@ export type SlashCommandKey =
   | "orderedList"
   | "taskList"
   | "table"
+  | "image"
   | "quote"
   | "codeBlock"
   | "callout"

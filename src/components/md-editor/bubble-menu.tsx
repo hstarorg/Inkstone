@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isTextSelection } from "@tiptap/core";
+import { isNodeSelection, isTextSelection } from "@tiptap/core";
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
@@ -11,6 +11,7 @@ import {
   Bold,
   Check,
   Code,
+  FolderOpen,
   Heading1,
   Heading2,
   Heading3,
@@ -19,14 +20,16 @@ import {
   List,
   ListOrdered,
   ListTodo,
+  Maximize2,
   RemoveFormatting,
   Strikethrough,
   TextQuote,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
-import { IS_MAC } from "@/lib/platform";
+import { IS_MAC, resolvePlatformKind } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { updateSelectedImageAltCommand } from "./asset-image";
 import {
   getActiveTableColumnAlign,
   setTableColumnAlignCommand,
@@ -216,12 +219,155 @@ const TABLE_ACTIONS: {
 
 const EDIT_LINK_SHORTCUT = formatBubbleShortcut("K", { shift: true });
 
+function revealImageLabelKey():
+  | "fileTree.revealInFinder"
+  | "fileTree.revealInExplorer"
+  | "fileTree.revealInFileManager" {
+  const kind = resolvePlatformKind();
+  if (kind === "mac") return "fileTree.revealInFinder";
+  if (kind === "windows") return "fileTree.revealInExplorer";
+  return "fileTree.revealInFileManager";
+}
+
+function ImageBubbleControls({
+  editor,
+  imageSrc,
+  imageAlt,
+  imageBroken,
+  onPreviewImage,
+  canRevealImage,
+  onRevealImage,
+}: {
+  editor: Editor;
+  imageSrc: string;
+  imageAlt: string;
+  imageBroken: boolean;
+  onPreviewImage?: (canonicalSrc: string, alt: string) => void;
+  canRevealImage?: (canonicalSrc: string) => boolean;
+  onRevealImage?: (canonicalSrc: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [altDraft, setAltDraft] = useState(imageAlt);
+
+  const commitAlt = () => {
+    updateSelectedImageAltCommand(editor.state, altDraft, (tr) =>
+      editor.view.dispatch(tr),
+    );
+    editor.view.focus();
+  };
+
+  const showReveal = Boolean(
+    !imageBroken && imageSrc && canRevealImage?.(imageSrc) && onRevealImage,
+  );
+  const revealLabel = t(revealImageLabelKey());
+  const previewLabel = t("editor.image.preview");
+  const removeLabel = t("editor.image.remove");
+  const applyAltLabel = t("editor.image.applyAlt");
+
+  return (
+    <div
+      data-slot="image-bubble-controls"
+      className="flex items-center gap-1"
+      onBlur={(event) => {
+        const next = event.relatedTarget as Node | null;
+        if (
+          next &&
+          (event.currentTarget.contains(next) ||
+            editor.view.dom === next ||
+            editor.view.dom.contains(next))
+        ) {
+          return;
+        }
+        editor.view.dispatch(
+          editor.state.tr
+            .setMeta("bubbleMenu", "hide")
+            .setMeta("addToHistory", false),
+        );
+      }}
+    >
+      <span className="px-1.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase select-none">
+        {t("editor.image.altLabel")}
+      </span>
+      <input
+        data-slot="image-alt-input"
+        value={altDraft}
+        onChange={(event) => setAltDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commitAlt();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            setAltDraft(imageAlt);
+            editor.view.focus();
+          }
+        }}
+        placeholder={t("editor.image.altPlaceholder")}
+        className="h-7 w-48 rounded-md bg-muted/45 px-2 text-xs focus:bg-muted/70 focus:outline-none"
+      />
+      <button
+        type="button"
+        aria-label={applyAltLabel}
+        title={applyAltLabel}
+        disabled={altDraft === imageAlt}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={commitAlt}
+        className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-35"
+      >
+        <Check className="size-3.5" />
+      </button>
+      <div className="mx-0.5 h-5 w-px bg-border" />
+      {onPreviewImage && (
+        <button
+          type="button"
+          aria-label={previewLabel}
+          title={previewLabel}
+          disabled={imageBroken || !imageSrc}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onPreviewImage(imageSrc, imageAlt)}
+          className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-35"
+        >
+          <Maximize2 className="size-3.5" />
+        </button>
+      )}
+      {showReveal && (
+        <button
+          type="button"
+          aria-label={revealLabel}
+          title={revealLabel}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onRevealImage?.(imageSrc)}
+          className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
+        >
+          <FolderOpen className="size-3.5" />
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label={removeLabel}
+        title={removeLabel}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => editor.chain().focus().deleteSelection().run()}
+        className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
+      >
+        <Trash2 className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
 export function MdEditorBubbleMenu({
   editor,
   scrollTarget,
+  onPreviewImage,
+  canRevealImage,
+  onRevealImage,
 }: {
   editor: Editor;
   scrollTarget?: HTMLElement | null;
+  onPreviewImage?: (canonicalSrc: string, alt: string) => void;
+  canRevealImage?: (canonicalSrc: string) => boolean;
+  onRevealImage?: (canonicalSrc: string) => void;
 }) {
   const { t } = useTranslation();
   const [linkOpen, setLinkOpen] = useState(false);
@@ -327,16 +473,31 @@ export function MdEditorBubbleMenu({
 
   const state = useEditorState({
     editor,
-    selector: ({ editor }) => ({
-      blocks: BLOCK_ACTIONS.map((action) => action.isActive(editor)),
-      marks: MARK_ACTIONS.map((action) => action.isActive(editor)),
-      link: editor.isActive("link"),
-      table: editor.isActive("table"),
-      tableAlign: editor.isActive("table")
-        ? getActiveTableColumnAlign(editor.state)
-        : null,
-      selectionEmpty: editor.state.selection.empty,
-    }),
+    selector: ({ editor }) => {
+      const sel = editor.state.selection;
+      const imageNode =
+        isNodeSelection(sel) && sel.node.type.name === "image"
+          ? sel.node
+          : null;
+      const imageDom = imageNode
+        ? (editor.view.nodeDOM(sel.from) as HTMLElement | null)
+        : null;
+      return {
+        blocks: BLOCK_ACTIONS.map((action) => action.isActive(editor)),
+        marks: MARK_ACTIONS.map((action) => action.isActive(editor)),
+        link: editor.isActive("link"),
+        table: editor.isActive("table"),
+        tableAlign: editor.isActive("table")
+          ? getActiveTableColumnAlign(editor.state)
+          : null,
+        selectionEmpty: sel.empty,
+        imageSelected: imageNode !== null,
+        imagePos: imageNode ? sel.from : -1,
+        imageSrc: imageNode ? String(imageNode.attrs.src ?? "") : "",
+        imageAlt: imageNode ? String(imageNode.attrs.alt ?? "") : "",
+        imageBroken: imageDom?.dataset.status === "broken",
+      };
+    },
   });
 
   const closeLinkInput = () => {
@@ -429,11 +590,18 @@ export function MdEditorBubbleMenu({
     <BubbleMenu
       editor={editor}
       appendTo={() => document.body}
+      updateDelay={60}
       resizeDelay={0}
       options={floatingOptions}
       shouldShow={({ editor, state, from, to }) => {
         if (!editor.isEditable || editor.isActive("codeBlock")) {
           return false;
+        }
+        if (
+          isNodeSelection(state.selection) &&
+          state.selection.node.type.name === "image"
+        ) {
+          return true;
         }
         if (linkOpenRef.current || editor.isActive("table")) {
           return true;
@@ -445,7 +613,18 @@ export function MdEditorBubbleMenu({
       }}
       className="print-hide z-50 flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
     >
-      {state.table && state.selectionEmpty && !linkOpen ? (
+      {state.imageSelected && !linkOpen ? (
+        <ImageBubbleControls
+          key={`${state.imagePos}:${state.imageSrc}:${state.imageAlt}`}
+          editor={editor}
+          imageSrc={state.imageSrc}
+          imageAlt={state.imageAlt}
+          imageBroken={state.imageBroken}
+          onPreviewImage={onPreviewImage}
+          canRevealImage={canRevealImage}
+          onRevealImage={onRevealImage}
+        />
+      ) : state.table && state.selectionEmpty && !linkOpen ? (
         tableControls
       ) : linkOpen ? (
         <div

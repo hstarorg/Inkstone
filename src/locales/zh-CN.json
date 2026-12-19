@@ -358,6 +358,7 @@
       "orderedList": "有序列表",
       "taskList": "任务列表",
       "table": "表格",
+      "image": "图片",
       "quote": "引用",
       "codeBlock": "代码块",
       "callout": "提示块",
@@ -406,6 +407,15 @@
     "table": {
       "addRow": "添加行",
       "addColumn": "添加列"
+    },
+    "image": {
+      "dialogFilterName": "图片文件",
+      "brokenLabel": "图片无法加载",
+      "altLabel": "描述",
+      "altPlaceholder": "替代文本（Alt 描述）…",
+      "applyAlt": "保存替代文本",
+      "preview": "放大预览",
+      "remove": "移除图片"
     }
   },
   "history": {

@@ -8,11 +8,13 @@ import { history as pmHistory, undo as pmUndo } from "@tiptap/pm/history";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import {
   EditorState,
+  NodeSelection,
   Plugin,
   PluginKey,
   TextSelection,
 } from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
+import { updateSelectedImageAltCommand } from "@/components/md-editor/asset-image";
 import { computeInsertedSpaceOffsets } from "@/components/md-editor/cjk-spacing-extension";
 import {
   indentCodeBlockCommand,
@@ -50,6 +52,7 @@ import {
   DEFAULT_SEARCH_OPTIONS,
   extractSingleLineSelectionSearchSeed,
 } from "@/components/md-editor/search";
+import { filterSlashCommands } from "@/components/md-editor/slash-menu";
 import {
   parseStandalonePasteUrl,
   PUNCTUATION_WRAP_PAIRS,
@@ -86,6 +89,8 @@ import {
   extractOutline,
   parseMarkdownBody,
   parseMarkdownDocument,
+  resolveVaultImagePath,
+  resolveVaultRelativeImagePath,
   serializeMarkdownDocument,
 } from "@/lib/markdown";
 
@@ -1543,5 +1548,102 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     expect(afterColTable.child(0).childCount).toBe(4);
     expect(afterColTable.child(0).child(3).type.name).toBe("tableHeader");
     expect(afterColTable.child(3).child(3).type.name).toBe("tableCell");
+  });
+
+  it("filters /image slash commands across English/CJK/Pinyin, resolves relative vault image paths safely, and updates selected image alt text with round-trip idempotency", () => {
+    // 1. Slash menu `/image` matches English, shorthand, Chinese, and Pinyin queries.
+    for (const query of ["image", "img", "tp", "tupian", "图片", "插图"]) {
+      const hits = filterSlashCommands(query);
+      expect(hits.some((item) => item.key === "image")).toBe(true);
+    }
+
+    // 2. Vault-relative & absolute image path resolution blocks external URLs and vault-escape traversal.
+    expect(
+      resolveVaultRelativeImagePath(
+        "projects/specs/design.md",
+        "../../assets/9f86d081884c7d65.png#gh-dark-mode-only",
+      ),
+    ).toBe("assets/9f86d081884c7d65.png");
+    expect(
+      resolveVaultImagePath(
+        "/Users/demo/Vault",
+        "projects/specs/design.md",
+        "./diagram%20v2.webp?raw=1",
+      ),
+    ).toBe("/Users/demo/Vault/projects/specs/diagram v2.webp");
+    expect(
+      resolveVaultRelativeImagePath(
+        "README.md",
+        "https://example.com/banner.png",
+      ),
+    ).toBeNull();
+    expect(
+      resolveVaultRelativeImagePath(
+        "projects/design.md",
+        "../../outside/secret.png",
+      ),
+    ).toBeNull();
+
+    // 3. Updating `alt` on a selected `image` node preserves `src`/`title`, maintains `NodeSelection`,
+    // refuses no-op dirty transactions, and passes golden round-trip `md1 === md2`.
+    const initialParsed = parseMarkdownDocument(
+      'Intro paragraph\n\n![](../assets/9f86d081884c7d65.png "Diagram Title")\n',
+    );
+    const pmDoc = ProseMirrorNode.fromJSON(schema, initialParsed.doc);
+    let imagePos = -1;
+    pmDoc.descendants((node, pos) => {
+      if (node.type.name === "image") {
+        imagePos = pos;
+        return false;
+      }
+    });
+    expect(imagePos).toBeGreaterThan(0);
+
+    let state = EditorState.create({
+      schema,
+      doc: pmDoc,
+      selection: NodeSelection.create(pmDoc, imagePos),
+    });
+
+    // Unchanged alt (`""`) returns true without dispatching a dirty transaction.
+    let dispatchedCount = 0;
+    expect(
+      updateSelectedImageAltCommand(state, "", (tr) => {
+        dispatchedCount += 1;
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(dispatchedCount).toBe(0);
+
+    // Updating alt sanitizes newlines, updates node attrs, and keeps `NodeSelection` on the image.
+    expect(
+      updateSelectedImageAltCommand(state, "System\nArchitecture", (tr) => {
+        dispatchedCount += 1;
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(dispatchedCount).toBe(1);
+    expect(state.selection).toBeInstanceOf(NodeSelection);
+    expect((state.selection as NodeSelection).node.attrs).toMatchObject({
+      src: "../assets/9f86d081884c7d65.png",
+      alt: "System Architecture",
+      title: "Diagram Title",
+    });
+
+    const md1 = serializeMarkdownDocument({
+      doc: state.doc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(md1).toContain(
+      '![System Architecture](../assets/9f86d081884c7d65.png "Diagram Title")',
+    );
+    const reparsed = parseMarkdownDocument(md1);
+    const md2 = serializeMarkdownDocument({
+      doc: reparsed.doc,
+      rawFrontmatter: reparsed.rawFrontmatter,
+      lineEnding: reparsed.lineEnding,
+    });
+    expect(md2).toBe(md1);
   });
 });

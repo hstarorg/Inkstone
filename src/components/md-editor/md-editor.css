@@ -54,7 +54,10 @@
 }
 
 /* Read-only lock state: zero layout shift, direct click affordances for links & images */
-.inkstone-reading-view .tiptap img {
+.inkstone-reading-view
+  .tiptap
+  .inkstone-image-node:not([data-status="broken"])
+  img {
   cursor: zoom-in;
 }
 
@@ -386,17 +389,77 @@
 }
 
 /* Images — override Tailwind preflight `display: block` so ProseMirror's trailing <br> does not create a blank line below inline images */
-.tiptap img:not(.ProseMirror-separator) {
-  display: inline;
+.tiptap .inkstone-image-node {
+  display: inline-block;
   vertical-align: middle;
   max-width: 100%;
+  border-radius: 0.5rem;
+  line-height: 0;
+}
+
+.tiptap img:not(.ProseMirror-separator) {
+  display: inline-block;
+  vertical-align: middle;
+  width: auto;
   height: auto;
+  max-width: 100%;
+  max-height: min(68vh, 34rem);
+  object-fit: contain;
   border-radius: 0.5rem;
   margin-block: 0;
 }
 
+.tiptap .inkstone-image-node[data-status="broken"] > .inkstone-image-el {
+  display: none;
+}
+
+.tiptap .inkstone-image-broken {
+  display: none;
+}
+
+.tiptap .inkstone-image-node[data-status="broken"] > .inkstone-image-broken {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 100%;
+  padding: 0.45rem 0.7rem;
+  border-radius: 0.5rem;
+  border: 1px dashed color-mix(in srgb, currentColor 24%, transparent);
+  background: color-mix(in srgb, currentColor 4.5%, transparent);
+  color: color-mix(in srgb, currentColor 65%, transparent);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  user-select: none;
+}
+
+.tiptap .inkstone-image-broken-icon {
+  width: 0.95rem;
+  height: 0.95rem;
+  flex: 0 0 auto;
+  opacity: 0.75;
+}
+
+.tiptap .inkstone-image-broken-label {
+  flex: 0 0 auto;
+  font-weight: 500;
+}
+
+.tiptap .inkstone-image-broken-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+
+.tiptap .inkstone-image-node.ProseMirror-selectednode,
 .tiptap img.ProseMirror-selectednode {
-  outline: 2px solid color-mix(in srgb, currentColor 45%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--ink-accent) 65%, currentColor 35%);
   outline-offset: 2px;
 }
 

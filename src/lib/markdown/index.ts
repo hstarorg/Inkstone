@@ -62,6 +62,7 @@ export {
   slugifyHeadingBase,
   computeReadingStats,
   resolveVaultImagePath,
+  resolveVaultRelativeImagePath,
   resolveVaultMarkdownLink,
   type HeadingItem,
   type ReadingStats,

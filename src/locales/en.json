@@ -358,6 +358,7 @@
       "orderedList": "Ordered list",
       "taskList": "Task list",
       "table": "Table",
+      "image": "Image",
       "quote": "Quote",
       "codeBlock": "Code block",
       "callout": "Alert / Callout",
@@ -406,6 +407,15 @@
     "table": {
       "addRow": "Add row",
       "addColumn": "Add column"
+    },
+    "image": {
+      "dialogFilterName": "Images",
+      "brokenLabel": "Image not found",
+      "altLabel": "Alt",
+      "altPlaceholder": "Alt text (description)…",
+      "applyAlt": "Save alt text",
+      "preview": "Preview image",
+      "remove": "Remove image"
     }
   },
   "history": {

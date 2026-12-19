@@ -665,6 +665,25 @@ impl WorkspaceSession {
         Ok(markdown_paths)
     }
 
+    pub fn import_asset_files(
+        &self,
+        vault: &str,
+        doc_path: &str,
+        file_paths: &[PathBuf],
+    ) -> Result<Vec<String>, String> {
+        let active = self.active_vault.verify(vault)?;
+        let saved = assets::save_assets_from_paths(&active, doc_path, file_paths)?;
+        let mut markdown_paths = Vec::with_capacity(saved.len());
+        for (markdown_rel, abs) in saved {
+            if let Some(assets_dir) = abs.parent() {
+                self.watcher.expect_self_write(assets_dir, None);
+            }
+            self.watcher.expect_self_write(&abs, None);
+            markdown_paths.push(markdown_rel);
+        }
+        Ok(markdown_paths)
+    }
+
     pub fn search_docs(&self, query: &str, limit: usize) -> Vec<index::SearchHit> {
         self.search_index.search(query, limit)
     }
@@ -1068,6 +1087,22 @@ async fn asset_paste_clipboard(
     tauri::async_runtime::spawn_blocking(move || session.paste_clipboard_assets(&vault, &doc_path))
         .await
         .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn asset_import_files(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    doc_path: String,
+    file_paths: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let session = session.inner().clone();
+    let paths: Vec<PathBuf> = file_paths.into_iter().map(PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        session.import_asset_files(&vault, &doc_path, &paths)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -1500,6 +1535,7 @@ pub fn run() {
             entry_reveal,
             asset_save,
             asset_paste_clipboard,
+            asset_import_files,
             search_docs,
             app_set_window_theme,
             app_update_capability,

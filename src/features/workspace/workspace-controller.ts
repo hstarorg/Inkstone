@@ -1285,6 +1285,37 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     }
   };
 
+  importImageAssets = async (
+    filePaths: string[],
+    expectedDocPath?: string,
+  ): Promise<string[]> => {
+    if (!this.#vault.importAssetFiles || filePaths.length === 0) return [];
+    const vault = this.getState().vaultInfo?.path;
+    const docPath = expectedDocPath ?? this.getState().activeTabPath;
+    if (
+      !vault ||
+      !docPath ||
+      isDraftTabId(docPath) ||
+      (expectedDocPath && this.getState().activeTabPath !== expectedDocPath)
+    ) {
+      return [];
+    }
+    try {
+      const saved = await this.#vault.importAssetFiles(
+        vault,
+        docPath,
+        filePaths,
+      );
+      if (saved.length > 0) {
+        void this.refreshTree(vault);
+      }
+      return saved;
+    } catch (err) {
+      this.setState({ error: String(err) });
+      throw err;
+    }
+  };
+
   handleFsChanged = (event: FsChangedEvent): void => {
     const vaultPath = this.getState().vaultInfo?.path;
     if (!vaultPath) return;

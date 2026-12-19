@@ -190,11 +190,24 @@ fn transcodes_tiff_to_cross_platform_png_and_imports_copied_image_files() {
     fs::write(&ext_tiff, &tiff_bytes).unwrap();
     fs::write(&ext_txt, "not an image").unwrap();
 
-    let imported =
-        assets::save_assets_from_paths(vault, "notes/daily.md", &[ext_txt, ext_png, ext_tiff])
-            .unwrap();
+    let imported = session
+        .import_asset_files(
+            vault,
+            "notes/daily.md",
+            &[ext_txt, ext_png.clone(), ext_tiff],
+        )
+        .unwrap();
     assert_eq!(imported.len(), 2);
-    assert!(imported[0].0.ends_with(".png"));
-    assert!(imported[1].0.ends_with(".png"));
-    assert!(imported[0].1.is_file());
+    assert!(imported[0].starts_with("../assets/"));
+    assert!(imported[0].ends_with(".png"));
+    assert!(imported[1].ends_with(".png"));
+
+    let other_vault = tempfile::tempdir().unwrap();
+    assert!(session
+        .import_asset_files(
+            other_vault.path().to_str().unwrap(),
+            "notes/daily.md",
+            &[ext_png],
+        )
+        .is_err());
 }

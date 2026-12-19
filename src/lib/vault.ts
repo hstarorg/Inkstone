@@ -106,6 +106,8 @@ export const vaultApi = {
     invoke<string>("asset_save", { vault, docPath, data, ext }),
   pasteClipboardAssets: (vault: string, docPath: string) =>
     invoke<string[]>("asset_paste_clipboard", { vault, docPath }),
+  importAssetFiles: (vault: string, docPath: string, filePaths: string[]) =>
+    invoke<string[]>("asset_import_files", { vault, docPath, filePaths }),
   searchDocs: (query: string, limit = 30) =>
     invoke<SearchHit[]>("search_docs", { query, limit }),
   setWindowTheme: (theme: string, followSystem = false) =>

@@ -38,6 +38,7 @@ import {
   createAssetImage,
   createImageDropPaste,
   type PasteNativeClipboardImages,
+  type PickImages,
   type ResolveAssetSrc,
   type UploadImage,
 } from "./asset-image";
@@ -163,7 +164,10 @@ export interface MdEditorProps {
   readingMinutes?: number;
   uploadImage?: UploadImage;
   pasteNativeClipboardImages?: PasteNativeClipboardImages;
+  pickImages?: PickImages;
   resolveAssetSrc?: ResolveAssetSrc;
+  canRevealImage?: (src: string) => boolean;
+  onRevealImage?: (src: string) => void;
   onOpenLink?: (href: string) => void;
   sessionCache?: EditorSessionCache<EditorState, unknown>;
   topSlot?: React.ReactNode;
@@ -222,7 +226,10 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       readingMinutes,
       uploadImage,
       pasteNativeClipboardImages,
+      pickImages,
       resolveAssetSrc = (src) => src,
+      canRevealImage,
+      onRevealImage,
       onOpenLink,
       sessionCache,
       topSlot,
@@ -283,7 +290,11 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       immediatelyRender: true,
       extensions: [
         createAssetImage(resolveAssetSrc),
-        createImageDropPaste(uploadImage, pasteNativeClipboardImages),
+        createImageDropPaste(
+          uploadImage,
+          pasteNativeClipboardImages,
+          pickImages,
+        ),
         StarterKit.configure({
           codeBlock: false,
           code: false,
@@ -347,6 +358,10 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           }
 
           if (!editableRef.current && target.tagName === "IMG") {
+            const wrapper = target.closest<HTMLElement>(".inkstone-image-node");
+            if (wrapper?.dataset.status === "broken") {
+              return false;
+            }
             const img = target as HTMLImageElement;
             if (img.src) {
               setLightbox({
@@ -356,6 +371,27 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
               });
               return true;
             }
+          }
+          return false;
+        },
+        handleDoubleClick: (_view, _pos, event) => {
+          const target = event.target as HTMLElement | null;
+          if (!target || !editableRef.current || target.tagName !== "IMG") {
+            return false;
+          }
+          const wrapper = target.closest<HTMLElement>(".inkstone-image-node");
+          if (wrapper?.dataset.status === "broken") {
+            return false;
+          }
+          const img = target as HTMLImageElement;
+          if (img.src) {
+            event.preventDefault();
+            setLightbox({
+              docKey: docKeyRef.current,
+              src: img.src,
+              alt: img.alt ?? "",
+            });
+            return true;
           }
           return false;
         },
@@ -459,6 +495,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         editor.commands.setNativeClipboardPasteHandler(
           pasteNativeClipboardImages,
         );
+        editor.commands.setImagePickerHandler(pickImages);
 
         const cached = cache?.getEditSnapshot(docKey);
         const crossViewRatio = cache?.consumePendingCrossViewRatio(
@@ -675,6 +712,22 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       editor.commands.setCjkAutoSpacing(autoCjkSpacing);
       editor.commands.setSlashCommandEnabled(enableSlashMenu);
     }, [editor, smartTypography, autoCjkSpacing, enableSlashMenu]);
+
+    useEffect(() => {
+      if (!editor || editor.isDestroyed) return;
+      editor.commands.setAssetSrcResolver(resolveAssetSrc);
+      editor.commands.setImageUploadHandler(uploadImage);
+      editor.commands.setNativeClipboardPasteHandler(
+        pasteNativeClipboardImages,
+      );
+      editor.commands.setImagePickerHandler(pickImages);
+    }, [
+      editor,
+      pasteNativeClipboardImages,
+      pickImages,
+      resolveAssetSrc,
+      uploadImage,
+    ]);
 
     // Apply external reloads without emitting dirty change callbacks or triggering CJK auto-spacing.
     useEffect(() => {
@@ -1120,7 +1173,21 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         )}
       >
         {editor && editable && (
-          <MdEditorBubbleMenu editor={editor} scrollTarget={scrollContainer} />
+          <MdEditorBubbleMenu
+            editor={editor}
+            scrollTarget={scrollContainer}
+            onPreviewImage={(canonicalSrc, alt) => {
+              const resolved = resolveAssetSrc(canonicalSrc);
+              if (!resolved) return;
+              setLightbox({
+                docKey: docKeyRef.current,
+                src: resolved,
+                alt,
+              });
+            }}
+            canRevealImage={canRevealImage}
+            onRevealImage={onRevealImage}
+          />
         )}
         {editor && editable && (
           <DragHandle editor={editor}>
@@ -1159,7 +1226,8 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         )}
         {activeLightbox && (
           <div
-            className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
+            data-slot="editor-image-lightbox"
+            className="print-hide fixed inset-0 z-[60] flex flex-col items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
             onClick={() => setLightbox(null)}
           >
             <button
@@ -1173,9 +1241,17 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             <img
               src={activeLightbox.src}
               alt={activeLightbox.alt}
-              className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
+              className="max-h-full min-h-0 max-w-full rounded-lg object-contain shadow-2xl"
               onClick={(event) => event.stopPropagation()}
             />
+            {activeLightbox.alt && (
+              <p
+                className="mt-3 max-w-2xl shrink-0 text-center text-xs text-white/80"
+                onClick={(event) => event.stopPropagation()}
+              >
+                {activeLightbox.alt}
+              </p>
+            )}
           </div>
         )}
       </div>

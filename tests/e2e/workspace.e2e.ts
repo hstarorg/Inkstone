@@ -2062,5 +2062,143 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(wideMetrics!.wrapperClientWidth).toBeLessThanOrEqual(
       wideMetrics!.pmClientWidth,
     );
+
+    // 9. Verify Image workflow completion:
+    // - `/tp` (Pinyin for `/image`) in Slash Menu imports a disk image via Rust `asset_import_files` into `assets/<hash>.png`,
+    // - tall/large images obey CSS `max-height` constraint,
+    // - clicking the image opens the floating toolbar to edit `alt` text (`![Architecture sketch](../assets/<hash>.png)`), preview in Lightbox, and show Reveal button,
+    // - broken relative image paths render `[data-slot="broken-image-placeholder"]` with the missing path.
+    const externalPickedPng = path.join(getDataDir(), "picked-diagram.png");
+    const samplePngBytes = Buffer.from([
+      137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1,
+      0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 10, 73, 68, 65, 84,
+      120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73, 69,
+      78, 68, 174, 66, 96, 130,
+    ]);
+    fs.writeFileSync(externalPickedPng, samplePngBytes);
+
+    fs.writeFileSync(renamedPath, "# Image Workflow\n\n\n", "utf8");
+    await $("h1*=Image Workflow").waitForDisplayed({ timeout: 10000 });
+
+    await browser.execute(
+      (vaultPathArg: string, externalFileArg: string) => {
+        const pm = document.querySelector<
+          HTMLElement & {
+            editor?: {
+              commands: {
+                focus: (pos?: "end") => boolean;
+                setImagePickerHandler: (fn: () => Promise<string[]>) => boolean;
+              };
+            };
+          }
+        >(".ProseMirror");
+        const tauriInternals = (
+          window as unknown as {
+            __TAURI_INTERNALS__?: {
+              invoke: (
+                cmd: string,
+                args: Record<string, unknown>,
+              ) => Promise<string[]>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        if (!pm?.editor || !tauriInternals) {
+          throw new Error("ProseMirror editor or Tauri internals missing");
+        }
+        pm.editor.commands.setImagePickerHandler(() =>
+          tauriInternals.invoke("asset_import_files", {
+            vault: vaultPathArg,
+            docPath: "specs/search-created.md",
+            filePaths: [externalFileArg],
+          }),
+        );
+        pm.editor.commands.focus("end");
+        document.execCommand("insertText", false, "/tp");
+      },
+      vaultDir,
+      externalPickedPng,
+    );
+
+    const slashImageBtn = await $("button*=Image");
+    await slashImageBtn.waitForDisplayed({ timeout: 5000 });
+    await slashImageBtn.click();
+
+    await $(
+      '.tiptap .inkstone-image-node[data-status="loaded"] img.inkstone-image-el',
+    ).waitForDisplayed({ timeout: 10000 });
+
+    const imgMaxHeightStyle = await browser.execute(() => {
+      const img = document.querySelector<HTMLImageElement>(
+        ".tiptap img.inkstone-image-el",
+      );
+      if (!img) return null;
+      return window.getComputedStyle(img).maxHeight;
+    });
+    expect(imgMaxHeightStyle).not.toBeNull();
+    expect(imgMaxHeightStyle).not.toBe("none");
+
+    // Click the image to select it and open the floating image toolbar.
+    await $(".tiptap .inkstone-image-node").click();
+    const imageBubble = await $('[data-slot="image-bubble-controls"]');
+    await imageBubble.waitForDisplayed({ timeout: 5000 });
+
+    // Local relative vault asset displays the platform Reveal button (`Reveal in Finder` / `Show in Explorer` / `Show in file manager`).
+    const hasRevealButton = await browser.execute(() =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          '[data-slot="image-bubble-controls"] button',
+        ),
+      ).some((btn) =>
+        /Finder|Explorer|file manager/i.test(
+          btn.getAttribute("aria-label") ?? "",
+        ),
+      ),
+    );
+    expect(hasRevealButton).toBe(true);
+
+    // Edit `alt` text directly in the floating bar and commit with Enter.
+    const altInput = await imageBubble.$('[data-slot="image-alt-input"]');
+    await altInput.click();
+    await altInput.setValue("Architecture sketch");
+    await browser.keys("Enter");
+
+    await browser.waitUntil(
+      () =>
+        /!\[Architecture sketch\]\(\.\.\/assets\/[0-9a-f]{16}\.png\)/.test(
+          fs.readFileSync(renamedPath, "utf8"),
+        ),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected edited image alt text to flush '![Architecture sketch](../assets/<hash>.png)' to disk",
+      },
+    );
+
+    // Click Preview image button in Edit mode to open Lightbox with alt caption, then close with Escape.
+    const previewBtn = await $(
+      '[data-slot="image-bubble-controls"] button[aria-label="Preview image"]',
+    );
+    await previewBtn.click();
+    const lightbox = await $('[data-slot="editor-image-lightbox"]');
+    await lightbox.waitForDisplayed({ timeout: 3000 });
+    expect(await lightbox.getText()).toContain("Architecture sketch");
+    await browser.keys("Escape");
+    await lightbox.waitForDisplayed({ reverse: true, timeout: 3000 });
+
+    // Broken relative image path renders the friendly placeholder card with the broken path.
+    fs.writeFileSync(
+      renamedPath,
+      "# Broken Asset\n\n![Missing chart](../assets/does-not-exist.png)\n",
+      "utf8",
+    );
+    await $("h1*=Broken Asset").waitForDisplayed({ timeout: 10000 });
+
+    const brokenPlaceholder = await $(
+      '.tiptap .inkstone-image-node[data-status="broken"] [data-slot="broken-image-placeholder"]',
+    );
+    await brokenPlaceholder.waitForDisplayed({ timeout: 5000 });
+    const brokenText = await brokenPlaceholder.getText();
+    expect(brokenText).toContain("Image not found");
+    expect(brokenText).toContain("../assets/does-not-exist.png");
   });
 });

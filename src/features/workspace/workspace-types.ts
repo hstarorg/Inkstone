@@ -113,6 +113,11 @@ export interface VaultGateway {
     ext: string,
   ): Promise<string>;
   pasteClipboardAssets?(vault: string, docPath: string): Promise<string[]>;
+  importAssetFiles?(
+    vault: string,
+    docPath: string,
+    filePaths: string[],
+  ): Promise<string[]>;
   onFsChanged(handler: (event: FsChangedEvent) => void): Promise<() => void>;
 }
 
