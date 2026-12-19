@@ -28,6 +28,7 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: "Home", link: "/" },
+          { text: "Editor Craft", link: "/guide/why-inkstone" },
           { text: "Guide", link: "/guide/getting-started" },
           { text: "Download", link: "/download" },
           { text: "Releases", link: RELEASES_URL },
@@ -35,8 +36,12 @@ export default defineConfig({
         sidebar: {
           "/guide/": [
             {
-              text: "Guide",
+              text: "Overview",
               items: [
+                {
+                  text: "Why Inkstone & Editor Craft",
+                  link: "/guide/why-inkstone",
+                },
                 { text: "Getting Started", link: "/guide/getting-started" },
                 { text: "Download & Install", link: "/download" },
               ],
@@ -60,6 +65,7 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: "首页", link: "/zh/" },
+          { text: "核心工艺", link: "/zh/guide/why-inkstone" },
           { text: "快速开始", link: "/zh/guide/getting-started" },
           { text: "下载安装", link: "/zh/download" },
           { text: "版本发布", link: RELEASES_URL },
@@ -67,8 +73,12 @@ export default defineConfig({
         sidebar: {
           "/zh/guide/": [
             {
-              text: "使用指南",
+              text: "产品与指南",
               items: [
+                {
+                  text: "为什么选择砚台 · 编辑器工艺",
+                  link: "/zh/guide/why-inkstone",
+                },
                 { text: "快速开始", link: "/zh/guide/getting-started" },
                 { text: "下载与安装", link: "/zh/download" },
               ],
