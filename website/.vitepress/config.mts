@@ -3,12 +3,24 @@ import { defineConfig } from "vitepress";
 const GITHUB_URL = "https://github.com/hstarorg/Inkstone";
 const RELEASES_URL = "https://github.com/hstarorg/Inkstone/releases/latest";
 
+function normalizeBase(raw?: string): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed || trimmed === "/") return "/";
+  const withLeading = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return withLeading.endsWith("/") ? withLeading : `${withLeading}/`;
+}
+
+const BASE = normalizeBase(process.env.VITEPRESS_BASE);
+
 export default defineConfig({
+  base: BASE,
   title: "Inkstone",
   description:
     "Minimalist local-first desktop Markdown knowledge base for the AI era.",
   cleanUrls: true,
-  head: [["link", { rel: "icon", type: "image/svg+xml", href: "/logo.svg" }]],
+  head: [
+    ["link", { rel: "icon", type: "image/svg+xml", href: `${BASE}logo.svg` }],
+  ],
 
   themeConfig: {
     logo: "/logo.svg",

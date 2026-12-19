@@ -30,6 +30,10 @@ features:
     details: Rust 实时感知外部 AI 工具改盘，热重载前自动留存旧版快照；内置无 Git 依赖的词级红绿 Diff、三层抗改名追踪、已删笔记找回与 .zip 整库去重备份。
 ---
 
+<script setup lang="ts">
+import { withBase } from "vitepress";
+</script>
+
 <div class="ink-showcase">
 
 <div class="ink-section-header">
@@ -40,13 +44,13 @@ features:
 
 <div class="ink-preview-grid">
   <div class="ink-preview-card">
-    <img src="/screenshots/workspace-light.png" alt="宣纸浅色写作工作台" />
+    <img :src="withBase('/screenshots/workspace-light.png')" alt="宣纸浅色写作工作台" />
     <div class="ink-preview-caption">
       <strong>宣纸浅色主题（Xuan Paper）</strong> — 温润不刺眼的米白纸感，配合所见即所得排版、滚动跟随大纲与同名目录自动消歧多标签栏。
     </div>
   </div>
   <div class="ink-preview-card">
-    <img src="/screenshots/history-diff-dark.png" alt="端砚深色版本历史词级 Diff" />
+    <img :src="withBase('/screenshots/history-diff-dark.png')" alt="端砚深色版本历史词级 Diff" />
     <div class="ink-preview-caption">
       <strong>端砚深色主题（Inkstone Dark）</strong> — 零外部依赖的单文档历史时间线，支持行内词级红绿高亮 Diff 对比与一键无损回滚。
     </div>

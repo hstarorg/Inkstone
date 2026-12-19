@@ -30,6 +30,10 @@ features:
     details: Rust filesystem watcher detects external AI or Git edits in milliseconds, snapshots files automatically before hot-reloading, and offers word-level diffs, rename tracking, and .zip backups.
 ---
 
+<script setup lang="ts">
+import { withBase } from "vitepress";
+</script>
+
 <div class="ink-showcase">
 
 <div class="ink-section-header">
@@ -40,13 +44,13 @@ features:
 
 <div class="ink-preview-grid">
   <div class="ink-preview-card">
-    <img src="/screenshots/workspace-light.png" alt="Xuan Paper Light Workspace" />
+    <img :src="withBase('/screenshots/workspace-light.png')" alt="Xuan Paper Light Workspace" />
     <div class="ink-preview-caption">
       <strong>Xuan Paper (Light)</strong> — Warm unbleached rice paper with live WYSIWYG typography, outline tracking, and multi-tab disambiguation.
     </div>
   </div>
   <div class="ink-preview-card">
-    <img src="/screenshots/history-diff-dark.png" alt="Inkstone Dark Version History Diff" />
+    <img :src="withBase('/screenshots/history-diff-dark.png')" alt="Inkstone Dark Version History Diff" />
     <div class="ink-preview-caption">
       <strong>Inkstone (Dark)</strong> — Zero-dependency local version history with inline word-level red/green diffs and one-click atomic rollback.
     </div>
