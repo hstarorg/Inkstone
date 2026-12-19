@@ -2,32 +2,32 @@
 layout: home
 
 hero:
-  name: "Inkstone"
-  text: "WYSIWYG Comfort. Surgical Git Hygiene."
-  tagline: "A local-first desktop Markdown knowledge base built strictly on real folders and plain .md files — zero hidden metadata, block-level diff preservation, and native harmony with Git and AI agents."
+  name: "砚台 · Inkstone"
+  text: "所见即所得的温润，手术刀级的 Git 洁净"
+  tagline: "面向 AI 时代的极简本地优先桌面 Markdown 知识库——以纯磁盘目录与 .md 为唯一基础，零隐藏文件污染、块级最小 Diff 写回、与 Git 和 AI Agent 无缝共生。"
   image:
     src: /logo.svg
-    alt: Inkstone
+    alt: 砚台 Inkstone
   actions:
     - theme: brand
-      text: Download Free
+      text: 免费下载
       link: /download
     - theme: alt
-      text: Editor Craft & Philosophy
+      text: 深入了解核心工艺
       link: /guide/why-inkstone
     - theme: alt
       text: GitHub
       link: https://github.com/hstarorg/Inkstone
 
 features:
-  - title: Block-Level Minimal Git Diffs
-    details: Most WYSIWYG editors rewrite your entire Markdown file on save. Inkstone's custom remark (mdast) engine slices untouched blocks back byte-for-byte via LCS matching, keeping git diff razor-sharp.
-  - title: True Zero-Intrusion Vaults
-    details: Open any existing folder, Git repo, or AI agent workspace. Zero .inkstone/ folders, zero SQLite files, zero custom trash directories — reading or switching tabs never touches disk.
-  - title: Instant Edit ↔ Source ↔ Lock
-    details: Per-tab ProseMirror & CodeMirror 6 states stay cached in memory with independent undo stacks and scroll-ratio sync. Toggle Read-Only Lock in place with zero DOM jump.
-  - title: Native AI Safety Net & Time Machine
-    details: Rust filesystem watcher detects external AI or Git edits in milliseconds, snapshots files automatically before hot-reloading, and offers word-level diffs, rename tracking, and .zip backups.
+  - title: 块级最小 Diff · Git 极致洁净
+    details: 告别普通所见即所得编辑器“改一行重写全篇格式”的顽疾。自研 remark 双向转换层通过 LCS 算法将未触碰段落按原字节切片拼回，只读浏览绝不写盘。
+  - title: 真正的零侵入目录知识库
+    details: 直接打开任意已有文件夹、Git 仓库或 AI 工作区。绝不生成 .inkstone/ 隐藏目录、SQLite 数据库或私有回收站，git status 永远干净如初。
+  - title: 双引擎会话驻留与零位移只读锁
+    details: 单实例跨标签页驻留 ProseMirror 与 CodeMirror 6 编辑状态（含独立撤销栈与光标），双视图按阅读比例同步滚动，只读锁原地切换零排版跳动。
+  - title: AI 协作安全网与本地时光机
+    details: Rust 实时感知外部 AI 工具改盘，热重载前自动留存旧版快照；内置无 Git 依赖的词级红绿 Diff、三层抗改名追踪、已删笔记找回与 .zip 整库去重备份。
 ---
 
 <script setup lang="ts">
@@ -37,89 +37,89 @@ import { withBase } from "vitepress";
 <div class="ink-showcase">
 
 <div class="ink-section-header">
-  <span class="ink-eyebrow">Paper &amp; Ink Workspace</span>
-  <h2>Crafted for Deep Reading and Focused Writing</h2>
-  <p>Four high-contrast paper-and-ink themes (Xuan Paper, Porcelain, Inkstone, Sumi Night) unify prose typography, code cards, and workspace chrome.</p>
+  <span class="ink-eyebrow">纸墨工作台 · Paper &amp; Ink</span>
+  <h2>为沉浸阅读与专注写作而生</h2>
+  <p>预置宣纸、青瓷、端砚、墨夜 4 套高对比度纸墨主题，将正文排版、代码块卡片与界面色温融为一体。</p>
 </div>
 
 <div class="ink-preview-grid">
   <div class="ink-preview-card">
-    <img :src="withBase('/screenshots/workspace-light.png')" alt="Xuan Paper Light Workspace" />
+    <img :src="withBase('/screenshots/workspace-light.png')" alt="宣纸浅色写作工作台" />
     <div class="ink-preview-caption">
-      <strong>Xuan Paper (Light)</strong> — Warm unbleached rice paper with live WYSIWYG typography, outline tracking, and multi-tab disambiguation.
+      <strong>宣纸浅色主题（Xuan Paper）</strong> — 温润不刺眼的米白纸感，配合所见即所得排版、滚动跟随大纲与同名目录自动消歧多标签栏。
     </div>
   </div>
   <div class="ink-preview-card">
-    <img :src="withBase('/screenshots/history-diff-dark.png')" alt="Inkstone Dark Version History Diff" />
+    <img :src="withBase('/screenshots/history-diff-dark.png')" alt="端砚深色版本历史词级 Diff" />
     <div class="ink-preview-caption">
-      <strong>Inkstone (Dark)</strong> — Zero-dependency local version history with inline word-level red/green diffs and one-click atomic rollback.
+      <strong>端砚深色主题（Inkstone Dark）</strong> — 零外部依赖的单文档历史时间线，支持行内词级红绿高亮 Diff 对比与一键无损回滚。
     </div>
   </div>
 </div>
 
 <div class="ink-section-header">
-  <span class="ink-eyebrow">Under the Hood</span>
-  <h2>Where Inkstone Outperforms Mainstream Editors</h2>
-  <p>We refused black-box Markdown serializers and WebView rough edges, engineering the details writers and developers feel every day.</p>
+  <span class="ink-eyebrow">核心护城河 · Editor Craft</span>
+  <h2>在看不见的底层，死磕每一处手感细节</h2>
+  <p>我们放弃了现成的黑盒 Markdown 序列化插件，针对技术写作者与中文输入场景打磨了大量竞品忽视的底层体验。</p>
 </div>
 
 <div class="ink-craft-grid">
   <div class="ink-craft-card">
-    <span class="ink-craft-tag">01 · LOSSLESS FIDELITY</span>
-    <h3>Markdown as a First-Class Engineering Contract</h3>
-    <p>No formatting drift, no silent data loss, and no escaping inflation when collaborating with Git or external tools.</p>
+    <span class="ink-craft-tag">01 · 无损保真契约</span>
+    <h3>把 Markdown 作为真正的一等公民</h3>
+    <p>既有现代富文本的直觉交互，又具备纯文本编辑器的字节级克制，绝不暗中篡改你的源文件。</p>
     <ul class="ink-craft-list">
-      <li><strong>LCS Untouched-Block Preservation</strong>: Edit one paragraph and every other list marker (<code>*</code> vs <code>-</code>), blank line, and indentation stays byte-identical.</li>
-      <li><strong>Byte-Exact YAML Frontmatter</strong>: Isolated before parsing and spliced back untouched, preserving key order and YAML comments.</li>
-      <li><strong>Zero Silent Drops</strong>: HTML comments and custom blocks survive intact via dedicated raw preservation nodes, enforced by 26+ CI golden round-trip tests (<code>md1 === md2</code>).</li>
+      <li><strong>LCS 块级原样保留</strong>：修改一处段落时，其余未触碰段落的列表符号（<code>*</code> 或 <code>-</code>）、空行间距与缩进原字节写回，最小化 <code>git diff</code>。</li>
+      <li><strong>YAML Frontmatter 原字节隔离</strong>：正文解析前安全剥离，未改动时原样拼回，100% 保留字段顺序与手写 YAML 注释，同时保留文件原有 CRLF/LF 行尾。</li>
+      <li><strong>拒绝静默丢内容</strong>：HTML 注释与自定义扩展语法由专用保真节点承载，配合 26+ 篇复杂真实文档黄金样本 CI 门禁，强制保障往返严格幂等（<code>md1 === md2</code>）。</li>
     </ul>
   </div>
 
   <div class="ink-craft-card">
-    <span class="ink-craft-tag">02 · SEAMLESS DUAL-ENGINE</span>
-    <h3>Zero-Shift Session Cache Across Views &amp; Tabs</h3>
-    <p>Fluidly move between visual writing, raw inspection, and distraction-free reading without losing your place.</p>
+    <span class="ink-craft-tag">02 · 双视图与只读锁</span>
+    <h3>Edit ↔ Source ↔ Lock 丝滑切换不迷路</h3>
+    <p>抛弃割裂的“左右分屏预览”，用内存级会话缓存打通所见即所得与纯文本源码。</p>
     <ul class="ink-craft-list">
-      <li><strong>In-Memory State Retention</strong>: Switching tabs preserves your exact cursor selection, scroll offset, and undo/redo history in both WYSIWYG and Source views.</li>
-      <li><strong>Proportional Scroll Sync</strong>: Toggle between Tiptap WYSIWYG and CodeMirror 6 Source mode and land right where you were reading.</li>
-      <li><strong>Zero-Jitter Read-Only Lock</strong>: One click blocks accidental keystrokes while unlocking direct link navigation and image lightbox zoom.</li>
+      <li><strong>跨标签页状态驻留</strong>：多标签切换时完整保留每个文档的独立 Undo/Redo 撤销栈、光标选区与滚动像素位置，按打开标签严格界定内存生命周期。</li>
+      <li><strong>跨视图滚动比例同步</strong>：在 Tiptap 编辑视图与 CodeMirror 6 源码视图之间一键互切，自动定位到同一阅读进度；源码模式同样享有代码块圆角卡片渲染。</li>
+      <li><strong>零位移防误触只读锁</strong>：一键锁定不触发任何 DOM 重排抖动，全面拦截误触输入，同时自动开启单击直达链接与图片点击灯箱预览。</li>
     </ul>
   </div>
 
   <div class="ink-craft-card">
-    <span class="ink-craft-tag">03 · TACTILE WRITING POLISH</span>
-    <h3>Deep CJK, WebKit &amp; Technical Writing Refinements</h3>
-    <p>Polished specifically for bilingual technical writers where generic browser-based editors fall apart.</p>
+    <span class="ink-craft-tag">03 · 中文与代码写作手感</span>
+    <h3>专为中文输入法（CJK）与技术写作精修</h3>
+    <p>逐一攻克 WebView 编辑器在中文输入法与复杂代码结构下的经典痛点。</p>
     <ul class="ink-craft-list">
-      <li><strong>IME-Safe CJK Auto-Spacing</strong>: Inserts exact single-character offsets after IME composition without jumping your cursor to the end of the line, automatically skipping links and inline code.</li>
-      <li><strong>Pinyin &amp; Bilingual Slash Menu</strong>: Trigger blocks with English, Chinese, or Pinyin aliases (e.g. <code>/table</code>, <code>/biaoge</code>, or <code>/bg</code>).</li>
-      <li><strong>Nested Inline Code &amp; Scoped Code Blocks</strong>: Supports <code>[`code`](url)</code> and <code>**`code`**</code>, lazy-loaded syntax grammars, fenced code cards in Source view, and two-stage <code>Cmd/Ctrl+A</code> (select block first, document second).</li>
-      <li><strong>Damped Typewriter Glide</strong>: Physics-smoothed <code>requestAnimationFrame</code> cursor centering that yields immediately on wheel or pointer input.</li>
+      <li><strong>IME 合成安全的中英文自动空格</strong>：等待输入法上屏完成后精确计算单空格插入偏移，<strong>光标绝不乱跳到段尾</strong>，并自动保护行内代码与链接不被误插空格；源码模式自绘光标彻底绕开 macOS WebKit 中文粗大光标 Bug。</li>
+      <li><strong>中文 + 拼音斜杠菜单</strong>：输入 <code>/</code> 后支持英文、中文与全拼/首字母快速过滤（如 <code>/biaoge</code>、<code>/bg</code> 秒插表格，<code>/fgx</code> 插入分割线）。</li>
+      <li><strong>嵌套代码标记与代码块两段全选</strong>：完整支持 <code>[`code`](url)</code> 与 <code>**`code`**</code> 组合；代码块内置语法懒加载、多行 <code>Tab/Shift-Tab</code> 缩进，以及<strong>两段式 <code>Cmd/Ctrl+A</code></strong>（首次仅全选当前代码块，绝不误选全文）。</li>
+      <li><strong>物理阻尼打字机聚焦</strong>：基于 <code>rAF</code> 指数衰减平滑居中当前行，鼠标滚轮或点击介入瞬间即刻让出控制权，不抢手、不眩晕。</li>
     </ul>
   </div>
 
   <div class="ink-craft-card">
-    <span class="ink-craft-tag">04 · AI-ERA COLLABORATION</span>
-    <h3>Built to Share a Folder with Claude, Cursor &amp; Git</h3>
-    <p>Let external AI agents refactor your Markdown directory while you read and edit with complete confidence.</p>
+    <span class="ink-craft-tag">04 · AI 时代的理想搭档</span>
+    <h3>放心地与 Claude Code、Cursor 和 Git 共享同一个目录</h3>
+    <p>无需内嵌臃肿的聊天框，做对外部 AI 工具最友好、最安全的桌面读写终端。</p>
     <ul class="ink-craft-list">
-      <li><strong>Pre-AI Snapshot Protection</strong>: Clean tabs hot-reload silently when an external agent edits disk — after automatically archiving the pre-edit version in local history.</li>
-      <li><strong>3-Tier Rename &amp; Move Resilience</strong>: Tracks history across in-app moves, external file renames (via SHA-256 content matching), and even whole-vault folder moves (via OS directory inode/FileID) with zero hidden ID files.</li>
-      <li><strong> Pure Rust In-Memory Search</strong>: Instant <code>Cmd/Ctrl+K</code> fuzzy file switching and full-text snippet search (including 1–2 character CJK queries) with zero SQLite overhead.</li>
+      <li><strong>外部 AI 改盘前自动留档</strong>：无未保存改动时秒级静默热重载最新内容，且在重载前自动将旧版存入本地历史；存在未保存草稿时弹出冲突横幅，绝不静默覆盖。</li>
+      <li><strong>无隐藏 ID 的三层抗改名追踪</strong>：结合操作系统目录唯一标识（<code>inode</code> / NTFS <code>FileID</code>）与 SHA-256 内容指纹，即使在 Finder/终端外部改名文件、移动整个知识库目录甚至误删文件，也能找回历史并一键恢复。</li>
+      <li><strong>纯 Rust 内存毫秒级检索</strong>：无 SQLite 编译依赖，<code>Cmd/Ctrl+K</code> 原生支持 1–2 字中文短词与英文全文高亮片段快搜，千篇规模响应 &lt; 20ms。</li>
     </ul>
   </div>
 </div>
 
 </div>
 
-## How Inkstone Compares
+## 与主流方案的核心差异
 
-| Capability                | Typical Rich-Text / Block Editors                 | Heavy PKM Suites                                   | Inkstone                                                    |
-| ------------------------- | ------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------- |
-| **On-Disk Format**        | Proprietary DB or noisy full-file rewrites        | Plain `.md` + `.obsidian/` hidden config & caches  | **100% pure `.md` + zero hidden files in vault**            |
-| **Editing 1 Line in Git** | Reformats bullets, spacing & escapes across file  | Clean in raw text, inconsistent in WYSIWYG plugins | **LCS untouched-block preservation + CRLF/LF retention**    |
-| **YAML Frontmatter**      | Often stripped or reformatted                     | Re-serialized when edited                          | **Byte-exact preservation (comments & indentation intact)** |
-| **External AI Edits**     | Import/export required or silent overwrites       | Reloads file, requires Git/plugins for pre-AI diff | **Auto-snapshots before external reload + word-level Diff** |
-| **Code & CJK Polish**     | Breaks `[`code`](url)` or jumps cursor during IME | Native caret quirks / plugin fragmentation         | **Nested code marks, IME-safe spacing, 2-stage `Cmd+A`**    |
+| 对比维度                | 传统富文本 / 块编辑器                              | 重型双链知识库软件                                     | 砚台 · Inkstone                                       |
+| ----------------------- | -------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------- |
+| **磁盘存储形态**        | 私有数据库，或保存时重排整篇 `.md`                 | 纯 `.md`，但会在库内生成 `.obsidian/` 等隐藏配置与缓存 | **100% 纯 `.md` + 目录内零隐藏文件**                  |
+| **改一句话的 Git Diff** | 列表符号、空行、转义符被全篇改写，Diff 满屏噪音    | 源码下干净，部分富文本插件易引发格式漂移               | **LCS 未触碰块原字节保留 + 原始 CRLF/LF 行尾保留**    |
+| **YAML Frontmatter**    | 常被吞掉或强制重排缩进                             | 属性编辑后会重写序列化格式                             | **原字节隔离拼回（完整保留字段顺序与 YAML 注释）**    |
+| **外部 AI 直接改文件**  | 需手动导入导出，或发生静默覆盖                     | 可自动刷新，但查看 AI 改前版本需依赖 Git 或插件        | **热重载前自动快照留档 + 内置词级红绿 Diff 一键撤回** |
+| **中文与技术写作细节**  | `[`code`](url)` 易丢失、中文输入法自动空格光标乱跳 | 原生 WebView 光标瑕疵或依赖多插件拼凑                  | **嵌套代码标记、IME 安全空格、两段式代码块 `Cmd+A`**  |
 
-Read the full technical breakdown in **[Why Inkstone & Editor Craft →](/guide/why-inkstone)**
+想了解底层实现原理？请阅读 **[为什么选择砚台 · 编辑器工艺详解 →](/guide/why-inkstone)**

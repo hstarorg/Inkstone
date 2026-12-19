@@ -14,9 +14,9 @@ const BASE = normalizeBase(process.env.VITEPRESS_BASE);
 
 export default defineConfig({
   base: BASE,
-  title: "Inkstone",
+  title: "砚台 · Inkstone",
   description:
-    "Minimalist local-first desktop Markdown knowledge base for the AI era.",
+    "面向 AI 时代的极简本地优先桌面 Markdown 知识库，纯目录与 .md 为唯一基础。",
   cleanUrls: true,
   head: [
     ["link", { rel: "icon", type: "image/svg+xml", href: `${BASE}logo.svg` }],
@@ -27,72 +27,56 @@ export default defineConfig({
     socialLinks: [{ icon: "github", link: GITHUB_URL }],
     search: {
       provider: "local",
+      options: {
+        locales: {
+          root: {
+            translations: {
+              button: {
+                buttonText: "搜索文档",
+                buttonAriaLabel: "搜索文档",
+              },
+              modal: {
+                noResultsText: "无法找到相关结果",
+                resetButtonTitle: "清除查询条件",
+                footer: {
+                  selectText: "选择",
+                  navigateText: "切换",
+                  closeText: "关闭",
+                },
+              },
+            },
+          },
+        },
+      },
     },
   },
 
   locales: {
     root: {
-      label: "English",
-      lang: "en-US",
-      title: "Inkstone",
-      description:
-        "Minimalist local-first desktop Markdown knowledge base for the AI era.",
-      themeConfig: {
-        nav: [
-          { text: "Home", link: "/" },
-          { text: "Editor Craft", link: "/guide/why-inkstone" },
-          { text: "Guide", link: "/guide/getting-started" },
-          { text: "Download", link: "/download" },
-          { text: "Releases", link: RELEASES_URL },
-        ],
-        sidebar: {
-          "/guide/": [
-            {
-              text: "Overview",
-              items: [
-                {
-                  text: "Why Inkstone & Editor Craft",
-                  link: "/guide/why-inkstone",
-                },
-                { text: "Getting Started", link: "/guide/getting-started" },
-                { text: "Download & Install", link: "/download" },
-              ],
-            },
-          ],
-        },
-        footer: {
-          message: "Released under the MIT License.",
-          copyright: "Copyright © Inkstone Contributors",
-        },
-      },
-    },
-
-    zh: {
       label: "简体中文",
       lang: "zh-CN",
-      link: "/zh/",
       title: "砚台 · Inkstone",
       description:
         "面向 AI 时代的极简本地优先桌面 Markdown 知识库，纯目录与 .md 为唯一基础。",
       themeConfig: {
         nav: [
-          { text: "首页", link: "/zh/" },
-          { text: "核心工艺", link: "/zh/guide/why-inkstone" },
-          { text: "快速开始", link: "/zh/guide/getting-started" },
-          { text: "下载安装", link: "/zh/download" },
+          { text: "首页", link: "/" },
+          { text: "核心工艺", link: "/guide/why-inkstone" },
+          { text: "快速开始", link: "/guide/getting-started" },
+          { text: "下载安装", link: "/download" },
           { text: "版本发布", link: RELEASES_URL },
         ],
         sidebar: {
-          "/zh/guide/": [
+          "/guide/": [
             {
               text: "产品与指南",
               items: [
                 {
                   text: "为什么选择砚台 · 编辑器工艺",
-                  link: "/zh/guide/why-inkstone",
+                  link: "/guide/why-inkstone",
                 },
-                { text: "快速开始", link: "/zh/guide/getting-started" },
-                { text: "下载与安装", link: "/zh/download" },
+                { text: "快速开始", link: "/guide/getting-started" },
+                { text: "下载与安装", link: "/download" },
               ],
             },
           ],
@@ -109,6 +93,43 @@ export default defineConfig({
         returnToTopLabel: "返回顶部",
         footer: {
           message: "基于 MIT 开源协议发布。",
+          copyright: "Copyright © Inkstone Contributors",
+        },
+      },
+    },
+
+    en: {
+      label: "English",
+      lang: "en-US",
+      link: "/en/",
+      title: "Inkstone",
+      description:
+        "Minimalist local-first desktop Markdown knowledge base for the AI era.",
+      themeConfig: {
+        nav: [
+          { text: "Home", link: "/en/" },
+          { text: "Editor Craft", link: "/en/guide/why-inkstone" },
+          { text: "Guide", link: "/en/guide/getting-started" },
+          { text: "Download", link: "/en/download" },
+          { text: "Releases", link: RELEASES_URL },
+        ],
+        sidebar: {
+          "/en/guide/": [
+            {
+              text: "Overview",
+              items: [
+                {
+                  text: "Why Inkstone & Editor Craft",
+                  link: "/en/guide/why-inkstone",
+                },
+                { text: "Getting Started", link: "/en/guide/getting-started" },
+                { text: "Download & Install", link: "/en/download" },
+              ],
+            },
+          ],
+        },
+        footer: {
+          message: "Released under the MIT License.",
           copyright: "Copyright © Inkstone Contributors",
         },
       },
