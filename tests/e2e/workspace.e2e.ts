@@ -878,6 +878,165 @@ describe("Inkstone native desktop E2E workflows", () => {
       expect(openSidebarInset.sidebarPaddingLeft).toBe(80);
     }
 
+    // Verify blank titlebar space right of the "+" button is exposed for dragging and double-clicking it zooms/restores the native window.
+    const blankHeaderProbe = await browser.execute(() => {
+      const header = document.querySelector("header");
+      const newTabBtn = header?.querySelector<HTMLElement>(
+        'button[aria-label="New tab"]',
+      );
+      const rightToolbar = header?.lastElementChild as HTMLElement | null;
+      if (!header || !newTabBtn || !rightToolbar) return null;
+      const headerRect = header.getBoundingClientRect();
+      const newTabRect = newTabBtn.getBoundingClientRect();
+      const rightRect = rightToolbar.getBoundingClientRect();
+      const blankX = Math.round((newTabRect.right + rightRect.left) / 2);
+      const blankY = Math.round(headerRect.top + headerRect.height / 2);
+      const hit = document.elementFromPoint(blankX, blankY);
+      return {
+        blankGapWidth: rightRect.left - newTabRect.right,
+        inHeader: Boolean(hit && header.contains(hit)),
+        blockedByDragFalse: Boolean(
+          hit?.closest('[data-tauri-drag-region="false"]'),
+        ),
+        blockedByInteractive: Boolean(hit?.closest('button, [role="tab"]')),
+      };
+    });
+    expect(blankHeaderProbe).not.toBeNull();
+    expect(blankHeaderProbe!.blankGapWidth).toBeGreaterThan(40);
+    expect(blankHeaderProbe!.inHeader).toBe(true);
+    expect(blankHeaderProbe!.blockedByDragFalse).toBe(false);
+    expect(blankHeaderProbe!.blockedByInteractive).toBe(false);
+
+    const readNativeWindowState = () =>
+      browser.execute(async () => {
+        const internals = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (cmd: string) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const maximized = Boolean(
+          await internals.invoke("plugin:window|is_maximized"),
+        );
+        return {
+          maximized,
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+        };
+      });
+
+    const dispatchHeaderDoubleClick = (targetKind: "blank" | "activeTab") =>
+      browser.execute((kind) => {
+        const header = document.querySelector("header");
+        if (!header) return false;
+        let x = 0;
+        let y = 0;
+        let target: Element | null = null;
+        if (kind === "blank") {
+          const newTabBtn = header.querySelector<HTMLElement>(
+            'button[aria-label="New tab"]',
+          );
+          const rightToolbar = header.lastElementChild as HTMLElement | null;
+          if (!newTabBtn || !rightToolbar) return false;
+          const headerRect = header.getBoundingClientRect();
+          const newTabRect = newTabBtn.getBoundingClientRect();
+          const rightRect = rightToolbar.getBoundingClientRect();
+          x = Math.round((newTabRect.right + rightRect.left) / 2);
+          y = Math.round(headerRect.top + headerRect.height / 2);
+          target = document.elementFromPoint(x, y);
+        } else {
+          const activeTab = header.querySelector<HTMLElement>(
+            '[role="tablist"][aria-label="Open notes"] [role="tab"][aria-selected="true"]',
+          );
+          if (!activeTab) return false;
+          const tabRect = activeTab.getBoundingClientRect();
+          x = Math.round(tabRect.left + tabRect.width / 2);
+          y = Math.round(tabRect.top + tabRect.height / 2);
+          target = document.elementFromPoint(x, y);
+        }
+        if (!target) return false;
+        const fire = (type: string, detail: number, buttons: number): boolean =>
+          target!.dispatchEvent(
+            new MouseEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              view: window,
+              button: 0,
+              buttons,
+              detail,
+              clientX: x,
+              clientY: y,
+            }),
+          );
+        fire("mousedown", 1, 1);
+        fire("mouseup", 1, 0);
+        fire("mousedown", 2, 1);
+        fire("mouseup", 2, 0);
+        fire("dblclick", 2, 0);
+        return true;
+      }, targetKind);
+
+    const initialWinState = await readNativeWindowState();
+    expect(initialWinState.maximized).toBe(false);
+
+    try {
+      // Double-clicking an interactive tab must never trigger window maximize.
+      expect(await dispatchHeaderDoubleClick("activeTab")).toBe(true);
+      await browser.pause(120);
+      expect((await readNativeWindowState()).maximized).toBe(false);
+
+      // Double-clicking blank titlebar zooms/maximizes the window to fill the visible screen.
+      expect(await dispatchHeaderDoubleClick("blank")).toBe(true);
+      await browser.waitUntil(
+        async () => {
+          const state = await readNativeWindowState();
+          return (
+            state.maximized &&
+            (state.innerWidth > initialWinState.innerWidth ||
+              state.innerHeight > initialWinState.innerHeight)
+          );
+        },
+        {
+          timeout: 5_000,
+          timeoutMsg:
+            "Expected double-clicking blank titlebar to zoom/maximize the native window",
+        },
+      );
+
+      // Double-clicking blank titlebar again restores the original window dimensions.
+      expect(await dispatchHeaderDoubleClick("blank")).toBe(true);
+      await browser.waitUntil(
+        async () => {
+          const state = await readNativeWindowState();
+          return (
+            !state.maximized &&
+            Math.abs(state.innerWidth - initialWinState.innerWidth) <= 2 &&
+            Math.abs(state.innerHeight - initialWinState.innerHeight) <= 2
+          );
+        },
+        {
+          timeout: 5_000,
+          timeoutMsg:
+            "Expected second double-click on blank titlebar to restore original window size",
+        },
+      );
+    } finally {
+      await browser.execute(async () => {
+        const internals = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (cmd: string) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        if (await internals.invoke("plugin:window|is_maximized")) {
+          await internals.invoke("plugin:window|unmaximize");
+        }
+      });
+    }
+
     const toggleSidebarBtn = await $('button[aria-label="Toggle sidebar"]');
     await toggleSidebarBtn.click();
     const collapsedToggleLeft = await browser.execute(

@@ -9,6 +9,7 @@ import { WorkspaceProvider } from "@/features/workspace/workspace-context";
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import {
   useStartupFirstPaintMetrics,
+  useTitlebarWindowGestures,
   useWindowCloseGuard,
 } from "@/hooks/use-platform-window";
 import { useStore } from "@/hooks/use-store";
@@ -52,6 +53,7 @@ function App() {
     );
   }, [settingsController, vaultPath, workspaceController]);
 
+  useTitlebarWindowGestures();
   useWindowCloseGuard(workspaceController, () =>
     settingsController.runExitOrSwitchBackup(),
   );

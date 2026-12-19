@@ -5,8 +5,14 @@ import { dispatchWorkspaceMenuAction } from "@/features/workspace/use-workspace-
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import type { VaultGateway } from "@/features/workspace/workspace-types";
 import {
+  attachTitlebarWindowGestures,
   handleAppQuitRequest,
   handleWindowCloseRequest,
+  isTitlebarDragRegionTarget,
+  TITLEBAR_DRAG_THRESHOLD_PX,
+  type DragRegionElementLike,
+  type TitlebarGestureHost,
+  type TitlebarMouseEventLike,
   type WindowLifecycleDeps,
 } from "@/hooks/use-platform-window";
 import { parseMarkdownDocument } from "@/lib/markdown";
@@ -665,6 +671,231 @@ describe("Platform window close and application quit lifecycle", () => {
     expect(approved.onBeforeExit).toHaveBeenCalledTimes(1);
     expect(approved.confirmAppExit).toHaveBeenCalledTimes(1);
     expect(approved.cancelAppExit).not.toHaveBeenCalled();
+  });
+
+  it("matches titlebar drag regions while excluding tabs and controls, delays dragging until threshold, and toggles maximize on double-click", () => {
+    const el = (
+      tagName: string,
+      attrs: Record<string, string> = {},
+    ): DragRegionElementLike => ({
+      tagName,
+      getAttribute: (name) => (name in attrs ? attrs[name]! : null),
+      hasAttribute: (name) => name in attrs,
+    });
+
+    const deepHeader = el("HEADER", { "data-tauri-drag-region": "deep" });
+    const leftFlex = el("DIV");
+    const tabBarWrapper = el("DIV");
+    const tabList = el("DIV", { role: "tablist" });
+    const tabItem = el("DIV", {
+      role: "tab",
+      "data-tauri-drag-region": "false",
+      tabindex: "0",
+    });
+    const tabTitle = el("SPAN");
+    const newTabButton = el("BUTTON", { type: "button" });
+    const iconSvg = el("svg");
+    const bareOverlayStrip = el("DIV", { "data-tauri-drag-region": "" });
+    const bareStripChild = el("SPAN");
+
+    expect(isTitlebarDragRegionTarget([leftFlex, deepHeader])).toBe(true);
+    expect(
+      isTitlebarDragRegionTarget([
+        tabList,
+        tabBarWrapper,
+        leftFlex,
+        deepHeader,
+      ]),
+    ).toBe(true);
+    expect(isTitlebarDragRegionTarget([bareOverlayStrip])).toBe(true);
+    expect(isTitlebarDragRegionTarget([bareStripChild, bareOverlayStrip])).toBe(
+      false,
+    );
+    expect(
+      isTitlebarDragRegionTarget([
+        tabTitle,
+        tabItem,
+        tabList,
+        tabBarWrapper,
+        leftFlex,
+        deepHeader,
+      ]),
+    ).toBe(false);
+    expect(
+      isTitlebarDragRegionTarget([iconSvg, newTabButton, leftFlex, deepHeader]),
+    ).toBe(false);
+
+    const docListeners = {
+      mousedown: new Set<(e: TitlebarMouseEventLike) => void>(),
+      mouseup: new Set<(e: TitlebarMouseEventLike) => void>(),
+      dblclick: new Set<(e: TitlebarMouseEventLike) => void>(),
+    };
+    const winListeners = {
+      mousemove: new Set<(e: TitlebarMouseEventLike) => void>(),
+      mouseup: new Set<(e: TitlebarMouseEventLike) => void>(),
+      blur: new Set<() => void>(),
+    };
+
+    const host: TitlebarGestureHost = {
+      onDocMouse: (type, listener) => {
+        docListeners[type].add(listener);
+        return () => docListeners[type].delete(listener);
+      },
+      onWinMouse: (type, listener) => {
+        winListeners[type].add(listener);
+        return () => winListeners[type].delete(listener);
+      },
+      onWinBlur: (listener) => {
+        winListeners.blur.add(listener);
+        return () => winListeners.blur.delete(listener);
+      },
+    };
+
+    const startDragging = vi.fn();
+    const toggleMaximize = vi.fn();
+    const detach = attachTitlebarWindowGestures(host, {
+      startDragging,
+      toggleMaximize,
+    });
+
+    const fireEvent = (
+      targets: Set<(e: TitlebarMouseEventLike) => void>,
+      init: {
+        path: readonly unknown[];
+        clientX: number;
+        clientY: number;
+        detail?: number;
+        button?: number;
+        buttons?: number;
+      },
+    ) => {
+      let prevented = false;
+      let stopped = false;
+      const event: TitlebarMouseEventLike = {
+        button: init.button ?? 0,
+        buttons: init.buttons ?? 1,
+        detail: init.detail ?? 1,
+        clientX: init.clientX,
+        clientY: init.clientY,
+        composedPath: () => init.path,
+        preventDefault: () => {
+          prevented = true;
+        },
+        stopPropagation: () => {
+          stopped = true;
+        },
+      };
+      for (const listener of [...targets]) {
+        listener(event);
+      }
+      return { prevented, stopped };
+    };
+
+    const blankHeaderPath = [leftFlex, deepHeader];
+
+    // Double-click with slight trackpad jitter (< threshold) toggles maximize without starting a window drag.
+    const down1 = fireEvent(docListeners.mousedown, {
+      path: blankHeaderPath,
+      clientX: 420,
+      clientY: 18,
+      detail: 1,
+    });
+    expect(down1.prevented).toBe(true);
+    expect(down1.stopped).toBe(true);
+
+    fireEvent(winListeners.mousemove, {
+      path: blankHeaderPath,
+      clientX: 421,
+      clientY: 19,
+      buttons: 1,
+    });
+    expect(startDragging).not.toHaveBeenCalled();
+
+    const up1 = fireEvent(docListeners.mouseup, {
+      path: blankHeaderPath,
+      clientX: 421,
+      clientY: 19,
+      detail: 1,
+      buttons: 0,
+    });
+    expect(up1.stopped).toBe(true);
+
+    fireEvent(docListeners.mousedown, {
+      path: blankHeaderPath,
+      clientX: 421,
+      clientY: 19,
+      detail: 2,
+    });
+    fireEvent(docListeners.mouseup, {
+      path: blankHeaderPath,
+      clientX: 422,
+      clientY: 19,
+      detail: 2,
+      buttons: 0,
+    });
+    const dbl = fireEvent(docListeners.dblclick, {
+      path: blankHeaderPath,
+      clientX: 422,
+      clientY: 19,
+      detail: 2,
+      buttons: 0,
+    });
+    expect(dbl.prevented).toBe(true);
+    expect(dbl.stopped).toBe(true);
+    expect(startDragging).not.toHaveBeenCalled();
+    expect(toggleMaximize).toHaveBeenCalledTimes(1);
+
+    // Dragging beyond TITLEBAR_DRAG_THRESHOLD_PX initiates native window dragging exactly once.
+    fireEvent(docListeners.mousedown, {
+      path: blankHeaderPath,
+      clientX: 300,
+      clientY: 20,
+      detail: 1,
+    });
+    fireEvent(winListeners.mousemove, {
+      path: blankHeaderPath,
+      clientX: 300 + TITLEBAR_DRAG_THRESHOLD_PX - 1,
+      clientY: 20,
+      buttons: 1,
+    });
+    expect(startDragging).not.toHaveBeenCalled();
+
+    fireEvent(winListeners.mousemove, {
+      path: blankHeaderPath,
+      clientX: 300 + TITLEBAR_DRAG_THRESHOLD_PX,
+      clientY: 20,
+      buttons: 1,
+    });
+    fireEvent(winListeners.mousemove, {
+      path: blankHeaderPath,
+      clientX: 340,
+      clientY: 25,
+      buttons: 1,
+    });
+    expect(startDragging).toHaveBeenCalledTimes(1);
+
+    // Interactive tab items and toolbar buttons are never intercepted.
+    const tabPath = [tabTitle, tabItem, tabList, tabBarWrapper, deepHeader];
+    const tabDown = fireEvent(docListeners.mousedown, {
+      path: tabPath,
+      clientX: 180,
+      clientY: 18,
+      detail: 1,
+    });
+    const tabDbl = fireEvent(docListeners.dblclick, {
+      path: tabPath,
+      clientX: 180,
+      clientY: 18,
+      detail: 2,
+      buttons: 0,
+    });
+    expect(tabDown.prevented).toBe(false);
+    expect(tabDown.stopped).toBe(false);
+    expect(tabDbl.prevented).toBe(false);
+    expect(tabDbl.stopped).toBe(false);
+    expect(toggleMaximize).toHaveBeenCalledTimes(1);
+
+    detach();
   });
 
   it("routes native macOS menu actions and makes Cmd+W close the active tab before hiding the window when empty", async () => {

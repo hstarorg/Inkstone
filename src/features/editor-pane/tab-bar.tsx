@@ -208,14 +208,10 @@ export function TabBar({
     : false;
 
   return (
-    <div
-      data-tauri-drag-region="false"
-      className="relative z-20 -ml-1 flex h-full min-w-0 flex-1 items-center"
-    >
+    <div className="relative z-20 -ml-1 flex h-full max-w-full min-w-0 items-center">
       <div
         ref={trackRef}
         role="tablist"
-        data-tauri-drag-region="false"
         aria-label={t("tabs.openNotes")}
         onWheel={(event) => {
           const el = trackRef.current;
