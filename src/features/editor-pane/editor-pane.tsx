@@ -13,6 +13,7 @@ import type { EditorState as CodeMirrorState } from "@codemirror/state";
 import type { EditorState as ProseMirrorState } from "@tiptap/pm/state";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { MdEditor, type MdEditorHandle } from "@/components/md-editor";
+import type { SourceEditorHandle } from "@/components/source-editor";
 import { EditorSessionCache } from "@/features/editor-pane/editor-session-cache";
 import { EmptyEditorState } from "@/features/editor-pane/empty-editor-state";
 import { FrontmatterBar } from "@/features/editor-pane/frontmatter-bar";
@@ -72,6 +73,7 @@ export function EditorPane({
   const [sessionCache] = useState(
     () => new EditorSessionCache<ProseMirrorState, CodeMirrorState>(),
   );
+  const sourceEditorRef = useRef<SourceEditorHandle>(null);
   const activeDocKey =
     vaultPath && activeDoc ? `${vaultPath}:${activeDoc.path}` : null;
   const prevViewModeRef = useRef(viewMode);
@@ -168,16 +170,20 @@ export function EditorPane({
             {viewMode === "source" ? (
               <Suspense fallback={null}>
                 <SourceEditor
+                  ref={sourceEditorRef}
                   docKey={`${vaultPath}:${activeDoc.path}`}
                   value={activeDoc.rawMarkdown}
                   lineEnding={activeDoc.lineEnding}
                   typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
                   editable={!noteLocked}
+                  showStats={preferences.showStats}
+                  readingStats={readingStats}
                   uploadImage={uploadImage}
                   pasteNativeClipboardImages={pasteNativeClipboardImages}
                   sessionCache={sessionCache}
                   pendingHighlight={activeHighlight}
                   onConsumeHighlight={workspace.clearPendingSearchHighlight}
+                  onActiveHeadingChange={workspace.setActiveHeadingIdx}
                   onChange={workspace.handleSourceChange}
                 />
               </Suspense>
@@ -250,8 +256,7 @@ export function EditorPane({
             activeIndex={activeHeadingIdx}
             onSelect={(idx) => {
               if (viewMode === "source") {
-                workspace.switchViewMode("edit");
-                setTimeout(() => editorRef.current?.scrollToHeading(idx), 50);
+                sourceEditorRef.current?.scrollToHeading(idx);
               } else {
                 editorRef.current?.scrollToHeading(idx);
               }

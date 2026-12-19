@@ -365,6 +365,10 @@
     "searchPanel": {
       "findPlaceholder": "Find",
       "replacePlaceholder": "Replace",
+      "matchCase": "Match case",
+      "wholeWord": "Whole word",
+      "useRegex": "Regular expression",
+      "invalidRegex": "Invalid regular expression",
       "previousMatch": "Previous match",
       "nextMatch": "Next match",
       "closeSearch": "Close search",

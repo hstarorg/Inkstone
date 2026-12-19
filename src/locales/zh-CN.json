@@ -365,6 +365,10 @@
     "searchPanel": {
       "findPlaceholder": "查找",
       "replacePlaceholder": "替换",
+      "matchCase": "区分大小写",
+      "wholeWord": "全词匹配",
+      "useRegex": "正则表达式",
+      "invalidRegex": "正则表达式语法无效",
       "previousMatch": "上一处匹配",
       "nextMatch": "下一处匹配",
       "closeSearch": "关闭查找",

@@ -61,7 +61,7 @@ import {
   MarkdownTableRow,
 } from "./markdown-table";
 import { RawBlock, RawInline } from "./raw-markdown";
-import { Search } from "./search";
+import { extractSingleLineSelectionSearchSeed, Search } from "./search";
 import { SearchPanel } from "./search-panel";
 import { SlashCommand } from "./slash-menu";
 import "./md-editor.css";
@@ -703,6 +703,33 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
 
     // Global keyboard listeners so Cmd/Ctrl+F and lightbox Esc work even when focus is on body in Read mode.
     useEffect(() => {
+      const openFindWithSelection = () => {
+        let selectedSeed = "";
+        if (editor && !editor.isDestroyed) {
+          let domSelectedText = "";
+          const winSel = window.getSelection();
+          if (
+            winSel &&
+            !winSel.isCollapsed &&
+            winSel.anchorNode &&
+            editor.view.dom.contains(winSel.anchorNode)
+          ) {
+            domSelectedText = winSel.toString();
+          }
+          selectedSeed = extractSingleLineSelectionSearchSeed(
+            editor.state,
+            domSelectedText,
+          );
+        }
+        setSearchPanelState((prev) => ({
+          docKey,
+          initialTerm:
+            selectedSeed || (prev?.docKey === docKey ? prev.initialTerm : ""),
+          autoFocusInput: true,
+          seedSeq: (prev?.seedSeq ?? 0) + 1,
+        }));
+      };
+
       const onWindowKeyDown = (event: KeyboardEvent) => {
         if (event.isComposing) return;
         if (
@@ -712,24 +739,14 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           event.key.toLowerCase() === "f"
         ) {
           event.preventDefault();
-          setSearchPanelState((prev) => ({
-            docKey,
-            initialTerm: prev?.docKey === docKey ? prev.initialTerm : "",
-            autoFocusInput: true,
-            seedSeq: (prev?.seedSeq ?? 0) + 1,
-          }));
+          openFindWithSelection();
         } else if (event.key === "Escape" && activeLightbox) {
           event.preventDefault();
           setLightbox(null);
         }
       };
       const onOpenFind = () => {
-        setSearchPanelState((prev) => ({
-          docKey,
-          initialTerm: prev?.docKey === docKey ? prev.initialTerm : "",
-          autoFocusInput: true,
-          seedSeq: (prev?.seedSeq ?? 0) + 1,
-        }));
+        openFindWithSelection();
       };
       window.addEventListener("keydown", onWindowKeyDown);
       window.addEventListener("inkstone:open-find-in-note", onOpenFind);
@@ -737,7 +754,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         window.removeEventListener("keydown", onWindowKeyDown);
         window.removeEventListener("inkstone:open-find-in-note", onOpenFind);
       };
-    }, [activeLightbox, docKey]);
+    }, [activeLightbox, docKey, editor]);
 
     useEffect(() => {
       if (!editor || editor.isDestroyed) return;

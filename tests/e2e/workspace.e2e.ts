@@ -941,7 +941,7 @@ describe("Inkstone native desktop E2E workflows", () => {
   it("navigates via Outline across Source/Edit, restores panels around Zen mode, reloads disk conflicts, remaps tabs on folder rename/trash, closes tabs, and switches vaults", async () => {
     const vaultDir = getVaultDir();
 
-    // 1. Open daily-journal (which has H1 + H2 "Source Section"), toggle Outline, and verify Source -> Edit jump.
+    // 1. Open daily-journal (which has H1 + H2 "Source Section"), toggle Outline, and verify in-place Source outline jump + live Source stats badge.
     const journalBtn = await $("aside").$("button=daily-journal");
     await journalBtn.click();
     await $("h1*=daily-journal").waitForDisplayed();
@@ -955,8 +955,29 @@ describe("Inkstone native desktop E2E workflows", () => {
     await sourceTab.click();
     await $('.cm-content[contenteditable="true"]').waitForDisplayed();
 
-    // Clicking an outline item while in Source mode switches back to Edit mode and focuses the heading.
+    const sourceStatsBadge = await $('[data-slot="source-stats-badge"]');
+    await sourceStatsBadge.waitForDisplayed();
+    expect(await sourceStatsBadge.getText()).toContain("words");
+
+    // Clicking an outline item while in Source mode keeps Source view active, jumps cursor to that heading line, and highlights the active outline item.
     await outlineHeadingBtn.click();
+    await expect($('.cm-content[contenteditable="true"]')).toBeDisplayed();
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(
+            () => document.querySelector(".cm-activeLine")?.textContent ?? "",
+          )
+        ).includes("## Source Section"),
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected clicking Outline in Source mode to move active CodeMirror line to '## Source Section' without kicking back to Edit mode",
+      },
+    );
+
+    const editTab = await $('button[role="tab"]*=Edit');
+    await editTab.click();
     await $("h2*=Source Section").waitForDisplayed();
 
     // 2. Enter Zen (Expand editor) mode while both Sidebar and Outline are open, then exit via Escape and verify both panels restore.
@@ -1684,5 +1705,112 @@ describe("Inkstone native desktop E2E workflows", () => {
         timeoutMsg: "expected ```python fence to flush to disk",
       },
     );
+
+    // 6. Verify upgraded in-note Find & Replace:
+    // - selecting a word and triggering Find pre-fills the search input,
+    // - Match Case and Whole Word toggles narrow live match counts,
+    // - Regular expression Replace All supports capture groups (`$1`) and flushes to disk.
+    fs.writeFileSync(
+      renamedPath,
+      "# Find Upgrade\n\nCat catalog cat. Release v12 and v34.\n",
+      "utf8",
+    );
+    await $("h1*=Find Upgrade").waitForDisplayed({ timeout: 10000 });
+
+    await browser.execute(() => {
+      const pm = document.querySelector<
+        HTMLElement & {
+          editor?: {
+            state: {
+              doc: {
+                descendants: (
+                  fn: (
+                    node: { isText?: boolean; text?: string },
+                    pos: number,
+                  ) => boolean | void,
+                ) => void;
+              };
+            };
+            commands: {
+              setTextSelection: (range: {
+                from: number;
+                to: number;
+              }) => boolean;
+            };
+          };
+        }
+      >(".ProseMirror");
+      if (!pm?.editor) throw new Error("ProseMirror editor missing");
+      let catFrom = -1;
+      pm.editor.state.doc.descendants((node, pos) => {
+        if (catFrom < 0 && node.isText && node.text?.includes("Cat ")) {
+          catFrom = pos + node.text.indexOf("Cat ");
+          return false;
+        }
+      });
+      if (catFrom < 0) throw new Error("Cat text not found");
+      pm.editor.commands.setTextSelection({ from: catFrom, to: catFrom + 3 });
+      window.dispatchEvent(new CustomEvent("inkstone:open-find-in-note"));
+    });
+
+    const searchPanel = await $('[data-slot="editor-search-panel"]');
+    await searchPanel.waitForDisplayed();
+    const findInput = await searchPanel.$('input[placeholder="Find"]');
+    expect(await findInput.getValue()).toBe("Cat");
+
+    // Default case-insensitive substring matches "Cat", "cat" (in catalog), and "cat" -> 3 matches ("1/3").
+    await browser.waitUntil(
+      async () => (await searchPanel.getText()).includes("1/3"),
+      { timeout: 3000, timeoutMsg: "expected 1/3 default matches for Cat" },
+    );
+
+    // Enable Whole Word -> excludes "catalog", leaving 2 matches ("1/2").
+    const wholeWordBtn = await searchPanel.$('button[aria-label="Whole word"]');
+    await wholeWordBtn.click();
+    await browser.waitUntil(
+      async () => (await searchPanel.getText()).includes("1/2"),
+      { timeout: 3000, timeoutMsg: "expected 1/2 whole-word matches" },
+    );
+
+    // Also enable Match Case -> leaves only exact "Cat" ("1/1").
+    const matchCaseBtn = await searchPanel.$('button[aria-label="Match case"]');
+    await matchCaseBtn.click();
+    await browser.waitUntil(
+      async () => (await searchPanel.getText()).includes("1/1"),
+      { timeout: 3000, timeoutMsg: "expected 1/1 case+whole-word match" },
+    );
+
+    // Turn off Match Case & Whole Word, turn on Regular expression, and run capture-group Replace All.
+    await matchCaseBtn.click();
+    await wholeWordBtn.click();
+    const regexBtn = await searchPanel.$(
+      'button[aria-label="Regular expression"]',
+    );
+    await regexBtn.click();
+
+    await findInput.setValue("v(\\d+)");
+    await browser.waitUntil(
+      async () => (await searchPanel.getText()).includes("1/2"),
+      { timeout: 3000, timeoutMsg: "expected 1/2 regex matches for v(\\d+)" },
+    );
+
+    const replaceInput = await searchPanel.$('input[placeholder="Replace"]');
+    await replaceInput.setValue("ver-$1");
+    const replaceAllBtn = await searchPanel.$("button=Replace all");
+    await replaceAllBtn.click();
+
+    await browser.waitUntil(
+      () =>
+        fs
+          .readFileSync(renamedPath, "utf8")
+          .includes("Release ver-12 and ver-34."),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected regex capture-group Replace all to flush ver-12 and ver-34 to disk",
+      },
+    );
+
+    await searchPanel.$('button[aria-label="Close search"]').click();
   });
 });

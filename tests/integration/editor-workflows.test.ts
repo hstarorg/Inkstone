@@ -1,5 +1,8 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { EditorState as CmEditorState } from "@codemirror/state";
+import {
+  EditorSelection as CmEditorSelection,
+  EditorState as CmEditorState,
+} from "@codemirror/state";
 import { getSchema } from "@tiptap/core";
 import { history as pmHistory, undo as pmUndo } from "@tiptap/pm/history";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -36,9 +39,23 @@ import {
 } from "@/components/md-editor/markdown-table";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
 import {
+  computeMatchReplacement,
+  computeSearchMatches,
+  DEFAULT_SEARCH_OPTIONS,
+  extractSingleLineSelectionSearchSeed,
+} from "@/components/md-editor/search";
+import {
   buildSourceCodeDecorations,
   formatSourceImageMarkdown,
 } from "@/components/source-code-decorations";
+import {
+  extractCodeMirrorSingleLineSelectionSeed,
+  extractSourceHeadingLocations,
+  resolveActiveSourceHeadingIndex,
+  toggleSourceBoldCommand,
+  toggleSourceInlineCodeCommand,
+  toggleSourceItalicCommand,
+} from "@/components/source-editor-commands";
 import {
   computeScrollRatio,
   EditorSessionCache,
@@ -51,6 +68,7 @@ import {
   shouldAttemptNativeClipboardImagePaste,
 } from "@/lib/clipboard-images";
 import {
+  extractOutline,
   parseMarkdownBody,
   parseMarkdownDocument,
   serializeMarkdownDocument,
@@ -1044,5 +1062,193 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       label: "zig",
       isCustom: true,
     });
+  });
+
+  it("matches in-note search with Match Case, Whole Word, Regular Expressions, capture-group replacements, invalid-regex safety, and single-line selection seeding", () => {
+    const parsed = parseMarkdownDocument(
+      [
+        "Cat catalog **cat** CAT_1.",
+        "",
+        "Release v1.2 and v10.45 ready; 砚台编辑与砚台搜索。",
+        "",
+      ].join("\n"),
+    );
+    const doc = ProseMirrorNode.fromJSON(schema, parsed.doc);
+
+    // 1. Default case-insensitive substring matches "Cat", "cat" (inside catalog), "**cat**", and "CAT" (inside CAT_1).
+    const defaultRes = computeSearchMatches(doc, "cat", DEFAULT_SEARCH_OPTIONS);
+    expect(defaultRes.regexError).toBe(false);
+    expect(defaultRes.matches.map((m) => m.matchedText)).toEqual([
+      "Cat",
+      "cat",
+      "cat",
+      "CAT",
+    ]);
+
+    // 2. Match Case narrows strictly to exact casing.
+    const caseRes = computeSearchMatches(doc, "Cat", {
+      ...DEFAULT_SEARCH_OPTIONS,
+      caseSensitive: true,
+    });
+    expect(caseRes.matches.map((m) => m.matchedText)).toEqual(["Cat"]);
+
+    // 3. Whole Word excludes "catalog" and "CAT_1" (`_` is a word character), keeping standalone "Cat" and "**cat**".
+    const wholeWordRes = computeSearchMatches(doc, "cat", {
+      ...DEFAULT_SEARCH_OPTIONS,
+      wholeWord: true,
+    });
+    expect(wholeWordRes.matches.map((m) => m.matchedText)).toEqual([
+      "Cat",
+      "cat",
+    ]);
+
+    // 4. Regular expression matching + `$1`/`$2` capture-group replacement + zero-length match termination safety.
+    const regexOpts = {
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: true,
+    };
+    const regexRes = computeSearchMatches(doc, "v(\\d+)\\.(\\d+)", regexOpts);
+    expect(regexRes.regexError).toBe(false);
+    expect(regexRes.matches.map((m) => m.matchedText)).toEqual([
+      "v1.2",
+      "v10.45",
+    ]);
+    expect(
+      computeMatchReplacement(
+        regexRes.matches[0].matchedText,
+        "version-$1-$2",
+        "v(\\d+)\\.(\\d+)",
+        regexOpts,
+      ),
+    ).toBe("version-1-2");
+
+    // Zero-length regex like `^` or `(?=v)` terminates cleanly without infinite loops.
+    const zeroLenRes = computeSearchMatches(doc, "(?=v\\d)", regexOpts);
+    expect(zeroLenRes.regexError).toBe(false);
+    expect(zeroLenRes.matches).toHaveLength(0);
+
+    // Invalid regex syntax flags `regexError: true` and returns 0 matches without throwing.
+    const badRegexRes = computeSearchMatches(doc, "([unclosed", regexOpts);
+    expect(badRegexRes.regexError).toBe(true);
+    expect(badRegexRes.matches).toHaveLength(0);
+
+    // 5. Single-line selection seeds Cmd/Ctrl+F, while collapsed or multi-line selections do not.
+    const collapsedState = EditorState.create({ schema, doc });
+    expect(extractSingleLineSelectionSearchSeed(collapsedState)).toBe("");
+
+    const singleLineState = collapsedState.apply(
+      collapsedState.tr.setSelection(TextSelection.create(doc, 1, 4)),
+    );
+    expect(extractSingleLineSelectionSearchSeed(singleLineState)).toBe("Cat");
+
+    const multiBlockState = collapsedState.apply(
+      collapsedState.tr.setSelection(TextSelection.create(doc, 1, 35)),
+    );
+    expect(extractSingleLineSelectionSearchSeed(multiBlockState)).toBe("");
+  });
+
+  it("aligns Source mode heading offsets with Outline (ignoring frontmatter and fenced code comments) and toggles Mod+B / Mod+I / Mod+E formatting cleanly", () => {
+    const rawMd = [
+      "---",
+      "title: Source Parity",
+      "# yaml comment that is not a heading",
+      "---",
+      "",
+      "# First Section",
+      "",
+      "```bash",
+      "# shell comment inside fence must be ignored",
+      "echo ok",
+      "```",
+      "",
+      "## Second Section",
+      "",
+      "> ### Nested Quote Heading",
+      "",
+    ].join("\n");
+
+    const outline = extractOutline(parseMarkdownDocument(rawMd).doc);
+    const locations = extractSourceHeadingLocations(rawMd);
+
+    expect(locations).toHaveLength(outline.length);
+    expect(locations.map((loc) => loc.index)).toEqual(
+      outline.map((item) => item.index),
+    );
+    expect(rawMd.slice(locations[0].from, locations[0].to)).toBe(
+      "# First Section",
+    );
+    expect(rawMd.slice(locations[1].from, locations[1].to)).toBe(
+      "## Second Section",
+    );
+    expect(
+      resolveActiveSourceHeadingIndex(locations, locations[0].from - 2),
+    ).toBe(0);
+    expect(
+      resolveActiveSourceHeadingIndex(locations, locations[1].from + 4),
+    ).toBe(1);
+    expect(
+      resolveActiveSourceHeadingIndex(locations, locations[2].from + 2),
+    ).toBe(2);
+
+    // CodeMirror formatting commands: wrap, unwrap, bold+italic coexistence, and collapsed cursor insertion.
+    let cm = CmEditorState.create({
+      doc: "Hello world and code",
+      selection: CmEditorSelection.range(6, 11), // "world"
+    });
+    expect(extractCodeMirrorSingleLineSelectionSeed(cm)).toBe("world");
+
+    // Mod+B wraps "world" -> "**world**" and keeps "world" selected inside markers.
+    toggleSourceBoldCommand({
+      state: cm,
+      dispatch: (tr) => {
+        cm = tr.state;
+      },
+    });
+    expect(cm.doc.toString()).toBe("Hello **world** and code");
+    expect(cm.sliceDoc(cm.selection.main.from, cm.selection.main.to)).toBe(
+      "world",
+    );
+
+    // Mod+I while "**world**" is wrapped adds italic -> "***world***" instead of corrupting the bold markers.
+    toggleSourceItalicCommand({
+      state: cm,
+      dispatch: (tr) => {
+        cm = tr.state;
+      },
+    });
+    expect(cm.doc.toString()).toBe("Hello ***world*** and code");
+
+    // Mod+I again unwraps the italic layer -> "**world**".
+    toggleSourceItalicCommand({
+      state: cm,
+      dispatch: (tr) => {
+        cm = tr.state;
+      },
+    });
+    expect(cm.doc.toString()).toBe("Hello **world** and code");
+
+    // Mod+B again unwraps the bold layer -> "world".
+    toggleSourceBoldCommand({
+      state: cm,
+      dispatch: (tr) => {
+        cm = tr.state;
+      },
+    });
+    expect(cm.doc.toString()).toBe("Hello world and code");
+
+    // Collapsed cursor Mod+E inserts "``" and places caret right in the middle.
+    cm = CmEditorState.create({
+      doc: "Run ",
+      selection: CmEditorSelection.cursor(4),
+    });
+    toggleSourceInlineCodeCommand({
+      state: cm,
+      dispatch: (tr) => {
+        cm = tr.state;
+      },
+    });
+    expect(cm.doc.toString()).toBe("Run ``");
+    expect(cm.selection.main.head).toBe(5);
   });
 });
