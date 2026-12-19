@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { SettingsModal } from "@/features/settings/settings-modal";
 import type { SettingsController } from "@/features/settings/settings-controller";
 import { SettingsContext } from "@/features/settings/use-settings";
 import { useStore } from "@/hooks/use-store";
 import { i18n } from "@/i18n";
 import { formatArchiveSize } from "@/lib/backup";
+import { IS_TAURI } from "@/lib/platform";
 import type { InstallSafetyGate } from "@/lib/updater";
 
 export function SettingsProvider({
@@ -45,11 +47,14 @@ export function SettingsProvider({
     });
   }, [controller]);
 
-  const clearVaultHistory = useCallback(() => {
-    if (
-      typeof window !== "undefined" &&
-      !window.confirm(i18n.t("settings.backup.confirmClearHistory"))
-    ) {
+  const clearVaultHistory = useCallback(async () => {
+    const promptMessage = i18n.t("settings.backup.confirmClearHistory");
+    const approved = IS_TAURI
+      ? await confirmDialog(promptMessage, { kind: "warning" })
+      : typeof window !== "undefined"
+        ? window.confirm(promptMessage)
+        : true;
+    if (!approved) {
       return;
     }
     void controller.clearVaultHistory(() => {

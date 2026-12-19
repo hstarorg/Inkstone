@@ -61,6 +61,35 @@ export interface BootstrapPayload {
   rustElapsedMs: number;
 }
 
+export function normalizeDialogDirectoryPath(selected: unknown): string | null {
+  const raw = Array.isArray(selected) ? selected[0] : selected;
+  const value =
+    typeof raw === "string"
+      ? raw
+      : raw &&
+          typeof raw === "object" &&
+          "path" in raw &&
+          typeof (raw as { path: unknown }).path === "string"
+        ? (raw as { path: string }).path
+        : null;
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("file://")) {
+    try {
+      const url = new URL(trimmed);
+      let pathname = decodeURIComponent(url.pathname);
+      if (/^\/[A-Za-z]:\//.test(pathname)) {
+        pathname = pathname.slice(1);
+      }
+      return pathname || null;
+    } catch {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
 export const vaultApi = {
   bootstrap: () => invoke<BootstrapPayload>("vault_bootstrap"),
   open: (path: string) => invoke<VaultInfo>("vault_open", { path }),

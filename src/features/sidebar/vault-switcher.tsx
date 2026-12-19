@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
-import { folderDisplayName } from "@/lib/tree-utils";
+import { folderDisplayName, isSameVaultPath } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 import type { VaultInfo } from "@/lib/vault";
 
@@ -94,7 +94,7 @@ export function VaultSwitcher({
 
   const vaultsToShow = useMemo(
     () =>
-      recentVaults.includes(current.path)
+      recentVaults.some((p) => isSameVaultPath(p, current.path))
         ? recentVaults
         : [current.path, ...recentVaults],
     [current.path, recentVaults],
@@ -138,7 +138,7 @@ export function VaultSwitcher({
         >
           <div className="max-h-56 overflow-y-auto">
             {vaultsToShow.map((path) => {
-              const isCurrent = path === current.path;
+              const isCurrent = isSameVaultPath(path, current.path);
               const name = folderDisplayName(path);
               const showPathHint = duplicateNames.has(name);
               return (

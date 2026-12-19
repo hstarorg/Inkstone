@@ -16,12 +16,14 @@ import {
   type WindowLifecycleDeps,
 } from "@/hooks/use-platform-window";
 import { parseMarkdownDocument } from "@/lib/markdown";
-import type {
-  BootstrapPayload,
-  DocPayload,
-  FsChangedEvent,
-  TreeNode,
-  WriteResult,
+import { isSameVaultPath, parentDirectoryOfVaultPath } from "@/lib/tree-utils";
+import {
+  normalizeDialogDirectoryPath,
+  type BootstrapPayload,
+  type DocPayload,
+  type FsChangedEvent,
+  type TreeNode,
+  type WriteResult,
 } from "@/lib/vault";
 
 function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
@@ -1182,7 +1184,7 @@ describe("Platform window close and application quit lifecycle", () => {
     const settings = new SettingsController({ startupCheckDelayMs: null });
     const ws = new WorkspaceController({
       vault: fake.gateway,
-      confirm: () => allowDiscardConflict,
+      confirm: async () => allowDiscardConflict,
       pickFolderDialog: async () => "/Users/jay/Documents",
       onBeforeSwitchVault: async (prev) => {
         beforeSwitchVaults.push(prev);
@@ -1256,17 +1258,51 @@ describe("Platform window close and application quit lifecycle", () => {
     expect(ws.getState().vaultInfo?.path).toBe("/vaults/personal");
     expect(ws.getState().recentVaults).toContain("/vaults/personal");
 
-    // Once user confirms discarding the conflicted edit, removing the active vault closes the workspace cleanly without deleting disk files.
+    // Once user confirms discarding the conflicted edit, removing the active vault automatically switches to the next known vault without deleting disk files.
     allowDiscardConflict = true;
-    const confirmedRemove = await ws.removeRecentVault("/vaults/personal");
+    const confirmedRemove = await ws.removeRecentVault("/vaults/personal/");
     expect(confirmedRemove).toBe(true);
-    expect(ws.getState().vaultInfo).toBeNull();
+    expect(ws.getState().vaultInfo).toEqual({
+      path: "/Users/jay/Documents/Research",
+      name: "Research",
+    });
     expect(ws.getState().tabOrder).toEqual([]);
     expect(ws.getState().recentVaults).toEqual([
       "/Users/jay/Documents/Research",
     ]);
     expect(fake.readDiskRaw("/vaults/personal", "inbox.md")).toBe(
       "# Personal Inbox\n\nExternal AI edit\n",
+    );
+
+    // Removing the final remaining active vault closes the workspace cleanly to the empty Vault Manager state.
+    const removedLastActive = await ws.removeRecentVault(
+      "/Users/jay/Documents/Research",
+    );
+    expect(removedLastActive).toBe(true);
+    expect(ws.getState().vaultInfo).toBeNull();
+    expect(ws.getState().recentVaults).toEqual([]);
+    expect(ws.getState().tabOrder).toEqual([]);
+
+    expect(normalizeDialogDirectoryPath("/Users/jay/Vault")).toBe(
+      "/Users/jay/Vault",
+    );
+    expect(normalizeDialogDirectoryPath(["/Users/jay/ArrayVault"])).toBe(
+      "/Users/jay/ArrayVault",
+    );
+    expect(
+      normalizeDialogDirectoryPath("file:///Users/jay/My%20Vault%20%E7%A0%9A"),
+    ).toBe("/Users/jay/My Vault 砚");
+    expect(normalizeDialogDirectoryPath("file:///C:/Users/jay/Notes")).toBe(
+      "C:/Users/jay/Notes",
+    );
+    expect(normalizeDialogDirectoryPath(null)).toBeNull();
+
+    expect(isSameVaultPath("/vaults/personal/", "/vaults/personal")).toBe(true);
+    expect(parentDirectoryOfVaultPath("/Users/jay/Documents/Research")).toBe(
+      "/Users/jay/Documents",
+    );
+    expect(parentDirectoryOfVaultPath("C:\\Users\\jay\\Notes\\")).toBe(
+      "C:\\Users\\jay",
     );
 
     ws.dispose();

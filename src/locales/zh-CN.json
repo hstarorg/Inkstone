@@ -103,8 +103,10 @@
     "vaultNameLabel": "知识库名称",
     "vaultNameDescription": "为新的知识库文件夹取一个名称。",
     "vaultNamePlaceholder": "知识库名称",
+    "vaultNameRequired": "请输入新知识库的名称。",
     "locationLabel": "存放位置",
     "locationDescription": "选择存放新知识库的父级目录。",
+    "locationRequired": "请选择存放新知识库的父级目录。",
     "browseAction": "浏览",
     "willCreateAt": "新知识库将创建于 {{path}}"
   },

@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import {
+  confirm as confirmDialog,
+  open as openDialog,
+} from "@tauri-apps/plugin-dialog";
 import { ActionTooltipProvider } from "@/components/action-tooltip";
 import { SettingsProvider } from "@/features/settings/settings-context";
 import { SettingsController } from "@/features/settings/settings-controller";
@@ -14,6 +17,8 @@ import {
 } from "@/hooks/use-platform-window";
 import { useStore } from "@/hooks/use-store";
 import { useToast } from "@/hooks/use-toast";
+import { IS_TAURI } from "@/lib/platform";
+import { normalizeDialogDirectoryPath } from "@/lib/vault";
 import { WelcomePage } from "@/pages/welcome-page";
 import { WorkspacePage } from "@/pages/workspace-page";
 
@@ -25,9 +30,13 @@ function App() {
   const [workspaceController] = useState(
     () =>
       new WorkspaceController({
+        confirm: async (message) =>
+          IS_TAURI
+            ? confirmDialog(message, { kind: "warning" })
+            : window.confirm(message),
         pickFolderDialog: async () => {
           const selected = await openDialog({ directory: true });
-          return typeof selected === "string" ? selected : null;
+          return normalizeDialogDirectoryPath(selected);
         },
         getPreserveUntouchedBlocks: () =>
           settingsController.getState().preferences.preserveUntouchedBlocks,

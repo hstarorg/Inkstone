@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentType,
   type FormEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -33,7 +34,11 @@ import {
   IS_MAC_OVERLAY,
   resolvePlatformKind,
 } from "@/lib/platform";
-import { folderDisplayName } from "@/lib/tree-utils";
+import {
+  folderDisplayName,
+  isSameVaultPath,
+  parentDirectoryOfVaultPath,
+} from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 
 function revealFolderKey():
@@ -61,6 +66,46 @@ interface RowMenuPosition {
 
 const HEADER_ICON_BTN_CLASS =
   "size-7 shrink-0 text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]";
+
+function VaultRowMenuItem({
+  icon: Icon,
+  label,
+  onSelect,
+}: {
+  icon: ComponentType<{ className?: string }>;
+  label: string;
+  onSelect: () => void;
+}) {
+  const handledOnPointerRef = useRef(false);
+
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        handledOnPointerRef.current = true;
+        onSelect();
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (handledOnPointerRef.current) {
+          handledOnPointerRef.current = false;
+          return;
+        }
+        onSelect();
+      }}
+      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors select-none hover:bg-accent active:bg-accent/80"
+    >
+      <Icon className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" />
+      <span className="pointer-events-none min-w-0 flex-1 truncate">
+        {label}
+      </span>
+    </button>
+  );
+}
 
 export function VaultManagerView({
   mode,
@@ -103,14 +148,12 @@ export function VaultManagerView({
         setRowMenu(null);
       }
     };
-    const onScrollOrResize = () => setRowMenu(null);
+    const onResize = () => setRowMenu(null);
     document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("resize", onScrollOrResize);
-    window.addEventListener("scroll", onScrollOrResize, true);
+    window.addEventListener("resize", onResize);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("resize", onScrollOrResize);
-      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onResize);
     };
   }, [rowMenu]);
 
@@ -175,10 +218,19 @@ export function VaultManagerView({
     [openMenuAtCoords],
   );
 
+  const displayedVaults = useMemo(
+    () =>
+      currentVaultPath &&
+      !recentVaults.some((p) => isSameVaultPath(p, currentVaultPath))
+        ? [currentVaultPath, ...recentVaults]
+        : recentVaults,
+    [currentVaultPath, recentVaults],
+  );
+
   const handleSelectVault = useCallback(
     async (path: string) => {
       setRowMenu(null);
-      if (currentVaultPath === path) {
+      if (isSameVaultPath(currentVaultPath, path)) {
         onClose?.();
         return;
       }
@@ -201,11 +253,16 @@ export function VaultManagerView({
   const handleEnterCreate = useCallback(() => {
     setRowMenu(null);
     workspace.setError(null);
+    setParentDir(
+      (prev) =>
+        prev ??
+        parentDirectoryOfVaultPath(currentVaultPath ?? recentVaults[0] ?? null),
+    );
     setSubview("create");
     requestAnimationFrame(() => {
       nameInputRef.current?.focus();
     });
-  }, [workspace]);
+  }, [currentVaultPath, recentVaults, workspace]);
 
   const handleExitCreate = useCallback(() => {
     if (creating) return;
@@ -217,11 +274,15 @@ export function VaultManagerView({
     const picked = await workspace.pickDirectory();
     if (picked) {
       setParentDir(picked);
+      if (!nameInputRef.current?.value.trim()) {
+        requestAnimationFrame(() => {
+          nameInputRef.current?.focus();
+        });
+      }
     }
   }, [workspace]);
 
   const trimmedName = newVaultName.trim();
-  const canSubmitCreate = Boolean(trimmedName && parentDir && !creating);
   const previewPath = useMemo(
     () =>
       trimmedName && parentDir ? joinPreviewPath(parentDir, trimmedName) : null,
@@ -231,10 +292,29 @@ export function VaultManagerView({
   const handleSubmitCreate = useCallback(
     async (event: FormEvent) => {
       event.preventDefault();
-      if (!trimmedName || !parentDir || creating) return;
+      if (creating) return;
+      if (!trimmedName) {
+        workspace.setError(t("vault.vaultNameRequired"));
+        nameInputRef.current?.focus();
+        return;
+      }
+
+      let targetParent = parentDir;
+      if (!targetParent) {
+        const picked = await workspace.pickDirectory();
+        if (!picked) {
+          if (!workspace.getState().error) {
+            workspace.setError(t("vault.locationRequired"));
+          }
+          return;
+        }
+        setParentDir(picked);
+        targetParent = picked;
+      }
+
       setCreating(true);
       try {
-        const created = await workspace.createVault(parentDir, trimmedName);
+        const created = await workspace.createVault(targetParent, trimmedName);
         if (created) {
           setNewVaultName("");
           setSubview("actions");
@@ -244,7 +324,7 @@ export function VaultManagerView({
         setCreating(false);
       }
     },
-    [creating, onClose, parentDir, trimmedName, workspace],
+    [creating, onClose, parentDir, t, trimmedName, workspace],
   );
 
   const handleRevealVault = useCallback(
@@ -258,13 +338,13 @@ export function VaultManagerView({
   const handleRemoveFromList = useCallback(
     async (path: string) => {
       setRowMenu(null);
-      const removingActive = currentVaultPath === path;
-      await workspace.removeRecentVault(path);
-      if (removingActive) {
+      const removed = await workspace.removeRecentVault(path);
+      if (!removed) return;
+      if (!workspace.getState().vaultInfo) {
         onClose?.();
       }
     },
-    [currentVaultPath, onClose, workspace],
+    [onClose, workspace],
   );
 
   const isStandalone = mode === "standalone";
@@ -304,15 +384,20 @@ export function VaultManagerView({
           )}
         />
 
-        {recentVaults.length === 0 ? (
+        {displayedVaults.length === 0 ? (
           <div className="flex flex-1 items-center justify-center px-5 pb-6 text-center text-xs leading-relaxed text-muted-foreground">
             {t("vault.emptyList")}
           </div>
         ) : (
-          <div className="flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-3">
-            {recentVaults.map((path) => {
+          <div
+            onScroll={() => {
+              if (rowMenu) setRowMenu(null);
+            }}
+            className="flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-3"
+          >
+            {displayedVaults.map((path) => {
               const name = folderDisplayName(path);
-              const isActive = currentVaultPath === path;
+              const isActive = isSameVaultPath(currentVaultPath, path);
               const isMenuOpen = rowMenu?.path === path;
               return (
                 <div
@@ -498,7 +583,10 @@ export function VaultManagerView({
                     id="inkstone-new-vault-name"
                     type="text"
                     value={newVaultName}
-                    onChange={(event) => setNewVaultName(event.target.value)}
+                    onChange={(event) => {
+                      setNewVaultName(event.target.value);
+                      if (error) workspace.setError(null);
+                    }}
                     placeholder={t("vault.vaultNamePlaceholder")}
                     autoFocus
                     spellCheck={false}
@@ -555,7 +643,7 @@ export function VaultManagerView({
                   type="submit"
                   size="sm"
                   className="min-w-20"
-                  disabled={!canSubmitCreate}
+                  disabled={creating}
                 >
                   {creating
                     ? t("vault.creatingAction")
@@ -582,27 +670,20 @@ export function VaultManagerView({
           <div
             ref={menuRef}
             role="menu"
+            data-tauri-drag-region="false"
             style={{ top: rowMenu.top, left: rowMenu.left }}
             className="print-hide fixed z-[80] w-52 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl select-none"
           >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => handleRevealVault(rowMenu.path)}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-accent active:bg-accent/80"
-            >
-              <FolderSearch className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{t(revealFolderKey())}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => void handleRemoveFromList(rowMenu.path)}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-accent active:bg-accent/80"
-            >
-              <X className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{t("vault.removeFromList")}</span>
-            </button>
+            <VaultRowMenuItem
+              icon={FolderSearch}
+              label={t(revealFolderKey())}
+              onSelect={() => handleRevealVault(rowMenu.path)}
+            />
+            <VaultRowMenuItem
+              icon={X}
+              label={t("vault.removeFromList")}
+              onSelect={() => void handleRemoveFromList(rowMenu.path)}
+            />
           </div>,
           document.body,
         )}

@@ -2573,4 +2573,125 @@ describe("Inkstone native desktop E2E workflows", () => {
       },
     );
   });
+
+  it("creates a new vault from Vault Manager with prefilled parent folder and removes the active vault while switching to the next vault", async () => {
+    const vaultDir = getVaultDir();
+    const expectedParentDir = path.dirname(vaultDir);
+    const createdVaultPath = path.join(expectedParentDir, "managed-new-vault");
+
+    // 1. Open Vault Manager modal from VaultSwitcher.
+    const switcherBtn = await $("aside button[aria-expanded]");
+    await switcherBtn.waitForDisplayed({ timeout: 10000 });
+    await switcherBtn.click();
+
+    const manageItem = await $('aside [role="menu"]').$(
+      '[role="menuitem"]*=Manage vaults',
+    );
+    await manageItem.waitForDisplayed({ timeout: 5000 });
+    await manageItem.click();
+
+    const dialog = await $('[role="dialog"][aria-label="Manage vaults"]');
+    await dialog.waitForDisplayed({ timeout: 5000 });
+
+    // 2. Enter Create subview, verify parent directory is prefilled, validate empty-name feedback, then create `managed-new-vault`.
+    const enterCreateBtn = await dialog.$("button=Create");
+    await enterCreateBtn.click();
+
+    const nameInput = await $("#inkstone-new-vault-name");
+    await nameInput.waitForDisplayed({ timeout: 5000 });
+
+    const prefilledLocation = await browser.execute(
+      () => document.querySelector('[role="dialog"] form')?.textContent ?? "",
+    );
+    expect(prefilledLocation).toContain(expectedParentDir);
+
+    const submitCreateBtn = await $(
+      '[role="dialog"] form button[type="submit"]',
+    );
+    await submitCreateBtn.click();
+    const emptyNameAlert = await $('[role="dialog"] [role="alert"]');
+    await emptyNameAlert.waitForDisplayed({ timeout: 3000 });
+    expect(await emptyNameAlert.getText()).toContain(
+      "Please enter a name for your new vault.",
+    );
+
+    await nameInput.setValue("managed-new-vault");
+    await submitCreateBtn.click();
+
+    await browser.waitUntil(
+      async () => {
+        const dialogOpen = await dialog.isExisting();
+        const currentLabel = await switcherBtn.getText();
+        return !dialogOpen && currentLabel.includes("managed-new-vault");
+      },
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected creating managed-new-vault to close modal and activate the new vault",
+      },
+    );
+    expect(fs.existsSync(createdVaultPath)).toBe(true);
+    expect(fs.readdirSync(createdVaultPath)).toEqual([]);
+
+    // 3. Reopen Vault Manager, verify `managed-new-vault` sits at the top of the left list, and remove it while it is the currently active vault.
+    await switcherBtn.click();
+    const reopenedManageItem = await $('aside [role="menu"]').$(
+      '[role="menuitem"]*=Manage vaults',
+    );
+    await reopenedManageItem.waitForDisplayed({ timeout: 5000 });
+    await reopenedManageItem.click();
+    const reopenedDialog = await $(
+      '[role="dialog"][aria-label="Manage vaults"]',
+    );
+    await reopenedDialog.waitForDisplayed({ timeout: 5000 });
+
+    const listBeforeRemove = await browser.execute(() =>
+      Array.from(
+        document.querySelectorAll(
+          '[role="dialog"] aside > div:last-child > div',
+        ),
+      ).map((row) => row.textContent ?? ""),
+    );
+    expect(listBeforeRemove[0]).toContain("managed-new-vault");
+
+    const moreActiveBtn = await $(
+      '[role="dialog"] button[aria-label="More options for managed-new-vault"]',
+    );
+    await moreActiveBtn.click();
+
+    const removeMenuItem = await $('body > [role="menu"]').$(
+      '[role="menuitem"]*=Remove from list',
+    );
+    await removeMenuItem.waitForDisplayed({ timeout: 5000 });
+    await removeMenuItem.click();
+
+    await browser.waitUntil(
+      async () => {
+        const rows = await browser.execute(() =>
+          Array.from(
+            document.querySelectorAll(
+              '[role="dialog"] aside > div:last-child > div',
+            ),
+          ).map((row) => row.textContent ?? ""),
+        );
+        return (
+          rows.length >= 1 &&
+          rows.every((text) => !text.includes("managed-new-vault"))
+        );
+      },
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected removing the currently active vault to remove it from the left list while keeping Vault Manager open on the next vault",
+      },
+    );
+
+    const closeModalBtn = await $(
+      '[role="dialog"] button[aria-label="Close vault manager"]',
+    );
+    await closeModalBtn.click();
+    expect(await switcherBtn.getText()).toContain("sample-vault");
+    // Non-destructive guarantee: removing from list never deletes the folder on disk.
+    expect(fs.existsSync(createdVaultPath)).toBe(true);
+  });
 });

@@ -103,8 +103,10 @@
     "vaultNameLabel": "Vault name",
     "vaultNameDescription": "Pick a name for your new vault.",
     "vaultNamePlaceholder": "Vault name",
+    "vaultNameRequired": "Please enter a name for your new vault.",
     "locationLabel": "Location",
     "locationDescription": "Pick a place to put your new vault.",
+    "locationRequired": "Please choose a parent folder for your new vault.",
     "browseAction": "Browse",
     "willCreateAt": "Your new vault will be placed in {{path}}"
   },

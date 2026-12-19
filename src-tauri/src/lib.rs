@@ -776,7 +776,7 @@ fn spawn_vault_watcher(
 fn compute_bootstrap(app: &tauri::AppHandle, session: &WorkspaceSession) -> BootstrapPayload {
     let started = Instant::now();
     let cfg = config::load(app);
-    let recent_vaults: Vec<String> = cfg
+    let mut recent_vaults: Vec<String> = cfg
         .recent_vaults
         .into_iter()
         .filter(|path| Path::new(path).is_dir())
@@ -814,6 +814,15 @@ fn compute_bootstrap(app: &tauri::AppHandle, session: &WorkspaceSession) -> Boot
             rust_elapsed_ms: started.elapsed().as_millis() as u64,
         };
     };
+
+    if recent_vaults.first() != Some(&info.path) {
+        config::record_recent_vault(app, &info.path);
+        recent_vaults = config::load(app)
+            .recent_vaults
+            .into_iter()
+            .filter(|path| Path::new(path).is_dir())
+            .collect();
+    }
 
     allow_vault_assets(app, &info.path);
     spawn_vault_watcher(app.clone(), session.clone(), canonical, generation);

@@ -30,9 +30,11 @@ import {
   findTreeFilePathCaseInsensitive,
   isImagePath,
   isMarkdownPath,
+  isSameVaultPath,
   noteDisplayName,
   resolveRenamedFileName,
   treeContainsFile,
+  trimTrailingPathSeparators,
 } from "@/lib/tree-utils";
 import type { InstallSafetyGate } from "@/lib/updater";
 import {
@@ -44,7 +46,7 @@ import {
 
 export interface WorkspaceControllerDeps {
   vault?: VaultGateway;
-  confirm?: (message: string) => boolean;
+  confirm?: (message: string) => boolean | Promise<boolean>;
   pickFolderDialog?: () => Promise<string | null>;
   getPreserveUntouchedBlocks?: () => boolean;
   onExitZenMode?: () => void;
@@ -75,7 +77,7 @@ const INITIAL_WORKSPACE_STATE: WorkspaceState = {
 
 export class WorkspaceController extends ExternalStore<WorkspaceState> {
   readonly #vault: VaultGateway;
-  readonly #confirm: (message: string) => boolean;
+  readonly #confirm: (message: string) => boolean | Promise<boolean>;
   readonly #pickFolderDialog?: () => Promise<string | null>;
   readonly #getPreserveUntouchedBlocks: () => boolean;
   readonly #onExitZenMode?: () => void;
@@ -106,7 +108,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     this.#confirm =
       deps.confirm ??
       ((message: string) =>
-        typeof window !== "undefined" ? window.confirm(message) : true);
+        typeof window !== "undefined"
+          ? Promise.resolve(window.confirm(message))
+          : true);
     this.#pickFolderDialog = deps.pickFolderDialog;
     this.#getPreserveUntouchedBlocks =
       deps.getPreserveUntouchedBlocks ?? (() => true);
@@ -318,7 +322,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         ? i18n.t("app.confirmQuitConflictOne", { names })
         : i18n.t("app.confirmQuitConflictMany", { names })
       : i18n.t("app.confirmQuitSaveFailed", { names });
-    const confirmed = this.#confirm(message);
+    const confirmed = await this.#confirm(message);
     if (!confirmed) {
       this.setState({ activeTabPath: unsaved[0].path });
       return false;
@@ -420,7 +424,8 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
           : i18n.t("app.confirmSwitchVaultSaveFailedMany", {
               count: unsaved.length,
             });
-      const confirmed = this.#confirm(message);
+      const confirmed = await this.#confirm(message);
+      if (this.#disposed || gen !== this.#openVaultGen) return false;
       if (!confirmed) {
         this.setState({ activeTabPath: unsaved[0].path });
         return false;
@@ -431,7 +436,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     const previousVaultPath = this.getState().vaultInfo?.path ?? null;
     if (
       previousVaultPath &&
-      previousVaultPath !== nextTargetPath &&
+      !isSameVaultPath(previousVaultPath, nextTargetPath) &&
       this.#onBeforeSwitchVault
     ) {
       await this.#onBeforeSwitchVault(previousVaultPath).catch(() => {});
@@ -441,12 +446,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     return true;
   }
 
-  openVault = async (path: string): Promise<boolean> => {
-    const gen = ++this.#openVaultGen;
-    if (!(await this.#prepareVaultTransition(gen, path))) {
-      return false;
-    }
-
+  async #activateOpenedVault(gen: number, path: string): Promise<boolean> {
     this.setState({ error: null });
     this.#vaultHydrating = true;
     try {
@@ -460,6 +460,10 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         this.#vault.getLastDoc(info.path),
       ]);
       if (this.#disposed || gen !== this.#openVaultGen) return false;
+
+      const syncedRecent = recent.some((p) => isSameVaultPath(p, info.path))
+        ? recent
+        : [info.path, ...recent];
 
       this.#saves.clearSeq();
       this.#onExitZenMode?.();
@@ -503,7 +507,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         this.setState({
           vaultInfo: info,
           tree: nextTree,
-          recentVaults: recent,
+          recentVaults: syncedRecent,
           pendingDelete: null,
           missingLinkTarget: null,
           tabs: restoredTabs,
@@ -517,7 +521,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         this.setState({
           vaultInfo: info,
           tree: nextTree,
-          recentVaults: recent,
+          recentVaults: syncedRecent,
           pendingDelete: null,
           missingLinkTarget: null,
           tabs: {},
@@ -546,6 +550,14 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         this.#persistTabOrderIfReady();
       }
     }
+  }
+
+  openVault = async (path: string): Promise<boolean> => {
+    const gen = ++this.#openVaultGen;
+    if (!(await this.#prepareVaultTransition(gen, path))) {
+      return false;
+    }
+    return this.#activateOpenedVault(gen, path);
   };
 
   createVault = async (parentDir: string, name: string): Promise<boolean> => {
@@ -567,13 +579,17 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       ]);
       if (this.#disposed || gen !== this.#openVaultGen) return false;
 
+      const syncedRecent = recent.some((p) => isSameVaultPath(p, info.path))
+        ? recent
+        : [info.path, ...recent];
+
       this.#saves.clearSeq();
       this.#onExitZenMode?.();
 
       this.setState({
         vaultInfo: info,
         tree: nextTree,
-        recentVaults: recent,
+        recentVaults: syncedRecent,
         pendingDelete: null,
         missingLinkTarget: null,
         tabs: {},
@@ -639,18 +655,78 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   };
 
   removeRecentVault = async (targetPath: string): Promise<boolean> => {
-    if (this.getState().vaultInfo?.path === targetPath) {
-      const closed = await this.closeVault();
-      if (!closed) return false;
+    const normalizedTarget = trimTrailingPathSeparators(targetPath);
+    const activePath = this.getState().vaultInfo?.path ?? null;
+    const isRemovingActive = isSameVaultPath(activePath, normalizedTarget);
+
+    if (!isRemovingActive) {
+      try {
+        const rawNext = this.#vault.removeRecent
+          ? await this.#vault.removeRecent(normalizedTarget)
+          : this.getState().recentVaults;
+        const nextRecent = rawNext.filter(
+          (p) => !isSameVaultPath(p, normalizedTarget),
+        );
+        this.setState({ recentVaults: nextRecent });
+        return true;
+      } catch (removeError) {
+        this.setState({ error: String(removeError) });
+        return false;
+      }
     }
+
+    const fallbackNext =
+      this.getState().recentVaults.find(
+        (p) => !isSameVaultPath(p, normalizedTarget),
+      ) ?? null;
+    const gen = ++this.#openVaultGen;
+    if (!(await this.#prepareVaultTransition(gen, fallbackNext))) {
+      return false;
+    }
+
+    this.setState({ error: null });
     try {
-      const nextRecent = this.#vault.removeRecent
-        ? await this.#vault.removeRecent(targetPath)
-        : this.getState().recentVaults.filter((p) => p !== targetPath);
-      this.setState({ recentVaults: nextRecent });
+      const rawNext = this.#vault.removeRecent
+        ? await this.#vault.removeRecent(normalizedTarget)
+        : this.getState().recentVaults;
+      const nextRecent = rawNext.filter(
+        (p) => !isSameVaultPath(p, normalizedTarget),
+      );
+      if (this.#disposed || gen !== this.#openVaultGen) return false;
+
+      const nextVaultPath = nextRecent[0] ?? null;
+      if (nextVaultPath) {
+        const switched = await this.#activateOpenedVault(gen, nextVaultPath);
+        if (switched) {
+          return true;
+        }
+        if (this.#disposed || gen !== this.#openVaultGen) return false;
+      }
+
+      await this.#vault.close?.();
+      if (this.#disposed || gen !== this.#openVaultGen) return false;
+
+      this.#saves.clearSeq();
+      this.#onExitZenMode?.();
+
+      this.setState({
+        vaultInfo: null,
+        recentVaults: nextRecent,
+        tree: [],
+        tabs: {},
+        tabOrder: [],
+        activeTabPath: null,
+        pendingOpenPath: null,
+        pendingSearchHighlight: null,
+        missingLinkTarget: null,
+        pendingDelete: null,
+        activeHeadingIdx: 0,
+      });
       return true;
     } catch (removeError) {
-      this.setState({ error: String(removeError) });
+      if (!this.#disposed && gen === this.#openVaultGen) {
+        this.setState({ error: String(removeError) });
+      }
       return false;
     }
   };
@@ -662,7 +738,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         .catch((err) => this.setState({ error: String(err) }));
       return;
     }
-    if (this.getState().vaultInfo?.path === targetPath) {
+    if (isSameVaultPath(this.getState().vaultInfo?.path, targetPath)) {
       this.revealEntry();
     }
   };
@@ -950,7 +1026,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
           : i18n.t("app.confirmCloseTabSaveFailed", {
               name: noteDisplayName(path),
             });
-        const confirmed = this.#confirm(message);
+        const confirmed = await this.#confirm(message);
         if (!confirmed) {
           this.setState({ activeTabPath: path });
           return;
