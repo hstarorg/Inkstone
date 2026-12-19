@@ -1,10 +1,21 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState as CmEditorState } from "@codemirror/state";
 import { getSchema } from "@tiptap/core";
+import { history as pmHistory, undo as pmUndo } from "@tiptap/pm/history";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { EditorState, TextSelection } from "@tiptap/pm/state";
+import {
+  EditorState,
+  Plugin,
+  PluginKey,
+  TextSelection,
+} from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
 import { computeInsertedSpaceOffsets } from "@/components/md-editor/cjk-spacing-extension";
+import {
+  indentCodeBlockCommand,
+  outdentCodeBlockCommand,
+  selectAllInCodeBlockCommand,
+} from "@/components/md-editor/code-block-keymap";
 import { buildFocusDecorations } from "@/components/md-editor/focus-mode";
 import {
   flattenBlocksToInline,
@@ -15,9 +26,26 @@ import {
   CODE_PASTE_REGEX,
 } from "@/components/md-editor/markdown-code";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
+import {
+  getActiveTableColumnAlign,
+  setTableColumnAlignCommand,
+} from "@/components/md-editor/markdown-table";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
-import { buildSourceCodeDecorations } from "@/components/source-code-decorations";
+import {
+  buildSourceCodeDecorations,
+  formatSourceImageMarkdown,
+} from "@/components/source-code-decorations";
+import {
+  computeScrollRatio,
+  EditorSessionCache,
+  resolveScrollTopFromRatio,
+} from "@/features/editor-pane/editor-session-cache";
 import { applyCjkSpacingToDoc, spaceCjkLatin } from "@/lib/cjk-spacing";
+import {
+  extractImageFilesFromDataTransfer,
+  inferImageExtension,
+  shouldAttemptNativeClipboardImagePaste,
+} from "@/lib/clipboard-images";
 import {
   parseMarkdownBody,
   parseMarkdownDocument,
@@ -470,5 +498,502 @@ describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
       tableDimmed.some((t) => t.includes("Name") && t.includes("Role")),
     ).toBe(true);
     expect(tableDimmed.some((t) => t.includes("RowTwo"))).toBe(false);
+  });
+
+  it("caches per-tab ProseMirror/CodeMirror EditorStates, syncs Edit <-> Source scroll ratios, and evicts closed tabs", () => {
+    const cache = new EditorSessionCache<EditorState, CmEditorState>();
+    const docA = ProseMirrorNode.fromJSON(
+      schema,
+      parseMarkdownBody("# Tab A\n\nParagraph in Tab A.\n"),
+    );
+    const stateA = EditorState.create({
+      schema,
+      doc: docA,
+      selection: TextSelection.create(docA, 5),
+    });
+    const cmStateA = CmEditorState.create({
+      doc: "# Tab A\n\nParagraph in Tab A.\n",
+      selection: { anchor: 12 },
+    });
+
+    const ratio = computeScrollRatio(450, 1450, 450);
+    expect(ratio).toBeCloseTo(0.45, 5);
+    expect(resolveScrollTopFromRatio(ratio, 2600, 600)).toBe(900);
+    expect(computeScrollRatio(0, 400, 500)).toBe(0);
+    expect(resolveScrollTopFromRatio(0.5, 400, 500)).toBe(0);
+
+    // 1. Save Edit snapshot for Tab A, switch away, and verify exact EditorState (selection/plugins) & scrollTop restore.
+    cache.saveEditSnapshot("/vault:a.md", {
+      state: stateA,
+      externalRevision: 2,
+      scrollTop: 450,
+      scrollRatio: ratio,
+    });
+    const restoredEdit = cache.getEditSnapshot("/vault:a.md");
+    expect(restoredEdit?.state).toBe(stateA);
+    expect(restoredEdit?.state.selection.from).toBe(5);
+    expect(restoredEdit?.scrollTop).toBe(450);
+
+    // 2. Live scroll update in Edit view followed by Edit -> Source view switch transfers proportional scroll ratio once.
+    cache.updateLiveScroll("/vault:a.md", "edit", 750, 0.75);
+    cache.notifyViewModeSwitch("/vault:a.md", "source");
+    expect(
+      cache.consumePendingCrossViewRatio("/vault:a.md", "edit"),
+    ).toBeNull();
+    expect(
+      cache.consumePendingCrossViewRatio("/vault:a.md", "source"),
+    ).toBeCloseTo(0.75, 5);
+    // Consuming a second time returns null so subsequent same-view tab switches use exact pixel scrollTop.
+    expect(
+      cache.consumePendingCrossViewRatio("/vault:a.md", "source"),
+    ).toBeNull();
+
+    // 3. Save Source snapshot and verify Source -> Edit transfer works symmetrically.
+    cache.saveSourceSnapshot("/vault:a.md", {
+      state: cmStateA,
+      rawMarkdown: cmStateA.doc.toString(),
+      scrollTop: 320,
+      scrollRatio: 0.4,
+    });
+    expect(
+      cache.getSourceSnapshot("/vault:a.md")?.state.selection.main.head,
+    ).toBe(12);
+    cache.notifyViewModeSwitch("/vault:a.md", "edit");
+    expect(
+      cache.consumePendingCrossViewRatio("/vault:a.md", "edit"),
+    ).toBeCloseTo(0.4, 5);
+
+    // 4. Closing Tab A evicts its cached EditorStates cleanly.
+    cache.retainOnly(["/vault:b.md"]);
+    expect(cache.getEditSnapshot("/vault:a.md")).toBeUndefined();
+    expect(cache.getSourceSnapshot("/vault:a.md")).toBeUndefined();
+  });
+
+  it("rebinds cached ProseMirror EditorState within the same mounted instance and rebuilds against the live Schema across remounts", () => {
+    const historyPlugin = pmHistory();
+    const ephemeralKey = new PluginKey("ephemeralUiPlugin");
+    let firstMountAlive = true;
+
+    const firstUiPlugin = new Plugin({
+      key: ephemeralKey,
+      state: {
+        init: () => "instance-1",
+        apply: (_tr, val) => {
+          if (!firstMountAlive) {
+            throw new Error("stale destroyed UI plugin invoked after remount!");
+          }
+          return val;
+        },
+      },
+    });
+
+    const parsed = parseMarkdownDocument("# Hello\n");
+    let cachedState = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+      plugins: [historyPlugin, firstUiPlugin],
+    });
+    cachedState = cachedState.apply(
+      cachedState.tr.setSelection(TextSelection.create(cachedState.doc, 6)),
+    );
+    cachedState = cachedState.apply(cachedState.tr.insertText(" World"));
+    expect(cachedState.doc.textContent).toBe("Hello World");
+    expect(cachedState.selection.from).toBe(12);
+
+    // 1. Same-mount tab switch (ownerInstanceId matches): reconfigure preserves undo stack & selection.
+    let sameMountState = cachedState.reconfigure({
+      plugins: [historyPlugin, firstUiPlugin],
+    });
+    expect(sameMountState.doc.textContent).toBe("Hello World");
+    expect(
+      pmUndo(sameMountState, (tr) => {
+        sameMountState = sameMountState.apply(tr);
+      }),
+    ).toBe(true);
+    expect(sameMountState.doc.textContent).toBe("Hello");
+
+    // 2. Cross-mount restore (Edit -> Source -> Edit): Tiptap creates a brand-new Schema instance and brand-new Plugin instances.
+    firstMountAlive = false;
+    const remountSchema = getSchema(createHeadlessMarkdownExtensions());
+    expect(remountSchema).not.toBe(schema);
+
+    const secondUiPlugin = new Plugin({
+      key: ephemeralKey,
+      state: {
+        init: () => "instance-2",
+        apply: (_tr, val) => val,
+      },
+    });
+
+    // Materializing doc through `remountSchema.nodeFromJSON(cachedState.doc.toJSON())` guarantees schema identity and never invokes `firstUiPlugin`.
+    const remountDoc = remountSchema.nodeFromJSON(cachedState.doc.toJSON());
+    const clampedFrom = Math.min(
+      cachedState.selection.from,
+      remountDoc.content.size,
+    );
+    const clampedTo = Math.min(
+      cachedState.selection.to,
+      remountDoc.content.size,
+    );
+    let remountState = EditorState.create({
+      doc: remountDoc,
+      selection: TextSelection.between(
+        remountDoc.resolve(clampedFrom),
+        remountDoc.resolve(clampedTo),
+      ),
+      plugins: [pmHistory(), secondUiPlugin],
+    });
+    expect(remountState.doc.type.schema).toBe(remountSchema);
+    expect(remountState.doc.textContent).toBe("Hello World");
+    expect(remountState.selection.from).toBe(cachedState.selection.from);
+
+    // Subsequent typing on the remounted instance succeeds cleanly with zero cross-schema RangeError.
+    remountState = remountState.apply(
+      remountState.tr.insertText("!", remountState.selection.from),
+    );
+    expect(remountState.doc.textContent).toBe("Hello World!");
+  });
+});
+
+describe("Code block Tab indentation, Shift+Tab outdent, and 2-stage Mod+A selection", () => {
+  it("indents and outdents single-line and multi-line selections inside codeBlock without escaping focus, and passes through outside codeBlock", () => {
+    const parsed = parseMarkdownDocument(
+      [
+        "Intro paragraph",
+        "",
+        "```ts",
+        "function greet() {",
+        "const a = 1;",
+        "const b = 2;",
+        "}",
+        "```",
+        "",
+      ].join("\n"),
+    );
+
+    let state = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+    });
+
+    // Outside codeBlock (in Intro paragraph), commands return false so lists/tables handle Tab normally.
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, 3)),
+    );
+    expect(indentCodeBlockCommand(state)).toBe(false);
+    expect(outdentCodeBlockCommand(state)).toBe(false);
+    expect(selectAllInCodeBlockCommand(state)).toBe(false);
+
+    // Locate interior start of the codeBlock.
+    let codeStart = -1;
+    state.doc.descendants((node, pos) => {
+      if (node.type.name === "codeBlock" && codeStart < 0) {
+        codeStart = pos + 1;
+      }
+    });
+    expect(codeStart).toBeGreaterThan(0);
+
+    // 1. Collapsed cursor on line 2 ("const a = 1;") -> Tab inserts 2 spaces at cursor.
+    const line2Offset = "function greet() {\n".length;
+    state = state.apply(
+      state.tr.setSelection(
+        TextSelection.create(state.doc, codeStart + line2Offset),
+      ),
+    );
+    expect(
+      indentCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.nodeAt(codeStart - 1)?.textContent).toBe(
+      "function greet() {\n  const a = 1;\nconst b = 2;\n}",
+    );
+
+    // Shift+Tab on that indented line removes the 2 leading spaces and keeps focus consumed (returns true).
+    expect(
+      outdentCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.nodeAt(codeStart - 1)?.textContent).toBe(
+      "function greet() {\nconst a = 1;\nconst b = 2;\n}",
+    );
+    // Shift+Tab again on an already unindented line still returns true so Shift+Tab never blurs the editor!
+    expect(
+      outdentCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+
+    // 2. Multi-line selection spanning lines 2 and 3 -> Tab indents every touched line and preserves the selection span.
+    const multiFrom = codeStart + line2Offset + 2;
+    const multiTo =
+      codeStart + "function greet() {\nconst a = 1;\nconst ".length;
+    state = state.apply(
+      state.tr.setSelection(
+        TextSelection.create(state.doc, multiFrom, multiTo),
+      ),
+    );
+    expect(
+      indentCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.nodeAt(codeStart - 1)?.textContent).toBe(
+      "function greet() {\n  const a = 1;\n  const b = 2;\n}",
+    );
+    expect(
+      state.doc.textBetween(state.selection.from, state.selection.to, "\n"),
+    ).toBe("nst a = 1;\n  const ");
+
+    // Shift+Tab on the multi-line selection outdents both lines back cleanly.
+    expect(
+      outdentCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.nodeAt(codeStart - 1)?.textContent).toBe(
+      "function greet() {\nconst a = 1;\nconst b = 2;\n}",
+    );
+  });
+
+  it("scopes first Mod+A press inside codeBlock to code contents and lets second Mod+A select the whole document", () => {
+    const parsed = parseMarkdownDocument(
+      [
+        "# Title",
+        "",
+        "```rs",
+        "let x = 1;",
+        "let y = 2;",
+        "```",
+        "",
+        "Outro",
+        "",
+      ].join("\n"),
+    );
+
+    let state = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+    });
+
+    let codeStart = -1;
+    let codeEnd = -1;
+    state.doc.descendants((node, pos) => {
+      if (node.type.name === "codeBlock" && codeStart < 0) {
+        codeStart = pos + 1;
+        codeEnd = pos + node.nodeSize - 1;
+      }
+    });
+
+    // Place cursor inside the codeBlock.
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, codeStart + 4)),
+    );
+
+    // First Mod+A selects strictly [codeStart, codeEnd].
+    expect(
+      selectAllInCodeBlockCommand(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.selection.from).toBe(codeStart);
+    expect(state.selection.to).toBe(codeEnd);
+    expect(
+      state.doc.textBetween(state.selection.from, state.selection.to, "\n"),
+    ).toBe("let x = 1;\nlet y = 2;");
+
+    // Second Mod+A while the whole codeBlock is already selected returns false so ProseMirror's default selectAll selects the entire note.
+    expect(selectAllInCodeBlockCommand(state)).toBe(false);
+  });
+});
+
+describe("GFM table column alignment command & Source mode image Markdown insertion", () => {
+  it("sets, updates, and toggles off GFM table column alignment (`:---`, `:---:`, `---:`) across header and body cells with round-trip idempotency", () => {
+    const parsed = parseMarkdownDocument(
+      [
+        "| Feature | Status | Score |",
+        "| --- | --- | --- |",
+        "| Search | Done | 100 |",
+        "| Tabs | Done | 98 |",
+        "",
+      ].join("\n"),
+    );
+
+    let state = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+    });
+
+    // Locate a cell in column 1 ("Status") and column 2 ("Score").
+    const cellPositions: number[] = [];
+    state.doc.descendants((node, pos) => {
+      if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+        cellPositions.push(pos + 1);
+      }
+    });
+    // Row 0 has indices 0, 1, 2; Row 1 has indices 3, 4, 5.
+    const row1Col1Inside = cellPositions[4];
+    const row0Col2Inside = cellPositions[2];
+
+    // Place cursor in Row 1, Column 1 ("Done") and center-align Column 1.
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, row1Col1Inside)),
+    );
+    expect(getActiveTableColumnAlign(state)).toBeNull();
+    expect(
+      setTableColumnAlignCommand(state, "center", (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(getActiveTableColumnAlign(state)).toBe("center");
+
+    // Place cursor in Row 0, Column 2 ("Score") and right-align Column 2.
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, row0Col2Inside)),
+    );
+    expect(
+      setTableColumnAlignCommand(state, "right", (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(getActiveTableColumnAlign(state)).toBe("right");
+
+    const md1 = serializeMarkdownDocument({
+      doc: state.doc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(md1).toMatch(/: -{3,}:|:---+:|:----:/);
+    expect(md1).toMatch(/\| :-+: \| -+: \|/);
+
+    // Round-trip idempotency (`md1 === md2`) holds strictly.
+    const reparsed = parseMarkdownDocument(md1);
+    const md2 = serializeMarkdownDocument({
+      doc: ProseMirrorNode.fromJSON(schema, reparsed.doc).toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(md2).toBe(md1);
+
+    // Clicking the already-active alignment ("right" on Column 2) toggles it back to default unaligned (`null`).
+    expect(
+      setTableColumnAlignCommand(state, "right", (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(getActiveTableColumnAlign(state)).toBeNull();
+  });
+
+  it("formats pasted/dropped asset paths as clean relative Markdown image syntax in Source mode", () => {
+    expect(formatSourceImageMarkdown(["assets/9f86d081884c7d65.png"])).toBe(
+      "![](assets/9f86d081884c7d65.png)",
+    );
+    expect(
+      formatSourceImageMarkdown([
+        "../assets/a1b2c3d4e5f60718.png",
+        "../assets/1122334455667788.webp",
+      ]),
+    ).toBe(
+      "![](../assets/a1b2c3d4e5f60718.png)\n![](../assets/1122334455667788.webp)",
+    );
+  });
+
+  it("extracts clipboard images across items-only screenshots, empty-MIME copied files, standalone HTML data URLs, and native OS fallback gates", async () => {
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const screenshotFile = new File([pngBytes], "image.png", {
+      type: "image/png",
+      lastModified: 100,
+    });
+
+    // 1. Screenshot in WKWebView / WebView2: `files` is empty, image lives only in `items`.
+    const itemsOnlyTransfer = {
+      files: [] as unknown as FileList,
+      items: [
+        {
+          kind: "file",
+          type: "image/png",
+          getAsFile: () => screenshotFile,
+        },
+      ] as unknown as DataTransferItemList,
+      getData: () => "",
+    };
+    const fromItems = extractImageFilesFromDataTransfer(itemsOnlyTransfer);
+    expect(fromItems).toHaveLength(1);
+    expect(inferImageExtension(fromItems[0])).toBe("png");
+
+    // 2. Finder / Explorer / Nautilus file copy where WebView sets empty `file.type` or `image/tiff` and places the same file in both `items` and `files`.
+    const untypedWebp = new File([pngBytes], "diagram.WEBP", {
+      type: "",
+      lastModified: 200,
+    });
+    const tiffCapture = new File([pngBytes], "paste.tiff", {
+      type: "image/tiff",
+      lastModified: 201,
+    });
+    const duplicatedTransfer = {
+      files: [untypedWebp, tiffCapture] as unknown as FileList,
+      items: [
+        { kind: "file", type: "", getAsFile: () => untypedWebp },
+        { kind: "file", type: "image/tiff", getAsFile: () => tiffCapture },
+      ] as unknown as DataTransferItemList,
+      getData: () => "",
+    };
+    const deduped = extractImageFilesFromDataTransfer(duplicatedTransfer);
+    expect(deduped).toHaveLength(2);
+    expect(inferImageExtension(deduped[0])).toBe("webp");
+    expect(inferImageExtension(deduped[1])).toBe("tiff");
+
+    // 3. Standalone `<img src="data:image/png;base64,...">` HTML clipboard without `files`/`items`.
+    const b64 = btoa(String.fromCharCode(...pngBytes));
+    const htmlDataTransfer = {
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      getData: (type: string) =>
+        type === "text/html"
+          ? `<html><body><img src="data:image/png;base64,${b64}" /></body></html>`
+          : "",
+    };
+    const fromHtml = extractImageFilesFromDataTransfer(htmlDataTransfer);
+    expect(fromHtml).toHaveLength(1);
+    expect(inferImageExtension(fromHtml[0])).toBe("png");
+    expect(new Uint8Array(await fromHtml[0].arrayBuffer())).toEqual(pngBytes);
+
+    // Rich HTML containing prose text must NOT be hijacked as a standalone image paste.
+    const mixedHtmlTransfer = {
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      getData: (type: string) =>
+        type === "text/html"
+          ? `<p>Hello world <img src="data:image/png;base64,${b64}" /></p>`
+          : type === "text/plain"
+            ? "Hello world"
+            : "",
+    };
+    expect(extractImageFilesFromDataTransfer(mixedHtmlTransfer)).toHaveLength(
+      0,
+    );
+    expect(shouldAttemptNativeClipboardImagePaste(mixedHtmlTransfer)).toBe(
+      false,
+    );
+
+    // 4. Empty WebView DataTransfer (e.g. Finder / Explorer / Linux file manager copied image file) triggers native Rust clipboard fallback, while plain text paste never does.
+    const emptyWebTransfer = {
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      types: [],
+      getData: () => "",
+    };
+    expect(shouldAttemptNativeClipboardImagePaste(emptyWebTransfer)).toBe(true);
+
+    const plainTextTransfer = {
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      types: ["text/plain"],
+      getData: (type: string) => (type === "text/plain" ? "just text" : ""),
+    };
+    expect(shouldAttemptNativeClipboardImagePaste(plainTextTransfer)).toBe(
+      false,
+    );
   });
 });

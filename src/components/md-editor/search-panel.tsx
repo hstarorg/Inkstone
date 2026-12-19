@@ -7,14 +7,18 @@ import { searchPluginKey } from "./search";
 export function SearchPanel({
   editor,
   editable = true,
+  initialTerm = "",
+  autoFocusInput = true,
   onClose,
 }: {
   editor: Editor;
   editable?: boolean;
+  initialTerm?: string;
+  autoFocusInput?: boolean;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [term, setTerm] = useState("");
+  const [term, setTerm] = useState(initialTerm);
   const [replacement, setReplacement] = useState("");
 
   const { count, active } = useEditorState({
@@ -61,7 +65,7 @@ export function SearchPanel({
     >
       <div className="flex flex-col gap-1">
         <input
-          autoFocus
+          autoFocus={autoFocusInput}
           value={term}
           onChange={(event) => setTerm(event.target.value)}
           placeholder={t("editor.searchPanel.findPlaceholder")}

@@ -35,6 +35,8 @@
     "emptyStateHint": "Press {{shortcut}} to search across all Markdown files",
     "newNote": "New note",
     "newFolder": "New folder",
+    "sortByName": "Sort: Name (A–Z)",
+    "sortByModified": "Sort: Recently modified",
     "collapseAllFolders": "Collapse all folders",
     "expandAllFolders": "Expand all folders",
     "searchNotes": "Search notes…",
@@ -66,6 +68,8 @@
     "conflictBanner": "This file changed on disk outside Inkstone while you had unsaved edits.",
     "reloadFromDisk": "Reload from disk",
     "keepMyEdits": "Keep my edits",
+    "missingLinkBanner": "Linked note \"{{path}}\" does not exist yet.",
+    "createLinkedNote": "Create note",
     "confirmQuitConflictOne": "{{names}} has unresolved external changes. Quit anyway and discard unsaved edits?",
     "confirmQuitConflictMany": "{{names}} have unresolved external changes. Quit anyway and discard unsaved edits?",
     "confirmQuitSaveFailed": "{{names}} could not be saved to disk. Quit anyway and discard unsaved edits?",
@@ -89,6 +93,7 @@
     "noteNamePlaceholder": "Note name…",
     "empty": "No Markdown notes yet",
     "openInNewTab": "Open in new tab",
+    "previewImage": "Preview image",
     "newNote": "New note",
     "newFolder": "New folder",
     "newSubfolder": "New subfolder",
@@ -103,7 +108,10 @@
     "newTabTooltip": "New tab",
     "externalConflict": "External conflict",
     "unsavedChanges": "Unsaved changes",
-    "closeTab": "Close {{name}}"
+    "closeTab": "Close {{name}}",
+    "close": "Close",
+    "closeOthers": "Close others",
+    "closeToRight": "Close tabs to the right"
   },
   "frontmatter": {
     "properties": "Properties",
@@ -120,7 +128,8 @@
   "search": {
     "placeholder": "Find a note or search full text…",
     "noMatches": "No matching notes found",
-    "emptyVault": "No Markdown files in this folder yet"
+    "emptyVault": "No Markdown files in this folder yet",
+    "createNoteAction": "Create note \"{{path}}\""
   },
   "theme": {
     "heading": "Paper & ink theme",
@@ -266,14 +275,19 @@
     "delete": {
       "titleFolder": "Move folder to Trash?",
       "titleNote": "Move note to Trash?",
+      "titleImage": "Move image to Trash?",
       "descriptionFolder": "This folder will be moved to your system Trash and can be restored anytime.",
       "descriptionNote": "This note will be moved to your system Trash and can be restored anytime.",
+      "descriptionImage": "This image will be moved to your system Trash and can be restored anytime.",
       "containsPrefix": "This folder contains",
       "noteOne": "1 note",
       "noteMany": "{{count}} notes",
+      "imageOne": "1 image",
+      "imageMany": "{{count}} images",
       "subfolderOne": "1 subfolder",
       "subfolderMany": "{{count}} subfolders",
       "listJoin": "{{notes}} and {{folders}}",
+      "listJoinThree": "{{first}}, {{second}}, and {{third}}",
       "unsavedFolder": "Unsaved edits in notes inside this folder will be discarded.",
       "unsavedNote": "Unsaved edits in this note will be discarded.",
       "typeToConfirmBefore": "Type",
@@ -308,6 +322,7 @@
       "minRead": "{{count}} min read"
     },
     "closeImagePreview": "Close image preview",
+    "followLinkHint": "{{shortcut}} to follow link",
     "bubbleMenu": {
       "h1": "Heading 1",
       "h2": "Heading 2",
@@ -319,6 +334,9 @@
       "italic": "Italic",
       "strike": "Strikethrough",
       "code": "Inline code",
+      "alignLeft": "Align column left",
+      "alignCenter": "Align column center",
+      "alignRight": "Align column right",
       "addRow": "+Row",
       "delRow": "−Row",
       "addCol": "+Col",
@@ -388,6 +406,7 @@
     },
     "saveSnapshot": "Save snapshot",
     "savingSnapshot": "Saving…",
+    "snapshotLabelPlaceholder": "Snapshot note (optional, e.g. Before AI edit)…",
     "snapshotSavedToast": "Snapshot saved",
     "restoredToast": "Restored \"{{name}}\"",
     "noActiveNote": "No note is currently open. Switch to \"Deleted notes\" to recover removed files.",

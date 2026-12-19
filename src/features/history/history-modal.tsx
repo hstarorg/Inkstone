@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
 import { useStore } from "@/hooks/use-store";
 import { formatArchiveSize } from "@/lib/backup";
 import {
@@ -142,6 +143,11 @@ export function HistoryModal({
   const { t, i18n } = useTranslation();
   const [controller] = useState(() => new HistoryController());
   const state = useStore(controller, (s) => s);
+  const [snapshotLabel, setSnapshotLabel] = useState("");
+  const snapshotLabelInputRef = useRef<HTMLInputElement>(null);
+  const timelineRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const deletedRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const backdropDismiss = useBackdropDismiss(onClose);
   const liveDocRef = useRef({ currentContent, currentContentHash });
 
   useEffect(() => {
@@ -164,14 +170,51 @@ export function HistoryModal({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
+        return;
+      }
+      if (
+        (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+        document.activeElement !== snapshotLabelInputRef.current
+      ) {
+        event.preventDefault();
+        void controller.stepSelection(event.key === "ArrowDown" ? 1 : -1);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [controller, onClose]);
+
+  useEffect(() => {
+    if (state.activeTab === "document" && state.selectedSnapshotId) {
+      timelineRefs.current
+        .get(state.selectedSnapshotId)
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [state.activeTab, state.selectedSnapshotId]);
+
+  useEffect(() => {
+    const selectedDeletedPath = state.selectedDeletedDoc?.path;
+    if (state.activeTab === "deleted" && selectedDeletedPath) {
+      deletedRefs.current
+        .get(selectedDeletedPath)
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [state.activeTab, state.selectedDeletedDoc?.path]);
+
+  const submitManualSnapshot = () => {
+    void controller
+      .createManualSnapshot(onFlushActiveForSnapshot, snapshotLabel)
+      .then((created) => {
+        if (created) {
+          setSnapshotLabel("");
+          onToast?.(t("history.snapshotSavedToast"));
+        }
+      });
+  };
 
   const formatTimestamp = (ms: number) =>
     new Intl.DateTimeFormat(i18n.resolvedLanguage || i18n.language || "en", {
@@ -201,13 +244,13 @@ export function HistoryModal({
   return (
     <div
       className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6"
-      onMouseDown={onClose}
+      onPointerDown={backdropDismiss.onPointerDown}
+      onClick={backdropDismiss.onClick}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t("history.title")}
-        onMouseDown={(event) => event.stopPropagation()}
         className="flex h-[min(640px,86vh)] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl"
       >
         <div className="flex h-13 shrink-0 items-center justify-between gap-4 border-b px-5">
@@ -292,21 +335,31 @@ export function HistoryModal({
           ) : (
             <div className="flex min-h-0 flex-1">
               <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar/55">
-                <div className="border-b p-2.5">
+                <div className="space-y-1.5 border-b p-2.5">
+                  <input
+                    ref={snapshotLabelInputRef}
+                    type="text"
+                    value={snapshotLabel}
+                    maxLength={80}
+                    disabled={state.creatingSnapshot}
+                    onChange={(event) => setSnapshotLabel(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return;
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        submitManualSnapshot();
+                      }
+                    }}
+                    placeholder={t("history.snapshotLabelPlaceholder")}
+                    aria-label={t("history.snapshotLabelPlaceholder")}
+                    className="h-7 w-full rounded-lg border bg-background/80 px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/75 focus:border-ring/70"
+                  />
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
                     disabled={state.creatingSnapshot}
-                    onClick={() => {
-                      void controller
-                        .createManualSnapshot(onFlushActiveForSnapshot)
-                        .then((created) => {
-                          if (created) {
-                            onToast?.(t("history.snapshotSavedToast"));
-                          }
-                        });
-                    }}
+                    onClick={submitManualSnapshot}
                     className="h-8 w-full justify-center gap-1.5 text-xs"
                   >
                     {state.creatingSnapshot ? (
@@ -339,6 +392,13 @@ export function HistoryModal({
                         return (
                           <button
                             key={snap.id}
+                            ref={(node) => {
+                              if (node) {
+                                timelineRefs.current.set(snap.id, node);
+                              } else {
+                                timelineRefs.current.delete(snap.id);
+                              }
+                            }}
                             type="button"
                             onClick={() =>
                               void controller.selectSnapshot(snap.id)
@@ -522,6 +582,13 @@ export function HistoryModal({
                       return (
                         <button
                           key={entry.path}
+                          ref={(node) => {
+                            if (node) {
+                              deletedRefs.current.set(entry.path, node);
+                            } else {
+                              deletedRefs.current.delete(entry.path);
+                            }
+                          }}
                           type="button"
                           onClick={() =>
                             void controller.selectDeletedDoc(entry)

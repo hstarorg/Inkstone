@@ -162,6 +162,13 @@ export function WorkspaceHeader({
             isMac={IS_MAC}
             onSelect={(path) => void workspace.activateTab(path)}
             onClose={(path) => void workspace.closeTab(path)}
+            onCloseOthers={(path) => void workspace.closeOtherTabs(path)}
+            onCloseToRight={(path) => void workspace.closeTabsToRight(path)}
+            onReorder={workspace.reorderTabs}
+            onRename={(oldPath, newName) =>
+              void workspace.renameEntry(oldPath, newName, false)
+            }
+            onReveal={workspace.revealEntry}
             onNewTab={() => void workspace.openNewBlankTab()}
           />
         ) : (

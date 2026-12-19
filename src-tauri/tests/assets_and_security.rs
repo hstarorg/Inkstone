@@ -1,7 +1,10 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use inkstone_lib::WorkspaceSession;
+use image::codecs::tiff::TiffEncoder;
+use image::{ExtendedColorType, ImageEncoder};
+use inkstone_lib::{assets, WorkspaceSession};
 use std::fs;
+use std::io::Cursor;
 
 #[test]
 fn deduplicates_pasted_images_and_computes_document_relative_paths() {
@@ -148,4 +151,50 @@ fn blocks_symlink_escapes_dangling_symlinks_and_temp_sweep_symlink_traversal() {
     assert!(session
         .write_doc(&info.path, "dangling.md", "overwrite", None)
         .is_err());
+}
+
+#[test]
+fn transcodes_tiff_to_cross_platform_png_and_imports_copied_image_files() {
+    let vault_dir = tempfile::tempdir().unwrap();
+    let external_dir = tempfile::tempdir().unwrap();
+    let session = WorkspaceSession::default();
+    let info = session
+        .open_vault(vault_dir.path().to_str().unwrap())
+        .unwrap();
+    let vault = &info.path;
+
+    let rgba: [u8; 16] = [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+    ];
+    let mut tiff_bytes = Vec::new();
+    TiffEncoder::new(Cursor::new(&mut tiff_bytes))
+        .write_image(&rgba, 2, 2, ExtendedColorType::Rgba8)
+        .unwrap();
+
+    let tiff_b64 = BASE64.encode(&tiff_bytes);
+    let rel_path = session
+        .save_asset(vault, "notes/daily.md", &tiff_b64, "tiff")
+        .unwrap();
+    assert!(rel_path.starts_with("../assets/"));
+    assert!(rel_path.ends_with(".png"));
+
+    let saved_file_name = rel_path.trim_start_matches("../");
+    let saved_bytes = fs::read(vault_dir.path().join(saved_file_name)).unwrap();
+    assert!(saved_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let ext_png = external_dir.path().join("screenshot.png");
+    let ext_tiff = external_dir.path().join("capture.tif");
+    let ext_txt = external_dir.path().join("notes.txt");
+    let raw_png = assets::encode_rgba_to_png(2, 2, &rgba).unwrap();
+    fs::write(&ext_png, &raw_png).unwrap();
+    fs::write(&ext_tiff, &tiff_bytes).unwrap();
+    fs::write(&ext_txt, "not an image").unwrap();
+
+    let imported =
+        assets::save_assets_from_paths(vault, "notes/daily.md", &[ext_txt, ext_png, ext_tiff])
+            .unwrap();
+    assert_eq!(imported.len(), 2);
+    assert!(imported[0].0.ends_with(".png"));
+    assert!(imported[1].0.ends_with(".png"));
+    assert!(imported[0].1.is_file());
 }

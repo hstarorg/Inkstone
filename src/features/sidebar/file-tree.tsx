@@ -13,9 +13,11 @@ import { useTranslation } from "react-i18next";
 import {
   ChevronRight,
   Copy,
+  Eye,
   FilePlus,
   FolderPlus,
   FolderSearch,
+  Image as ImageIcon,
   Pencil,
   Plus,
   Trash2,
@@ -25,9 +27,12 @@ import { resolvePlatformKind } from "@/lib/platform";
 import {
   collectFolderPaths,
   hasAnyVisibleExpandedFolder,
+  isImagePath,
 } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 import type { TreeNode } from "@/lib/vault";
+
+const DRAG_AUTO_EXPAND_DELAY_MS = 500;
 
 export type InlineCreateState = InlineCreateTarget;
 
@@ -42,7 +47,18 @@ interface ContextMenuState {
   target:
     | { kind: "root" }
     | { kind: "folder"; path: string; name: string }
-    | { kind: "file"; path: string; displayName: string; name: string };
+    | {
+        kind: "file";
+        path: string;
+        displayName: string;
+        name: string;
+        isImage: boolean;
+      };
+}
+
+function stripImageExtension(fileName: string): string {
+  const dotIdx = fileName.lastIndexOf(".");
+  return dotIdx > 0 ? fileName.slice(0, dotIdx) : fileName;
 }
 
 function parentDirectory(path: string): string {
@@ -129,6 +145,7 @@ export interface FileTreeProps {
     name: string,
   ) => void;
   onSelectFile: (path: string, options?: { newTab?: boolean }) => void;
+  onPreviewImage?: (path: string) => void;
   onStartCreateInFolder: (parentDir: string, kind: "file" | "folder") => void;
   onRename: (oldPath: string, newName: string, isFolder: boolean) => void;
   onMove: (oldPath: string, targetFolder: string) => void;
@@ -146,6 +163,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       onCancelCreate,
       onCommitCreate,
       onSelectFile,
+      onPreviewImage,
       onStartCreateInFolder,
       onRename,
       onMove,
@@ -269,6 +287,20 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
     useEffect(() => {
       onAnyExpandedChange?.(anyVisibleExpanded);
     }, [anyVisibleExpanded, onAnyExpandedChange]);
+
+    // Auto-expand a collapsed folder when dragging an entry over it for 500ms.
+    useEffect(() => {
+      if (!dragOverFolder || isFolderOpen(dragOverFolder)) return;
+      const targetPath = dragOverFolder;
+      const timer = setTimeout(() => {
+        setUserExpanded((prev) => {
+          const next = new Map(prev);
+          next.set(targetPath, true);
+          return next;
+        });
+      }, DRAG_AUTO_EXPAND_DELAY_MS);
+      return () => clearTimeout(timer);
+    }, [dragOverFolder, isFolderOpen]);
 
     const toggleFolder = (path: string) => {
       setUserExpanded((prev) => {
@@ -483,7 +515,8 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
           );
         }
 
-        const active = node.path === activePath;
+        const isImage = isImagePath(node.path);
+        const active = !isImage && node.path === activePath;
         const isRenaming = renamingPath === node.path;
 
         return (
@@ -496,6 +529,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 path: node.path,
                 displayName: node.displayName,
                 name: baseName(node.path),
+                isImage,
               })
             }
             onDragStart={(event) => {
@@ -505,53 +539,69 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
             }}
             onDragEnd={clearDragState}
             className={cn(
-              "flex h-7 items-center rounded-md pr-2 pl-[26px] transition-colors duration-100",
+              "flex h-7 items-center rounded-md pr-2 transition-colors duration-100",
+              isImage ? "pl-1.5" : "pl-[26px]",
               active
                 ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                 : "text-sidebar-foreground/85 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
             )}
           >
             {isRenaming ? (
-              <input
-                autoFocus
-                value={renameValue}
-                onClick={(event) => event.stopPropagation()}
-                onChange={(event) => setRenameValue(event.target.value)}
-                onBlur={() => commitRename(node.path, false)}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing) return;
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    commitRename(node.path, false);
-                  }
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    setRenamingPath(null);
-                  }
-                }}
-                className="h-6 min-w-0 flex-1 rounded border border-ring/60 bg-background px-1.5 text-[13px] font-normal text-foreground focus:outline-none"
-              />
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                {isImage && (
+                  <ImageIcon className="size-3.5 shrink-0 text-muted-foreground/75" />
+                )}
+                <input
+                  autoFocus
+                  value={renameValue}
+                  onClick={(event) => event.stopPropagation()}
+                  onChange={(event) => setRenameValue(event.target.value)}
+                  onBlur={() => commitRename(node.path, false)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      commitRename(node.path, false);
+                    }
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      setRenamingPath(null);
+                    }
+                  }}
+                  className="h-6 min-w-0 flex-1 rounded border border-ring/60 bg-background px-1.5 text-[13px] font-normal text-foreground focus:outline-none"
+                />
+              </div>
             ) : (
               <button
                 type="button"
-                onClick={(event) =>
+                onClick={(event) => {
+                  if (isImage) {
+                    onPreviewImage?.(node.path);
+                    return;
+                  }
                   onSelectFile(node.path, {
                     newTab: event.metaKey || event.ctrlKey,
-                  })
-                }
+                  });
+                }}
                 onMouseDown={(event) => {
-                  if (event.button === 1) {
+                  if (event.button === 1 && !isImage) {
                     event.preventDefault();
                   }
                 }}
                 onAuxClick={(event) => {
-                  if (event.button === 1) {
+                  if (event.button === 1 && !isImage) {
                     event.preventDefault();
                     onSelectFile(node.path, { newTab: true });
                   }
                 }}
-                className="flex h-full min-w-0 flex-1 items-center text-left focus:outline-none"
+                className={cn(
+                  "flex h-full min-w-0 flex-1 items-center text-left focus:outline-none",
+                  isImage && "gap-1.5",
+                )}
               >
+                {isImage && (
+                  <ImageIcon className="pointer-events-none size-3.5 shrink-0 text-muted-foreground/75" />
+                )}
                 <span className="pointer-events-none truncate text-[13px]">
                   {node.displayName}
                 </span>
@@ -657,17 +707,31 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
 
               {contextMenu.target.kind === "file" && (
                 <>
-                  <ContextMenuItem
-                    icon={Plus}
-                    label={t("fileTree.openInNewTab")}
-                    onSelect={() => {
-                      const target = contextMenu.target;
-                      setContextMenu(null);
-                      if (target.kind === "file") {
-                        onSelectFile(target.path, { newTab: true });
-                      }
-                    }}
-                  />
+                  {contextMenu.target.isImage ? (
+                    <ContextMenuItem
+                      icon={Eye}
+                      label={t("fileTree.previewImage")}
+                      onSelect={() => {
+                        const target = contextMenu.target;
+                        setContextMenu(null);
+                        if (target.kind === "file") {
+                          onPreviewImage?.(target.path);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <ContextMenuItem
+                      icon={Plus}
+                      label={t("fileTree.openInNewTab")}
+                      onSelect={() => {
+                        const target = contextMenu.target;
+                        setContextMenu(null);
+                        if (target.kind === "file") {
+                          onSelectFile(target.path, { newTab: true });
+                        }
+                      }}
+                    />
+                  )}
                   <div className="my-1 h-px bg-border" />
                 </>
               )}
@@ -683,7 +747,12 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                       if (target.kind === "folder") {
                         startRename(target.path, target.name);
                       } else if (target.kind === "file") {
-                        startRename(target.path, target.displayName);
+                        startRename(
+                          target.path,
+                          target.isImage
+                            ? stripImageExtension(target.name)
+                            : target.displayName,
+                        );
                       }
                     }}
                   />

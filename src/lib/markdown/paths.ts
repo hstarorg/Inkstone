@@ -2,6 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 
 export interface HeadingItem {
   id: string;
+  slug: string;
   level: number;
   text: string;
   index: number;
@@ -20,8 +21,28 @@ function collectPlainText(node?: JSONContent): string {
   return (node.content ?? []).map(collectPlainText).join("");
 }
 
+export function slugifyHeadingBase(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "")
+    .replace(/ /g, "-");
+}
+
+export function slugifyHeading(
+  text: string,
+  seenCounts: Map<string, number>,
+): string {
+  const base = slugifyHeadingBase(text);
+  const count = seenCounts.get(base) ?? 0;
+  seenCounts.set(base, count + 1);
+  if (!base) return "";
+  return count === 0 ? base : `${base}-${count}`;
+}
+
 export function extractOutline(doc: JSONContent): HeadingItem[] {
   const items: HeadingItem[] = [];
+  const seenSlugs = new Map<string, number>();
   let index = 0;
 
   const visit = (node: JSONContent) => {
@@ -31,6 +52,7 @@ export function extractOutline(doc: JSONContent): HeadingItem[] {
       if (text) {
         items.push({
           id: `heading-${index}`,
+          slug: slugifyHeading(text, seenSlugs),
           level,
           text,
           index,
@@ -48,6 +70,37 @@ export function extractOutline(doc: JSONContent): HeadingItem[] {
 
   visit(doc);
   return items;
+}
+
+export function findOutlineHeadingByAnchor(
+  outline: readonly HeadingItem[],
+  rawAnchor: string,
+): HeadingItem | null {
+  const trimmed = rawAnchor.replace(/^#/, "").trim();
+  if (!trimmed) return null;
+
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(trimmed);
+  } catch {
+    decoded = trimmed;
+  }
+  const normalizedTarget = decoded.toLowerCase();
+
+  const exactSlugMatch = outline.find(
+    (item) => item.slug.length > 0 && item.slug === normalizedTarget,
+  );
+  if (exactSlugMatch) return exactSlugMatch;
+
+  const fallbackSlug = slugifyHeadingBase(decoded);
+  return (
+    outline.find(
+      (item) =>
+        item.text.toLowerCase() === normalizedTarget ||
+        item.text.toLowerCase().replace(/\s+/g, "-") === normalizedTarget ||
+        (fallbackSlug.length > 0 && item.slug === fallbackSlug),
+    ) ?? null
+  );
 }
 
 export function computeReadingStats(markdown: string): ReadingStats {

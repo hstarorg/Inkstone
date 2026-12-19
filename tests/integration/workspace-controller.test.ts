@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
+import { SettingsController } from "@/features/settings/settings-controller";
 import { LayoutController } from "@/features/workspace/layout-controller";
+import { dispatchWorkspaceMenuAction } from "@/features/workspace/use-workspace-shortcuts";
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import type { VaultGateway } from "@/features/workspace/workspace-types";
+import {
+  handleAppQuitRequest,
+  handleWindowCloseRequest,
+  type WindowLifecycleDeps,
+} from "@/hooks/use-platform-window";
 import { parseMarkdownDocument } from "@/lib/markdown";
 import type {
   BootstrapPayload,
@@ -114,7 +121,12 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
         };
       }
       const tree = buildTree(bootstrapVaultPath);
-      const openTabs = openTabsByVault.get(bootstrapVaultPath) ?? ["README.md"];
+      const firstInVault = Array.from(
+        vaults.get(bootstrapVaultPath)?.keys() ?? [],
+      ).sort()[0];
+      const openTabs =
+        openTabsByVault.get(bootstrapVaultPath) ??
+        (firstInVault ? [firstInVault] : []);
       const lastDoc =
         lastDocByVault.get(bootstrapVaultPath) ?? openTabs[0] ?? null;
       const activeDoc = lastDoc
@@ -183,15 +195,23 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
     },
     renameEntry: async (vault, oldPath, newPath) => {
       const fileMap = vaults.get(vault)!;
+      const changedPaths: string[] = [];
       for (const [k, v] of Array.from(fileMap.entries())) {
         if (k === oldPath) {
           fileMap.delete(k);
           fileMap.set(newPath, v);
+          changedPaths.push(k, newPath);
         } else if (k.startsWith(`${oldPath}/`)) {
+          const nextChild = `${newPath}${k.slice(oldPath.length)}`;
           fileMap.delete(k);
-          fileMap.set(`${newPath}${k.slice(oldPath.length)}`, v);
+          fileMap.set(nextChild, v);
+          changedPaths.push(k, nextChild);
         }
       }
+      // Simulate FSEvents delivering a nested child change notification while `listTree` is still in flight!
+      queueMicrotask(() => {
+        fsListener?.({ changedPaths, structural: true });
+      });
       return newPath;
     },
     deleteEntry: async (vault, path) => {
@@ -514,13 +534,377 @@ describe("LayoutController", () => {
     expect(layout.getState().sidebarOpen).toBe(false);
     expect(layout.getState().outlineOpen).toBe(true);
 
-    layout.startCreateNoteFromShortcut();
+    layout.startCreateNoteFromShortcut("projects/2026");
     expect(layout.getState().sidebarOpen).toBe(true);
     expect(layout.getState().inlineCreate).toEqual({
-      parentDir: "",
+      parentDir: "projects/2026",
       kind: "file",
     });
 
+    expect(layout.getState().fileTreeSort).toBe("name");
+    layout.toggleFileTreeSort();
+    expect(layout.getState().fileTreeSort).toBe("modified");
+    expect(saved.get("inkstone:file-tree-sort")).toBe("modified");
+
     layout.dispose();
+  });
+});
+
+describe("Platform window close and application quit lifecycle", () => {
+  function createLifecycleSpies(overrides: Partial<WindowLifecycleDeps> = {}) {
+    const flushAllPendingSaves = vi.fn(async () => {});
+    const hasUnsavedOrConflictTabs = vi.fn(() => false);
+    const confirmCanCloseWindow = vi.fn(async () => true);
+    const onBeforeExit = vi.fn(async () => {});
+    const hideWindow = vi.fn(async () => {});
+    const showAndFocusWindow = vi.fn(async () => {});
+    const destroyWindow = vi.fn(async () => {});
+    const confirmAppExit = vi.fn(async () => {});
+    const cancelAppExit = vi.fn(async () => {});
+
+    const deps: WindowLifecycleDeps = {
+      isMac: true,
+      flushAllPendingSaves,
+      hasUnsavedOrConflictTabs,
+      confirmCanCloseWindow,
+      onBeforeExit,
+      hideWindow,
+      showAndFocusWindow,
+      destroyWindow,
+      confirmAppExit,
+      cancelAppExit,
+      ...overrides,
+    };
+
+    return {
+      deps,
+      flushAllPendingSaves,
+      hasUnsavedOrConflictTabs,
+      confirmCanCloseWindow,
+      onBeforeExit,
+      hideWindow,
+      showAndFocusWindow,
+      destroyWindow,
+      confirmAppExit,
+      cancelAppExit,
+    };
+  }
+
+  it("hides the window to the Dock on macOS titlebar close after flushing saves without destroying the app", async () => {
+    const spies = createLifecycleSpies({ isMac: true });
+    await handleWindowCloseRequest(spies.deps);
+
+    expect(spies.flushAllPendingSaves).toHaveBeenCalledTimes(1);
+    expect(spies.hideWindow).toHaveBeenCalledTimes(1);
+    expect(spies.destroyWindow).not.toHaveBeenCalled();
+    expect(spies.onBeforeExit).not.toHaveBeenCalled();
+    expect(spies.confirmCanCloseWindow).not.toHaveBeenCalled();
+  });
+
+  it("runs exit guards, finalizes backups, and destroys the window on Windows/Linux close", async () => {
+    const blocked = createLifecycleSpies({
+      isMac: false,
+      confirmCanCloseWindow: vi.fn(async () => false),
+    });
+    await handleWindowCloseRequest(blocked.deps);
+    expect(blocked.destroyWindow).not.toHaveBeenCalled();
+    expect(blocked.onBeforeExit).not.toHaveBeenCalled();
+
+    const allowed = createLifecycleSpies({ isMac: false });
+    await handleWindowCloseRequest(allowed.deps);
+    expect(allowed.confirmCanCloseWindow).toHaveBeenCalledTimes(1);
+    expect(allowed.onBeforeExit).toHaveBeenCalledTimes(1);
+    expect(allowed.destroyWindow).toHaveBeenCalledTimes(1);
+    expect(allowed.hideWindow).not.toHaveBeenCalled();
+  });
+
+  it("reveals hidden window on macOS Cmd+Q when conflicts exist, cancels quit on user abort, and confirms exit when approved", async () => {
+    const aborted = createLifecycleSpies({
+      isMac: true,
+      hasUnsavedOrConflictTabs: vi.fn(() => true),
+      confirmCanCloseWindow: vi.fn(async () => false),
+    });
+    await handleAppQuitRequest(aborted.deps);
+    expect(aborted.flushAllPendingSaves).toHaveBeenCalledTimes(1);
+    expect(aborted.showAndFocusWindow).toHaveBeenCalledTimes(1);
+    expect(aborted.cancelAppExit).toHaveBeenCalledTimes(1);
+    expect(aborted.confirmAppExit).not.toHaveBeenCalled();
+    expect(aborted.onBeforeExit).not.toHaveBeenCalled();
+
+    const approved = createLifecycleSpies({ isMac: true });
+    await handleAppQuitRequest(approved.deps);
+    expect(approved.showAndFocusWindow).not.toHaveBeenCalled();
+    expect(approved.confirmCanCloseWindow).toHaveBeenCalledTimes(1);
+    expect(approved.onBeforeExit).toHaveBeenCalledTimes(1);
+    expect(approved.confirmAppExit).toHaveBeenCalledTimes(1);
+    expect(approved.cancelAppExit).not.toHaveBeenCalled();
+  });
+
+  it("routes native macOS menu actions and makes Cmd+W close the active tab before hiding the window when empty", async () => {
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "README.md": "# Menu Test\n\n## Section\n",
+      },
+    });
+    const workspace = new WorkspaceController({ vault: fake.gateway });
+    const layout = new LayoutController({
+      storage: { getItem: () => null, setItem: () => {} },
+    });
+    const settings = new SettingsController({
+      storage: { getItem: () => null, setItem: () => {} },
+      getInitialSystemDark: () => false,
+      observeSystemDark: () => () => {},
+      applyTypography: () => {},
+      applyTheme: () => {},
+      syncNativeWindowTheme: async () => {},
+      startupCheckDelayMs: null,
+    });
+
+    await workspace.bootstrap();
+    expect(workspace.getState().activeTabPath).toBe("README.md");
+
+    const hideMainWindow = vi.fn(async () => {});
+    const openFindInNote = vi.fn();
+    const target = {
+      workspace,
+      layout,
+      settings,
+      isMac: true,
+      hideMainWindow,
+      openFindInNote,
+    };
+
+    // Preferences, View toggles, Search, and Find in Note route cleanly.
+    await dispatchWorkspaceMenuAction("preferences", target);
+    expect(settings.getState().settingsOpen).toBe(true);
+    settings.setSettingsOpen(false);
+
+    // Open a nested note (`docs/guide.md`) and verify `new_note` targets `docs` instead of always root.
+    await workspace.createEntry("docs", "file", "guide.md");
+    expect(workspace.getState().activeTabPath).toBe("docs/guide.md");
+    await dispatchWorkspaceMenuAction("new_note", target);
+    expect(layout.getState().inlineCreate).toEqual({
+      parentDir: "docs",
+      kind: "file",
+    });
+    layout.setInlineCreate(null);
+    await workspace.openDocument("README.md");
+    expect(workspace.getState().activeTabPath).toBe("README.md");
+
+    await dispatchWorkspaceMenuAction("toggle_view_mode", target);
+    expect(workspace.getState().viewMode).toBe("source");
+    await dispatchWorkspaceMenuAction("toggle_view_mode", target);
+    expect(workspace.getState().viewMode).toBe("edit");
+
+    await dispatchWorkspaceMenuAction("toggle_lock", target);
+    expect(workspace.getState().noteLocked).toBe(true);
+    await dispatchWorkspaceMenuAction("toggle_lock", target);
+    expect(workspace.getState().noteLocked).toBe(false);
+
+    await dispatchWorkspaceMenuAction("toggle_outline", target);
+    expect(layout.getState().outlineOpen).toBe(true);
+
+    await dispatchWorkspaceMenuAction("find_in_note", target);
+    expect(openFindInNote).toHaveBeenCalledTimes(1);
+
+    await dispatchWorkspaceMenuAction("version_history", target);
+    expect(layout.getState().historyOpen).toBe(true);
+    expect(layout.getState().historyInitialTab).toBe("document");
+    layout.closeHistory();
+
+    // First `Cmd+W` (`close_tab_or_window`) closes the active tab WITHOUT hiding the window!
+    await dispatchWorkspaceMenuAction("close_tab_or_window", target);
+    expect(workspace.getState().activeTabPath).toBeNull();
+    expect(hideMainWindow).not.toHaveBeenCalled();
+
+    // When no tabs remain open, `Version History…` opens Deleted Notes recovery, and a second `Cmd+W` hides the window to the Dock.
+    await dispatchWorkspaceMenuAction("version_history", target);
+    expect(layout.getState().historyInitialTab).toBe("deleted");
+    layout.closeHistory();
+
+    await dispatchWorkspaceMenuAction("close_tab_or_window", target);
+    expect(hideMainWindow).toHaveBeenCalledTimes(1);
+
+    workspace.dispose();
+    layout.dispose();
+    settings.dispose();
+  });
+
+  it("handles relative Markdown link navigation cleanly, offering one-click creation for missing target notes without raw OS error dumps", async () => {
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "README.md": "# Welcome\n\nSee [Guide](./docs/Guide.md).\n",
+        "docs/Guide.md": "# Guide\n",
+      },
+    });
+    const ws = new WorkspaceController({ vault: fake.gateway });
+    await ws.bootstrap();
+    expect(ws.getState().activeTabPath).toBe("README.md");
+
+    // 1. Existing target (including case-insensitive path reference `./docs/guide.md`) opens cleanly with no error or missing-link banner.
+    const openedExisting = await ws.openLinkedDocument("docs/guide.md");
+    expect(openedExisting).toBe("docs/Guide.md");
+    expect(ws.getState().activeTabPath).toBe("docs/Guide.md");
+    expect(ws.getState().missingLinkTarget).toBeNull();
+    expect(ws.getState().error).toBeNull();
+
+    // 2. Clicking a link to a not-yet-created note (`docs/roadmap/next.md`) surfaces `missingLinkTarget` instead of a raw OS `No such file` error.
+    const openedMissing = await ws.openLinkedDocument("docs/roadmap/next.md");
+    expect(openedMissing).toBeNull();
+    expect(ws.getState().error).toBeNull();
+    expect(ws.getState().missingLinkTarget).toEqual({
+      path: "docs/roadmap/next.md",
+    });
+
+    // 3. Confirming `createMissingLinkedNote` creates the note on disk, clears the banner, and opens it in editable mode.
+    ws.setNoteLocked(true);
+    ws.switchViewMode("source");
+    const created = await ws.createMissingLinkedNote();
+    expect(created).toBe(true);
+    expect(ws.getState().missingLinkTarget).toBeNull();
+    expect(ws.getState().activeTabPath).toBe("docs/roadmap/next.md");
+    expect(ws.getState().viewMode).toBe("edit");
+    expect(ws.getState().noteLocked).toBe(false);
+    expect(ws.getActiveDoc()?.rawMarkdown).toBe("# next\n\n");
+
+    ws.dispose();
+  });
+
+  it("supports tab drag reordering, Close Tabs to the Right, and Close Others while respecting conflict cancellations", async () => {
+    const confirmCalls: string[] = [];
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "a.md": "# A\n",
+        "b.md": "# B\n",
+        "c.md": "# C\n",
+        "d.md": "# D\n",
+      },
+    });
+    let allowConfirm = false;
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      confirm: (msg) => {
+        confirmCalls.push(msg);
+        return allowConfirm;
+      },
+    });
+
+    await ws.bootstrap();
+    await ws.openDocument("b.md", { newTab: true });
+    await ws.openDocument("c.md", { newTab: true });
+    await ws.openDocument("d.md", { newTab: true });
+    expect(ws.getState().tabOrder).toEqual(["a.md", "b.md", "c.md", "d.md"]);
+
+    // 1. Reorder `d.md` before `b.md` -> ["a.md", "d.md", "b.md", "c.md"] and persists to config.
+    ws.reorderTabs("d.md", "b.md", "before");
+    expect(ws.getState().tabOrder).toEqual(["a.md", "d.md", "b.md", "c.md"]);
+    expect(await fake.gateway.getOpenTabs("/vaults/main")).toEqual([
+      "a.md",
+      "d.md",
+      "b.md",
+      "c.md",
+    ]);
+
+    // 2. Close tabs to the right of `d.md` while active tab (`c.md`) is to the right -> activates `d.md` and closes `b.md`, `c.md`.
+    await ws.activateTab("c.md");
+    await ws.closeTabsToRight("d.md");
+    expect(ws.getState().tabOrder).toEqual(["a.md", "d.md"]);
+    expect(ws.getState().activeTabPath).toBe("d.md");
+
+    // 3. Reopen `b.md` and trigger an external conflict on `b.md`; `closeOtherTabs("a.md")` stops if user cancels prompt.
+    await ws.openDocument("b.md", { newTab: true });
+    ws.handleSourceChange("# B local edit\n");
+    fake.externalWrite("/vaults/main", "b.md", "# B external edit\n");
+    await vi.waitFor(() =>
+      expect(ws.getState().tabs["b.md"]?.conflict).toBe(true),
+    );
+
+    allowConfirm = false;
+    await ws.closeOtherTabs("a.md");
+    expect(confirmCalls).toHaveLength(1);
+    expect(ws.getState().tabOrder).toEqual(["a.md", "b.md"]);
+
+    allowConfirm = true;
+    await ws.closeOtherTabs("a.md");
+    expect(ws.getState().tabOrder).toEqual(["a.md"]);
+    expect(ws.getState().activeTabPath).toBe("a.md");
+
+    ws.dispose();
+  });
+
+  it("handles image assets in the file tree: preserves extensions on rename, moves images cleanly, counts folder images on delete, and refreshes tree after saving pasted assets", async () => {
+    const fake = createFakeVault({
+      "/vaults/main": {
+        "README.md": "# Home\n",
+        "assets/9f86d081.png": "PNG",
+      },
+    });
+    fake.gateway.saveAsset = async (vault, _docPath, _data, ext) => {
+      const savedRel = `assets/new-pasted.${ext}`;
+      fake.externalWrite(vault, savedRel, "PNG2");
+      return savedRel;
+    };
+
+    const ws = new WorkspaceController({ vault: fake.gateway });
+    await ws.bootstrap();
+
+    // Attempting to open an image as a Markdown note tab is safely ignored.
+    await ws.openDocument("assets/9f86d081.png", { newTab: true });
+    expect(ws.getState().tabOrder).toEqual(["README.md"]);
+
+    // Renaming an image without typing an extension preserves `.png`.
+    await ws.renameEntry("assets/9f86d081.png", "architecture-flow", false);
+    const assetsNodeAfterRename = ws
+      .getState()
+      .tree.find((n) => n.kind === "folder" && n.path === "assets");
+    expect(
+      assetsNodeAfterRename?.kind === "folder" &&
+        assetsNodeAfterRename.children.map((c) => c.path),
+    ).toEqual(["assets/architecture-flow.png"]);
+
+    // Saving a pasted image refreshes the file tree immediately.
+    const savedRel = await ws.saveImageAsset("ZmFrZQ==", "png");
+    expect(savedRel).toBe("assets/new-pasted.png");
+    const assetsNodeAfterSave = ws
+      .getState()
+      .tree.find((n) => n.kind === "folder" && n.path === "assets");
+    expect(
+      assetsNodeAfterSave?.kind === "folder" &&
+        assetsNodeAfterSave.children.map((c) => c.path),
+    ).toEqual(["assets/architecture-flow.png", "assets/new-pasted.png"]);
+
+    // Requesting deletion on `assets` reports nested image counts accurately, and requesting deletion on an image flags `isImage`.
+    ws.requestDeleteEntry("assets", "assets", true);
+    expect(ws.getState().pendingDelete).toMatchObject({
+      path: "assets",
+      isFolder: true,
+      isImage: false,
+      nestedNoteCount: 0,
+      nestedImageCount: 2,
+      nestedFolderCount: 0,
+    });
+    ws.cancelDeleteEntry();
+
+    ws.requestDeleteEntry(
+      "assets/architecture-flow.png",
+      "architecture-flow.png",
+      false,
+    );
+    expect(ws.getState().pendingDelete).toMatchObject({
+      path: "assets/architecture-flow.png",
+      isFolder: false,
+      isImage: true,
+    });
+    await ws.confirmDeleteEntry();
+
+    const assetsNodeAfterDelete = ws
+      .getState()
+      .tree.find((n) => n.kind === "folder" && n.path === "assets");
+    expect(
+      assetsNodeAfterDelete?.kind === "folder" &&
+        assetsNodeAfterDelete.children.map((c) => c.path),
+    ).toEqual(["assets/new-pasted.png"]);
+
+    ws.dispose();
   });
 });

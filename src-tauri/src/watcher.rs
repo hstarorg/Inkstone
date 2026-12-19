@@ -1,7 +1,8 @@
 use crate::history::HistoryManager;
 use crate::index::SearchIndex;
 use crate::paths::{
-    canonicalize_clean, is_ignored_name, is_markdown_file, mtime_ms, sha256_hex, to_rel_posix,
+    canonicalize_allowing_missing, canonicalize_clean, is_ignored_name, is_image_file,
+    is_markdown_file, mtime_ms, sha256_hex, to_rel_posix,
 };
 use notify_debouncer_mini::notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebouncedEvent, Debouncer};
@@ -18,6 +19,7 @@ const SELF_WRITE_TTL: Duration = Duration::from_millis(2000);
 #[derive(Debug, Clone)]
 struct SelfWriteRecord {
     expected_hash: Option<String>,
+    is_dir_prefix: bool,
     at: Instant,
 }
 
@@ -51,7 +53,20 @@ impl Default for VaultWatcher {
 
 impl VaultWatcher {
     pub fn expect_self_write(&self, abs_path: &Path, expected_hash: Option<String>) {
-        let key = canonicalize_clean(abs_path).unwrap_or_else(|_| abs_path.to_path_buf());
+        self.insert_self_write(abs_path, expected_hash, false);
+    }
+
+    pub fn expect_self_write_dir_prefix(&self, abs_dir: &Path) {
+        self.insert_self_write(abs_dir, None, true);
+    }
+
+    fn insert_self_write(
+        &self,
+        abs_path: &Path,
+        expected_hash: Option<String>,
+        is_dir_prefix: bool,
+    ) {
+        let key = canonicalize_allowing_missing(abs_path).unwrap_or_else(|| abs_path.to_path_buf());
         if let Ok(mut map) = self.self_writes.lock() {
             let now = Instant::now();
             map.retain(|_, rec| now.duration_since(rec.at) < SELF_WRITE_TTL);
@@ -59,6 +74,7 @@ impl VaultWatcher {
                 key,
                 SelfWriteRecord {
                     expected_hash,
+                    is_dir_prefix,
                     at: now,
                 },
             );
@@ -168,14 +184,20 @@ fn is_recent_self_write(
     self_writes: &Arc<Mutex<HashMap<PathBuf, SelfWriteRecord>>>,
     path: &Path,
 ) -> bool {
-    let key = canonicalize_clean(path).unwrap_or_else(|_| path.to_path_buf());
+    let key = canonicalize_allowing_missing(path).unwrap_or_else(|| path.to_path_buf());
     let record = {
         let Ok(mut map) = self_writes.lock() else {
             return false;
         };
         let now = Instant::now();
         map.retain(|_, rec| now.duration_since(rec.at) < SELF_WRITE_TTL);
-        map.get(&key).cloned()
+        if let Some(exact) = map.get(&key) {
+            Some(exact.clone())
+        } else {
+            map.iter()
+                .find(|(registered, rec)| rec.is_dir_prefix && key.starts_with(registered))
+                .map(|(_, rec)| rec.clone())
+        }
     };
     let Some(record) = record else {
         return false;
@@ -307,6 +329,8 @@ fn collect_fs_changes(
             if was_new {
                 structural = true;
             }
+        } else if path.is_file() && is_image_file(&path) {
+            structural = true;
         }
     }
 

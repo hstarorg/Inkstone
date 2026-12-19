@@ -35,6 +35,8 @@
     "emptyStateHint": "按 {{shortcut}} 搜索所有 Markdown 文件",
     "newNote": "新建笔记",
     "newFolder": "新建文件夹",
+    "sortByName": "排序：按名称（A–Z）",
+    "sortByModified": "排序：最近修改优先",
     "collapseAllFolders": "折叠全部文件夹",
     "expandAllFolders": "展开全部文件夹",
     "searchNotes": "搜索笔记…",
@@ -66,6 +68,8 @@
     "conflictBanner": "此文件在你存在未保存编辑时于 Inkstone 外部被修改。",
     "reloadFromDisk": "从磁盘重新加载",
     "keepMyEdits": "保留我的更改",
+    "missingLinkBanner": "链接的目标笔记“{{path}}”尚不存在。",
+    "createLinkedNote": "新建此笔记",
     "confirmQuitConflictOne": "{{names}} 存在未解决的外部修改。仍要退出并放弃未保存的更改吗？",
     "confirmQuitConflictMany": "{{names}} 存在未解决的外部修改。仍要退出并放弃未保存的更改吗？",
     "confirmQuitSaveFailed": "{{names}} 无法保存到磁盘。仍要退出并放弃未保存的更改吗？",
@@ -89,6 +93,7 @@
     "noteNamePlaceholder": "笔记名称…",
     "empty": "暂无 Markdown 笔记",
     "openInNewTab": "在新标签页中打开",
+    "previewImage": "预览图片",
     "newNote": "新建笔记",
     "newFolder": "新建文件夹",
     "newSubfolder": "新建子文件夹",
@@ -103,7 +108,10 @@
     "newTabTooltip": "新建标签页",
     "externalConflict": "外部修改冲突",
     "unsavedChanges": "未保存的更改",
-    "closeTab": "关闭 {{name}}"
+    "closeTab": "关闭 {{name}}",
+    "close": "关闭",
+    "closeOthers": "关闭其他标签页",
+    "closeToRight": "关闭右侧标签页"
   },
   "frontmatter": {
     "properties": "属性",
@@ -120,7 +128,8 @@
   "search": {
     "placeholder": "查找笔记或全文搜索…",
     "noMatches": "未找到匹配的笔记",
-    "emptyVault": "当前文件夹暂无 Markdown 文件"
+    "emptyVault": "当前文件夹暂无 Markdown 文件",
+    "createNoteAction": "新建笔记 \"{{path}}\""
   },
   "theme": {
     "heading": "纸墨主题",
@@ -266,14 +275,19 @@
     "delete": {
       "titleFolder": "将文件夹移至废纸篓？",
       "titleNote": "将笔记移至废纸篓？",
+      "titleImage": "将图片移至废纸篓？",
       "descriptionFolder": "此文件夹将被移至系统废纸篓，随时可以恢复。",
       "descriptionNote": "此笔记将被移至系统废纸篓，随时可以恢复。",
+      "descriptionImage": "此图片将被移至系统废纸篓，随时可以恢复。",
       "containsPrefix": "此文件夹包含",
       "noteOne": "1 篇笔记",
       "noteMany": "{{count}} 篇笔记",
+      "imageOne": "1 张图片",
+      "imageMany": "{{count}} 张图片",
       "subfolderOne": "1 个子文件夹",
       "subfolderMany": "{{count}} 个子文件夹",
       "listJoin": "{{notes}}和 {{folders}}",
+      "listJoinThree": "{{first}}、{{second}}和 {{third}}",
       "unsavedFolder": "此文件夹内笔记的未保存更改将被丢弃。",
       "unsavedNote": "此笔记的未保存更改将被丢弃。",
       "typeToConfirmBefore": "请输入",
@@ -308,6 +322,7 @@
       "minRead": "预计阅读 {{count}} 分钟"
     },
     "closeImagePreview": "关闭图片预览",
+    "followLinkHint": "按 {{shortcut}} 打开链接",
     "bubbleMenu": {
       "h1": "一级标题",
       "h2": "二级标题",
@@ -319,6 +334,9 @@
       "italic": "斜体",
       "strike": "删除线",
       "code": "行内代码",
+      "alignLeft": "列左对齐",
+      "alignCenter": "列居中对齐",
+      "alignRight": "列右对齐",
       "addRow": "+行",
       "delRow": "−行",
       "addCol": "+列",
@@ -388,6 +406,7 @@
     },
     "saveSnapshot": "保存快照",
     "savingSnapshot": "保存中…",
+    "snapshotLabelPlaceholder": "快照备注（可选，例如：AI 润色前）…",
     "snapshotSavedToast": "历史快照已保存",
     "restoredToast": "已恢复“{{name}}”",
     "noActiveNote": "当前未打开笔记，可切换至“已删笔记”找回已移除的文件。",

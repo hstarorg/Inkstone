@@ -3,6 +3,7 @@ import type { MdEditorHandle } from "@/components/md-editor";
 import { StatusToast } from "@/components/status-toast";
 import {
   ConflictBanner,
+  MissingLinkBanner,
   WorkspaceErrorBanner,
 } from "@/features/editor-pane/conflict-banner";
 import { EditorPane } from "@/features/editor-pane/editor-pane";
@@ -84,6 +85,13 @@ export function WorkspacePage({
         <SearchPalette
           initialHits={recentSearchHits}
           onOpen={(path, options) => void workspace.openDocument(path, options)}
+          onCreateNote={async (parentDir, fileName) => {
+            const ok = await workspace.createEntry(parentDir, "file", fileName);
+            if (ok) {
+              focusEditorNextFrame();
+            }
+            return ok;
+          }}
           onClose={() => layout.setSearchOpen(false)}
         />
       )}
@@ -124,6 +132,7 @@ export function WorkspacePage({
         <WorkspaceHeader hasTrafficLightInset={hasTrafficLightInset} />
         <ZenFloatingBar onFocusEditor={focusEditorNextFrame} />
         <WorkspaceErrorBanner />
+        <MissingLinkBanner onCreatedNoteFocus={focusEditorNextFrame} />
         <ConflictBanner />
         <EditorPane editorRef={editorRef} />
       </div>

@@ -15,16 +15,23 @@ import {
 } from "@/lib/markdown";
 import { ExternalStore } from "@/lib/store";
 import {
+  collectOtherTabPaths,
+  collectTabsToRightPaths,
   createDraftTabId,
   filterPersistedTabPaths,
   isDraftTabId,
+  reorderTabOrder,
   resolveTabOrderOnNewDraftTab,
   resolveTabOrderOnOpen,
 } from "@/lib/tabs";
 import {
   countFolderDescendants,
   findFirstFile,
+  findTreeFilePathCaseInsensitive,
+  isImagePath,
+  isMarkdownPath,
   noteDisplayName,
+  resolveRenamedFileName,
   treeContainsFile,
 } from "@/lib/tree-utils";
 import type { InstallSafetyGate } from "@/lib/updater";
@@ -56,6 +63,8 @@ const INITIAL_WORKSPACE_STATE: WorkspaceState = {
   tabOrder: [],
   activeTabPath: null,
   pendingOpenPath: null,
+  pendingSearchHighlight: null,
+  missingLinkTarget: null,
   viewMode: "edit",
   noteLocked: false,
   activeHeadingIdx: 0,
@@ -84,6 +93,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   #openVaultGen = 0;
   #openDocGen = 0;
   #draftTabSeq = 0;
+  #searchHighlightSeq = 0;
   #vaultHydrating = false;
   #bootstrappedOnce = false;
   #activeSessionGen = 0;
@@ -281,6 +291,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         tabs: nextTabs,
         activeTabPath: payload.path,
         pendingOpenPath: null,
+        pendingSearchHighlight: null,
         activeHeadingIdx: 0,
       });
     }
@@ -476,6 +487,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
           tree: nextTree,
           recentVaults: recent,
           pendingDelete: null,
+          missingLinkTarget: null,
           tabs: restoredTabs,
           tabOrder: validSavedTabs,
           activeTabPath: resolvedActive,
@@ -489,6 +501,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
           tree: nextTree,
           recentVaults: recent,
           pendingDelete: null,
+          missingLinkTarget: null,
           tabs: {},
           tabOrder: [],
           activeTabPath: null,
@@ -551,20 +564,104 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     });
   };
 
+  clearPendingSearchHighlight = (seq?: number): void => {
+    const current = this.getState().pendingSearchHighlight;
+    if (!current) return;
+    if (seq !== undefined && current.seq !== seq) return;
+    this.setState({ pendingSearchHighlight: null });
+  };
+
+  clearMissingLinkTarget = (): void => {
+    if (this.getState().missingLinkTarget) {
+      this.setState({ missingLinkTarget: null });
+    }
+  };
+
+  createMissingLinkedNote = async (): Promise<boolean> => {
+    const target = this.getState().missingLinkTarget;
+    if (!target) return false;
+    this.setState({ missingLinkTarget: null });
+    const slashIdx = target.path.lastIndexOf("/");
+    const parentDir = slashIdx === -1 ? "" : target.path.slice(0, slashIdx);
+    const fileName =
+      slashIdx === -1 ? target.path : target.path.slice(slashIdx + 1);
+    return this.createEntry(parentDir, "file", fileName);
+  };
+
+  openLinkedDocument = async (relPath: string): Promise<string | null> => {
+    const vaultPath = this.getState().vaultInfo?.path;
+    if (!vaultPath) return null;
+
+    if (this.getState().tabs[relPath]) {
+      this.clearMissingLinkTarget();
+      await this.openDocument(relPath);
+      return this.getState().activeTabPath === relPath ? relPath : null;
+    }
+
+    const matchedInTree = findTreeFilePathCaseInsensitive(
+      this.getState().tree,
+      relPath,
+    );
+    if (matchedInTree) {
+      this.clearMissingLinkTarget();
+      await this.openDocument(matchedInTree);
+      return this.getState().activeTabPath === matchedInTree
+        ? matchedInTree
+        : null;
+    }
+
+    // Re-check disk tree once in case an external tool just created the linked file before watcher debounce fired.
+    const refreshedTree = await this.refreshTree(vaultPath);
+    const matchedAfterRefresh = findTreeFilePathCaseInsensitive(
+      refreshedTree,
+      relPath,
+    );
+    if (matchedAfterRefresh) {
+      this.clearMissingLinkTarget();
+      await this.openDocument(matchedAfterRefresh);
+      return this.getState().activeTabPath === matchedAfterRefresh
+        ? matchedAfterRefresh
+        : null;
+    }
+
+    this.setState({
+      missingLinkTarget: { path: relPath },
+      error: null,
+    });
+    return null;
+  };
+
   openDocument = async (
     relPath: string,
-    options?: { newTab?: boolean },
+    options?: { newTab?: boolean; highlightTerm?: string },
   ): Promise<void> => {
     const vaultPath = this.getState().vaultInfo?.path;
-    if (!vaultPath) return;
+    if (!vaultPath || !isMarkdownPath(relPath)) return;
+
+    const trimmedTerm = options?.highlightTerm?.trim() ?? "";
+    const makeHighlight = (targetPath: string) =>
+      trimmedTerm
+        ? {
+            path: targetPath,
+            term: trimmedTerm,
+            seq: ++this.#searchHighlightSeq,
+          }
+        : null;
 
     const currentActive = this.getState().activeTabPath;
     if (
       this.getState().tabs[relPath] &&
       this.getState().tabOrder.includes(relPath)
     ) {
+      const nextHighlight = makeHighlight(relPath);
+      if (currentActive === relPath) {
+        this.setState({
+          pendingOpenPath: null,
+          ...(nextHighlight ? { pendingSearchHighlight: nextHighlight } : {}),
+        });
+        return;
+      }
       this.setState({ pendingOpenPath: null });
-      if (currentActive === relPath) return;
       if (currentActive && !isDraftTabId(currentActive)) {
         this.#syncSourceTabBeforeLeaving(currentActive);
         await this.flushTabSave(currentActive);
@@ -578,13 +675,18 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       this.#setTabOrderAndPersist(nextOrder, {
         activeTabPath: relPath,
         activeHeadingIdx: 0,
+        pendingSearchHighlight: nextHighlight,
       });
       void this.#vault.setLastDoc(vaultPath, relPath);
       return;
     }
 
     const docGen = ++this.#openDocGen;
-    this.setState({ pendingOpenPath: relPath, error: null });
+    this.setState({
+      pendingOpenPath: relPath,
+      missingLinkTarget: null,
+      error: null,
+    });
     const shouldFlushPrevious = Boolean(
       currentActive &&
       currentActive !== relPath &&
@@ -642,6 +744,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         tabs: nextTabs,
         activeTabPath: payload.path,
         pendingOpenPath: null,
+        pendingSearchHighlight: makeHighlight(payload.path),
         activeHeadingIdx: 0,
       });
       void this.#vault.setLastDoc(vaultPath, payload.path);
@@ -753,6 +856,61 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     }
     if (!nextActive || isDraftTabId(nextActive)) {
       this.#onExitZenMode?.();
+    }
+  };
+
+  reorderTabs = (
+    draggedPath: string,
+    targetPath: string,
+    placement: "before" | "after",
+  ): void => {
+    const currentOrder = this.getState().tabOrder;
+    const nextOrder = reorderTabOrder(
+      currentOrder,
+      draggedPath,
+      targetPath,
+      placement,
+    );
+    if (
+      nextOrder.length === currentOrder.length &&
+      nextOrder.every((id, idx) => id === currentOrder[idx])
+    ) {
+      return;
+    }
+    this.#setTabOrderAndPersist(nextOrder);
+  };
+
+  closeOtherTabs = async (keepPath: string): Promise<void> => {
+    const toClose = collectOtherTabPaths(this.getState().tabOrder, keepPath);
+    if (toClose.length === 0) return;
+    if (this.getState().activeTabPath !== keepPath) {
+      await this.activateTab(keepPath);
+    }
+    for (const path of toClose) {
+      const beforeLen = this.getState().tabOrder.length;
+      await this.closeTab(path);
+      if (this.getState().tabOrder.length === beforeLen) {
+        break;
+      }
+    }
+  };
+
+  closeTabsToRight = async (anchorPath: string): Promise<void> => {
+    const toClose = collectTabsToRightPaths(
+      this.getState().tabOrder,
+      anchorPath,
+    );
+    if (toClose.length === 0) return;
+    const currentActive = this.getState().activeTabPath;
+    if (currentActive && toClose.includes(currentActive)) {
+      await this.activateTab(anchorPath);
+    }
+    for (const path of toClose) {
+      const beforeLen = this.getState().tabOrder.length;
+      await this.closeTab(path);
+      if (this.getState().tabOrder.length === beforeLen) {
+        break;
+      }
     }
   };
 
@@ -947,16 +1105,15 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
 
     const slash = oldPath.lastIndexOf("/");
     const parent = slash === -1 ? "" : oldPath.slice(0, slash);
-    const finalName =
-      isFolder || /\.(md|markdown)$/i.test(newName) ? newName : `${newName}.md`;
+    const finalName = resolveRenamedFileName(oldPath, newName, isFolder);
     const newPath = parent ? `${parent}/${finalName}` : finalName;
     if (newPath === oldPath) return;
 
     await this.flushAllPendingSaves();
     try {
       const renamed = await this.#vault.renameEntry(vault, oldPath, newPath);
-      await this.refreshTree(vault);
       this.#remapOpenTabsPath(oldPath, renamed, isFolder);
+      await this.refreshTree(vault);
     } catch (renameError) {
       this.setState({ error: String(renameError) });
     }
@@ -974,9 +1131,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     await this.flushAllPendingSaves();
     try {
       const moved = await this.#vault.renameEntry(vault, oldPath, newPath);
-      await this.refreshTree(vault);
-      const isFolder = !/\.(md|markdown)$/i.test(oldPath);
+      const isFolder = !isMarkdownPath(oldPath) && !isImagePath(oldPath);
       this.#remapOpenTabsPath(oldPath, moved, isFolder);
+      await this.refreshTree(vault);
     } catch (moveError) {
       this.setState({ error: String(moveError) });
     }
@@ -991,7 +1148,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     if (!vaultInfo) return;
     const counts = isFolder
       ? countFolderDescendants(tree, path)
-      : { notes: 0, folders: 0 };
+      : { notes: 0, images: 0, folders: 0 };
     const hasUnsavedChanges = tabOrder.some(
       (p) =>
         (p === path || (isFolder && p.startsWith(`${path}/`))) &&
@@ -1002,7 +1159,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         path,
         displayName,
         isFolder,
+        isImage: !isFolder && isImagePath(path),
         nestedNoteCount: counts.notes,
+        nestedImageCount: counts.images,
         nestedFolderCount: counts.folders,
         hasUnsavedChanges,
       },
@@ -1088,9 +1247,42 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     const vault = this.getState().vaultInfo?.path;
     const docPath = this.getState().activeTabPath;
     if (!vault || !docPath || isDraftTabId(docPath)) {
-      throw new Error(i18n.t("app.noActiveDocument"));
+      const msg = i18n.t("app.noActiveDocument");
+      this.setState({ error: msg });
+      throw new Error(msg);
     }
-    return this.#vault.saveAsset(vault, docPath, base64Data, ext);
+    try {
+      const markdownRel = await this.#vault.saveAsset(
+        vault,
+        docPath,
+        base64Data,
+        ext,
+      );
+      void this.refreshTree(vault);
+      return markdownRel;
+    } catch (err) {
+      this.setState({ error: String(err) });
+      throw err;
+    }
+  };
+
+  pasteNativeClipboardImages = async (): Promise<string[]> => {
+    if (!this.#vault.pasteClipboardAssets) return [];
+    const vault = this.getState().vaultInfo?.path;
+    const docPath = this.getState().activeTabPath;
+    if (!vault || !docPath || isDraftTabId(docPath)) {
+      return [];
+    }
+    try {
+      const saved = await this.#vault.pasteClipboardAssets(vault, docPath);
+      if (saved.length > 0) {
+        void this.refreshTree(vault);
+      }
+      return saved;
+    } catch (err) {
+      this.setState({ error: String(err) });
+      throw err;
+    }
   };
 
   handleFsChanged = (event: FsChangedEvent): void => {

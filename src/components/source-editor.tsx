@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   defaultKeymap,
@@ -16,6 +16,7 @@ import {
 } from "@codemirror/language";
 import {
   highlightSelectionMatches,
+  openSearchPanel,
   search,
   searchKeymap,
 } from "@codemirror/search";
@@ -40,12 +41,29 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { buildSourceCodeDecorations } from "@/components/source-code-decorations";
+import type {
+  PasteNativeClipboardImages,
+  UploadImage,
+} from "@/components/md-editor/asset-image";
+import {
+  buildSourceCodeDecorations,
+  formatSourceImageMarkdown,
+} from "@/components/source-code-decorations";
+import {
+  computeScrollRatio,
+  resolveScrollTopFromRatio,
+  type EditorSessionCache,
+} from "@/features/editor-pane/editor-session-cache";
+import {
+  extractImageFilesFromDataTransfer,
+  shouldAttemptNativeClipboardImagePaste,
+} from "@/lib/clipboard-images";
 import type { LineEnding } from "@/lib/markdown";
 
 const externalSync = Annotation.define<boolean>();
 const i18nCompartment = new Compartment();
 const editableCompartment = new Compartment();
+let nextSourceEditorInstanceId = 1;
 
 const markdownCodeBlockDecorations = ViewPlugin.fromClass(
   class {
@@ -302,50 +320,132 @@ function normalizeLf(text: string): string {
 }
 
 export function SourceEditor({
+  docKey = "__default__",
   value,
   lineEnding,
   typographyKey,
   editable = true,
+  uploadImage,
+  pasteNativeClipboardImages,
+  sessionCache,
+  pendingHighlight,
+  onConsumeHighlight,
   onChange,
 }: {
+  docKey?: string;
   value: string;
   lineEnding?: LineEnding;
   typographyKey?: string;
   editable?: boolean;
+  uploadImage?: UploadImage;
+  pasteNativeClipboardImages?: PasteNativeClipboardImages;
+  sessionCache?: EditorSessionCache<unknown, EditorState>;
+  pendingHighlight?: { term: string; seq: number } | null;
+  onConsumeHighlight?: (seq: number) => void;
   onChange: (next: string) => void;
 }) {
   const { t, i18n } = useTranslation();
+  const [instanceId] = useState(() => nextSourceEditorInstanceId++);
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
-  const initialValueRef = useRef(value);
-  const initialEditableRef = useRef(editable);
-  const initialPlaceholderRef = useRef(t("sourceEditor.placeholder"));
-  const initialPhrasesRef = useRef(
-    t("sourceEditor.phrases", { returnObjects: true }) as Record<
-      string,
-      string
-    >,
-  );
+  const uploadImageRef = useRef(uploadImage);
+  const pasteNativeClipboardRef = useRef(pasteNativeClipboardImages);
+  const docKeyRef = useRef(docKey);
+  const lastDocKeyRef = useRef(docKey);
+  const valueRef = useRef(value);
+  const editableRef = useRef(editable);
+  const sessionCacheRef = useRef(sessionCache);
   const lineEndingRef = useRef<LineEnding>(
     lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n"),
   );
 
   useEffect(() => {
+    docKeyRef.current = docKey;
+    valueRef.current = value;
+    editableRef.current = editable;
+    uploadImageRef.current = uploadImage;
+    pasteNativeClipboardRef.current = pasteNativeClipboardImages;
+    sessionCacheRef.current = sessionCache;
     onChangeRef.current = onChange;
-  }, [onChange]);
+  }, [
+    docKey,
+    editable,
+    onChange,
+    pasteNativeClipboardImages,
+    sessionCache,
+    uploadImage,
+    value,
+  ]);
 
   useEffect(() => {
     lineEndingRef.current =
       lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n");
   }, [lineEnding, value]);
 
-  useEffect(() => {
-    const parent = containerRef.current;
-    if (!parent) return;
+  const insertSourceImagePaths = (
+    view: EditorView,
+    targetKey: string,
+    uploadedPaths: string[],
+    dropPos?: number | null,
+  ) => {
+    if (
+      viewRef.current !== view ||
+      !editableRef.current ||
+      docKeyRef.current !== targetKey ||
+      uploadedPaths.length === 0
+    ) {
+      return;
+    }
+    const snippet = formatSourceImageMarkdown(uploadedPaths);
+    if (typeof dropPos === "number") {
+      const clamped = Math.max(0, Math.min(dropPos, view.state.doc.length));
+      view.dispatch({
+        changes: { from: clamped, to: clamped, insert: snippet },
+        selection: { anchor: clamped + snippet.length },
+      });
+    } else {
+      const sel = view.state.selection.main;
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: snippet },
+        selection: { anchor: sel.from + snippet.length },
+      });
+    }
+    view.focus();
+  };
 
-    const state = EditorState.create({
-      doc: initialValueRef.current,
+  const handleSourceImageFiles = (
+    view: EditorView,
+    images: File[],
+    dropPos?: number | null,
+  ): boolean => {
+    const activeUpload = uploadImageRef.current;
+    if (!editableRef.current || !activeUpload || images.length === 0) {
+      return false;
+    }
+
+    const targetKey = docKeyRef.current;
+    void Promise.all(images.map((file) => activeUpload(file)))
+      .then((uploadedPaths) => {
+        insertSourceImagePaths(view, targetKey, uploadedPaths, dropPos);
+      })
+      .catch((err) => {
+        console.error(
+          "Failed to save pasted/dropped image in Source mode:",
+          err,
+        );
+      });
+    return true;
+  };
+
+  const buildFreshState = (
+    docText: string,
+    isEditable: boolean,
+    placeholderText: string,
+    phrasesMap: Record<string, string>,
+  ) =>
+    EditorState.create({
+      doc: docText,
       extensions: [
         lineNumbers(),
         highlightActiveLineGutter(),
@@ -360,12 +460,12 @@ export function SourceEditor({
         highlightSelectionMatches(),
         EditorView.lineWrapping,
         editableCompartment.of([
-          EditorState.readOnly.of(!initialEditableRef.current),
-          EditorView.editable.of(initialEditableRef.current),
+          EditorState.readOnly.of(!isEditable),
+          EditorView.editable.of(isEditable),
         ]),
         i18nCompartment.of([
-          placeholder(initialPlaceholderRef.current),
-          EditorState.phrases.of(initialPhrasesRef.current),
+          placeholder(placeholderText),
+          EditorState.phrases.of(phrasesMap),
         ]),
         markdown({ base: markdownLanguage }),
         markdownCodeBlockDecorations,
@@ -378,6 +478,57 @@ export function SourceEditor({
           ...historyKeymap,
         ]),
         inkstoneSourceTheme,
+        EditorView.domEventHandlers({
+          paste(event, view) {
+            if (!editableRef.current) return false;
+            const clipboardImages = extractImageFilesFromDataTransfer(
+              event.clipboardData,
+            );
+            if (clipboardImages.length > 0) {
+              const handled = handleSourceImageFiles(view, clipboardImages);
+              if (handled) {
+                event.preventDefault();
+              }
+              return handled;
+            }
+
+            const nativePaste = pasteNativeClipboardRef.current;
+            if (
+              nativePaste &&
+              shouldAttemptNativeClipboardImagePaste(event.clipboardData)
+            ) {
+              event.preventDefault();
+              const targetKey = docKeyRef.current;
+              void nativePaste()
+                .then((uploadedPaths) => {
+                  insertSourceImagePaths(view, targetKey, uploadedPaths);
+                })
+                .catch((err) => {
+                  console.error(
+                    "Failed to paste native clipboard image in Source mode:",
+                    err,
+                  );
+                });
+              return true;
+            }
+
+            return false;
+          },
+          drop(event, view) {
+            const pos = view.posAtCoords({
+              x: event.clientX,
+              y: event.clientY,
+            });
+            const droppedImages = extractImageFilesFromDataTransfer(
+              event.dataTransfer,
+            );
+            const handled = handleSourceImageFiles(view, droppedImages, pos);
+            if (handled) {
+              event.preventDefault();
+            }
+            return handled;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (
             !update.docChanged ||
@@ -393,14 +544,237 @@ export function SourceEditor({
       ],
     });
 
-    const view = new EditorView({ state, parent });
+  useEffect(() => {
+    const parent = containerRef.current;
+    if (!parent) return;
+
+    const cache = sessionCacheRef.current;
+    const initialKey = docKeyRef.current;
+    const initialValue = valueRef.current;
+    const initialEditable = editableRef.current;
+    const placeholderText = t("sourceEditor.placeholder");
+    const phrasesMap = t("sourceEditor.phrases", {
+      returnObjects: true,
+    }) as Record<string, string>;
+
+    const cached = cache?.getSourceSnapshot(initialKey);
+    const canReuseCachedState = Boolean(
+      cached && cached.ownerInstanceId === instanceId,
+    );
+    const crossViewRatio =
+      cache?.consumePendingCrossViewRatio(initialKey, "source") ?? null;
+
+    const initialState =
+      canReuseCachedState && cached
+        ? cached.state
+        : buildFreshState(
+            initialValue,
+            initialEditable,
+            placeholderText,
+            phrasesMap,
+          );
+
+    const view = new EditorView({ state: initialState, parent });
     viewRef.current = view;
+    lastDocKeyRef.current = initialKey;
+
+    if (canReuseCachedState) {
+      const currentLf = view.state.doc.sliceString(0, undefined, "\n");
+      if (normalizeLf(initialValue) !== currentLf) {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: initialValue },
+          annotations: [
+            externalSync.of(true),
+            Transaction.addToHistory.of(false),
+          ],
+        });
+      }
+      view.dispatch({
+        effects: [
+          editableCompartment.reconfigure([
+            EditorState.readOnly.of(!initialEditable),
+            EditorView.editable.of(initialEditable),
+          ]),
+          i18nCompartment.reconfigure([
+            placeholder(placeholderText),
+            EditorState.phrases.of(phrasesMap),
+          ]),
+        ],
+      });
+    } else if (cached) {
+      const sel = cached.state.selection.main;
+      const maxLen = view.state.doc.length;
+      view.dispatch({
+        selection: {
+          anchor: Math.min(sel.anchor, maxLen),
+          head: Math.min(sel.head, maxLen),
+        },
+      });
+    }
+
+    const applyInitialScroll = () => {
+      const scroller = view.scrollDOM;
+      if (crossViewRatio !== null) {
+        scroller.scrollTop = resolveScrollTopFromRatio(
+          crossViewRatio,
+          scroller.scrollHeight,
+          scroller.clientHeight,
+        );
+      } else if (cached) {
+        scroller.scrollTop = cached.scrollTop;
+      }
+    };
+    applyInitialScroll();
+    const rafId = requestAnimationFrame(applyInitialScroll);
+
+    const onScroll = () => {
+      const activeCache = sessionCacheRef.current;
+      if (!activeCache) return;
+      const scroller = view.scrollDOM;
+      const top = scroller.scrollTop;
+      const ratio = computeScrollRatio(
+        top,
+        scroller.scrollHeight,
+        scroller.clientHeight,
+      );
+      activeCache.updateLiveScroll(docKeyRef.current, "source", top, ratio);
+    };
+    view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
+
+    const onOpenFind = () => {
+      openSearchPanel(view);
+    };
+    window.addEventListener("inkstone:open-find-in-note", onOpenFind);
 
     return () => {
+      cancelAnimationFrame(rafId);
+      view.scrollDOM.removeEventListener("scroll", onScroll);
+      window.removeEventListener("inkstone:open-find-in-note", onOpenFind);
+
+      const activeCache = sessionCacheRef.current;
+      if (activeCache) {
+        const scroller = view.scrollDOM;
+        const top = scroller.scrollTop;
+        const ratio = computeScrollRatio(
+          top,
+          scroller.scrollHeight,
+          scroller.clientHeight,
+        );
+        activeCache.saveSourceSnapshot(lastDocKeyRef.current, {
+          state: view.state,
+          rawMarkdown: view.state.doc.sliceString(
+            0,
+            undefined,
+            lineEndingRef.current,
+          ),
+          scrollTop: top,
+          scrollRatio: ratio,
+          ownerInstanceId: instanceId,
+        });
+      }
+
       view.destroy();
       viewRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Swap tabs in place inside the existing CodeMirror instance, preserving per-tab undo stack, selection & scroll.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || lastDocKeyRef.current === docKey) return;
+
+    const cache = sessionCacheRef.current;
+    const scroller = view.scrollDOM;
+    if (cache) {
+      const prevTop = scroller.scrollTop;
+      const prevRatio = computeScrollRatio(
+        prevTop,
+        scroller.scrollHeight,
+        scroller.clientHeight,
+      );
+      cache.saveSourceSnapshot(lastDocKeyRef.current, {
+        state: view.state,
+        rawMarkdown: view.state.doc.sliceString(
+          0,
+          undefined,
+          lineEndingRef.current,
+        ),
+        scrollTop: prevTop,
+        scrollRatio: prevRatio,
+        ownerInstanceId: instanceId,
+      });
+    }
+
+    lastDocKeyRef.current = docKey;
+    lineEndingRef.current =
+      lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n");
+
+    const placeholderText = t("sourceEditor.placeholder");
+    const phrasesMap = t("sourceEditor.phrases", {
+      returnObjects: true,
+    }) as Record<string, string>;
+
+    const cached = cache?.getSourceSnapshot(docKey);
+    const canReuseCachedState = Boolean(
+      cached && cached.ownerInstanceId === instanceId,
+    );
+    const crossViewRatio =
+      cache?.consumePendingCrossViewRatio(docKey, "source") ?? null;
+
+    if (canReuseCachedState && cached) {
+      view.setState(cached.state);
+      const currentLf = view.state.doc.sliceString(0, undefined, "\n");
+      if (normalizeLf(value) !== currentLf) {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: value },
+          annotations: [
+            externalSync.of(true),
+            Transaction.addToHistory.of(false),
+          ],
+        });
+      }
+      view.dispatch({
+        effects: [
+          editableCompartment.reconfigure([
+            EditorState.readOnly.of(!editable),
+            EditorView.editable.of(editable),
+          ]),
+          i18nCompartment.reconfigure([
+            placeholder(placeholderText),
+            EditorState.phrases.of(phrasesMap),
+          ]),
+        ],
+      });
+    } else {
+      view.setState(
+        buildFreshState(value, editable, placeholderText, phrasesMap),
+      );
+      if (cached) {
+        const sel = cached.state.selection.main;
+        const maxLen = view.state.doc.length;
+        view.dispatch({
+          selection: {
+            anchor: Math.min(sel.anchor, maxLen),
+            head: Math.min(sel.head, maxLen),
+          },
+        });
+      }
+    }
+
+    if (crossViewRatio !== null) {
+      scroller.scrollTop = resolveScrollTopFromRatio(
+        crossViewRatio,
+        scroller.scrollHeight,
+        scroller.clientHeight,
+      );
+    } else if (cached) {
+      scroller.scrollTop = cached.scrollTop;
+    } else {
+      scroller.scrollTop = 0;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docKey]);
 
   // Sync external document reloads or formatting transforms without marking the tab dirty.
   useEffect(() => {
@@ -445,6 +819,24 @@ export function SourceEditor({
       ]),
     });
   }, [i18n.language, t]);
+
+  // Reveal and scroll to full-text search matches opened from SearchPalette.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !pendingHighlight) return;
+    const needle = pendingHighlight.term.trim().toLowerCase();
+    if (needle) {
+      const hay = view.state.doc.toString().toLowerCase();
+      const idx = hay.indexOf(needle);
+      if (idx !== -1) {
+        view.dispatch({
+          selection: { anchor: idx, head: idx + needle.length },
+          effects: EditorView.scrollIntoView(idx, { y: "center" }),
+        });
+      }
+    }
+    onConsumeHighlight?.(pendingHighlight.seq);
+  }, [docKey, onConsumeHighlight, pendingHighlight]);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">

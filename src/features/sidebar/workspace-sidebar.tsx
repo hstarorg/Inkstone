@@ -1,12 +1,17 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import {
+  ArrowDownAZ,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   FilePlus,
   FolderPlus,
   Search,
   Settings,
+  X,
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
 import { Button } from "@/components/ui/button";
@@ -27,6 +32,8 @@ import {
   useWorkspaceSelector,
 } from "@/features/workspace/use-workspace";
 import { formatModShortcut } from "@/lib/platform";
+import { resolveVaultImagePath } from "@/lib/markdown";
+import { resolveParentDirectory, sortTreeNodes } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 
 const SIDEBAR_ICON_BTN_CLASS =
@@ -41,6 +48,10 @@ export function WorkspaceSidebar({
 }) {
   const { t } = useTranslation();
   const fileTreeRef = useRef<FileTreeHandle>(null);
+  const [previewImage, setPreviewImage] = useState<{
+    src: string;
+    label: string;
+  } | null>(null);
 
   const settings = useSettingsController();
   const installUpdate = useSettingsInstallUpdate();
@@ -61,6 +72,7 @@ export function WorkspaceSidebar({
     resizingSidebar,
     zenMode,
     anyFolderExpanded,
+    fileTreeSort,
     inlineCreate,
   } = useLayoutSelector((s) => ({
     sidebarOpen: s.sidebarOpen,
@@ -68,6 +80,7 @@ export function WorkspaceSidebar({
     resizingSidebar: s.resizingSidebar,
     zenMode: s.zenMode,
     anyFolderExpanded: s.anyFolderExpanded,
+    fileTreeSort: s.fileTreeSort,
     inlineCreate: s.inlineCreate,
   }));
 
@@ -85,9 +98,45 @@ export function WorkspaceSidebar({
 
   useSidebarResize(resizingSidebar, layout);
 
+  useEffect(() => {
+    if (!previewImage) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setPreviewImage(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [previewImage]);
+
+  const handlePreviewImage = useCallback(
+    (relPath: string) => {
+      if (!vaultInfo) return;
+      const absPath = resolveVaultImagePath(vaultInfo.path, "", relPath);
+      if (!absPath) return;
+      setPreviewImage({
+        src: convertFileSrc(absPath),
+        label: relPath,
+      });
+    },
+    [vaultInfo],
+  );
+
+  const sortedTree = useMemo(
+    () => sortTreeNodes(tree, fileTreeSort),
+    [tree, fileTreeSort],
+  );
+
   const hasFolders = useMemo(
-    () => tree.some((node) => node.kind === "folder"),
-    [tree],
+    () => sortedTree.some((node) => node.kind === "folder"),
+    [sortedTree],
+  );
+
+  const defaultParentDir = useMemo(
+    () => resolveParentDirectory(activeDocPath),
+    [activeDocPath],
   );
 
   const handleCommitCreate = useCallback(
@@ -127,7 +176,10 @@ export function WorkspaceSidebar({
             className={SIDEBAR_ICON_BTN_CLASS}
             aria-label={t("app.newNote")}
             onClick={() =>
-              layout.setInlineCreate({ parentDir: "", kind: "file" })
+              layout.setInlineCreate({
+                parentDir: defaultParentDir,
+                kind: "file",
+              })
             }
           >
             <FilePlus className="size-3.5" />
@@ -140,10 +192,42 @@ export function WorkspaceSidebar({
             className={SIDEBAR_ICON_BTN_CLASS}
             aria-label={t("app.newFolder")}
             onClick={() =>
-              layout.setInlineCreate({ parentDir: "", kind: "folder" })
+              layout.setInlineCreate({
+                parentDir: defaultParentDir,
+                kind: "folder",
+              })
             }
           >
             <FolderPlus className="size-3.5" />
+          </Button>
+        </ActionTooltip>
+        <ActionTooltip
+          label={
+            fileTreeSort === "name"
+              ? t("app.sortByName")
+              : t("app.sortByModified")
+          }
+        >
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn(
+              SIDEBAR_ICON_BTN_CLASS,
+              fileTreeSort === "modified" &&
+                "bg-sidebar-accent/70 text-sidebar-accent-foreground",
+            )}
+            aria-label={
+              fileTreeSort === "name"
+                ? t("app.sortByName")
+                : t("app.sortByModified")
+            }
+            onClick={layout.toggleFileTreeSort}
+          >
+            {fileTreeSort === "name" ? (
+              <ArrowDownAZ className="size-3.5" />
+            ) : (
+              <Clock className="size-3.5" />
+            )}
           </Button>
         </ActionTooltip>
         <ActionTooltip
@@ -203,7 +287,7 @@ export function WorkspaceSidebar({
       <FileTree
         ref={fileTreeRef}
         key={vaultInfo.path}
-        nodes={tree}
+        nodes={sortedTree}
         activePath={activeDocPath}
         inlineCreate={inlineCreate}
         onAnyExpandedChange={layout.setAnyFolderExpanded}
@@ -214,6 +298,7 @@ export function WorkspaceSidebar({
         onSelectFile={(path, options) =>
           void workspace.openDocument(path, options)
         }
+        onPreviewImage={handlePreviewImage}
         onStartCreateInFolder={(parentDir, kind) =>
           layout.setInlineCreate({ parentDir, kind })
         }
@@ -285,6 +370,36 @@ export function WorkspaceSidebar({
           resizingSidebar && "bg-primary/60",
         )}
       />
+
+      {previewImage &&
+        createPortal(
+          <div
+            className="print-hide fixed inset-0 z-[70] flex flex-col items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
+            onClick={() => setPreviewImage(null)}
+          >
+            <button
+              type="button"
+              aria-label={t("editor.closeImagePreview")}
+              onClick={() => setPreviewImage(null)}
+              className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white transition-colors hover:bg-white/20"
+            >
+              <X className="size-5" />
+            </button>
+            <img
+              src={previewImage.src}
+              alt={previewImage.label}
+              className="max-h-[calc(100%-3rem)] max-w-full rounded-lg object-contain shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            />
+            <div
+              className="mt-3 max-w-full truncate rounded-full bg-black/50 px-3 py-1 font-mono text-xs text-white/85"
+              onClick={(event) => event.stopPropagation()}
+            >
+              {previewImage.label}
+            </div>
+          </div>,
+          document.body,
+        )}
     </aside>
   );
 }

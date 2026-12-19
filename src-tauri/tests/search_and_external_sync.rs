@@ -154,11 +154,22 @@ fn synchronizes_search_index_across_in_app_crud_and_external_watcher_changes() {
     assert!(session.search_docs("COMMIT_EDITMSG", 10).is_empty());
     assert_eq!(session.search_docs("delta", 10).len(), 1);
 
-    // 5. Folder rename updates all nested indexed paths atomically.
+    // 5. Folder rename updates all nested indexed paths atomically AND suppresses delayed watcher events on the old child paths.
     session.rename_entry(vault, "guides", "handbook").unwrap();
     let delta_hits = session.search_docs("delta", 10);
     assert_eq!(delta_hits.len(), 1);
     assert_eq!(delta_hits[0].path, "handbook/cli-workflow.md");
+    assert_eq!(
+        session.watcher.process_paths(
+            &session.search_index,
+            vault_root,
+            vec![
+                vault_root.join("guides/cli-workflow.md"),
+                vault_root.join("handbook/cli-workflow.md"),
+            ],
+        ),
+        None
+    );
 
     // 6. External file deletion cleans up the index and emits structural event.
     let moved_cli = vault_root.join("handbook/cli-workflow.md");
@@ -170,7 +181,19 @@ fn synchronizes_search_index_across_in_app_crud_and_external_watcher_changes() {
     assert!(ext_del_event.structural);
     assert!(session.search_docs("delta", 10).is_empty());
 
-    // 7. In-app folder deletion removes remaining indexed notes under that folder.
+    // 7. External image addition emits a structural tree-refresh event without polluting the Markdown search index.
+    fs::create_dir_all(vault_root.join("assets")).unwrap();
+    let ext_img = vault_root.join("assets/external-shot.webp");
+    fs::write(&ext_img, b"RIFF....WEBP").unwrap();
+    let ext_img_event = session
+        .watcher
+        .process_paths(&session.search_index, vault_root, vec![ext_img])
+        .expect("external image creation must emit structural event");
+    assert!(ext_img_event.structural);
+    assert!(ext_img_event.changed_paths.is_empty());
+    assert!(session.search_docs("external-shot", 10).is_empty());
+
+    // 8. In-app folder deletion removes remaining indexed notes under that folder.
     session
         .delete_entry_with(vault, "handbook", |abs| {
             fs::remove_dir_all(abs).map_err(|e| e.to_string())

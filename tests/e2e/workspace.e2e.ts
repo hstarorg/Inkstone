@@ -268,6 +268,49 @@ describe("Inkstone native desktop E2E workflows", () => {
             ?.getAttribute("contenteditable"),
         )) === "true",
     );
+
+    // Paste a screenshot-style clipboard image (populated via DataTransfer.items -> asset_save)
+    // and verify it saves into `assets/<sha256_16>.png` and renders + persists relative Markdown.
+    await browser.execute(() => {
+      const pm = document.querySelector<HTMLElement>(".ProseMirror");
+      if (!pm) throw new Error("ProseMirror root missing");
+      pm.focus();
+      const onePxPng = new Uint8Array([
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0,
+        1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 10, 73, 68, 65,
+        84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73,
+        69, 78, 68, 174, 66, 96, 130,
+      ]);
+      const dt = new DataTransfer();
+      dt.items.add(
+        new File([onePxPng], "screenshot.png", { type: "image/png" }),
+      );
+      const pasteEvent = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt,
+      });
+      pm.dispatchEvent(pasteEvent);
+    });
+
+    await browser.waitUntil(
+      () =>
+        /!\[\]\(assets\/[0-9a-f]{16}\.png\)/.test(
+          fs.readFileSync(newFileOnDisk, "utf8"),
+        ),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected pasted image to save to assets/<hash>.png and flush relative Markdown to disk",
+      },
+    );
+    const assetsDir = path.join(vaultDir, "assets");
+    expect(fs.existsSync(assetsDir)).toBe(true);
+    expect(
+      fs
+        .readdirSync(assetsDir)
+        .some((name) => /^[0-9a-f]{16}\.png$/.test(name)),
+    ).toBe(true);
   });
 
   it("searches full-text via Rust in-memory index, switches paper-and-ink themes, and live-reloads external disk edits", async () => {
@@ -1107,7 +1150,74 @@ describe("Inkstone native desktop E2E workflows", () => {
       '[role="menuitem"]*=Move to Trash',
     );
     await trashMenuItem.waitForDisplayed();
-    await trashMenuItem.click();
+
+    // Simulate the exact real-browser pointer sequence (`pointerdown` on menu item at left sidebar coordinates,
+    // which unmounts the menu and mounts DeleteConfirmDialog's full-screen backdrop under the cursor, immediately
+    // followed by `mousedown` -> `pointerup` -> `mouseup` -> `click` at the exact same coordinates) to verify
+    // the dialog never self-dismisses on bleed-through events.
+    await browser.execute(() => {
+      const item = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[role="menu"] [role="menuitem"]',
+        ),
+      ).find((el) => el.textContent?.includes("Move to Trash"));
+      if (!item) throw new Error("Move to Trash menuitem not found");
+      const rect = item.getBoundingClientRect();
+      const clientX = rect.left + 16;
+      const clientY = rect.top + 10;
+
+      item.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX,
+          clientY,
+          pointerType: "mouse",
+        }),
+      );
+
+      const underCursor =
+        (document.elementFromPoint(clientX, clientY) as HTMLElement | null) ??
+        document.body;
+      underCursor.dispatchEvent(
+        new MouseEvent("mousedown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX,
+          clientY,
+        }),
+      );
+      underCursor.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX,
+          clientY,
+          pointerType: "mouse",
+        }),
+      );
+      underCursor.dispatchEvent(
+        new MouseEvent("mouseup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX,
+          clientY,
+        }),
+      );
+      underCursor.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX,
+          clientY,
+        }),
+      );
+    });
 
     const confirmInput = await $("#delete-confirm-folder-input");
     await confirmInput.waitForDisplayed();
@@ -1187,7 +1297,7 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     const journalPath = path.join(vaultDir, "daily-journal.md");
 
-    // 1. Open Version History and save a manual checkpoint of the pre-AI version.
+    // 1. Open Version History and save a labeled manual checkpoint of the pre-AI version.
     const historyBtn = await $('button[aria-label="Version history"]');
     await historyBtn.click();
 
@@ -1196,9 +1306,18 @@ describe("Inkstone native desktop E2E workflows", () => {
     );
     await historyDialog.waitForDisplayed();
 
+    const snapshotLabelInput = await historyDialog.$(
+      'input[aria-label="Snapshot note (optional, e.g. Before AI edit)…"]',
+    );
+    await snapshotLabelInput.waitForDisplayed();
+    await snapshotLabelInput.setValue("Pre-AI Baseline");
+
     const saveSnapshotBtn = await historyDialog.$("button*=Save snapshot");
     await saveSnapshotBtn.click();
     await $("span=Manual").waitForDisplayed({ timeout: 10000 });
+    await historyDialog.$("span=Pre-AI Baseline").waitForDisplayed({
+      timeout: 5000,
+    });
 
     const closeHistoryBtn = await historyDialog.$(
       'button[aria-label="Close version history"]',
@@ -1369,8 +1488,144 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(vaultEntriesAfterAll).toEqual([
       ".git",
       "README.md",
+      "assets",
       "daily-journal.md",
       "specs",
     ]);
+  });
+
+  it("creates notes from 0-result search, renames via breadcrumbs, closes other tabs via tab context menu, and preserves view switches cleanly", async () => {
+    const vaultDir = getVaultDir();
+
+    // 1. Open Search Palette, type a non-existent nested note path, and create it immediately via Enter / action button.
+    const searchTrigger = await $("button*=Search notes…");
+    await searchTrigger.click();
+
+    const searchInput = await $(
+      'input[placeholder="Find a note or search full text…"]',
+    );
+    await searchInput.waitForDisplayed();
+    await searchInput.setValue("specs/quick-draft");
+
+    const createFromSearchBtn = await $("button*=specs/quick-draft.md");
+    await createFromSearchBtn.waitForDisplayed({ timeout: 5000 });
+    await browser.keys("Enter");
+
+    const quickDraftPath = path.join(vaultDir, "specs", "quick-draft.md");
+    await browser.waitUntil(() => fs.existsSync(quickDraftPath), {
+      timeout: 10000,
+      timeoutMsg: "expected specs/quick-draft.md to be created from search",
+    });
+    await $("h1*=quick-draft").waitForDisplayed();
+
+    // 2. Switch Edit -> Source -> Edit on the active note and confirm zero ErrorBoundary crash and live ProseMirror schema integrity.
+    const sourceTab = await $('button[role="tab"]*=Source');
+    await sourceTab.click();
+    await $('.cm-content[contenteditable="true"]').waitForDisplayed();
+
+    const editTab = await $('button[role="tab"]*=Edit');
+    await editTab.click();
+    await $("h1*=quick-draft").waitForDisplayed();
+
+    // 3. Click the filename segment in NoteBreadcrumbs and rename `specs/quick-draft.md` -> `specs/search-created.md`.
+    const breadcrumbsBar = await $('[data-slot="note-breadcrumbs"]');
+    await breadcrumbsBar.waitForDisplayed();
+    const breadcrumbFileBtn = await breadcrumbsBar.$("button=quick-draft.md");
+    await breadcrumbFileBtn.waitForDisplayed();
+    await breadcrumbFileBtn.click();
+
+    const breadcrumbInput = await $(
+      '[data-slot="note-breadcrumbs"] input[aria-label="Rename"]',
+    );
+    await breadcrumbInput.waitForDisplayed();
+    await breadcrumbInput.setValue("search-created");
+    await browser.keys("Enter");
+
+    const renamedPath = path.join(vaultDir, "specs", "search-created.md");
+    await browser.waitUntil(
+      () => fs.existsSync(renamedPath) && !fs.existsSync(quickDraftPath),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected breadcrumb rename to move quick-draft.md to search-created.md",
+      },
+    );
+
+    await browser.waitUntil(
+      async () => {
+        const nodes = await browser.execute(() =>
+          Array.from(
+            document.querySelectorAll('[data-slot="note-breadcrumbs"]'),
+          ).map((el) => el.textContent ?? ""),
+        );
+        return nodes.length === 1 && nodes[0].includes("search-created.md");
+      },
+      {
+        timeout: 5000,
+        timeoutMsg:
+          "expected exactly one updated NoteBreadcrumbs element after rename",
+      },
+    );
+
+    // 4. Open a second tab via Cmd/Ctrl+Click in the sidebar, then right-click `search-created` tab and trigger "Close others".
+    await browser.execute(() => {
+      const readmeBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      ).find((b) => b.textContent?.trim() === "README");
+      readmeBtn?.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          metaKey: true,
+          ctrlKey: true,
+        }),
+      );
+    });
+
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(
+          () =>
+            document.querySelectorAll(
+              'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+            ).length,
+        )) >= 2,
+      {
+        timeout: 5000,
+        timeoutMsg: "expected at least 2 open tabs before Close others",
+      },
+    );
+
+    await browser.execute(() => {
+      const targetTab = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+        ),
+      ).find((el) => el.textContent?.includes("search-created"));
+      if (!targetTab) throw new Error("search-created tab not found");
+      const rect = targetTab.getBoundingClientRect();
+      targetTab.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + 16,
+          clientY: rect.top + 12,
+        }),
+      );
+    });
+
+    const closeOthersItem = await $('[role="menu"]').$("button*=Close others");
+    await closeOthersItem.waitForDisplayed();
+    await closeOthersItem.click();
+
+    const remainingTabs = await browser.execute(() =>
+      Array.from(
+        document.querySelectorAll(
+          'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+        ),
+      ).map((el) => el.textContent?.trim() ?? ""),
+    );
+    expect(remainingTabs).toHaveLength(1);
+    expect(remainingTabs[0]).toContain("search-created");
   });
 });

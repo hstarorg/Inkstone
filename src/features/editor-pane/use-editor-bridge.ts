@@ -2,21 +2,14 @@ import { useCallback, type RefObject } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { MdEditorHandle } from "@/components/md-editor";
 import type { WorkspaceController } from "@/features/workspace/workspace-controller";
+import { inferImageExtension } from "@/lib/clipboard-images";
 import {
   extractOutline,
+  findOutlineHeadingByAnchor,
   resolveVaultImagePath,
   resolveVaultMarkdownLink,
 } from "@/lib/markdown";
 import { isDraftTabId } from "@/lib/tabs";
-
-const EXT_BY_MIME: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/gif": "gif",
-  "image/webp": "webp",
-  "image/svg+xml": "svg",
-  "image/avif": "avif",
-};
 
 function toBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -41,9 +34,14 @@ export function useEditorBridge({
 }) {
   const uploadImage = useCallback(
     async (file: File) => {
-      const ext = EXT_BY_MIME[file.type] ?? file.name.split(".").pop() ?? "png";
+      const ext = inferImageExtension(file) ?? "png";
       return workspace.saveImageAsset(toBase64(await file.arrayBuffer()), ext);
     },
+    [workspace],
+  );
+
+  const pasteNativeClipboardImages = useCallback(
+    () => workspace.pasteNativeClipboardImages(),
     [workspace],
   );
 
@@ -58,18 +56,11 @@ export function useEditorBridge({
 
   const scrollToHeadingAnchor = useCallback(
     (docPath: string, anchor: string) => {
-      let slug: string;
-      try {
-        slug = decodeURIComponent(anchor).toLowerCase();
-      } catch {
-        slug = anchor.toLowerCase();
-      }
       const targetTab = workspace.getState().tabs[docPath];
       if (!targetTab) return;
-      const match = extractOutline(targetTab.doc).find(
-        (h) =>
-          h.text.toLowerCase().replace(/\s+/g, "-") === slug ||
-          h.text.toLowerCase() === slug,
+      const match = findOutlineHeadingByAnchor(
+        extractOutline(targetTab.doc),
+        anchor,
       );
       if (match) {
         editorRef.current?.scrollToHeading(match.index);
@@ -92,10 +83,10 @@ export function useEditorBridge({
 
       const resolved = resolveVaultMarkdownLink(docPath, trimmed);
       if (resolved) {
-        void workspace.openDocument(resolved.path).then(() => {
-          if (resolved.anchor) {
+        void workspace.openLinkedDocument(resolved.path).then((openedPath) => {
+          if (openedPath && resolved.anchor) {
             requestAnimationFrame(() =>
-              scrollToHeadingAnchor(resolved.path, resolved.anchor!),
+              scrollToHeadingAnchor(openedPath, resolved.anchor!),
             );
           }
         });
@@ -106,6 +97,7 @@ export function useEditorBridge({
 
   return {
     uploadImage,
+    pasteNativeClipboardImages,
     resolveAssetSrc,
     handleOpenRelativeLink,
   };

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   buildTabPresentation,
+  collectOtherTabPaths,
+  collectTabsToRightPaths,
   createDraftTabId,
   filterPersistedTabPaths,
+  reorderTabOrder,
   resolveTabOrderOnNewDraftTab,
   resolveTabOrderOnOpen,
   type TabBarItem,
@@ -137,5 +140,34 @@ describe("tab presentation & Obsidian-style tab lifecycle", () => {
       nextOrder: ["README.md"],
       evictedPath: null,
     });
+  });
+
+  it("reorders tabs before/after drop targets and resolves Close Others / Close to Right candidates", () => {
+    const order = ["a.md", "b.md", "c.md", "d.md"];
+
+    expect(reorderTabOrder(order, "a.md", "c.md", "after")).toEqual([
+      "b.md",
+      "c.md",
+      "a.md",
+      "d.md",
+    ]);
+    expect(reorderTabOrder(order, "d.md", "b.md", "before")).toEqual([
+      "a.md",
+      "d.md",
+      "b.md",
+      "c.md",
+    ]);
+    expect(reorderTabOrder(order, "b.md", "b.md", "before")).toEqual(order);
+    expect(reorderTabOrder(order, "missing.md", "b.md", "after")).toEqual(
+      order,
+    );
+
+    expect(collectOtherTabPaths(order, "b.md")).toEqual([
+      "a.md",
+      "c.md",
+      "d.md",
+    ]);
+    expect(collectTabsToRightPaths(order, "b.md")).toEqual(["c.md", "d.md"]);
+    expect(collectTabsToRightPaths(order, "d.md")).toEqual([]);
   });
 });

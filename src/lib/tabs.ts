@@ -139,3 +139,50 @@ export function resolveTabOrderOnNewDraftTab(
     nextActive: nextDraftId,
   };
 }
+
+export function reorderTabOrder(
+  tabOrder: readonly string[],
+  draggedPath: string,
+  targetPath: string,
+  placement: "before" | "after",
+): string[] {
+  const fromIdx = tabOrder.indexOf(draggedPath);
+  const toIdx = tabOrder.indexOf(targetPath);
+  if (fromIdx === -1 || toIdx === -1 || draggedPath === targetPath) {
+    return [...tabOrder];
+  }
+
+  const withoutDragged = tabOrder.filter((id) => id !== draggedPath);
+  const nextTargetIdx = withoutDragged.indexOf(targetPath);
+  const insertIdx = placement === "before" ? nextTargetIdx : nextTargetIdx + 1;
+  const nextOrder = [
+    ...withoutDragged.slice(0, insertIdx),
+    draggedPath,
+    ...withoutDragged.slice(insertIdx),
+  ];
+
+  if (
+    nextOrder.length === tabOrder.length &&
+    nextOrder.every((id, idx) => id === tabOrder[idx])
+  ) {
+    return [...tabOrder];
+  }
+  return nextOrder;
+}
+
+export function collectOtherTabPaths(
+  tabOrder: readonly string[],
+  keepPath: string,
+): string[] {
+  if (!tabOrder.includes(keepPath)) return [];
+  return tabOrder.filter((id) => id !== keepPath);
+}
+
+export function collectTabsToRightPaths(
+  tabOrder: readonly string[],
+  anchorPath: string,
+): string[] {
+  const idx = tabOrder.indexOf(anchorPath);
+  if (idx === -1 || idx >= tabOrder.length - 1) return [];
+  return tabOrder.slice(idx + 1);
+}

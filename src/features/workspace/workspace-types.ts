@@ -24,7 +24,9 @@ export interface DeleteEntryTarget {
   path: string;
   displayName: string;
   isFolder: boolean;
+  isImage: boolean;
   nestedNoteCount: number;
+  nestedImageCount: number;
   nestedFolderCount: number;
   hasUnsavedChanges: boolean;
 }
@@ -50,6 +52,16 @@ export interface StartupMetrics {
   firstPaintMs: number | null;
 }
 
+export interface PendingSearchHighlight {
+  path: string;
+  term: string;
+  seq: number;
+}
+
+export interface MissingLinkTarget {
+  path: string;
+}
+
 export interface WorkspaceState {
   bootstrapping: boolean;
   vaultInfo: VaultInfo | null;
@@ -59,6 +71,8 @@ export interface WorkspaceState {
   tabOrder: string[];
   activeTabPath: string | null;
   pendingOpenPath: string | null;
+  pendingSearchHighlight: PendingSearchHighlight | null;
+  missingLinkTarget: MissingLinkTarget | null;
   viewMode: ViewMode;
   noteLocked: boolean;
   activeHeadingIdx: number;
@@ -98,6 +112,7 @@ export interface VaultGateway {
     data: string,
     ext: string,
   ): Promise<string>;
+  pasteClipboardAssets?(vault: string, docPath: string): Promise<string[]>;
   onFsChanged(handler: (event: FsChangedEvent) => void): Promise<() => void>;
 }
 

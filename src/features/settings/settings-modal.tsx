@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { SettingsSectionId } from "@/features/settings/settings-controller";
+import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
 import { changeLanguage, locales, type Language } from "@/i18n";
 import {
   areDefaultExcludePatterns,
@@ -599,6 +600,7 @@ export function SettingsModal({
 }) {
   const { t, i18n } = useTranslation();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const backdropDismiss = useBackdropDismiss(onClose);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -641,13 +643,13 @@ export function SettingsModal({
   return (
     <div
       className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6"
-      onMouseDown={onClose}
+      onPointerDown={backdropDismiss.onPointerDown}
+      onClick={backdropDismiss.onClick}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t("settings.title")}
-        onMouseDown={(event) => event.stopPropagation()}
         className="flex h-[min(560px,84vh)] w-full max-w-[760px] overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl"
       >
         <aside className="flex w-52 shrink-0 flex-col justify-between border-r bg-sidebar/65 p-3 select-none">

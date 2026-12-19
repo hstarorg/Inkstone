@@ -10,6 +10,10 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const IGNORED_DIRS: &[&str] = &["node_modules", "target", "dist", "build"];
 
+pub const ALLOWED_IMAGE_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico",
+];
+
 const WINDOWS_RESERVED: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
@@ -28,6 +32,17 @@ pub fn is_markdown_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .map(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+        .unwrap_or(false)
+}
+
+pub fn is_image_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| {
+            ALLOWED_IMAGE_EXTS
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        })
         .unwrap_or(false)
 }
 
@@ -117,7 +132,7 @@ pub fn canonicalize_clean(path: &Path) -> Result<PathBuf, String> {
         .map_err(|err| err.to_string())
 }
 
-fn canonicalize_allowing_missing(path: &Path) -> Option<PathBuf> {
+pub fn canonicalize_allowing_missing(path: &Path) -> Option<PathBuf> {
     if let Ok(clean) = canonicalize_clean(path) {
         return Some(clean);
     }

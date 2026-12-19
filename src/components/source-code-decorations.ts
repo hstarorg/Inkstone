@@ -69,3 +69,7 @@ export function buildSourceCodeDecorations(
 
   return builder.finish();
 }
+
+export function formatSourceImageMarkdown(paths: readonly string[]): string {
+  return paths.map((src) => `![](${src})`).join("\n");
+}

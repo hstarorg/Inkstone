@@ -1,6 +1,7 @@
 use crate::paths::{
-    atomic_write, canonicalize_clean, display_name_from_rel, is_ignored_name, is_markdown_file,
-    mtime_ms, normalize_rel_posix, resolve_vault_path, sha256_hex, sweep_temp_files,
+    atomic_write, canonicalize_clean, display_name_from_rel, is_ignored_name, is_image_file,
+    is_markdown_file, mtime_ms, normalize_rel_posix, resolve_vault_path, sha256_hex,
+    sweep_temp_files,
 };
 use serde::Serialize;
 use std::fs;
@@ -82,6 +83,9 @@ pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
 }
 
 pub fn tree_contains_file(nodes: &[TreeNode], target: &str) -> bool {
+    if !is_markdown_file(Path::new(target)) {
+        return false;
+    }
     for node in nodes {
         match node {
             TreeNode::File { path, .. } if path == target => return true,
@@ -97,7 +101,10 @@ pub fn tree_contains_file(nodes: &[TreeNode], target: &str) -> bool {
 pub fn find_first_file(nodes: &[TreeNode]) -> Option<String> {
     for node in nodes {
         match node {
-            TreeNode::File { path, .. } => return Some(path.clone()),
+            TreeNode::File { path, .. } if is_markdown_file(Path::new(path)) => {
+                return Some(path.clone())
+            }
+            TreeNode::File { .. } => {}
             TreeNode::Folder { children, .. } => {
                 if let Some(found) = find_first_file(children) {
                     return Some(found);
@@ -150,7 +157,7 @@ fn scan_dir(dir: &Path, prefix: &str) -> Result<Vec<TreeNode>, String> {
                 path: rel,
                 children,
             });
-        } else if file_type.is_file() && is_markdown_file(&abs) {
+        } else if file_type.is_file() && (is_markdown_file(&abs) || is_image_file(&abs)) {
             files.push(TreeNode::File {
                 name: name.to_string(),
                 display_name: display_name_from_rel(&rel),

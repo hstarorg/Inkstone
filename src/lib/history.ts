@@ -380,6 +380,36 @@ export class HistoryController extends ExternalStore<HistoryState> {
     await this.#loadSnapshotDetail(snapshotId, this.getState().detailMode);
   };
 
+  stepSelection = async (delta: -1 | 1): Promise<void> => {
+    const state = this.getState();
+    if (state.activeTab === "document") {
+      const list = state.snapshots;
+      if (list.length === 0) return;
+      const curIdx = list.findIndex((s) => s.id === state.selectedSnapshotId);
+      const nextIdx =
+        curIdx === -1
+          ? 0
+          : Math.max(0, Math.min(list.length - 1, curIdx + delta));
+      if (nextIdx !== curIdx) {
+        await this.selectSnapshot(list[nextIdx].id);
+      }
+      return;
+    }
+
+    const list = state.deletedDocs;
+    if (list.length === 0) return;
+    const curIdx = list.findIndex(
+      (d) => d.path === state.selectedDeletedDoc?.path,
+    );
+    const nextIdx =
+      curIdx === -1
+        ? 0
+        : Math.max(0, Math.min(list.length - 1, curIdx + delta));
+    if (nextIdx !== curIdx) {
+      await this.selectDeletedDoc(list[nextIdx]);
+    }
+  };
+
   createManualSnapshot = async (
     flushSaves: () => Promise<{ content: string; contentHash: string | null }>,
     label?: string,
@@ -390,6 +420,7 @@ export class HistoryController extends ExternalStore<HistoryState> {
     const { vaultPath, docPath } = this.getState();
     if (!vaultPath || !docPath) return null;
 
+    const cleanLabel = label?.trim() || undefined;
     this.setState({ creatingSnapshot: true, error: null, errorKey: null });
     try {
       const flushed = await flushSaves();
@@ -400,7 +431,7 @@ export class HistoryController extends ExternalStore<HistoryState> {
       const created = await this.#deps.createSnapshot(
         vaultPath,
         docPath,
-        label,
+        cleanLabel,
       );
       await this.reloadSnapshots(created.id);
       return created;

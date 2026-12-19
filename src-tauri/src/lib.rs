@@ -8,10 +8,172 @@ pub mod vault;
 pub mod watcher;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+#[cfg(target_os = "macos")]
+use tauri::Emitter;
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
+
+pub const APP_QUIT_REQUESTED_EVENT: &str = "inkstone://quit-requested";
+pub const APP_MENU_ACTION_EVENT: &str = "inkstone://menu-action";
+
+#[cfg(target_os = "macos")]
+fn build_macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{
+        AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
+    };
+
+    let pkg_info = app.package_info();
+    let config = app.config();
+    let about_metadata = AboutMetadata {
+        name: Some(pkg_info.name.clone()),
+        version: Some(pkg_info.version.to_string()),
+        copyright: config.bundle.copyright.clone(),
+        authors: config.bundle.publisher.clone().map(|p| vec![p]),
+        website: config.bundle.homepage.clone(),
+        ..Default::default()
+    };
+
+    let app_submenu = Submenu::with_items(
+        app,
+        pkg_info.name.clone(),
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, Some(about_metadata))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(
+                app,
+                "preferences",
+                "Preferences…",
+                true,
+                Some("CmdOrCtrl+,"),
+            )?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::show_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+
+    let file_submenu = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &MenuItem::with_id(app, "new_note", "New Note", true, Some("CmdOrCtrl+N"))?,
+            &MenuItem::with_id(app, "new_tab", "New Tab", true, Some("CmdOrCtrl+T"))?,
+            &MenuItem::with_id(app, "open_folder", "Open Folder…", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?,
+            &MenuItem::with_id(
+                app,
+                "version_history",
+                "Version History…",
+                true,
+                None::<&str>,
+            )?,
+            &PredefinedMenuItem::separator(app)?,
+            // Replace Tauri's stock `PredefinedMenuItem::close_window` so `Cmd+W` closes the active
+            // document tab first and only hides the window to the Dock when no tabs are open.
+            &MenuItem::with_id(
+                app,
+                "close_tab_or_window",
+                "Close Tab",
+                true,
+                Some("CmdOrCtrl+W"),
+            )?,
+        ],
+    )?;
+
+    let edit_submenu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(
+                app,
+                "search_notes",
+                "Search Notes…",
+                true,
+                Some("CmdOrCtrl+K"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "find_in_note",
+                "Find in Note…",
+                true,
+                Some("CmdOrCtrl+F"),
+            )?,
+        ],
+    )?;
+
+    let view_submenu = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            &MenuItem::with_id(app, "toggle_sidebar", "Toggle Sidebar", true, None::<&str>)?,
+            &MenuItem::with_id(app, "toggle_outline", "Toggle Outline", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(
+                app,
+                "toggle_view_mode",
+                "Toggle Edit / Source View",
+                true,
+                None::<&str>,
+            )?,
+            &MenuItem::with_id(app, "toggle_lock", "Lock / Unlock Note", true, None::<&str>)?,
+            &MenuItem::with_id(app, "toggle_zen", "Expanded Editor", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::fullscreen(app, None)?,
+        ],
+    )?;
+
+    // Omit `PredefinedMenuItem::close_window` here as well so AppKit never binds `Cmd+W` to native window close.
+    let window_submenu = Submenu::with_id_and_items(
+        app,
+        WINDOW_SUBMENU_ID,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::bring_all_to_front(app, None)?,
+        ],
+    )?;
+
+    Menu::with_items(
+        app,
+        &[
+            &app_submenu,
+            &file_submenu,
+            &edit_submenu,
+            &view_submenu,
+            &window_submenu,
+        ],
+    )
+}
+
+#[derive(Default)]
+struct QuitGuardState {
+    approved: AtomicBool,
+    in_flight: AtomicBool,
+}
 
 #[derive(Default, Clone)]
 pub struct ActiveVault(Arc<Mutex<Option<String>>>);
@@ -239,16 +401,37 @@ impl WorkspaceSession {
         new_path: &str,
     ) -> Result<String, String> {
         let active = self.active_vault.verify(vault)?;
-        if let Ok(old_target) = paths::resolve_vault_path(Path::new(&active), old_path) {
+        let was_dir = paths::resolve_vault_path(Path::new(&active), old_path)
+            .map(|p| p.is_dir())
+            .unwrap_or(false);
+        if was_dir {
+            if let Ok(old_target) = paths::resolve_vault_path(Path::new(&active), old_path) {
+                self.watcher.expect_self_write_dir_prefix(&old_target);
+            }
+        } else if let Ok(old_target) = paths::resolve_vault_path(Path::new(&active), old_path) {
             self.watcher.expect_self_write(&old_target, None);
         }
-        if let Ok(new_target) = paths::resolve_vault_path(Path::new(&active), new_path) {
-            self.watcher.expect_self_write(&new_target, None);
-        }
+
         let (renamed, old_abs, new_abs) = vault::rename_entry(&active, old_path, new_path)?;
         let old_norm = paths::normalize_rel_posix(old_path)?;
-        self.watcher.expect_self_write(&old_abs, None);
-        self.watcher.expect_self_write(&new_abs, None);
+        if was_dir {
+            self.watcher.expect_self_write_dir_prefix(&old_abs);
+            let mut nested = Vec::new();
+            collect_markdown_files_for_pre_delete(&new_abs, &renamed, &mut nested);
+            for (doc_rel, bytes) in nested {
+                if let Ok(child_abs) = paths::resolve_vault_path(Path::new(&active), &doc_rel) {
+                    self.watcher
+                        .expect_self_write(&child_abs, Some(paths::sha256_hex(&bytes)));
+                }
+            }
+            self.watcher.expect_self_write(&new_abs, None);
+        } else {
+            self.watcher.expect_self_write(&old_abs, None);
+            let hash = std::fs::read(&new_abs)
+                .ok()
+                .map(|bytes| paths::sha256_hex(&bytes));
+            self.watcher.expect_self_write(&new_abs, hash);
+        }
         self.search_index.rename_path(&old_norm, &renamed);
         if let Some(h_root) = self.resolved_history_root() {
             let _ = self
@@ -268,8 +451,14 @@ impl WorkspaceSession {
     {
         let active = self.active_vault.verify(vault)?;
         let norm = paths::normalize_rel_posix(path)?;
+        let mut was_dir = false;
         if let Ok(target) = paths::resolve_vault_path(Path::new(&active), &norm) {
-            self.watcher.expect_self_write(&target, None);
+            was_dir = target.is_dir();
+            if was_dir {
+                self.watcher.expect_self_write_dir_prefix(&target);
+            } else {
+                self.watcher.expect_self_write(&target, None);
+            }
             if let Some(h_root) = self.resolved_history_root() {
                 if target.is_file() && paths::is_markdown_file(&target) {
                     if let Ok(bytes) = std::fs::read(&target) {
@@ -277,7 +466,7 @@ impl WorkspaceSession {
                             .history
                             .record_before_delete(&h_root, &active, &norm, &bytes, None);
                     }
-                } else if target.is_dir() {
+                } else if was_dir {
                     let mut nested = Vec::new();
                     collect_markdown_files_for_pre_delete(&target, &norm, &mut nested);
                     for (doc_rel, bytes) in nested {
@@ -289,7 +478,11 @@ impl WorkspaceSession {
             }
         }
         let abs = vault::delete_entry_with(&active, &norm, remover)?;
-        self.watcher.expect_self_write(&abs, None);
+        if was_dir {
+            self.watcher.expect_self_write_dir_prefix(&abs);
+        } else {
+            self.watcher.expect_self_write(&abs, None);
+        }
         self.search_index.remove_path(&norm);
         Ok(())
     }
@@ -447,8 +640,29 @@ impl WorkspaceSession {
     ) -> Result<String, String> {
         let active = self.active_vault.verify(vault)?;
         let (markdown_rel, abs) = assets::save_asset(&active, doc_path, base64_data, ext)?;
+        if let Some(assets_dir) = abs.parent() {
+            self.watcher.expect_self_write(assets_dir, None);
+        }
         self.watcher.expect_self_write(&abs, None);
         Ok(markdown_rel)
+    }
+
+    pub fn paste_clipboard_assets(
+        &self,
+        vault: &str,
+        doc_path: &str,
+    ) -> Result<Vec<String>, String> {
+        let active = self.active_vault.verify(vault)?;
+        let saved = assets::paste_system_clipboard_images(&active, doc_path)?;
+        let mut markdown_paths = Vec::with_capacity(saved.len());
+        for (markdown_rel, abs) in saved {
+            if let Some(assets_dir) = abs.parent() {
+                self.watcher.expect_self_write(assets_dir, None);
+            }
+            self.watcher.expect_self_write(&abs, None);
+            markdown_paths.push(markdown_rel);
+        }
+        Ok(markdown_paths)
     }
 
     pub fn search_docs(&self, query: &str, limit: usize) -> Vec<index::SearchHit> {
@@ -845,6 +1059,18 @@ async fn asset_save(
 }
 
 #[tauri::command]
+async fn asset_paste_clipboard(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    doc_path: String,
+) -> Result<Vec<String>, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || session.paste_clipboard_assets(&vault, &doc_path))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
 async fn search_docs(
     session: tauri::State<'_, WorkspaceSession>,
     query: String,
@@ -928,6 +1154,18 @@ fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
         mode: resolve_update_mode(std::env::consts::OS, has_appimage_env).to_string(),
         release_url: RELEASES_LATEST_URL.to_string(),
     }
+}
+
+#[tauri::command]
+fn app_confirm_exit(app: tauri::AppHandle, quit_guard: tauri::State<'_, QuitGuardState>) {
+    quit_guard.approved.store(true, Ordering::SeqCst);
+    quit_guard.in_flight.store(false, Ordering::SeqCst);
+    app.exit(0);
+}
+
+#[tauri::command]
+fn app_cancel_exit(quit_guard: tauri::State<'_, QuitGuardState>) {
+    quit_guard.in_flight.store(false, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -1190,10 +1428,28 @@ pub fn run() {
     #[cfg(feature = "e2e-webdriver")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
 
-    builder
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(build_macos_menu)
+        .on_menu_event(|app_handle, event| {
+            let action_id = event.id().as_ref();
+            if action_id != "close_tab_or_window" {
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    if !window.is_visible().unwrap_or(true) {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            }
+            let _ = app_handle.emit(APP_MENU_ACTION_EVENT, action_id);
+        });
+
+    let app = builder
         .manage(WorkspaceSession::default())
         .manage(StartupPrefetch::default())
         .manage(BackupRunLock::default())
+        .manage(QuitGuardState::default())
         .setup(|app| {
             let handle = app.handle().clone();
             // Paint the native window with the persisted theme color and show it immediately
@@ -1243,9 +1499,12 @@ pub fn run() {
             entry_delete,
             entry_reveal,
             asset_save,
+            asset_paste_clipboard,
             search_docs,
             app_set_window_theme,
             app_update_capability,
+            app_confirm_exit,
+            app_cancel_exit,
             backup_get_settings,
             backup_set_settings,
             backup_default_excludes,
@@ -1261,6 +1520,47 @@ pub fn run() {
             history_storage_stats,
             history_clear_vault,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        #[cfg(not(target_os = "macos"))]
+        let _ = app_handle;
+
+        match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } => {
+                if !has_visible_windows {
+                    if let Some(window) = app_handle.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::ExitRequested { code, api, .. } => {
+                // Only intercept user-initiated macOS quits (Cmd+Q / Dock Quit / menu Quit, where `code` is `None`)
+                // so the frontend can flush pending saves, resolve external conflicts, and finalize backups first.
+                // Programmatic `app.exit(...)` or `app.restart()` calls carry `Some(code)` and pass straight through.
+                if code.is_none() {
+                    let quit_guard = app_handle.state::<QuitGuardState>();
+                    if !quit_guard.approved.load(Ordering::SeqCst) {
+                        api.prevent_exit();
+                        if !quit_guard.in_flight.swap(true, Ordering::SeqCst)
+                            && app_handle.emit(APP_QUIT_REQUESTED_EVENT, ()).is_err()
+                        {
+                            quit_guard.in_flight.store(false, Ordering::SeqCst);
+                            quit_guard.approved.store(true, Ordering::SeqCst);
+                            app_handle.exit(0);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
 }
