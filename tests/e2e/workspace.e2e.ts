@@ -2574,17 +2574,24 @@ describe("Inkstone native desktop E2E workflows", () => {
     );
   });
 
-  it("creates a new vault from Vault Manager with prefilled parent folder and removes the active vault while switching to the next vault", async () => {
+  it("creates a new vault from Vault Manager, switches vaults from both Vault Manager left list and VaultSwitcher, and removes the active vault cleanly", async () => {
     const vaultDir = getVaultDir();
     const expectedParentDir = path.dirname(vaultDir);
     const createdVaultPath = path.join(expectedParentDir, "managed-new-vault");
 
-    // 1. Open Vault Manager modal from VaultSwitcher.
+    // 1. Open Vault Manager modal from VaultSwitcher (portaled outside <aside>).
     const switcherBtn = await $("aside button[aria-expanded]");
     await switcherBtn.waitForDisplayed({ timeout: 10000 });
     await switcherBtn.click();
 
-    const manageItem = await $('aside [role="menu"]').$(
+    const switcherMenuPortaled = await browser.execute(() => {
+      const menu = document.querySelector('[role="menu"]');
+      const aside = document.querySelector("aside");
+      return Boolean(menu && aside && !aside.contains(menu));
+    });
+    expect(switcherMenuPortaled).toBe(true);
+
+    const manageItem = await $('[role="menu"]').$(
       '[role="menuitem"]*=Manage vaults',
     );
     await manageItem.waitForDisplayed({ timeout: 5000 });
@@ -2620,7 +2627,9 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     await browser.waitUntil(
       async () => {
-        const dialogOpen = await dialog.isExisting();
+        const dialogOpen = await $(
+          '[role="dialog"][aria-label="Manage vaults"]',
+        ).isExisting();
         const currentLabel = await switcherBtn.getText();
         return !dialogOpen && currentLabel.includes("managed-new-vault");
       },
@@ -2633,9 +2642,56 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(fs.existsSync(createdVaultPath)).toBe(true);
     expect(fs.readdirSync(createdVaultPath)).toEqual([]);
 
-    // 3. Reopen Vault Manager, verify `managed-new-vault` sits at the top of the left list, and remove it while it is the currently active vault.
+    // 3. Reopen Vault Manager and switch back to `sample-vault` by clicking its row in the left list.
     await switcherBtn.click();
-    const reopenedManageItem = await $('aside [role="menu"]').$(
+    const manageForSwitch = await $('[role="menu"]').$(
+      '[role="menuitem"]*=Manage vaults',
+    );
+    await manageForSwitch.waitForDisplayed({ timeout: 5000 });
+    await manageForSwitch.click();
+
+    const switchDialog = await $('[role="dialog"][aria-label="Manage vaults"]');
+    await switchDialog.waitForDisplayed({ timeout: 5000 });
+
+    const sampleRowBtn = await switchDialog.$("button*=sample-vault");
+    await sampleRowBtn.waitForDisplayed({ timeout: 5000 });
+    await sampleRowBtn.click();
+
+    await browser.waitUntil(
+      async () => {
+        const dialogOpen = await $(
+          '[role="dialog"][aria-label="Manage vaults"]',
+        ).isExisting();
+        const currentLabel = await switcherBtn.getText();
+        return !dialogOpen && currentLabel.includes("sample-vault");
+      },
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected clicking sample-vault row in Vault Manager left list to switch vaults and close modal",
+      },
+    );
+
+    // 4. Switch back to `managed-new-vault` directly via bottom-left VaultSwitcher dropdown menu.
+    await switcherBtn.click();
+    const managedMenuItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=managed-new-vault',
+    );
+    await managedMenuItem.waitForDisplayed({ timeout: 5000 });
+    await managedMenuItem.click();
+
+    await browser.waitUntil(
+      async () => (await switcherBtn.getText()).includes("managed-new-vault"),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected selecting managed-new-vault from VaultSwitcher to switch vaults immediately",
+      },
+    );
+
+    // 5. Reopen Vault Manager, verify `managed-new-vault` sits at the top of the left list, and remove it while it is the currently active vault.
+    await switcherBtn.click();
+    const reopenedManageItem = await $('[role="menu"]').$(
       '[role="menuitem"]*=Manage vaults',
     );
     await reopenedManageItem.waitForDisplayed({ timeout: 5000 });
@@ -2659,7 +2715,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     );
     await moreActiveBtn.click();
 
-    const removeMenuItem = await $('body > [role="menu"]').$(
+    const removeMenuItem = await $('[role="menu"]').$(
       '[role="menuitem"]*=Remove from list',
     );
     await removeMenuItem.waitForDisplayed({ timeout: 5000 });

@@ -52,13 +52,21 @@ export interface FsChangedEvent {
   structural: boolean;
 }
 
-export interface BootstrapPayload {
+export interface VaultSessionSnapshot {
   recentVaults: string[];
   vault: VaultInfo | null;
   tree: TreeNode[];
   openTabs: string[];
   activeDoc: DocPayload | null;
   rustElapsedMs: number;
+}
+
+export type BootstrapPayload = VaultSessionSnapshot;
+
+export interface RemoveRecentVaultResult {
+  sessionChanged: boolean;
+  recentVaults: string[];
+  snapshot: VaultSessionSnapshot | null;
 }
 
 export function normalizeDialogDirectoryPath(selected: unknown): string | null {
@@ -91,14 +99,14 @@ export function normalizeDialogDirectoryPath(selected: unknown): string | null {
 }
 
 export const vaultApi = {
-  bootstrap: () => invoke<BootstrapPayload>("vault_bootstrap"),
-  open: (path: string) => invoke<VaultInfo>("vault_open", { path }),
+  bootstrap: () => invoke<VaultSessionSnapshot>("vault_bootstrap"),
+  open: (path: string) => invoke<VaultSessionSnapshot>("vault_open", { path }),
   create: (parentDir: string, name: string) =>
-    invoke<VaultInfo>("vault_create", { parentDir, name }),
-  close: () => invoke<void>("vault_close"),
+    invoke<VaultSessionSnapshot>("vault_create", { parentDir, name }),
+  close: () => invoke<VaultSessionSnapshot>("vault_close"),
   recent: () => invoke<string[]>("vault_recent"),
   removeRecent: (path: string) =>
-    invoke<string[]>("vault_remove_recent", { path }),
+    invoke<RemoveRecentVaultResult>("vault_remove_recent", { path }),
   revealVault: (path: string) => invoke<void>("vault_reveal", { path }),
   getLastDoc: (vault: string) =>
     invoke<string | null>("vault_get_last_doc", { vault }),

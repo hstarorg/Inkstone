@@ -73,6 +73,31 @@ fn enforces_active_vault_boundary_and_cross_platform_path_security() {
     assert!(session
         .create_doc(path_b, "injected.md", Some("hijack"))
         .is_err());
+    assert!(session
+        .active_vault
+        .verify_active_or_previous(path_b)
+        .is_err());
+
+    // After switching to `vault_b`, normal vault operations reject `vault_a`, while
+    // `verify_active_or_previous` authorizes only `vault_b` and the just-left `vault_a`.
+    let vault_c = tempfile::tempdir().unwrap();
+    let path_c = vault_c.path().to_str().unwrap();
+    let info_b = session.open_vault(path_b).unwrap();
+    assert!(session.active_vault.verify(&info_a.path).is_err());
+    assert!(session.active_vault.verify(&info_b.path).is_ok());
+    assert_eq!(
+        session
+            .active_vault
+            .verify_active_or_previous(&info_a.path)
+            .unwrap(),
+        info_a.path
+    );
+    assert!(session
+        .active_vault
+        .verify_active_or_previous(path_c)
+        .is_err());
+
+    let info_a = session.open_vault(path_a).unwrap();
 
     // Path traversal, hidden dotfiles, Windows reserved names, trailing dots/spaces,
     // invalid filename characters, and non-Markdown reads/writes must all be rejected.

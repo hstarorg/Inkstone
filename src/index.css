@@ -330,6 +330,14 @@
   ::selection {
     background: var(--selection-bg);
   }
+  /* Native desktop menus and dialogs open/close instantaneously and must never stall
+     Base UI's `getAnimations()` unmount lifecycle when WKWebView is occluded. */
+  [data-slot="dialog-overlay"],
+  [data-slot="dialog-content"],
+  [data-slot="dropdown-menu-content"],
+  [data-slot="dropdown-menu-sub-content"] {
+    animation: none !important;
+  }
 }
 
 @media print {

@@ -5,11 +5,12 @@ import {
   type LineEnding,
 } from "@/lib/markdown";
 import type {
-  BootstrapPayload,
   DocPayload,
   FsChangedEvent,
+  RemoveRecentVaultResult,
   TreeNode,
   VaultInfo,
+  VaultSessionSnapshot,
   WriteResult,
 } from "@/lib/vault";
 
@@ -82,12 +83,12 @@ export interface WorkspaceState {
 }
 
 export interface VaultGateway {
-  bootstrap(): Promise<BootstrapPayload>;
-  open(path: string): Promise<VaultInfo>;
-  create?(parentDir: string, name: string): Promise<VaultInfo>;
-  close?(): Promise<void>;
+  bootstrap(): Promise<VaultSessionSnapshot>;
+  open(path: string): Promise<VaultSessionSnapshot>;
+  create?(parentDir: string, name: string): Promise<VaultSessionSnapshot>;
+  close?(): Promise<VaultSessionSnapshot>;
   recent(): Promise<string[]>;
-  removeRecent?(path: string): Promise<string[]>;
+  removeRecent?(path: string): Promise<RemoveRecentVaultResult>;
   revealVault?(path: string): Promise<void>;
   getLastDoc(vault: string): Promise<string | null>;
   setLastDoc(vault: string, path: string | null): Promise<void>;

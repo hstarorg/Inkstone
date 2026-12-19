@@ -16,13 +16,18 @@ import {
   type WindowLifecycleDeps,
 } from "@/hooks/use-platform-window";
 import { parseMarkdownDocument } from "@/lib/markdown";
-import { isSameVaultPath, parentDirectoryOfVaultPath } from "@/lib/tree-utils";
+import {
+  findFirstFile,
+  isSameVaultPath,
+  parentDirectoryOfVaultPath,
+  treeContainsFile,
+} from "@/lib/tree-utils";
 import {
   normalizeDialogDirectoryPath,
-  type BootstrapPayload,
   type DocPayload,
   type FsChangedEvent,
   type TreeNode,
+  type VaultSessionSnapshot,
   type WriteResult,
 } from "@/lib/vault";
 
@@ -114,52 +119,95 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
     };
   };
 
-  let bootstrapVaultPath: string | null = recentVaults[0] ?? null;
+  let activeVaultPath: string | null = recentVaults[0] ?? null;
 
-  const gateway: VaultGateway = {
-    bootstrap: async (): Promise<BootstrapPayload> => {
-      if (!bootstrapVaultPath) {
-        return {
-          recentVaults: [...recentVaults],
-          vault: null,
-          tree: [],
-          openTabs: [],
-          activeDoc: null,
-          rustElapsedMs: 4,
-        };
-      }
-      const tree = buildTree(bootstrapVaultPath);
-      const firstInVault = Array.from(
-        vaults.get(bootstrapVaultPath)?.keys() ?? [],
-      ).sort()[0];
-      const openTabs =
-        openTabsByVault.get(bootstrapVaultPath) ??
-        (firstInVault ? [firstInVault] : []);
-      const lastDoc =
-        lastDocByVault.get(bootstrapVaultPath) ?? openTabs[0] ?? null;
-      const activeDoc = lastDoc
-        ? readDocSync(bootstrapVaultPath, lastDoc)
-        : null;
+  const buildSnapshot = (vaultPath: string | null): VaultSessionSnapshot => {
+    if (!vaultPath) {
       return {
         recentVaults: [...recentVaults],
-        vault: {
-          path: bootstrapVaultPath,
-          name: bootstrapVaultPath.split("/").pop() ?? bootstrapVaultPath,
-        },
-        tree,
-        openTabs,
-        activeDoc,
+        vault: null,
+        tree: [],
+        openTabs: [],
+        activeDoc: null,
         rustElapsedMs: 4,
       };
-    },
-    open: async (path: string) => {
+    }
+    const tree = buildTree(vaultPath);
+    const savedTabs = openTabsByVault.get(vaultPath) ?? [];
+    const savedLast = lastDocByVault.get(vaultPath) ?? null;
+
+    const openTabs: string[] = [];
+    for (const tabPath of savedTabs) {
+      if (treeContainsFile(tree, tabPath) && !openTabs.includes(tabPath)) {
+        openTabs.push(tabPath);
+      }
+    }
+    if (
+      savedLast &&
+      treeContainsFile(tree, savedLast) &&
+      !openTabs.includes(savedLast)
+    ) {
+      openTabs.push(savedLast);
+    }
+
+    let activePath: string | null =
+      savedLast && openTabs.includes(savedLast)
+        ? savedLast
+        : (openTabs[0] ?? null);
+    if (!activePath) {
+      const first =
+        Array.from(vaults.get(vaultPath)?.keys() ?? [])
+          .filter((k) => !k.endsWith("/.keep") && /\.(md|markdown)$/i.test(k))
+          .sort()[0] ?? findFirstFile(tree);
+      if (first) {
+        openTabs.push(first);
+        activePath = first;
+      }
+    }
+
+    let activeDoc: DocPayload | null = null;
+    if (activePath) {
+      try {
+        activeDoc = readDocSync(vaultPath, activePath);
+      } catch {
+        const badIdx = openTabs.indexOf(activePath);
+        if (badIdx !== -1) openTabs.splice(badIdx, 1);
+      }
+    }
+
+    openTabsByVault.set(vaultPath, [...openTabs]);
+    lastDocByVault.set(vaultPath, activeDoc?.path ?? null);
+
+    return {
+      recentVaults: [...recentVaults],
+      vault: {
+        path: vaultPath,
+        name: vaultPath.split("/").pop() ?? vaultPath,
+      },
+      tree,
+      openTabs,
+      activeDoc,
+      rustElapsedMs: 4,
+    };
+  };
+
+  const gateway: VaultGateway = {
+    bootstrap: async (): Promise<VaultSessionSnapshot> =>
+      buildSnapshot(activeVaultPath),
+    open: async (path: string): Promise<VaultSessionSnapshot> => {
       if (!vaults.has(path)) throw new Error(`Missing vault ${path}`);
-      const existingIdx = recentVaults.indexOf(path);
+      const existingIdx = recentVaults.findIndex((p) =>
+        isSameVaultPath(p, path),
+      );
       if (existingIdx !== -1) recentVaults.splice(existingIdx, 1);
       recentVaults.unshift(path);
-      return { path, name: path.split("/").pop() ?? path };
+      activeVaultPath = path;
+      return buildSnapshot(path);
     },
-    create: async (parentDir: string, name: string) => {
+    create: async (
+      parentDir: string,
+      name: string,
+    ): Promise<VaultSessionSnapshot> => {
       const trimmed = name.trim();
       if (!trimmed || /[\\/:*?"<>|]/.test(trimmed) || trimmed.startsWith(".")) {
         throw new Error(`Invalid vault name: ${name}`);
@@ -170,17 +218,37 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
       }
       vaults.set(fullPath, new Map());
       recentVaults.unshift(fullPath);
-      return { path: fullPath, name: trimmed };
+      activeVaultPath = fullPath;
+      return buildSnapshot(fullPath);
     },
-    close: async () => {
-      bootstrapVaultPath = null;
+    close: async (): Promise<VaultSessionSnapshot> => {
+      activeVaultPath = null;
+      return buildSnapshot(null);
     },
     removeRecent: async (path: string) => {
-      const idx = recentVaults.indexOf(path);
-      if (idx !== -1) recentVaults.splice(idx, 1);
-      openTabsByVault.delete(path);
-      lastDocByVault.delete(path);
-      return [...recentVaults];
+      const wasActive = isSameVaultPath(activeVaultPath, path);
+      for (let i = recentVaults.length - 1; i >= 0; i -= 1) {
+        if (isSameVaultPath(recentVaults[i], path)) {
+          const removedKey = recentVaults[i];
+          recentVaults.splice(i, 1);
+          openTabsByVault.delete(removedKey);
+          lastDocByVault.delete(removedKey);
+        }
+      }
+      if (!wasActive) {
+        return {
+          sessionChanged: false,
+          recentVaults: [...recentVaults],
+          snapshot: null,
+        };
+      }
+      activeVaultPath = recentVaults[0] ?? null;
+      const snapshot = buildSnapshot(activeVaultPath);
+      return {
+        sessionChanged: true,
+        recentVaults: [...snapshot.recentVaults],
+        snapshot,
+      };
     },
     revealVault: async () => {},
     recent: async () => [...recentVaults],
@@ -272,7 +340,7 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
   return {
     gateway,
     setBootstrapVault: (v: string | null) => {
-      bootstrapVaultPath = v;
+      activeVaultPath = v;
     },
     setOpenTabsSeed: (
       vault: string,
@@ -1308,5 +1376,58 @@ describe("Platform window close and application quit lifecycle", () => {
     ws.dispose();
     layout.dispose();
     settings.dispose();
+  });
+
+  it("switches vaults atomically without blocking on slow background exit-backup archives", async () => {
+    const fake = createFakeVault({
+      "/vaults/large": {
+        "a.md": "# Large Vault Note\n",
+      },
+      "/vaults/fast": {
+        "b.md": "# Fast Target Note\n",
+      },
+    });
+
+    let releaseSlowBackup!: () => void;
+    const slowBackupPromise = new Promise<void>((resolve) => {
+      releaseSlowBackup = resolve;
+    });
+    const backupStartedFor: string[] = [];
+    let backupCompleted = false;
+
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      onBeforeSwitchVault: async (prevPath) => {
+        backupStartedFor.push(prevPath);
+        await slowBackupPromise;
+        backupCompleted = true;
+      },
+    });
+
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/large");
+
+    // Dirty edits are flushed before switching, while the slow ZIP archive runs asynchronously in the background.
+    ws.handleSourceChange(
+      "# Large Vault Note\n\nFlushed before instant switch.\n",
+    );
+    const switched = await ws.openVault("/vaults/fast");
+    expect(switched).toBe(true);
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/fast");
+    expect(ws.getState().activeTabPath).toBe("b.md");
+    expect(ws.getActiveDoc()?.rawMarkdown).toBe("# Fast Target Note\n");
+    expect(fake.readDiskRaw("/vaults/large", "a.md")).toBe(
+      "# Large Vault Note\n\nFlushed before instant switch.\n",
+    );
+    expect(backupStartedFor).toEqual(["/vaults/large"]);
+    expect(backupCompleted).toBe(false);
+
+    releaseSlowBackup();
+    await slowBackupPromise;
+    await Promise.resolve();
+    expect(backupCompleted).toBe(true);
+
+    ws.dispose();
   });
 });

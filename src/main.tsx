@@ -8,6 +8,13 @@ import { applyTypographyPreferences, loadPreferences } from "./lib/preferences";
 import { initTheme } from "./lib/theme";
 import "./index.css";
 
+// Native desktop menus, tooltips, and dialogs render instantaneously without CSS keyframe
+// animations; disabling Base UI's async animation-wait loop prevents unmounts from stalling
+// when macOS WKWebView pauses requestAnimationFrame in occluded or backgrounded windows.
+(
+  globalThis as { BASE_UI_ANIMATIONS_DISABLED?: boolean }
+).BASE_UI_ANIMATIONS_DISABLED = true;
+
 initTheme();
 applyTypographyPreferences(loadPreferences());
 

@@ -176,22 +176,37 @@ struct QuitGuardState {
     in_flight: AtomicBool,
 }
 
+#[derive(Default)]
+struct ActiveVaultInner {
+    current: Option<String>,
+    previous: Option<String>,
+}
+
 #[derive(Default, Clone)]
-pub struct ActiveVault(Arc<Mutex<Option<String>>>);
+pub struct ActiveVault(Arc<Mutex<ActiveVaultInner>>);
 
 impl ActiveVault {
     pub fn get(&self) -> Option<String> {
-        self.0.lock().ok().and_then(|guard| guard.clone())
+        self.0.lock().ok().and_then(|guard| guard.current.clone())
     }
 
     pub fn set(&self, canonical_path: Option<String>) {
         if let Ok(mut guard) = self.0.lock() {
-            *guard = canonical_path;
+            if guard.current != canonical_path {
+                if let Some(prev) = guard.current.take() {
+                    guard.previous = Some(prev);
+                }
+                guard.current = canonical_path;
+            }
         }
     }
 
     pub fn verify(&self, requested: &str) -> Result<String, String> {
-        verify_active_vault(self, requested)
+        verify_active_vault(self, requested, false)
+    }
+
+    pub fn verify_active_or_previous(&self, requested: &str) -> Result<String, String> {
+        verify_active_vault(self, requested, true)
     }
 }
 
@@ -714,23 +729,37 @@ impl WorkspaceSession {
     }
 }
 
-fn verify_active_vault(active: &ActiveVault, requested: &str) -> Result<String, String> {
+fn verify_active_vault(
+    active: &ActiveVault,
+    requested: &str,
+    allow_previous: bool,
+) -> Result<String, String> {
     let guard = active
         .0
         .lock()
         .map_err(|_| "active vault state lock poisoned".to_string())?;
-    let current = guard
-        .as_deref()
-        .ok_or_else(|| "no active vault is open".to_string())?;
     let canonical_req = paths::canonicalize_clean(Path::new(requested))
         .map_err(|err| format!("failed to resolve vault path: {err}"))?;
     let canonical_str = canonical_req
         .to_str()
         .ok_or_else(|| "vault path contains invalid UTF-8".to_string())?;
-    if canonical_str != current {
-        return Err("requested path does not match active vault".to_string());
+
+    if let Some(current) = guard.current.as_deref() {
+        if canonical_str == current {
+            return Ok(current.to_string());
+        }
     }
-    Ok(current.to_string())
+    if allow_previous {
+        if let Some(previous) = guard.previous.as_deref() {
+            if canonical_str == previous {
+                return Ok(previous.to_string());
+            }
+        }
+    }
+    if guard.current.is_none() && (!allow_previous || guard.previous.is_none()) {
+        return Err("no active vault is open".to_string());
+    }
+    Err("requested path does not match active vault".to_string())
 }
 
 fn allow_vault_assets(app: &tauri::AppHandle, vault_path: &str) {
@@ -741,7 +770,7 @@ fn allow_vault_assets(app: &tauri::AppHandle, vault_path: &str) {
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BootstrapPayload {
+pub struct VaultSessionSnapshot {
     pub recent_vaults: Vec<String>,
     pub vault: Option<vault::VaultInfo>,
     pub tree: Vec<vault::TreeNode>,
@@ -750,8 +779,18 @@ pub struct BootstrapPayload {
     pub rust_elapsed_ms: u64,
 }
 
+pub type BootstrapPayload = VaultSessionSnapshot;
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveRecentVaultResult {
+    pub session_changed: bool,
+    pub recent_vaults: Vec<String>,
+    pub snapshot: Option<VaultSessionSnapshot>,
+}
+
 #[derive(Default)]
-struct StartupPrefetch(Mutex<Option<tauri::async_runtime::JoinHandle<BootstrapPayload>>>);
+struct StartupPrefetch(Mutex<Option<tauri::async_runtime::JoinHandle<VaultSessionSnapshot>>>);
 
 #[derive(Default, Clone)]
 struct BackupRunLock(Arc<Mutex<()>>);
@@ -773,60 +812,51 @@ fn spawn_vault_watcher(
     });
 }
 
-fn compute_bootstrap(app: &tauri::AppHandle, session: &WorkspaceSession) -> BootstrapPayload {
-    let started = Instant::now();
-    let cfg = config::load(app);
-    let mut recent_vaults: Vec<String> = cfg
-        .recent_vaults
-        .into_iter()
-        .filter(|path| Path::new(path).is_dir())
-        .collect();
-
-    if cfg.active_vault_closed {
-        return BootstrapPayload {
-            recent_vaults,
-            vault: None,
-            tree: Vec::new(),
-            open_tabs: Vec::new(),
-            active_doc: None,
-            rust_elapsed_ms: started.elapsed().as_millis() as u64,
+fn load_existing_recent_vaults(app: &tauri::AppHandle) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in config::load(app).recent_vaults {
+        let Ok(canonical) = paths::canonicalize_clean(Path::new(&raw)) else {
+            continue;
         };
+        if !canonical.is_dir() {
+            continue;
+        }
+        let Some(canon_str) = canonical.to_str() else {
+            continue;
+        };
+        if !out.iter().any(|existing| existing == canon_str) {
+            out.push(canon_str.to_string());
+        }
     }
+    out
+}
 
-    let Some(first_vault) = recent_vaults.first().cloned() else {
-        return BootstrapPayload {
-            recent_vaults,
-            vault: None,
-            tree: Vec::new(),
-            open_tabs: Vec::new(),
-            active_doc: None,
-            rust_elapsed_ms: started.elapsed().as_millis() as u64,
-        };
-    };
-
-    let Ok((info, canonical, generation)) = session.open_vault_fast(&first_vault) else {
-        return BootstrapPayload {
-            recent_vaults,
-            vault: None,
-            tree: Vec::new(),
-            open_tabs: Vec::new(),
-            active_doc: None,
-            rust_elapsed_ms: started.elapsed().as_millis() as u64,
-        };
-    };
-
-    if recent_vaults.first() != Some(&info.path) {
-        config::record_recent_vault(app, &info.path);
-        recent_vaults = config::load(app)
-            .recent_vaults
-            .into_iter()
-            .filter(|path| Path::new(path).is_dir())
-            .collect();
+fn empty_vault_snapshot(recent_vaults: Vec<String>, started: Instant) -> VaultSessionSnapshot {
+    VaultSessionSnapshot {
+        recent_vaults,
+        vault: None,
+        tree: Vec::new(),
+        open_tabs: Vec::new(),
+        active_doc: None,
+        rust_elapsed_ms: started.elapsed().as_millis() as u64,
     }
+}
+
+fn finalize_activated_vault(
+    app: &tauri::AppHandle,
+    session: &WorkspaceSession,
+    info: vault::VaultInfo,
+    canonical: PathBuf,
+    generation: u64,
+    started: Instant,
+) -> VaultSessionSnapshot {
+    config::record_recent_vault(app, &info.path);
+    let recent_vaults = load_existing_recent_vaults(app);
 
     allow_vault_assets(app, &info.path);
     spawn_vault_watcher(app.clone(), session.clone(), canonical, generation);
 
+    let cfg = config::load(app);
     let tree = vault::list_tree(&info.path).unwrap_or_default();
     let saved_tabs = cfg.open_tabs.get(&info.path).cloned().unwrap_or_default();
     let last_doc = cfg.last_docs.get(&info.path).cloned();
@@ -866,7 +896,14 @@ fn compute_bootstrap(app: &tauri::AppHandle, session: &WorkspaceSession) -> Boot
         Some(payload)
     });
 
-    BootstrapPayload {
+    let resolved_active_path = active_doc.as_ref().map(|doc| doc.path.clone());
+    if resolved_active_path.is_none() && active_path.is_some() {
+        open_tabs.retain(|p| Some(p.as_str()) != active_path.as_deref());
+    }
+    config::set_open_tabs(app, &info.path, open_tabs.clone());
+    config::set_last_doc(app, &info.path, resolved_active_path);
+
+    VaultSessionSnapshot {
         recent_vaults,
         vault: Some(info),
         tree,
@@ -876,12 +913,30 @@ fn compute_bootstrap(app: &tauri::AppHandle, session: &WorkspaceSession) -> Boot
     }
 }
 
+fn compute_bootstrap(app: &tauri::AppHandle, session: &WorkspaceSession) -> VaultSessionSnapshot {
+    let started = Instant::now();
+    let cfg = config::load(app);
+    let recent_vaults = load_existing_recent_vaults(app);
+
+    if cfg.active_vault_closed {
+        return empty_vault_snapshot(recent_vaults, started);
+    }
+
+    for candidate in &recent_vaults {
+        if let Ok((info, canonical, generation)) = session.open_vault_fast(candidate) {
+            return finalize_activated_vault(app, session, info, canonical, generation, started);
+        }
+    }
+
+    empty_vault_snapshot(recent_vaults, started)
+}
+
 #[tauri::command]
 async fn vault_bootstrap(
     app: tauri::AppHandle,
     session: tauri::State<'_, WorkspaceSession>,
     prefetch: tauri::State<'_, StartupPrefetch>,
-) -> Result<BootstrapPayload, String> {
+) -> Result<VaultSessionSnapshot, String> {
     let handle = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
 
     if let Some(handle) = handle {
@@ -901,15 +956,15 @@ async fn vault_open(
     app: tauri::AppHandle,
     session: tauri::State<'_, WorkspaceSession>,
     path: String,
-) -> Result<vault::VaultInfo, String> {
+) -> Result<VaultSessionSnapshot, String> {
     let session = session.inner().clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        let started = Instant::now();
         let (info, canonical, generation) = session.open_vault_fast(&path)?;
-        config::record_recent_vault(&app, &info.path);
-        allow_vault_assets(&app, &info.path);
-        spawn_vault_watcher(app, session, canonical, generation);
-        Ok(info)
+        Ok(finalize_activated_vault(
+            &app, &session, info, canonical, generation, started,
+        ))
     })
     .await
     .map_err(|err| err.to_string())?
@@ -921,15 +976,15 @@ async fn vault_create(
     session: tauri::State<'_, WorkspaceSession>,
     parent_dir: String,
     name: String,
-) -> Result<vault::VaultInfo, String> {
+) -> Result<VaultSessionSnapshot, String> {
     let session = session.inner().clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        let started = Instant::now();
         let (info, canonical, generation) = session.create_vault_fast(&parent_dir, &name)?;
-        config::record_recent_vault(&app, &info.path);
-        allow_vault_assets(&app, &info.path);
-        spawn_vault_watcher(app, session, canonical, generation);
-        Ok(info)
+        Ok(finalize_activated_vault(
+            &app, &session, info, canonical, generation, started,
+        ))
     })
     .await
     .map_err(|err| err.to_string())?
@@ -939,21 +994,70 @@ async fn vault_create(
 async fn vault_close(
     app: tauri::AppHandle,
     session: tauri::State<'_, WorkspaceSession>,
-) -> Result<(), String> {
+) -> Result<VaultSessionSnapshot, String> {
     let session = session.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let started = Instant::now();
         session.close_vault();
         config::set_active_vault_closed(&app, true);
+        let recent_vaults = load_existing_recent_vaults(&app);
+        empty_vault_snapshot(recent_vaults, started)
     })
     .await
     .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
-async fn vault_remove_recent(app: tauri::AppHandle, path: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || config::remove_recent_vault(&app, &path))
-        .await
-        .map_err(|err| err.to_string())
+async fn vault_remove_recent(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, WorkspaceSession>,
+    path: String,
+) -> Result<RemoveRecentVaultResult, String> {
+    let session = session.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let started = Instant::now();
+        let target_canonical = paths::canonicalize_clean(Path::new(&path)).ok();
+        let was_active = session.active_vault.get().is_some_and(|cur| {
+            cur == path
+                || cur.trim_end_matches(['/', '\\']) == path.trim_end_matches(['/', '\\'])
+                || (target_canonical.is_some()
+                    && paths::canonicalize_clean(Path::new(&cur)).ok() == target_canonical)
+        });
+
+        let _ = config::remove_recent_vault(&app, &path);
+        let recent_vaults = load_existing_recent_vaults(&app);
+
+        if !was_active {
+            return RemoveRecentVaultResult {
+                session_changed: false,
+                recent_vaults,
+                snapshot: None,
+            };
+        }
+
+        for candidate in &recent_vaults {
+            if let Ok((info, canonical, generation)) = session.open_vault_fast(candidate) {
+                let snap =
+                    finalize_activated_vault(&app, &session, info, canonical, generation, started);
+                return RemoveRecentVaultResult {
+                    session_changed: true,
+                    recent_vaults: snap.recent_vaults.clone(),
+                    snapshot: Some(snap),
+                };
+            }
+        }
+
+        session.close_vault();
+        config::set_active_vault_closed(&app, true);
+        let snap = empty_vault_snapshot(recent_vaults.clone(), started);
+        RemoveRecentVaultResult {
+            session_changed: true,
+            recent_vaults,
+            snapshot: Some(snap),
+        }
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -991,15 +1095,9 @@ async fn vault_reveal(
 
 #[tauri::command]
 async fn vault_recent(app: tauri::AppHandle) -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        config::load(&app)
-            .recent_vaults
-            .into_iter()
-            .filter(|path| Path::new(path).is_dir())
-            .collect()
-    })
-    .await
-    .unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(move || load_existing_recent_vaults(&app))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -1343,12 +1441,9 @@ async fn backup_set_settings(
             if !custom_path.is_absolute() {
                 return Err("backup directory must be an absolute path".to_string());
             }
-            if let Ok(guard) = active_vault.0.lock() {
-                if let Some(current_vault) = guard.as_deref() {
-                    if let Ok(canonical_vault) = paths::canonicalize_clean(Path::new(current_vault))
-                    {
-                        backup::validate_backup_dir_outside_vault(&canonical_vault, custom_path)?;
-                    }
+            if let Some(current_vault) = active_vault.get() {
+                if let Ok(canonical_vault) = paths::canonicalize_clean(Path::new(&current_vault)) {
+                    backup::validate_backup_dir_outside_vault(&canonical_vault, custom_path)?;
                 }
             }
         }
@@ -1396,15 +1491,19 @@ async fn backup_run(
             .0
             .lock()
             .map_err(|_| "backup execution lock poisoned".to_string())?;
-        let active = active_vault.verify(&vault)?;
-        let default_root = config::default_backups_root(&app)?;
-        let settings = config::get_backup_settings(&app);
-        let prev = config::get_vault_backup_record(&app, &active);
         let mode = match trigger.as_deref() {
             Some("scheduled") => backup::BackupTrigger::Scheduled,
             Some("exit") => backup::BackupTrigger::ExitOrSwitch,
             _ => backup::BackupTrigger::Manual,
         };
+        let active = if mode == backup::BackupTrigger::ExitOrSwitch {
+            active_vault.verify_active_or_previous(&vault)?
+        } else {
+            active_vault.verify(&vault)?
+        };
+        let default_root = config::default_backups_root(&app)?;
+        let settings = config::get_backup_settings(&app);
+        let prev = config::get_vault_backup_record(&app, &active);
         let res = backup::execute_vault_backup(
             &active,
             &default_root,

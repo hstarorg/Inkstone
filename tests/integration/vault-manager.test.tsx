@@ -7,10 +7,7 @@ import { SettingsContext } from "@/features/settings/use-settings";
 import { VaultSwitcher } from "@/features/sidebar/vault-switcher";
 import { LayoutController } from "@/features/workspace/layout-controller";
 import { WorkspaceContext } from "@/features/workspace/use-workspace";
-import {
-  VaultManagerModal,
-  VaultManagerView,
-} from "@/features/workspace/vault-manager";
+import { VaultManagerView } from "@/features/workspace/vault-manager";
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import type { VaultGateway } from "@/features/workspace/workspace-types";
 import { i18n } from "@/i18n";
@@ -19,21 +16,23 @@ function createTestVaultGateway(
   recentVaults: string[],
   activePath: string | null,
 ): VaultGateway {
+  const makeSnapshot = (path: string | null) => ({
+    recentVaults,
+    vault: path
+      ? {
+          path,
+          name: path.split("/").pop() ?? path,
+        }
+      : null,
+    tree: [],
+    openTabs: [],
+    activeDoc: null,
+    rustElapsedMs: 1,
+  });
+
   return {
-    bootstrap: async () => ({
-      recentVaults,
-      vault: activePath
-        ? {
-            path: activePath,
-            name: activePath.split("/").pop() ?? activePath,
-          }
-        : null,
-      tree: [],
-      openTabs: [],
-      activeDoc: null,
-      rustElapsedMs: 1,
-    }),
-    open: async (path) => ({ path, name: path.split("/").pop() ?? path }),
+    bootstrap: async () => makeSnapshot(activePath),
+    open: async (path) => makeSnapshot(path),
     recent: async () => recentVaults,
     getLastDoc: async () => null,
     setLastDoc: async () => {},
@@ -120,15 +119,13 @@ describe("VaultManagerView and VaultSwitcher UI rendering", () => {
             value={{ controller: settings, installUpdate: () => {} }}
           >
             <WorkspaceContext.Provider value={{ workspace, layout }}>
-              <VaultManagerModal onClose={() => {}} />
+              <VaultManagerView mode="modal" onClose={() => {}} />
             </WorkspaceContext.Provider>
           </SettingsContext.Provider>
         </ActionTooltipProvider>
       </I18nextProvider>,
     );
 
-    expect(modalHtml).toContain('role="dialog"');
-    expect(modalHtml).toContain('aria-label="Manage vaults"');
     expect(modalHtml).toContain("/Users/jay/Documents/Personal");
     expect(modalHtml).toContain("/Users/jay/Work/Inkstone");
     expect(modalHtml).toContain('aria-label="More options for Personal"');

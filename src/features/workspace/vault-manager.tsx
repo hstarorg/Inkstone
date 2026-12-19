@@ -4,11 +4,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentType,
   type FormEvent,
-  type MouseEvent as ReactMouseEvent,
+  type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
@@ -20,6 +18,13 @@ import {
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   useSettingsController,
   useSettingsSelector,
@@ -28,7 +33,6 @@ import {
   useWorkspaceController,
   useWorkspaceSelector,
 } from "@/features/workspace/use-workspace";
-import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
 import {
   formatModShortcut,
   IS_MAC_OVERLAY,
@@ -58,61 +62,17 @@ function joinPreviewPath(parentDir: string, vaultName: string): string {
   return `${trimmedParent}${sep}${vaultName}`;
 }
 
-interface RowMenuPosition {
-  path: string;
-  top: number;
-  left: number;
-}
-
 const HEADER_ICON_BTN_CLASS =
   "size-7 shrink-0 text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]";
-
-function VaultRowMenuItem({
-  icon: Icon,
-  label,
-  onSelect,
-}: {
-  icon: ComponentType<{ className?: string }>;
-  label: string;
-  onSelect: () => void;
-}) {
-  const handledOnPointerRef = useRef(false);
-
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-        handledOnPointerRef.current = true;
-        onSelect();
-      }}
-      onClick={(event) => {
-        event.stopPropagation();
-        if (handledOnPointerRef.current) {
-          handledOnPointerRef.current = false;
-          return;
-        }
-        onSelect();
-      }}
-      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors select-none hover:bg-accent active:bg-accent/80"
-    >
-      <Icon className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" />
-      <span className="pointer-events-none min-w-0 flex-1 truncate">
-        {label}
-      </span>
-    </button>
-  );
-}
 
 export function VaultManagerView({
   mode,
   onClose,
+  escapeInterceptRef,
 }: {
   mode: "standalone" | "modal";
   onClose?: () => void;
+  escapeInterceptRef?: RefObject<(() => boolean) | null>;
 }) {
   const { t } = useTranslation();
   const settings = useSettingsController();
@@ -136,87 +96,39 @@ export function VaultManagerView({
   const [newVaultName, setNewVaultName] = useState("");
   const [parentDir, setParentDir] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [rowMenu, setRowMenu] = useState<RowMenuPosition | null>(null);
+  const [switchingPath, setSwitchingPath] = useState<string | null>(null);
+  const [openRowMenuPath, setOpenRowMenuPath] = useState<string | null>(null);
 
-  const menuRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!rowMenu) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) {
-        setRowMenu(null);
+    if (!escapeInterceptRef) return;
+    escapeInterceptRef.current = () => {
+      if (subview === "create") {
+        if (!creating) {
+          workspace.setError(null);
+          setSubview("actions");
+        }
+        return true;
       }
+      return false;
     };
-    const onResize = () => setRowMenu(null);
-    document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("resize", onResize);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("resize", onResize);
+      escapeInterceptRef.current = null;
     };
-  }, [rowMenu]);
+  }, [creating, escapeInterceptRef, subview, workspace]);
 
   useEffect(() => {
+    if (mode !== "standalone" || subview !== "create") return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (rowMenu) {
-        event.preventDefault();
-        event.stopPropagation();
-        setRowMenu(null);
-        return;
-      }
-      if (subview === "create") {
-        event.preventDefault();
-        event.stopPropagation();
-        workspace.setError(null);
-        setSubview("actions");
-        return;
-      }
-      if (mode === "modal" && onClose) {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
+      if (event.key !== "Escape" || creating) return;
+      event.preventDefault();
+      workspace.setError(null);
+      setSubview("actions");
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mode, onClose, rowMenu, subview, workspace]);
-
-  const openMenuAtCoords = useCallback((path: string, x: number, y: number) => {
-    const menuWidth = 216;
-    const menuHeight = 84;
-    const viewportWidth =
-      typeof window !== "undefined" ? window.innerWidth : 1024;
-    const viewportHeight =
-      typeof window !== "undefined" ? window.innerHeight : 768;
-    const clampedLeft = Math.max(8, Math.min(x, viewportWidth - menuWidth - 8));
-    const clampedTop =
-      y + menuHeight + 8 > viewportHeight ? Math.max(8, y - menuHeight) : y;
-    setRowMenu({ path, top: clampedTop, left: clampedLeft });
-  }, []);
-
-  const handleToggleRowButtonMenu = useCallback(
-    (path: string, event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation();
-      if (rowMenu?.path === path) {
-        setRowMenu(null);
-        return;
-      }
-      const rect = event.currentTarget.getBoundingClientRect();
-      openMenuAtCoords(path, rect.right - 180, rect.bottom + 4);
-    },
-    [openMenuAtCoords, rowMenu?.path],
-  );
-
-  const handleRowContextMenu = useCallback(
-    (path: string, event: ReactMouseEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
-      openMenuAtCoords(path, event.clientX, event.clientY);
-    },
-    [openMenuAtCoords],
-  );
+  }, [creating, mode, subview, workspace]);
 
   const displayedVaults = useMemo(
     () =>
@@ -229,21 +141,27 @@ export function VaultManagerView({
 
   const handleSelectVault = useCallback(
     async (path: string) => {
-      setRowMenu(null);
+      if (switchingPath !== null) return;
+      setOpenRowMenuPath(null);
       if (isSameVaultPath(currentVaultPath, path)) {
         onClose?.();
         return;
       }
-      const opened = await workspace.openVault(path);
-      if (opened) {
-        onClose?.();
+      setSwitchingPath(path);
+      try {
+        const opened = await workspace.openVault(path);
+        if (opened) {
+          onClose?.();
+        }
+      } finally {
+        setSwitchingPath(null);
       }
     },
-    [currentVaultPath, onClose, workspace],
+    [currentVaultPath, onClose, switchingPath, workspace],
   );
 
   const handleOpenExistingFolder = useCallback(async () => {
-    setRowMenu(null);
+    setOpenRowMenuPath(null);
     const opened = await workspace.pickAndOpenFolder();
     if (opened) {
       onClose?.();
@@ -251,7 +169,7 @@ export function VaultManagerView({
   }, [onClose, workspace]);
 
   const handleEnterCreate = useCallback(() => {
-    setRowMenu(null);
+    setOpenRowMenuPath(null);
     workspace.setError(null);
     setParentDir(
       (prev) =>
@@ -329,7 +247,7 @@ export function VaultManagerView({
 
   const handleRevealVault = useCallback(
     (path: string) => {
-      setRowMenu(null);
+      setOpenRowMenuPath(null);
       workspace.revealVaultInFileManager(path);
     },
     [workspace],
@@ -337,7 +255,7 @@ export function VaultManagerView({
 
   const handleRemoveFromList = useCallback(
     async (path: string) => {
-      setRowMenu(null);
+      setOpenRowMenuPath(null);
       const removed = await workspace.removeRecentVault(path);
       if (!removed) return;
       if (!workspace.getState().vaultInfo) {
@@ -355,11 +273,8 @@ export function VaultManagerView({
         "relative flex overflow-hidden",
         isStandalone
           ? "h-screen w-full bg-background text-foreground"
-          : "h-[min(520px,84vh)] w-full max-w-[760px] rounded-2xl border bg-popover text-popover-foreground shadow-2xl",
+          : "h-full w-full bg-popover text-popover-foreground",
       )}
-      role={isStandalone ? undefined : "dialog"}
-      aria-modal={isStandalone ? undefined : "true"}
-      aria-label={isStandalone ? undefined : t("vault.managerTitle")}
     >
       {isStandalone && IS_MAC_OVERLAY && (
         <div
@@ -389,31 +304,30 @@ export function VaultManagerView({
             {t("vault.emptyList")}
           </div>
         ) : (
-          <div
-            onScroll={() => {
-              if (rowMenu) setRowMenu(null);
-            }}
-            className="flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-3"
-          >
+          <div className="flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-3">
             {displayedVaults.map((path) => {
               const name = folderDisplayName(path);
               const isActive = isSameVaultPath(currentVaultPath, path);
-              const isMenuOpen = rowMenu?.path === path;
+              const isMenuOpen = openRowMenuPath === path;
               return (
                 <div
                   key={path}
-                  onContextMenu={(event) => handleRowContextMenu(path, event)}
-                  className={cn(
-                    "group flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-sidebar-accent/75",
-                    (isActive || isMenuOpen) && "bg-sidebar-accent/60",
-                  )}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setOpenRowMenuPath(path);
+                  }}
+                  className="group relative flex items-center"
                 >
                   <button
                     type="button"
+                    disabled={switchingPath !== null}
                     onClick={() => void handleSelectVault(path)}
-                    className="flex min-w-0 flex-1 flex-col rounded px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                    className={cn(
+                      "flex min-w-0 flex-1 flex-col rounded-lg py-2 pr-9 pl-3 text-left transition-colors outline-none hover:bg-sidebar-accent/75 active:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60",
+                      (isActive || isMenuOpen) && "bg-sidebar-accent/60",
+                    )}
                   >
-                    <span className="flex items-center gap-1.5">
+                    <span className="pointer-events-none flex items-center gap-1.5">
                       <span className="truncate text-sm font-medium text-foreground">
                         {name}
                       </span>
@@ -421,26 +335,50 @@ export function VaultManagerView({
                         <Check className="size-3.5 shrink-0 text-primary" />
                       )}
                     </span>
-                    <span
-                      title={path}
-                      className="truncate text-[11px] text-muted-foreground"
-                    >
+                    <span className="pointer-events-none truncate text-[11px] text-muted-foreground">
                       {path}
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    aria-label={t("vault.moreActions", { name })}
-                    aria-expanded={isMenuOpen}
-                    onClick={(event) => handleToggleRowButtonMenu(path, event)}
-                    className={cn(
-                      "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground",
-                      isMenuOpen && "bg-foreground/[0.08] text-foreground",
-                    )}
+                  <DropdownMenu
+                    open={isMenuOpen}
+                    onOpenChange={(nextOpen) => {
+                      setOpenRowMenuPath(nextOpen ? path : null);
+                    }}
                   >
-                    <MoreHorizontal className="size-4" />
-                  </button>
+                    <DropdownMenuTrigger
+                      aria-label={t("vault.moreActions", { name })}
+                      className={cn(
+                        "absolute right-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-foreground/[0.08] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+                        isMenuOpen && "bg-foreground/[0.08] text-foreground",
+                      )}
+                    >
+                      <MoreHorizontal className="size-4" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      sideOffset={4}
+                      data-tauri-drag-region="false"
+                      className="w-52 rounded-xl p-1.5 text-xs shadow-xl"
+                    >
+                      <DropdownMenuItem
+                        onClick={() => handleRevealVault(path)}
+                        className="cursor-pointer gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+                      >
+                        <FolderSearch className="size-3.5 text-muted-foreground" />
+                        <span className="truncate">{t(revealFolderKey())}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => void handleRemoveFromList(path)}
+                        className="cursor-pointer gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+                      >
+                        <X className="size-3.5 text-muted-foreground" />
+                        <span className="truncate">
+                          {t("vault.removeFromList")}
+                        </span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
               );
             })}
@@ -555,7 +493,7 @@ export function VaultManagerView({
                 <button
                   type="button"
                   onClick={handleExitCreate}
-                  className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 -ml-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="-ml-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
                   <ArrowLeft className="size-3.5" />
                   <span>{t("vault.backToActions")}</span>
@@ -663,44 +601,41 @@ export function VaultManagerView({
           )}
         </div>
       </div>
-
-      {rowMenu &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            data-tauri-drag-region="false"
-            style={{ top: rowMenu.top, left: rowMenu.left }}
-            className="print-hide fixed z-[80] w-52 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl select-none"
-          >
-            <VaultRowMenuItem
-              icon={FolderSearch}
-              label={t(revealFolderKey())}
-              onSelect={() => handleRevealVault(rowMenu.path)}
-            />
-            <VaultRowMenuItem
-              icon={X}
-              label={t("vault.removeFromList")}
-              onSelect={() => void handleRemoveFromList(rowMenu.path)}
-            />
-          </div>,
-          document.body,
-        )}
     </div>
   );
 }
 
 export function VaultManagerModal({ onClose }: { onClose: () => void }) {
-  const backdropDismiss = useBackdropDismiss(onClose);
+  const { t } = useTranslation();
+  const escapeInterceptRef = useRef<(() => boolean) | null>(null);
 
   return (
-    <div
-      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6"
-      onPointerDown={backdropDismiss.onPointerDown}
-      onClick={backdropDismiss.onClick}
+    <Dialog
+      open
+      onOpenChange={(nextOpen, eventDetails) => {
+        if (!nextOpen) {
+          if (
+            eventDetails.reason === "escape-key" &&
+            escapeInterceptRef.current?.()
+          ) {
+            eventDetails.cancel();
+            return;
+          }
+          onClose();
+        }
+      }}
     >
-      <VaultManagerView mode="modal" onClose={onClose} />
-    </div>
+      <DialogContent
+        showCloseButton={false}
+        aria-label={t("vault.managerTitle")}
+        className="print-hide flex h-[min(520px,84vh)] w-full max-w-[760px] gap-0 overflow-hidden rounded-2xl border p-0 shadow-2xl sm:max-w-[760px]"
+      >
+        <VaultManagerView
+          mode="modal"
+          onClose={onClose}
+          escapeInterceptRef={escapeInterceptRef}
+        />
+      </DialogContent>
+    </Dialog>
   );
 }
