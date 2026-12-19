@@ -10,6 +10,33 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ---
 
+## [0.1.1] - 2026-12-19
+
+聚焦原生桌面生命周期、多标签编辑会话连续性与高频写作动线的体验精修版本（`v0.1.1`）。
+Desktop lifecycle, multi-tab editing continuity, and high-frequency writing workflow polish release (`v0.1.1`).
+
+### 新增 · Added
+
+- **macOS 原生生命周期与系统菜单栏**：macOS 点击红叉或无标签按 `Cmd+W` 时隐藏窗口驻留 Dock 并秒级唤醒，真正退出（`Cmd+Q` / Dock 退出）统一接入未保存刷新、外部冲突拦截与自动备份收尾；新增原生应用菜单栏（File / Edit / View / Window），接管 `Cmd+W` 优先关闭当前标签页并支持中英界面语言实时重绘。
+  **Native macOS window lifecycle & system menu bar**: Closing the window or pressing `Cmd+W` with zero open tabs hides to the Dock with instant reopen, while `Cmd+Q` / Dock Quit runs the full dirty-flush, conflict guard, and backup finalization pipeline; added a localized native macOS menu bar (`File` / `Edit` / `View` / `Window`) routing `Cmd+W` to close the active tab first.
+- **标签页独立编辑会话与跨视图滚动同步**：同一挂载实例内切换标签页完整保留每篇文档独立的撤销/重做栈（`Cmd/Ctrl+Z`）、光标选区与像素级滚动位置，在「编辑 ↔ 源码」切换时按比例同步阅读进度，并在跨挂载恢复时按当前实例 Schema 安全重建。
+  **Per-tab editor session cache & cross-view scroll sync**: Preserved independent undo/redo history (`Cmd/Ctrl+Z`), cursor selection, and exact scroll position across tab switches, synchronized proportional reading progress across `Edit ↔ Source` toggles, and safely rebuilt `EditorState` against the live schema across remounts.
+- **全文检索命中定位与零结果一键建笔记**：从 `Cmd/Ctrl+K` 打开正文检索结果自动滚动并高亮首个匹配词；当搜索无匹配结果时支持回车一键创建对应笔记（支持 `folder/note` 自动补齐父目录）。
+  **Search match reveal & zero-result quick note creation**: Opening a content hit from `Cmd/Ctrl+K` automatically scrolls to and highlights the matched term, and zero-match queries offer instant `Enter`-to-create note support (including nested `folder/note` paths).
+- **代码块缩进与两段式全选、GFM 表格列对齐及源码图片粘贴**：代码块内支持 `Tab` / `Shift+Tab` 单行与多行缩进/反缩进（不逃逸焦点）及两段式 `Cmd/Ctrl+A`（首次仅选中代码块内容，再次按全选全文）；表格浮动工具栏新增左 / 中 / 右列对齐控制（标准 `:---` / `:---:` / `---:`）；源码视图原生支持粘贴或拖入图片落盘至 `assets/` 并插入相对路径语法。
+  **Code block Tab/Mod+A ergonomics, GFM table column alignment & Source image paste/drop**: Added single/multi-line `Tab` / `Shift+Tab` indent/outdent and two-stage `Cmd/Ctrl+A` inside code blocks, GFM table column alignment controls (`:---`, `:---:`, `---:`) in the bubble toolbar, and direct image paste/drop into `assets/` in Source mode.
+- **标签页右键管理与拖拽排序、目录树排序及面包屑重命名**：标签栏支持横向拖拽重排、双击内联重命名及右键菜单（关闭其他、关闭右侧、重命名、复制相对路径、在 Finder/资源管理器显示）；侧栏新增按名称 / 最近修改时间排序切换、拖拽悬停 `500ms` 自动展开目录、`Cmd/Ctrl+N` 跟随当前活动文档所在目录新建笔记，以及正文顶部面包屑单击文件名内联重命名；版本历史支持手动快照自定义备注与 `↑` / `↓` 键盘快速对比。
+  **Tab context menu & drag reorder, file tree sort toggle & breadcrumb rename**: Added tab drag reordering, double-click tab rename, and right-click tab actions (`Close Others`, `Close to the Right`, `Rename`, `Copy Relative Path`, `Reveal`); added sidebar A–Z / Modified time sorting, `500ms` drag-hover folder auto-expand, context-aware `Cmd/Ctrl+N`, inline filename rename from top breadcrumbs, and manual snapshot labels with `↑` / `↓` keyboard navigation in Version History.
+- **相对链接悬停提示、GitHub 风格标题锚点与缺失笔记引导**：按住 `Cmd/Ctrl` 悬停链接展示手型光标与快捷提示，完整对齐 GitHub GFM 标题锚点（含中英文混排与重复标题 `-1` 计数），点击不存在的本地 `.md` 相对链接时提供一键创建入口。
+  **Link hover affordance, GFM heading slugs & missing-note banner**: Added `Cmd/Ctrl` hover pointer affordance, full GitHub-compatible heading anchor slug resolution (including CJK and duplicate `-1` suffixes), and a non-intrusive banner to create missing relative `.md` targets in one click.
+
+### 修复 · Fixed
+
+- **弹窗遮罩防误关、跨挂载 Schema 隔离与目录重命名同步**：修复模态框内按下拖拽选字滑出边界或顶栏按下穿透导致的弹窗瞬时自关闭；隔离跨卸载重挂载时的 ProseMirror/CodeMirror 编辑器实例状态，修复面包屑与 Frontmatter 兄弟节点重复 React `key` 残留旧 DOM，以及应用内目录重命名/移入回收站时的延迟文件监听竞态。
+  **Modal backdrop guard, cross-mount editor state isolation & folder-rename race fixes**: Prevented modal self-dismissal on text-selection drag-out and pointerdown bleed-through, isolated cached editor snapshots across unmount/remount boundaries, fixed duplicate sibling React keys on breadcrumbs/frontmatter, and eliminated delayed FSEvents watcher races during in-app folder renames and Trash moves.
+
+---
+
 ## [0.1.0] - 2026-12-18
 
 首个正式里程碑版本（`v0.1.0`），完整交付零侵入本地 Markdown 知识库核心体验、零依赖本地版本历史与词级 Diff 时光机、标准 `.zip` 整库备份以及三平台桌面自动更新闭环。
@@ -136,7 +163,8 @@ First official milestone release (`v0.1.0`), delivering the complete zero-intrus
 - **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
   **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
 
-[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/hstarorg/Inkstone/releases/tag/v0.1.1
 [0.1.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.1.0
 [0.0.5]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.5
 [0.0.4]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.4
