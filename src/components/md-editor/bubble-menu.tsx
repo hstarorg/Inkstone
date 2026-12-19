@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTextSelection } from "@tiptap/core";
 import type { Editor } from "@tiptap/react";
@@ -18,18 +18,20 @@ import {
   Link as LinkIcon,
   List,
   ListOrdered,
+  ListTodo,
   RemoveFormatting,
   Strikethrough,
   TextQuote,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
+import { IS_MAC } from "@/lib/platform";
+import { cn } from "@/lib/utils";
 import {
   getActiveTableColumnAlign,
   setTableColumnAlignCommand,
   type TableColumnAlign,
 } from "./markdown-table";
-import { cn } from "@/lib/utils";
 
 type BubbleActionKey =
   | "h1"
@@ -37,6 +39,7 @@ type BubbleActionKey =
   | "h3"
   | "bulletList"
   | "orderedList"
+  | "taskList"
   | "blockquote"
   | "bold"
   | "italic"
@@ -45,9 +48,20 @@ type BubbleActionKey =
 
 type TableActionKey = "addRow" | "delRow" | "addCol" | "delCol";
 
+function formatBubbleShortcut(
+  key: string,
+  opts?: { shift?: boolean; alt?: boolean },
+): string {
+  if (IS_MAC) {
+    return `${opts?.alt ? "⌥" : ""}${opts?.shift ? "⇧" : ""}⌘${key}`;
+  }
+  return `Ctrl+${opts?.alt ? "Alt+" : ""}${opts?.shift ? "Shift+" : ""}${key}`;
+}
+
 interface EditorAction {
   key: BubbleActionKey;
   icon: LucideIcon;
+  shortcut?: string;
   isActive: (editor: Editor) => boolean;
   toggle: (editor: Editor) => void;
 }
@@ -56,6 +70,7 @@ const BLOCK_ACTIONS: EditorAction[] = [
   {
     key: "h1",
     icon: Heading1,
+    shortcut: formatBubbleShortcut("1", { alt: true }),
     isActive: (editor) => editor.isActive("heading", { level: 1 }),
     toggle: (editor) =>
       editor.chain().focus().toggleHeading({ level: 1 }).run(),
@@ -63,6 +78,7 @@ const BLOCK_ACTIONS: EditorAction[] = [
   {
     key: "h2",
     icon: Heading2,
+    shortcut: formatBubbleShortcut("2", { alt: true }),
     isActive: (editor) => editor.isActive("heading", { level: 2 }),
     toggle: (editor) =>
       editor.chain().focus().toggleHeading({ level: 2 }).run(),
@@ -70,6 +86,7 @@ const BLOCK_ACTIONS: EditorAction[] = [
   {
     key: "h3",
     icon: Heading3,
+    shortcut: formatBubbleShortcut("3", { alt: true }),
     isActive: (editor) => editor.isActive("heading", { level: 3 }),
     toggle: (editor) =>
       editor.chain().focus().toggleHeading({ level: 3 }).run(),
@@ -77,18 +94,28 @@ const BLOCK_ACTIONS: EditorAction[] = [
   {
     key: "bulletList",
     icon: List,
+    shortcut: formatBubbleShortcut("8", { shift: true }),
     isActive: (editor) => editor.isActive("bulletList"),
     toggle: (editor) => editor.chain().focus().toggleBulletList().run(),
   },
   {
     key: "orderedList",
     icon: ListOrdered,
+    shortcut: formatBubbleShortcut("7", { shift: true }),
     isActive: (editor) => editor.isActive("orderedList"),
     toggle: (editor) => editor.chain().focus().toggleOrderedList().run(),
   },
   {
+    key: "taskList",
+    icon: ListTodo,
+    shortcut: formatBubbleShortcut("9", { shift: true }),
+    isActive: (editor) => editor.isActive("taskList"),
+    toggle: (editor) => editor.chain().focus().toggleTaskList().run(),
+  },
+  {
     key: "blockquote",
     icon: TextQuote,
+    shortcut: formatBubbleShortcut("B", { shift: true }),
     isActive: (editor) => editor.isActive("blockquote"),
     toggle: (editor) => editor.chain().focus().toggleBlockquote().run(),
   },
@@ -98,24 +125,28 @@ const MARK_ACTIONS: EditorAction[] = [
   {
     key: "bold",
     icon: Bold,
+    shortcut: formatBubbleShortcut("B"),
     isActive: (editor) => editor.isActive("bold"),
     toggle: (editor) => editor.chain().focus().toggleBold().run(),
   },
   {
     key: "italic",
     icon: Italic,
+    shortcut: formatBubbleShortcut("I"),
     isActive: (editor) => editor.isActive("italic"),
     toggle: (editor) => editor.chain().focus().toggleItalic().run(),
   },
   {
     key: "strike",
     icon: Strikethrough,
+    shortcut: formatBubbleShortcut("X", { shift: true }),
     isActive: (editor) => editor.isActive("strike"),
     toggle: (editor) => editor.chain().focus().toggleStrike().run(),
   },
   {
     key: "code",
     icon: Code,
+    shortcut: formatBubbleShortcut("E"),
     isActive: (editor) => editor.isActive("code"),
     toggle: (editor) => editor.chain().focus().toggleCode().run(),
   },
@@ -132,11 +163,13 @@ function ActionButton({
   active: boolean;
   editor: Editor;
 }) {
+  const title = action.shortcut ? `${label} (${action.shortcut})` : label;
   return (
     <button
       type="button"
       aria-label={label}
       aria-pressed={active}
+      title={title}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => action.toggle(editor)}
       className={cn(
@@ -181,6 +214,8 @@ const TABLE_ACTIONS: {
   },
 ];
 
+const EDIT_LINK_SHORTCUT = formatBubbleShortcut("K", { shift: true });
+
 export function MdEditorBubbleMenu({
   editor,
   scrollTarget,
@@ -192,6 +227,7 @@ export function MdEditorBubbleMenu({
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState("");
   const linkOpenRef = useRef(false);
+  const linkInputRef = useRef<HTMLInputElement>(null);
 
   const floatingOptions = useMemo(
     () => ({
@@ -211,9 +247,15 @@ export function MdEditorBubbleMenu({
 
   useEffect(() => {
     linkOpenRef.current = linkOpen;
+    if (linkOpen) {
+      requestAnimationFrame(() => {
+        linkInputRef.current?.focus();
+        linkInputRef.current?.select();
+      });
+    }
   }, [linkOpen]);
 
-  // Reset link editor if selection collapses or moves outside while open.
+  // Reset link editor if selection moves outside when opened on an empty non-link cursor.
   useEffect(() => {
     if (!linkOpen) return;
     const handleSelectionUpdate = () => {
@@ -226,6 +268,62 @@ export function MdEditorBubbleMenu({
       editor.off("selectionUpdate", handleSelectionUpdate);
     };
   }, [editor, linkOpen]);
+
+  const openLinkInput = useCallback(() => {
+    if (!editor.isEditable || editor.isActive("codeBlock")) return;
+    if (editor.state.selection.empty && editor.isActive("link")) {
+      editor.chain().focus().extendMarkRange("link").run();
+    }
+    setUrl(editor.getAttributes("link").href ?? "");
+    linkOpenRef.current = true;
+    setLinkOpen(true);
+    // Dispatch a meta-only transaction so TipTap's BubbleMenu re-evaluates `shouldShow` immediately.
+    editor.view.dispatch(
+      editor.state.tr
+        .setMeta("inkstone:open-link-editor", true)
+        .setMeta("addToHistory", false),
+    );
+  }, [editor]);
+
+  // Allow `Mod+Shift+K` inside the editor to open the link editor popup directly.
+  useEffect(() => {
+    const dom = editor.view.dom;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.isComposing ||
+        !editor.isEditable ||
+        editor.isActive("codeBlock")
+      ) {
+        return;
+      }
+      const mod = IS_MAC
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
+      if (
+        mod &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "k"
+      ) {
+        if (!editor.state.selection.empty || editor.isActive("link")) {
+          event.preventDefault();
+          event.stopPropagation();
+          openLinkInput();
+        }
+      }
+    };
+    const onCustomOpen = () => {
+      if (!editor.state.selection.empty || editor.isActive("link")) {
+        openLinkInput();
+      }
+    };
+    dom.addEventListener("keydown", onKeyDown);
+    window.addEventListener("inkstone:open-link-editor", onCustomOpen);
+    return () => {
+      dom.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("inkstone:open-link-editor", onCustomOpen);
+    };
+  }, [editor, openLinkInput]);
 
   const state = useEditorState({
     editor,
@@ -241,12 +339,8 @@ export function MdEditorBubbleMenu({
     }),
   });
 
-  const openLinkInput = () => {
-    setUrl(editor.getAttributes("link").href ?? "");
-    setLinkOpen(true);
-  };
-
   const closeLinkInput = () => {
+    linkOpenRef.current = false;
     setLinkOpen(false);
     editor.chain().focus().run();
   };
@@ -259,11 +353,13 @@ export function MdEditorBubbleMenu({
     } else {
       chain.unsetLink().run();
     }
+    linkOpenRef.current = false;
     setLinkOpen(false);
   };
 
   const removeLink = () => {
     editor.chain().focus().extendMarkRange("link").unsetLink().run();
+    linkOpenRef.current = false;
     setLinkOpen(false);
   };
 
@@ -279,6 +375,7 @@ export function MdEditorBubbleMenu({
             type="button"
             aria-label={label}
             aria-pressed={active}
+            title={label}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
               setTableColumnAlignCommand(editor.state, item.align, (tr) =>
@@ -303,6 +400,7 @@ export function MdEditorBubbleMenu({
             key={action.key}
             type="button"
             aria-label={label}
+            title={label}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => action.run(editor)}
             className="rounded-md px-1.5 py-1 text-xs hover:bg-accent hover:text-accent-foreground"
@@ -314,6 +412,7 @@ export function MdEditorBubbleMenu({
       <button
         type="button"
         aria-label={t("editor.bubbleMenu.deleteTable")}
+        title={t("editor.bubbleMenu.deleteTable")}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => editor.chain().focus().deleteTable().run()}
         className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
@@ -322,6 +421,9 @@ export function MdEditorBubbleMenu({
       </button>
     </>
   );
+
+  const editLinkLabel = t("editor.bubbleMenu.editLink");
+  const clearFormattingLabel = t("editor.bubbleMenu.clearFormatting");
 
   return (
     <BubbleMenu
@@ -350,11 +452,13 @@ export function MdEditorBubbleMenu({
           className="flex items-center gap-0.5"
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+              linkOpenRef.current = false;
               setLinkOpen(false);
             }
           }}
         >
           <input
+            ref={linkInputRef}
             autoFocus
             value={url}
             onChange={(event) => setUrl(event.target.value)}
@@ -374,6 +478,7 @@ export function MdEditorBubbleMenu({
           <button
             type="button"
             aria-label={t("editor.bubbleMenu.applyLink")}
+            title={t("editor.bubbleMenu.applyLink")}
             onMouseDown={(event) => event.preventDefault()}
             onClick={applyLink}
             className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
@@ -383,6 +488,7 @@ export function MdEditorBubbleMenu({
           <button
             type="button"
             aria-label={t("editor.bubbleMenu.removeLink")}
+            title={t("editor.bubbleMenu.removeLink")}
             onMouseDown={(event) => event.preventDefault()}
             onClick={removeLink}
             className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
@@ -414,8 +520,9 @@ export function MdEditorBubbleMenu({
           <div className="mx-0.5 h-5 w-px bg-border" />
           <button
             type="button"
-            aria-label={t("editor.bubbleMenu.editLink")}
+            aria-label={editLinkLabel}
             aria-pressed={state.link}
+            title={`${editLinkLabel} (${EDIT_LINK_SHORTCUT})`}
             onMouseDown={(event) => event.preventDefault()}
             onClick={openLinkInput}
             className={cn(
@@ -427,7 +534,8 @@ export function MdEditorBubbleMenu({
           </button>
           <button
             type="button"
-            aria-label={t("editor.bubbleMenu.clearFormatting")}
+            aria-label={clearFormattingLabel}
+            title={clearFormattingLabel}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => editor.chain().focus().unsetAllMarks().run()}
             className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"

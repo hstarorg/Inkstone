@@ -1812,5 +1812,89 @@ describe("Inkstone native desktop E2E workflows", () => {
     );
 
     await searchPanel.$('button[aria-label="Close search"]').click();
+
+    // 7. Verify smart selection pair-wrapping, Paste-URL-on-selection auto-linking, and BubbleMenu Task List + shortcut tooltips.
+    fs.writeFileSync(
+      renamedPath,
+      "# Smart Typing\n\nOpen Inkstone Website\n",
+      "utf8",
+    );
+    await $("h1*=Smart Typing").waitForDisplayed({ timeout: 10000 });
+
+    await browser.execute(() => {
+      const pm = document.querySelector<
+        HTMLElement & {
+          editor?: {
+            state: {
+              doc: {
+                descendants: (
+                  fn: (
+                    node: { isText?: boolean; text?: string },
+                    pos: number,
+                  ) => boolean | void,
+                ) => void;
+              };
+            };
+            commands: {
+              setTextSelection: (range: {
+                from: number;
+                to: number;
+              }) => boolean;
+            };
+          };
+        }
+      >(".ProseMirror");
+      if (!pm?.editor) throw new Error("ProseMirror editor missing");
+      pm.focus();
+      let wordFrom = -1;
+      pm.editor.state.doc.descendants((node, pos) => {
+        if (wordFrom < 0 && node.isText && node.text?.includes("Inkstone")) {
+          wordFrom = pos + node.text.indexOf("Inkstone");
+          return false;
+        }
+      });
+      if (wordFrom < 0) throw new Error("Inkstone word not found");
+      pm.editor.commands.setTextSelection({
+        from: wordFrom,
+        to: wordFrom + "Inkstone".length,
+      });
+    });
+
+    // BubbleMenu shows Task list action and shortcut hint on Edit link.
+    const bubbleTaskBtn = await $('button[aria-label="Task list"]');
+    await bubbleTaskBtn.waitForDisplayed();
+    const editLinkTitle = await $(
+      'button[aria-label="Edit link"]',
+    ).getAttribute("title");
+    expect(editLinkTitle).toContain("K");
+
+    // Pressing `(` while "Inkstone" is selected wraps it as "(Inkstone)" keeping "Inkstone" selected,
+    // and pasting a standalone URL turns the selected "Inkstone" into `[Inkstone](https://inkstone.app)`!
+    await browser.keys("(");
+    await browser.execute(() => {
+      const pm = document.querySelector<HTMLElement>(".ProseMirror");
+      if (!pm) throw new Error("ProseMirror missing");
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "https://inkstone.app");
+      pm.dispatchEvent(
+        new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        }),
+      );
+    });
+
+    await browser.waitUntil(
+      () =>
+        fs
+          .readFileSync(renamedPath, "utf8")
+          .includes("([Inkstone](https://inkstone.app))"),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected '(' pair-wrap + URL paste to produce '([Inkstone](https://inkstone.app))' on disk",
+      },
+    );
   });
 });

@@ -329,6 +329,7 @@
       "h3": "Heading 3",
       "bulletList": "Bullet list",
       "orderedList": "Ordered list",
+      "taskList": "Task list",
       "blockquote": "Blockquote",
       "bold": "Bold",
       "italic": "Italic",

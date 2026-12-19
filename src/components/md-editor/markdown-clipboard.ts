@@ -1,8 +1,9 @@
-import { Extension, type JSONContent } from "@tiptap/core";
+import { Extension, isTextSelection, type JSONContent } from "@tiptap/core";
 import type { Slice } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { parseMarkdownBody, serializeMarkdownBody } from "@/lib/markdown";
+import { parseStandalonePasteUrl } from "./smart-input";
 
 const MARKDOWN_PATTERNS = [
   /^#{1,6}[ \t]/m,
@@ -228,10 +229,32 @@ export const MarkdownClipboard = Extension.create({
             if (!editor.isEditable) return false;
             const clipboard = event.clipboardData;
             if (!clipboard) return false;
-            if (clipboard.getData("text/html")) return false;
             if (editor.isActive("codeBlock")) return false;
 
             const text = clipboard.getData("text/plain");
+            const standaloneUrl = text ? parseStandalonePasteUrl(text) : null;
+            if (standaloneUrl) {
+              const { selection, doc } = editor.state;
+              if (isTextSelection(selection) && !selection.empty) {
+                const selectedText = doc.textBetween(
+                  selection.from,
+                  selection.to,
+                  "\n",
+                  "\uFFFC",
+                );
+                if (
+                  selectedText.trim().length > 0 &&
+                  !selectedText.includes("\n") &&
+                  !selectedText.includes("\uFFFC")
+                ) {
+                  event.preventDefault();
+                  editor.chain().focus().setLink({ href: standaloneUrl }).run();
+                  return true;
+                }
+              }
+            }
+
+            if (clipboard.getData("text/html")) return false;
             if (!text || !looksLikeMarkdown(text)) return false;
 
             try {

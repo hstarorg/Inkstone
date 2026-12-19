@@ -64,6 +64,7 @@ import { RawBlock, RawInline } from "./raw-markdown";
 import { extractSingleLineSelectionSearchSeed, Search } from "./search";
 import { SearchPanel } from "./search-panel";
 import { SlashCommand } from "./slash-menu";
+import { SmartInputPairs } from "./smart-input";
 import "./md-editor.css";
 
 let nextMdEditorInstanceId = 1;
@@ -310,6 +311,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         RawInline,
         SlashCommand.configure({ enabled: enableSlashMenu }),
         NodeRange,
+        SmartInputPairs,
         MarkdownClipboard,
       ],
       content: defaultValue,

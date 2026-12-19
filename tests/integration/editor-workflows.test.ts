@@ -45,16 +45,25 @@ import {
   extractSingleLineSelectionSearchSeed,
 } from "@/components/md-editor/search";
 import {
+  parseStandalonePasteUrl,
+  PUNCTUATION_WRAP_PAIRS,
+  wrapProseMirrorSelectionWithPair,
+} from "@/components/md-editor/smart-input";
+import {
   buildSourceCodeDecorations,
   formatSourceImageMarkdown,
 } from "@/components/source-code-decorations";
 import {
+  buildSourceSelectionWrapSpec,
+  buildSourceUrlPasteLinkSpec,
   extractCodeMirrorSingleLineSelectionSeed,
   extractSourceHeadingLocations,
+  insertSourceLinkCommand,
   resolveActiveSourceHeadingIndex,
   toggleSourceBoldCommand,
   toggleSourceInlineCodeCommand,
   toggleSourceItalicCommand,
+  toggleSourceStrikeCommand,
 } from "@/components/source-editor-commands";
 import {
   computeScrollRatio,
@@ -1250,5 +1259,140 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     });
     expect(cm.doc.toString()).toBe("Run ``");
     expect(cm.selection.main.head).toBe(5);
+  });
+
+  it("wraps selections with paired ASCII/CJK punctuation in ProseMirror & CodeMirror and turns standalone pasted URLs into Markdown links", () => {
+    // 1. Standalone URL validator accepts http/https/mailto and rejects prose, multi-token strings, or relative paths.
+    expect(
+      parseStandalonePasteUrl("  https://github.com/hstarorg/Inkstone  "),
+    ).toBe("https://github.com/hstarorg/Inkstone");
+    expect(parseStandalonePasteUrl("mailto:team@example.com")).toBe(
+      "mailto:team@example.com",
+    );
+    expect(
+      parseStandalonePasteUrl("https://a.com and https://b.com"),
+    ).toBeNull();
+    expect(parseStandalonePasteUrl("./relative/note.md")).toBeNull();
+
+    // 2. ProseMirror single-textblock pair wrapping preserves inner selection and marks, and refuses cross-block selections.
+    const parsed = parseMarkdownDocument(
+      "Read **Inkstone** docs.\n\nNext line.\n",
+    );
+    let pmState = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+    });
+
+    // Select "**Inkstone**" (positions 6..14 inside first paragraph).
+    let targetFrom = -1;
+    pmState.doc.descendants((node, pos) => {
+      if (targetFrom < 0 && node.isText && node.text === "Inkstone") {
+        targetFrom = pos;
+        return false;
+      }
+    });
+    expect(targetFrom).toBeGreaterThan(0);
+    pmState = pmState.apply(
+      pmState.tr.setSelection(
+        TextSelection.create(pmState.doc, targetFrom, targetFrom + 8),
+      ),
+    );
+
+    // Wrap with `(` -> `(**Inkstone**)` and keep `Inkstone` selected so nested wrapping (`《`) chains seamlessly!
+    expect(
+      wrapProseMirrorSelectionWithPair(
+        pmState,
+        PUNCTUATION_WRAP_PAIRS["("],
+        (tr) => {
+          pmState = pmState.apply(tr);
+        },
+      ),
+    ).toBe(true);
+    expect(
+      pmState.doc.textBetween(
+        pmState.selection.from,
+        pmState.selection.to,
+        "\n",
+      ),
+    ).toBe("Inkstone");
+
+    expect(
+      wrapProseMirrorSelectionWithPair(
+        pmState,
+        PUNCTUATION_WRAP_PAIRS["《"],
+        (tr) => {
+          pmState = pmState.apply(tr);
+        },
+      ),
+    ).toBe(true);
+
+    const serializedWrapped = serializeMarkdownDocument({
+      doc: pmState.doc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(serializedWrapped).toContain("(《**Inkstone**》)");
+
+    // Cross-paragraph selection must not be wrapped by inline punctuation.
+    const crossState = pmState.apply(
+      pmState.tr.setSelection(
+        TextSelection.create(pmState.doc, 2, pmState.doc.content.size - 2),
+      ),
+    );
+    expect(
+      wrapProseMirrorSelectionWithPair(crossState, PUNCTUATION_WRAP_PAIRS["("]),
+    ).toBe(false);
+
+    // 3. CodeMirror Source mode pair wrapping, URL-paste-to-link, strike toggle, and Mod+Shift+K link skeleton.
+    let cm = CmEditorState.create({
+      doc: "Visit Inkstone today",
+      selection: CmEditorSelection.range(6, 14), // "Inkstone"
+    });
+    const wrapSpec = buildSourceSelectionWrapSpec(cm, "「");
+    expect(wrapSpec).not.toBeNull();
+    cm = cm.update(wrapSpec!).state;
+    expect(cm.doc.toString()).toBe("Visit 「Inkstone」 today");
+    expect(cm.sliceDoc(cm.selection.main.from, cm.selection.main.to)).toBe(
+      "Inkstone",
+    );
+
+    const pasteLinkSpec = buildSourceUrlPasteLinkSpec(
+      cm,
+      "https://inkstone.app",
+    );
+    expect(pasteLinkSpec).not.toBeNull();
+    cm = cm.update(pasteLinkSpec!).state;
+    expect(cm.doc.toString()).toBe(
+      "Visit 「[Inkstone](https://inkstone.app)」 today",
+    );
+
+    // Pasting a URL when another URL is selected replaces normally (returns null spec so default paste runs).
+    const urlSelectedCm = CmEditorState.create({
+      doc: "https://old.example.com",
+      selection: CmEditorSelection.range(0, 23),
+    });
+    expect(
+      buildSourceUrlPasteLinkSpec(urlSelectedCm, "https://new.example.com"),
+    ).toBeNull();
+
+    // Mod+Shift+X toggles ~~strike~~ and Mod+Shift+K wraps selection in `[text]()` placing cursor inside `()`.
+    let strikeCm = CmEditorState.create({
+      doc: "done item",
+      selection: CmEditorSelection.range(0, 4),
+    });
+    toggleSourceStrikeCommand({
+      state: strikeCm,
+      dispatch: (tr) => {
+        strikeCm = tr.state;
+      },
+    });
+    expect(strikeCm.doc.toString()).toBe("~~done~~ item");
+    insertSourceLinkCommand({
+      state: strikeCm,
+      dispatch: (tr) => {
+        strikeCm = tr.state;
+      },
+    });
+    expect(strikeCm.doc.toString()).toBe("~~[done]()~~ item");
   });
 });
