@@ -106,9 +106,6 @@ export function CodeBlockView({
   const [query, setQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState(PLAIN_OPTION_KEY);
   const [pinnedMode, setPinnedMode] = useState<MermaidPinnedMode>(null);
-  const [editorFocused, setEditorFocused] = useState(() =>
-    editor.isDestroyed ? false : editor.view.hasFocus(),
-  );
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -150,17 +147,23 @@ export function CodeBlockView({
     };
   }, [asyncMermaid, cachedMermaid, isMermaid, targetRenderKey, trimmedCode]);
 
-  useEffect(() => {
-    if (editor.isDestroyed) return;
-    const onFocus = () => setEditorFocused(true);
-    const onBlur = () => setEditorFocused(false);
-    editor.on("focus", onFocus);
-    editor.on("blur", onBlur);
-    return () => {
-      editor.off("focus", onFocus);
-      editor.off("blur", onBlur);
-    };
-  }, [editor]);
+  const subscribeEditorFocus = useCallback(
+    (onStoreChange: () => void) => {
+      if (editor.isDestroyed) return () => {};
+      editor.on("focus", onStoreChange);
+      editor.on("blur", onStoreChange);
+      return () => {
+        editor.off("focus", onStoreChange);
+        editor.off("blur", onStoreChange);
+      };
+    },
+    [editor],
+  );
+  const editorFocused = useSyncExternalStore(
+    isMermaid ? subscribeEditorFocus : NOOP_SUBSCRIBE,
+    () => (isMermaid && !editor.isDestroyed ? editor.view.hasFocus() : false),
+    () => false,
+  );
 
   const selectionSnapshot = useEditorState({
     editor,

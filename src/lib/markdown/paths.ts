@@ -123,6 +123,44 @@ export function computeReadingStats(markdown: string): ReadingStats {
   return { words, characters, readingMinutes };
 }
 
+function decodeUriSegment(segment: string): string | null {
+  try {
+    const decoded = decodeURIComponent(segment);
+    return decoded.includes("/") || decoded.includes("\\") ? null : decoded;
+  } catch {
+    return segment;
+  }
+}
+
+function decodeAndResolveVaultSegments(
+  baseSegments: readonly string[],
+  rawRelPath: string,
+): string | null {
+  const resolvedSegments = [...baseSegments];
+  for (const rawPart of rawRelPath.replace(/\\/g, "/").split("/")) {
+    if (!rawPart) continue;
+    const part = decodeUriSegment(rawPart);
+    if (part === null) return null;
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (resolvedSegments.length === 0) {
+        return null;
+      }
+      resolvedSegments.pop();
+    } else {
+      resolvedSegments.push(part);
+    }
+  }
+  return resolvedSegments.length > 0 ? resolvedSegments.join("/") : null;
+}
+
+export function joinVaultDiskPath(vaultPath: string, relPosix: string): string {
+  const cleanVault = vaultPath.replace(/[\\/]+$/, "");
+  const sep = cleanVault.includes("\\") ? "\\" : "/";
+  const segments = relPosix.replace(/\\/g, "/").split("/").filter(Boolean);
+  return [cleanVault, ...segments].join(sep);
+}
+
 export function resolveVaultRelativeImagePath(
   docRelPath: string,
   imageSrc: string,
@@ -140,32 +178,12 @@ export function resolveVaultRelativeImagePath(
   const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0];
   if (!withoutQueryOrHash) return null;
 
-  let decoded: string;
-  try {
-    decoded = decodeURI(withoutQueryOrHash);
-  } catch {
-    decoded = withoutQueryOrHash;
-  }
-
-  const docSegments = docRelPath.replace(/\\/g, "/").split("/").filter(Boolean);
-  docSegments.pop();
-
-  const resolvedSegments = [...docSegments];
-  for (const part of decoded.replace(/\\/g, "/").split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      if (resolvedSegments.length === 0) {
-        // Refuse paths escaping the vault root.
-        return null;
-      }
-      resolvedSegments.pop();
-    } else {
-      resolvedSegments.push(part);
-    }
-  }
-
-  if (resolvedSegments.length === 0) return null;
-  return resolvedSegments.join("/");
+  const baseSegments = docRelPath
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter(Boolean)
+    .slice(0, -1);
+  return decodeAndResolveVaultSegments(baseSegments, withoutQueryOrHash);
 }
 
 export function resolveVaultImagePath(
@@ -174,11 +192,7 @@ export function resolveVaultImagePath(
   imageSrc: string,
 ): string | null {
   const relPosix = resolveVaultRelativeImagePath(docRelPath, imageSrc);
-  if (!relPosix) return null;
-
-  const cleanVault = vaultPath.replace(/[\\/]+$/, "");
-  const sep = cleanVault.includes("\\") ? "\\" : "/";
-  return [cleanVault, ...relPosix.split("/")].join(sep);
+  return relPosix ? joinVaultDiskPath(vaultPath, relPosix) : null;
 }
 
 export interface ResolvedMarkdownLink {
@@ -204,36 +218,16 @@ export function resolveVaultMarkdownLink(
   const anchor = hashIdx === -1 ? null : trimmed.slice(hashIdx + 1) || null;
   if (!rawPath) return null;
 
-  let decoded: string;
-  try {
-    decoded = decodeURI(rawPath);
-  } catch {
-    decoded = rawPath;
-  }
-
-  if (!/\.(md|markdown)$/i.test(decoded)) {
-    return null;
-  }
-
-  const isRootRelative = decoded.startsWith("/");
+  const isRootRelative = rawPath.startsWith("/");
   const baseSegments = isRootRelative
     ? []
     : docRelPath.replace(/\\/g, "/").split("/").filter(Boolean).slice(0, -1);
-
-  const resolvedSegments = [...baseSegments];
-  for (const part of decoded.replace(/\\/g, "/").split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      if (resolvedSegments.length === 0) return null;
-      resolvedSegments.pop();
-    } else {
-      resolvedSegments.push(part);
-    }
+  const resolved = decodeAndResolveVaultSegments(baseSegments, rawPath);
+  if (!resolved || !/\.(md|markdown)$/i.test(resolved)) {
+    return null;
   }
-
-  if (resolvedSegments.length === 0) return null;
   return {
-    path: resolvedSegments.join("/"),
+    path: resolved,
     anchor,
   };
 }

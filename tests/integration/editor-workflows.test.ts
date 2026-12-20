@@ -102,9 +102,11 @@ import {
 } from "@/lib/clipboard-images";
 import {
   extractOutline,
+  joinVaultDiskPath,
   parseMarkdownBody,
   parseMarkdownDocument,
   resolveVaultImagePath,
+  resolveVaultMarkdownLink,
   resolveVaultRelativeImagePath,
   serializeMarkdownDocument,
 } from "@/lib/markdown";
@@ -1490,6 +1492,19 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       ),
     ).toBeNull();
 
+    // Quoted `>`/`<` in attributes (Excel MSO formats) and typographic named entities (`&rarr;`, `&rsquo;`) parse cleanly.
+    const quotedAttrTable = parseHtmlTableToInlineTable(
+      '<table><tr><th>Rule</th></tr><tr><td style="mso-number-format:\'[<0]Red\'"><a href="https://example.com" title="a > b">A &rarr; B&rsquo;s</a></td></tr></table>',
+    );
+    expect(quotedAttrTable).not.toBeNull();
+    const quotedAttrMd = serializeMarkdownDocument({
+      doc: { type: "doc", content: [quotedAttrTable!] },
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(quotedAttrMd).toContain('[A → B’s](https://example.com "a > b")');
+    expect(quotedAttrMd).not.toContain("mso-number-format");
+
     // 2. Excel / Numbers TSV paste (with quoted multiline cell, inline Markdown, uneven row lengths).
     const tsvPayload = [
       "Module\tLatency\tCommand",
@@ -1586,6 +1601,25 @@ describe("GFM table column alignment command & Source mode image Markdown insert
         "./diagram%20v2.webp?raw=1",
       ),
     ).toBe("/Users/demo/Vault/projects/specs/diagram v2.webp");
+    expect(
+      resolveVaultImagePath(
+        "/Users/demo/Vault",
+        "notes/a.md",
+        "../assets/C%2B%2B%402x.png",
+      ),
+    ).toBe("/Users/demo/Vault/assets/C++@2x.png");
+    expect(
+      resolveVaultMarkdownLink("notes/a.md", "./C%2B%2B%231.md#overview"),
+    ).toEqual({
+      path: "notes/C++#1.md",
+      anchor: "overview",
+    });
+    expect(
+      resolveVaultImagePath("/Users/demo/Vault", "a.md", "..%2Fsecret.png"),
+    ).toBeNull();
+    expect(joinVaultDiskPath("/Users/demo/Vault", "assets/Shot #2?.png")).toBe(
+      "/Users/demo/Vault/assets/Shot #2?.png",
+    );
     expect(
       resolveVaultRelativeImagePath(
         "README.md",

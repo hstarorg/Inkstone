@@ -125,6 +125,7 @@ export {
   slugifyHeading,
   slugifyHeadingBase,
   computeReadingStats,
+  joinVaultDiskPath,
   resolveVaultImagePath,
   resolveVaultRelativeImagePath,
   resolveVaultMarkdownLink,

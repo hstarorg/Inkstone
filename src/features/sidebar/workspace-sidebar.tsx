@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
@@ -12,7 +12,7 @@ import {
   Settings,
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
-import { ImageLightboxDialog } from "@/components/image-lightbox-dialog";
+import { LazyOverlayBoundary } from "@/components/error-boundary";
 import { Button } from "@/components/ui/button";
 import { UpdateBanner } from "@/features/settings/update-banner";
 import {
@@ -31,9 +31,15 @@ import {
   useWorkspaceSelector,
 } from "@/features/workspace/use-workspace";
 import { formatModShortcut } from "@/lib/platform";
-import { resolveVaultImagePath } from "@/lib/markdown";
+import { joinVaultDiskPath } from "@/lib/markdown";
 import { resolveParentDirectory, sortTreeNodes } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
+
+const ImageLightboxDialog = lazy(() =>
+  import("@/components/image-lightbox-dialog").then((mod) => ({
+    default: mod.ImageLightboxDialog,
+  })),
+);
 
 const SIDEBAR_ICON_BTN_CLASS =
   "size-7 shrink-0 text-sidebar-foreground/75 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80";
@@ -99,9 +105,8 @@ export function WorkspaceSidebar({
 
   const handlePreviewImage = useCallback(
     (relPath: string) => {
-      if (!vaultInfo) return;
-      const absPath = resolveVaultImagePath(vaultInfo.path, "", relPath);
-      if (!absPath) return;
+      if (!vaultInfo || !relPath) return;
+      const absPath = joinVaultDiskPath(vaultInfo.path, relPath);
       setPreviewImage({
         src: convertFileSrc(absPath),
         label: relPath,
@@ -356,14 +361,21 @@ export function WorkspaceSidebar({
         )}
       />
 
-      <ImageLightboxDialog
-        open={previewImage !== null}
-        src={previewImage?.src ?? ""}
-        alt={previewImage?.label ?? ""}
-        caption={previewImage?.label}
-        monoCaption
-        onClose={() => setPreviewImage(null)}
-      />
+      {previewImage !== null && (
+        <LazyOverlayBoundary
+          resetKey={previewImage.src}
+          onClose={() => setPreviewImage(null)}
+        >
+          <ImageLightboxDialog
+            open
+            src={previewImage.src}
+            alt={previewImage.label}
+            caption={previewImage.label}
+            monoCaption
+            onClose={() => setPreviewImage(null)}
+          />
+        </LazyOverlayBoundary>
+      )}
     </aside>
   );
 }
