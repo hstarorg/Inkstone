@@ -1,12 +1,6 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useRef,
-  type ReactNode,
-} from "react";
+import { lazy, useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useConfirmDialog } from "@/components/confirm-dialog";
+import { LazyOverlayBoundary } from "@/components/error-boundary";
 import type { SettingsController } from "@/features/settings/settings-controller";
 import { SettingsContext } from "@/features/settings/use-settings";
 import { useStore } from "@/hooks/use-store";
@@ -90,7 +84,10 @@ export function SettingsProvider({
     <SettingsContext.Provider value={{ controller, installUpdate }}>
       {children}
       {modalSlice.settingsOpen && (
-        <Suspense fallback={null}>
+        <LazyOverlayBoundary
+          resetKey={modalSlice.settingsSection}
+          onClose={() => controller.setSettingsOpen(false)}
+        >
           <SettingsModal
             activeSection={modalSlice.settingsSection}
             preferences={modalSlice.preferences}
@@ -119,7 +116,7 @@ export function SettingsProvider({
             onClearVaultHistory={clearVaultHistory}
             onClose={() => controller.setSettingsOpen(false)}
           />
-        </Suspense>
+        </LazyOverlayBoundary>
       )}
     </SettingsContext.Provider>
   );

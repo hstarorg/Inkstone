@@ -8,6 +8,11 @@ import {
 } from "@/components/action-tooltip";
 import { ConfirmDialogController } from "@/components/confirm-dialog";
 import {
+  ErrorBoundary,
+  LazyOverlayBoundary,
+  OverlayErrorFallback,
+} from "@/components/error-boundary";
+import {
   CompactInput,
   CompactInputGroup,
   CompactInputGroupInput,
@@ -229,5 +234,54 @@ describe("Application UI adapter seam & variant override hygiene", () => {
     expect(controlsHtml).not.toContain("dark:bg-input/30");
     expect(controlsHtml).not.toContain("data-vertical:self-stretch");
     expect(controlsHtml).toContain("flex shrink-0 items-center w-36");
+  });
+
+  it("isolates every non-root React.lazy surface inside a local ErrorBoundary or LazyOverlayBoundary", () => {
+    const files = collectBusinessSourceFiles(SRC_ROOT);
+    const unprotectedLazyHosts: string[] = [];
+
+    for (const file of files) {
+      const rel = path.relative(SRC_ROOT, file).replace(/\\/g, "/");
+      if (rel === "App.tsx" || rel === "components/error-boundary.tsx") {
+        continue;
+      }
+      const content = fs.readFileSync(file, "utf8");
+      if (/\blazy\s*\(/.test(content)) {
+        const hasLocalBoundary =
+          /\bLazyOverlayBoundary\b|\bErrorBoundary\b/.test(content);
+        if (!hasLocalBoundary) {
+          unprotectedLazyHosts.push(rel);
+        }
+      }
+    }
+
+    expect(unprotectedLazyHosts).toEqual([]);
+
+    const derived = ErrorBoundary.getDerivedStateFromError(
+      new Error("lazy chunk failed"),
+    );
+    expect(derived.error?.message).toBe("lazy chunk failed");
+
+    const healthyHtml = renderToStaticMarkup(
+      <LazyOverlayBoundary onClose={() => {}}>
+        <div data-testid="healthy-lazy-modal">Ready</div>
+      </LazyOverlayBoundary>,
+    );
+    expect(healthyHtml).toContain("healthy-lazy-modal");
+
+    const fallbackHtml = renderToStaticMarkup(
+      <OverlayErrorFallback
+        title="Something went wrong"
+        description="Failed to render modal"
+        closeLabel="Close"
+        tryAgainLabel="Try again"
+        onRetry={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(fallbackHtml).toContain('data-testid="overlay-error-fallback"');
+    expect(fallbackHtml).toContain('role="alertdialog"');
+    expect(fallbackHtml).toContain("Close");
+    expect(fallbackHtml).toContain("Try again");
   });
 });

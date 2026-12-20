@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useMemo, useRef } from "react";
+import { lazy, useCallback, useMemo, useRef } from "react";
+import { LazyOverlayBoundary } from "@/components/error-boundary";
 import type { MdEditorHandle } from "@/components/md-editor";
 import { StatusToast } from "@/components/status-toast";
 import {
@@ -100,7 +101,7 @@ export function WorkspacePage({
   return (
     <div className="relative flex h-screen overflow-hidden bg-background text-foreground">
       {searchOpen && (
-        <Suspense fallback={null}>
+        <LazyOverlayBoundary onClose={() => layout.setSearchOpen(false)}>
           <SearchPalette
             initialHits={recentSearchHits}
             onOpen={(path, options) =>
@@ -119,11 +120,14 @@ export function WorkspacePage({
             }}
             onClose={() => layout.setSearchOpen(false)}
           />
-        </Suspense>
+        </LazyOverlayBoundary>
       )}
 
       {historyOpen && vaultPath && (
-        <Suspense fallback={null}>
+        <LazyOverlayBoundary
+          resetKey={`${vaultPath}:${activeDocPath ?? ""}`}
+          onClose={layout.closeHistory}
+        >
           <HistoryModal
             vaultPath={vaultPath}
             docPath={activeDocPath}
@@ -136,11 +140,14 @@ export function WorkspacePage({
             onToast={onToast}
             onClose={layout.closeHistory}
           />
-        </Suspense>
+        </LazyOverlayBoundary>
       )}
 
       {pendingDelete && (
-        <Suspense fallback={null}>
+        <LazyOverlayBoundary
+          resetKey={pendingDelete.path}
+          onClose={workspace.cancelDeleteEntry}
+        >
           <DeleteConfirmDialog
             key={pendingDelete.path}
             target={pendingDelete}
@@ -148,13 +155,13 @@ export function WorkspacePage({
             onConfirm={() => void workspace.confirmDeleteEntry()}
             onCancel={workspace.cancelDeleteEntry}
           />
-        </Suspense>
+        </LazyOverlayBoundary>
       )}
 
       {vaultManagerOpen && (
-        <Suspense fallback={null}>
+        <LazyOverlayBoundary onClose={layout.closeVaultManager}>
           <VaultManagerModal onClose={layout.closeVaultManager} />
-        </Suspense>
+        </LazyOverlayBoundary>
       )}
 
       <StatusToast message={toastMessage} />

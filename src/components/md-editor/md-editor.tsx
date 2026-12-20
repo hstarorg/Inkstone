@@ -1,7 +1,6 @@
 import {
   forwardRef,
   lazy,
-  Suspense,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -14,6 +13,7 @@ import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import type { EditorState } from "@tiptap/pm/state";
 import { EditorContent, useEditor, type JSONContent } from "@tiptap/react";
 import { GripVertical } from "lucide-react";
+import { LazyOverlayBoundary } from "@/components/error-boundary";
 import type { EditorSessionCache } from "@/features/editor-pane/editor-session-cache";
 import { i18n } from "@/i18n";
 import { formatModShortcut } from "@/lib/platform";
@@ -536,7 +536,13 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           </DragHandle>
         )}
         {editor && searchOpen && searchPanelState && (
-          <Suspense fallback={null}>
+          <LazyOverlayBoundary
+            resetKey={`${searchPanelState.docKey}:${searchPanelState.seedSeq}`}
+            onClose={() => {
+              setSearchPanelState(null);
+              if (editable) editor.commands.focus();
+            }}
+          >
             <SearchPanel
               key={`${searchPanelState.docKey}:${searchPanelState.seedSeq}`}
               editor={editor}
@@ -548,7 +554,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
                 if (editable) editor.commands.focus();
               }}
             />
-          </Suspense>
+          </LazyOverlayBoundary>
         )}
         <div
           ref={(node) => {
@@ -566,7 +572,10 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           <StatsBadge editor={editor} readingMinutes={readingMinutes} />
         )}
         {activeLightbox !== null && (
-          <Suspense fallback={null}>
+          <LazyOverlayBoundary
+            resetKey={activeLightbox.src}
+            onClose={() => setLightbox(null)}
+          >
             <ImageLightboxDialog
               open
               src={activeLightbox.src}
@@ -574,7 +583,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
               caption={activeLightbox.alt || undefined}
               onClose={() => setLightbox(null)}
             />
-          </Suspense>
+          </LazyOverlayBoundary>
         )}
       </div>
     );
