@@ -124,6 +124,7 @@ pub fn run() {
             commands::document::search_docs,
             commands::app::app_set_window_theme,
             commands::app::app_update_capability,
+            commands::app::app_mark_quit_guard_ready,
             commands::app::app_confirm_exit,
             commands::app::app_cancel_exit,
             commands::history_backup::backup_get_settings,
@@ -169,7 +170,9 @@ pub fn run() {
                 // Programmatic `app.exit(...)` or `app.restart()` calls carry `Some(code)` and pass straight through.
                 if code.is_none() {
                     let quit_guard = app_handle.state::<QuitGuardState>();
-                    if !quit_guard.approved.load(Ordering::SeqCst) {
+                    if !quit_guard.approved.load(Ordering::SeqCst)
+                        && quit_guard.listener_ready.load(Ordering::SeqCst)
+                    {
                         api.prevent_exit();
                         if !quit_guard.in_flight.swap(true, Ordering::SeqCst)
                             && app_handle.emit(APP_QUIT_REQUESTED_EVENT, ()).is_err()

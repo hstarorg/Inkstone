@@ -96,6 +96,18 @@ impl VaultWatcher {
         self.insert_self_write(abs_dir, None, true);
     }
 
+    pub fn clear_unhashed_self_write(&self, abs_path: &Path) {
+        let key = canonicalize_allowing_missing(abs_path).unwrap_or_else(|| abs_path.to_path_buf());
+        if let Ok(mut map) = self.self_writes.lock() {
+            if map
+                .get(&key)
+                .is_some_and(|rec| rec.expected_hash.is_none() && !rec.is_dir_prefix)
+            {
+                map.remove(&key);
+            }
+        }
+    }
+
     fn insert_self_write(
         &self,
         abs_path: &Path,

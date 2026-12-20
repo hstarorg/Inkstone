@@ -231,15 +231,27 @@ impl WorkspaceSession {
         expected_hash: Option<&str>,
     ) -> Result<vault::WriteResult, String> {
         let active = self.active_vault.verify(vault)?;
-        if let Ok(target) = paths::resolve_vault_path(Path::new(&active), path) {
-            self.watcher.expect_self_write(&target, None);
+        let target = paths::resolve_vault_path(Path::new(&active), path).ok();
+        if let Some(ref t) = target {
+            self.watcher.expect_self_write(t, None);
         }
-        let outcome = vault::write_doc_with_bytes(&active, path, content, expected_hash)?;
+        let outcome = match vault::write_doc_with_bytes(&active, path, content, expected_hash) {
+            Ok(out) => out,
+            Err(err) => {
+                if let Some(ref t) = target {
+                    self.watcher.clear_unhashed_self_write(t);
+                }
+                return Err(err);
+            }
+        };
         self.watcher
             .expect_self_write(&outcome.abs_path, Some(outcome.result.content_hash.clone()));
+        let indexed_text = std::str::from_utf8(&outcome.outgoing_bytes)
+            .map(|s| s.strip_prefix('\u{feff}').unwrap_or(s).to_string())
+            .unwrap_or_else(|_| content.to_string());
         self.search_index.upsert_doc(
             outcome.result.path.clone(),
-            content.to_string(),
+            indexed_text,
             outcome.result.mtime_ms,
         );
         if let Some(h_root) = self.resolved_history_root() {
@@ -438,11 +450,20 @@ impl WorkspaceSession {
     ) -> Result<history::TextDiffResult, String> {
         let active = self.active_vault.verify(vault)?;
         let h_root = self.require_history_root()?;
+        let disk_doc = vault::read_doc(&active, path).ok();
         let target_text = match current_content {
+            Some(text) if !text.contains("\r\n") => {
+                if disk_doc
+                    .as_ref()
+                    .is_some_and(|d| d.content.contains("\r\n"))
+                {
+                    text.replace('\n', "\r\n")
+                } else {
+                    text.to_string()
+                }
+            }
             Some(text) => text.to_string(),
-            None => vault::read_doc(&active, path)
-                .map(|d| d.content)
-                .unwrap_or_default(),
+            None => disk_doc.map(|d| d.content).unwrap_or_default(),
         };
         self.history
             .diff_snapshot_against_text(&h_root, &active, path, snapshot_id, &target_text)

@@ -477,8 +477,7 @@ pub fn rename_entry(
     if is_case_only_rename {
         // Case-insensitive filesystems (macOS/Windows) require a two-step rename
         // so changing only letter casing reliably updates the directory entry.
-        let pid = std::process::id();
-        let intermediate = old_abs.with_file_name(format!(".inkstone-tmp-rename-{pid}"));
+        let intermediate = old_abs.with_file_name(crate::paths::next_case_swap_name());
         fs::rename(&old_abs, &intermediate).map_err(|err| err.to_string())?;
         if let Err(err) = fs::rename(&intermediate, &new_abs) {
             let _ = fs::rename(&intermediate, &old_abs);

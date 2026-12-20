@@ -90,7 +90,7 @@ impl HistoryManager {
         let norm_rel = normalize_rel_posix(rel_path)?;
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir);
+        let mut index = load_vault_index(&vault_dir)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let hash = sha256_hex(raw_bytes);
 
@@ -123,10 +123,13 @@ impl HistoryManager {
             return Ok(None);
         };
 
-        let created = append_snapshot_unlocked(
+        let (created, needs_gc) = append_snapshot_unlocked(
             &vault_dir, &mut index, &norm_rel, raw_bytes, &hash, src, None, now_ms,
         )?;
         save_vault_index(&vault_dir, &index)?;
+        if needs_gc {
+            gc_unreferenced_blobs(&vault_dir, &index);
+        }
         refresh_registry_fingerprints(history_root, &vault_id, &index);
         Ok(created)
     }
@@ -145,11 +148,12 @@ impl HistoryManager {
         let norm_rel = normalize_rel_posix(rel_path)?;
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir);
+        let mut index = load_vault_index(&vault_dir)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let new_hash = sha256_hex(new_bytes);
 
         let mut mutated = false;
+        let mut needs_gc = false;
         if let Some(prev_bytes) = previous_disk_bytes {
             let prev_hash = sha256_hex(prev_bytes);
             if prev_hash != new_hash {
@@ -164,7 +168,7 @@ impl HistoryManager {
                     ),
                 };
                 if stream_empty {
-                    if append_snapshot_unlocked(
+                    let (snap, gc) = append_snapshot_unlocked(
                         &vault_dir,
                         &mut index,
                         &norm_rel,
@@ -173,13 +177,13 @@ impl HistoryManager {
                         SnapshotSource::Baseline,
                         None,
                         now_ms.saturating_sub(1),
-                    )?
-                    .is_some()
-                    {
+                    )?;
+                    needs_gc |= gc;
+                    if snap.is_some() {
                         mutated = true;
                     }
-                } else if !matches_tip
-                    && append_snapshot_unlocked(
+                } else if !matches_tip {
+                    let (snap, gc) = append_snapshot_unlocked(
                         &vault_dir,
                         &mut index,
                         &norm_rel,
@@ -188,15 +192,16 @@ impl HistoryManager {
                         SnapshotSource::External,
                         None,
                         now_ms.saturating_sub(1),
-                    )?
-                    .is_some()
-                {
-                    mutated = true;
+                    )?;
+                    needs_gc |= gc;
+                    if snap.is_some() {
+                        mutated = true;
+                    }
                 }
             }
         }
 
-        let created = append_snapshot_unlocked(
+        let (created, gc) = append_snapshot_unlocked(
             &vault_dir,
             &mut index,
             &norm_rel,
@@ -206,8 +211,12 @@ impl HistoryManager {
             None,
             now_ms,
         )?;
+        needs_gc |= gc;
         if mutated || created.is_some() {
             save_vault_index(&vault_dir, &index)?;
+            if needs_gc {
+                gc_unreferenced_blobs(&vault_dir, &index);
+            }
             refresh_registry_fingerprints(history_root, &vault_id, &index);
         }
         Ok(created)
@@ -227,7 +236,7 @@ impl HistoryManager {
         let norm_rel = normalize_rel_posix(rel_path)?;
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir);
+        let mut index = load_vault_index(&vault_dir)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let hash = sha256_hex(raw_bytes);
         let clean_label = label
@@ -283,11 +292,12 @@ impl HistoryManager {
         let norm_rel = normalize_rel_posix(rel_path)?;
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir);
+        let mut index = load_vault_index(&vault_dir)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let new_hash = sha256_hex(new_disk_bytes);
 
         let mut mutated = false;
+        let mut needs_gc = false;
 
         if let Some(prev_bytes) = previous_known_bytes {
             let prev_hash = sha256_hex(prev_bytes);
@@ -297,8 +307,8 @@ impl HistoryManager {
                         &vault_dir, stream, prev_bytes, &prev_hash,
                     )
                 });
-                if !already_at_tip
-                    && append_snapshot_unlocked(
+                if !already_at_tip {
+                    let (snap, gc) = append_snapshot_unlocked(
                         &vault_dir,
                         &mut index,
                         &norm_rel,
@@ -307,10 +317,11 @@ impl HistoryManager {
                         SnapshotSource::BeforeExternal,
                         None,
                         now_ms.saturating_sub(1),
-                    )?
-                    .is_some()
-                {
-                    mutated = true;
+                    )?;
+                    needs_gc |= gc;
+                    if snap.is_some() {
+                        mutated = true;
+                    }
                 }
             }
         } else if !index.streams.contains_key(&norm_rel)
@@ -326,7 +337,7 @@ impl HistoryManager {
             mutated = true;
         }
 
-        if append_snapshot_unlocked(
+        let (ext_snap, gc) = append_snapshot_unlocked(
             &vault_dir,
             &mut index,
             &norm_rel,
@@ -335,14 +346,17 @@ impl HistoryManager {
             SnapshotSource::External,
             None,
             now_ms,
-        )?
-        .is_some()
-        {
+        )?;
+        needs_gc |= gc;
+        if ext_snap.is_some() {
             mutated = true;
         }
 
         if mutated {
             save_vault_index(&vault_dir, &index)?;
+            if needs_gc {
+                gc_unreferenced_blobs(&vault_dir, &index);
+            }
             refresh_registry_fingerprints(history_root, &vault_id, &index);
         }
         Ok(())
@@ -361,15 +375,15 @@ impl HistoryManager {
         let norm_rel = normalize_rel_posix(rel_path)?;
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir);
+        let mut index = load_vault_index(&vault_dir)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let hash = sha256_hex(last_known_bytes);
         let already_at_tip = index.streams.get(&norm_rel).is_some_and(|stream| {
             stream_tip_matches_bytes_or_bom_stripped(&vault_dir, stream, last_known_bytes, &hash)
         });
 
-        if !already_at_tip
-            && append_snapshot_unlocked(
+        if !already_at_tip {
+            let (snap, needs_gc) = append_snapshot_unlocked(
                 &vault_dir,
                 &mut index,
                 &norm_rel,
@@ -378,11 +392,14 @@ impl HistoryManager {
                 SnapshotSource::BeforeExternal,
                 None,
                 now_ms,
-            )?
-            .is_some()
-        {
-            save_vault_index(&vault_dir, &index)?;
-            refresh_registry_fingerprints(history_root, &vault_id, &index);
+            )?;
+            if snap.is_some() {
+                save_vault_index(&vault_dir, &index)?;
+                if needs_gc {
+                    gc_unreferenced_blobs(&vault_dir, &index);
+                }
+                refresh_registry_fingerprints(history_root, &vault_id, &index);
+            }
         }
         Ok(())
     }
@@ -404,7 +421,7 @@ impl HistoryManager {
 
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir);
+        let mut index = load_vault_index(&vault_dir)?;
 
         let folder_prefix = format!("{old_norm}/");
         let affected_keys: Vec<String> = index
@@ -457,7 +474,7 @@ impl HistoryManager {
         let norm_rel = normalize_rel_posix(rel_path)?;
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let index = load_vault_index(&vault_dir);
+        let index = load_vault_index(&vault_dir)?;
 
         let mut list = index
             .streams
@@ -494,7 +511,7 @@ impl HistoryManager {
         let norm_rel = normalize_rel_posix(rel_path)?;
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let index = load_vault_index(&vault_dir);
+        let index = load_vault_index(&vault_dir)?;
 
         let stream = index
             .streams
@@ -539,7 +556,7 @@ impl HistoryManager {
         let norm_rel = normalize_rel_posix(rel_path)?;
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir);
+        let mut index = load_vault_index(&vault_dir)?;
 
         let target_hash = {
             let stream = index
@@ -557,6 +574,7 @@ impl HistoryManager {
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
 
         let mut mutated = false;
+        let mut needs_gc = false;
         if let Some(curr_bytes) = current_disk_bytes {
             let curr_hash = sha256_hex(curr_bytes);
             if curr_hash != target_hash {
@@ -571,24 +589,26 @@ impl HistoryManager {
                         tip.source = SnapshotSource::BeforeRestore;
                         mutated = true;
                     }
-                } else if append_snapshot_unlocked(
-                    &vault_dir,
-                    &mut index,
-                    &norm_rel,
-                    curr_bytes,
-                    &curr_hash,
-                    SnapshotSource::BeforeRestore,
-                    None,
-                    now_ms.saturating_sub(1),
-                )?
-                .is_some()
-                {
-                    mutated = true;
+                } else {
+                    let (snap, gc) = append_snapshot_unlocked(
+                        &vault_dir,
+                        &mut index,
+                        &norm_rel,
+                        curr_bytes,
+                        &curr_hash,
+                        SnapshotSource::BeforeRestore,
+                        None,
+                        now_ms.saturating_sub(1),
+                    )?;
+                    needs_gc |= gc;
+                    if snap.is_some() {
+                        mutated = true;
+                    }
                 }
             }
         }
 
-        if append_snapshot_unlocked(
+        let (restored_snap, gc) = append_snapshot_unlocked(
             &vault_dir,
             &mut index,
             &norm_rel,
@@ -597,14 +617,17 @@ impl HistoryManager {
             SnapshotSource::Restored,
             None,
             now_ms,
-        )?
-        .is_some()
-        {
+        )?;
+        needs_gc |= gc;
+        if restored_snap.is_some() {
             mutated = true;
         }
 
         if mutated {
             save_vault_index(&vault_dir, &index)?;
+            if needs_gc {
+                gc_unreferenced_blobs(&vault_dir, &index);
+            }
             refresh_registry_fingerprints(history_root, &vault_id, &index);
         }
 
@@ -621,7 +644,7 @@ impl HistoryManager {
         let canonical = canonicalize_clean(Path::new(vault_path))?;
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let index = load_vault_index(&vault_dir);
+        let index = load_vault_index(&vault_dir)?;
 
         let needle = query.map(str::trim).filter(|q| !q.is_empty());
         let needle_lower = needle.map(str::to_lowercase);
@@ -687,7 +710,7 @@ impl HistoryManager {
         let canonical = canonicalize_clean(Path::new(v_path))?;
         let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
         let vault_dir = history_root.join(&vault_id);
-        let index = load_vault_index(&vault_dir);
+        let index = load_vault_index(&vault_dir)?;
         let vault_stream_count = index
             .streams
             .values()

@@ -18,6 +18,7 @@ pub(crate) async fn backup_get_settings(
 
 #[tauri::command]
 pub(crate) async fn backup_set_settings(
+    app: tauri::AppHandle,
     config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     settings: backup::BackupSettings,
@@ -33,7 +34,12 @@ pub(crate) async fn backup_set_settings(
             }
             if let Some(current_vault) = active_vault.get() {
                 if let Ok(canonical_vault) = paths::canonicalize_clean(Path::new(&current_vault)) {
-                    backup::validate_backup_dir_outside_vault(&canonical_vault, custom_path)?;
+                    let default_root = config::default_backups_root(&app)?;
+                    backup::resolve_vault_backup_directory(
+                        &canonical_vault,
+                        &default_root,
+                        Some(custom),
+                    )?;
                 }
             }
         }
@@ -139,7 +145,13 @@ pub(crate) async fn backup_reveal_dir(
             )?;
             dir
         } else if let Some(custom) = settings.custom_directory.as_deref() {
-            PathBuf::from(custom)
+            let custom_path = PathBuf::from(custom);
+            if let Some(current_vault) = active_vault.get() {
+                if let Ok(canonical_vault) = paths::canonicalize_clean(Path::new(&current_vault)) {
+                    backup::validate_backup_dir_outside_vault(&canonical_vault, &custom_path)?;
+                }
+            }
+            custom_path
         } else {
             default_root
         };

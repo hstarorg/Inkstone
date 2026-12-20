@@ -365,4 +365,39 @@ fn switching_to_new_custom_directory_ignores_old_dir_baseline_and_sanitizes_wind
         "_aux.notes"
     );
     assert_eq!(safe_vault_archive_name(Path::new("/tmp/..   ..")), "vault");
+
+    // Same-second `-2.zip` / `-10.zip` archives must sort newer than `.zip`, and parent-folder overlap must be rejected.
+    let sort_dir = tmp.path().join("same-sec-sort");
+    fs::create_dir_all(&sort_dir).unwrap();
+    for name in [
+        "Research-20261220-100000.zip",
+        "Research-20261220-100000-2.zip",
+        "Research-20261220-100000-10.zip",
+    ] {
+        fs::write(sort_dir.join(name), b"PK").unwrap();
+    }
+    let ordered: Vec<String> = list_vault_archives(&sort_dir, "Research")
+        .into_iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        ordered,
+        vec![
+            "Research-20261220-100000-10.zip",
+            "Research-20261220-100000-2.zip",
+            "Research-20261220-100000.zip",
+        ]
+    );
+
+    let canon_vault = inkstone_lib::paths::canonicalize_clean(&vault_dir).unwrap();
+    let parent_as_custom = vault_dir.parent().unwrap().to_str().unwrap();
+    assert!(
+        inkstone_lib::backup::resolve_vault_backup_directory(
+            &canon_vault,
+            &default_root,
+            Some(parent_as_custom),
+        )
+        .is_err(),
+        "custom root whose <SafeVaultName> child equals the vault must be rejected"
+    );
 }

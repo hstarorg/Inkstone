@@ -91,12 +91,19 @@ fn blobs_dir_path(vault_history_dir: &Path) -> PathBuf {
     vault_history_dir.join("blobs")
 }
 
-pub(crate) fn load_vault_index(vault_history_dir: &Path) -> VaultHistoryIndex {
+pub(crate) fn load_vault_index(vault_history_dir: &Path) -> Result<VaultHistoryIndex, String> {
     let path = index_file_path(vault_history_dir);
-    let Ok(bytes) = fs::read(&path) else {
-        return VaultHistoryIndex::default();
+    let bytes = match fs::read(&path) {
+        Ok(b) => b,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(VaultHistoryIndex::default());
+        }
+        Err(err) => return Err(format!("failed to read history index: {err}")),
     };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(VaultHistoryIndex::default());
+    }
+    serde_json::from_slice(&bytes).map_err(|err| format!("failed to parse history index: {err}"))
 }
 
 pub(crate) fn save_vault_index(
@@ -269,10 +276,10 @@ pub(crate) fn append_snapshot_unlocked(
     source: SnapshotSource,
     label: Option<String>,
     now_ms: u64,
-) -> Result<Option<SnapshotEntry>, String> {
+) -> Result<(Option<SnapshotEntry>, bool), String> {
     let stream = index.streams.entry(norm_rel.to_string()).or_default();
     if stream.latest_hash() == Some(hash) {
-        return Ok(None);
+        return Ok((None, false));
     }
 
     write_blob(vault_history_dir, hash, raw_bytes)?;
@@ -287,9 +294,7 @@ pub(crate) fn append_snapshot_unlocked(
                 tip.content_hash = hash.to_string();
                 tip.created_at_ms = now_ms;
                 tip.byte_size = raw_bytes.len() as u64;
-                let updated = tip.clone();
-                gc_unreferenced_blobs(vault_history_dir, index);
-                return Ok(Some(updated));
+                return Ok((Some(tip.clone()), true));
             }
         }
     }
@@ -304,10 +309,7 @@ pub(crate) fn append_snapshot_unlocked(
     };
     stream.snapshots.push(entry.clone());
     let pruned = trim_stream_snapshots(stream);
-    if pruned {
-        gc_unreferenced_blobs(vault_history_dir, index);
-    }
-    Ok(Some(entry))
+    Ok((Some(entry), pruned))
 }
 
 pub(crate) fn summarize_preview(content: &str) -> String {

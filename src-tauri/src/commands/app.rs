@@ -6,6 +6,7 @@ pub const RELEASES_LATEST_URL: &str = "https://github.com/hstarorg/Inkstone/rele
 
 #[derive(Default)]
 pub(crate) struct QuitGuardState {
+    pub(crate) listener_ready: AtomicBool,
     pub(crate) approved: AtomicBool,
     pub(crate) in_flight: AtomicBool,
 }
@@ -58,6 +59,11 @@ pub(crate) fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
         mode: resolve_update_mode(std::env::consts::OS, has_appimage_env).to_string(),
         release_url: RELEASES_LATEST_URL.to_string(),
     }
+}
+
+#[tauri::command]
+pub(crate) fn app_mark_quit_guard_ready(quit_guard: tauri::State<'_, QuitGuardState>) {
+    quit_guard.listener_ready.store(true, Ordering::SeqCst);
 }
 
 #[tauri::command]

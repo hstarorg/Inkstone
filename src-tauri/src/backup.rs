@@ -258,6 +258,9 @@ pub fn resolve_vault_backup_directory(
         let validated_root = validate_backup_dir_outside_vault(canonical_vault, &custom_root)?;
         let per_vault = validated_root.join(&safe_name);
         let validated_target = validate_backup_dir_outside_vault(canonical_vault, &per_vault)?;
+        if canonical_vault.starts_with(&validated_target) {
+            return Err("backup directory cannot be inside the active vault folder".to_string());
+        }
         Ok((validated_target, true))
     } else {
         let hash8 = vault_path_short_hash(canonical_str);
@@ -417,6 +420,12 @@ fn walk_candidates(
             if !resolved_target.starts_with(canonical_vault) || !resolved_target.is_file() {
                 continue;
             }
+            if let Ok(target_rel) = crate::paths::to_rel_posix(canonical_vault, &resolved_target) {
+                let target_name = target_rel.rsplit('/').next().unwrap_or(&target_rel);
+                if is_excluded_with_compiled(target_name, &target_rel, rules) {
+                    continue;
+                }
+            }
             let size_bytes = fs::metadata(&resolved_target).map(|m| m.len()).unwrap_or(0);
             let mtime = mtime_ms(&resolved_target);
             out.push(CandidateFile {
@@ -503,29 +512,31 @@ fn archive_prefix(safe_vault_name: &str) -> String {
     format!("{safe_vault_name}-")
 }
 
-fn is_matching_vault_archive_filename(file_name: &str, safe_vault_name: &str) -> bool {
+fn parse_vault_archive_sort_key<'a>(
+    file_name: &'a str,
+    safe_vault_name: &str,
+) -> Option<(&'a str, u32)> {
     let prefix = archive_prefix(safe_vault_name);
-    let Some(rest) = file_name.strip_prefix(&prefix) else {
-        return false;
-    };
-    let Some(stamp) = rest.strip_suffix(".zip") else {
-        return false;
-    };
-    // Match `YYYYMMDD-HHMMSS` or `YYYYMMDD-HHMMSS-<N>`.
+    let rest = file_name.strip_prefix(&prefix)?;
+    let stamp = rest.strip_suffix(".zip")?;
     let bytes = stamp.as_bytes();
     if bytes.len() < 15 {
-        return false;
+        return None;
     }
     let date_ok = bytes[0..8].iter().all(u8::is_ascii_digit)
         && bytes[8] == b'-'
         && bytes[9..15].iter().all(u8::is_ascii_digit);
     if !date_ok {
-        return false;
+        return None;
     }
     if bytes.len() == 15 {
-        return true;
+        return Some((stamp, 1));
     }
-    bytes[15] == b'-' && bytes[16..].iter().all(u8::is_ascii_digit)
+    if bytes[15] == b'-' {
+        let suffix = stamp[16..].parse::<u32>().ok()?;
+        return Some((&stamp[..15], suffix));
+    }
+    None
 }
 
 pub fn sweep_stale_zip_temps(backup_dir: &Path) {
@@ -551,7 +562,7 @@ pub fn list_vault_archives(backup_dir: &Path, safe_vault_name: &str) -> Vec<Path
     let Ok(entries) = fs::read_dir(backup_dir) else {
         return Vec::new();
     };
-    let mut matched: Vec<(String, PathBuf)> = Vec::new();
+    let mut matched: Vec<((String, u32), PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else {
             continue;
@@ -563,11 +574,10 @@ pub fn list_vault_archives(backup_dir: &Path, safe_vault_name: &str) -> Vec<Path
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if is_matching_vault_archive_filename(name_str, safe_vault_name) {
-            matched.push((name_str.to_string(), entry.path()));
+        if let Some((stamp, suffix)) = parse_vault_archive_sort_key(name_str, safe_vault_name) {
+            matched.push(((stamp.to_string(), suffix), entry.path()));
         }
     }
-    // Lexicographical sort on `YYYYMMDD-HHMMSS` orders chronologically; reverse so newest is first.
     matched.sort_by(|a, b| b.0.cmp(&a.0));
     matched.into_iter().map(|(_, path)| path).collect()
 }

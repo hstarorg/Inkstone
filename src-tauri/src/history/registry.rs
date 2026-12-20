@@ -92,12 +92,19 @@ fn registry_path(history_root: &Path) -> PathBuf {
     history_root.join("registry.json")
 }
 
-fn load_registry(history_root: &Path) -> HistoryRegistry {
+fn load_registry(history_root: &Path) -> Result<HistoryRegistry, String> {
     let path = registry_path(history_root);
-    let Ok(bytes) = fs::read(&path) else {
-        return HistoryRegistry::default();
+    let bytes = match fs::read(&path) {
+        Ok(b) => b,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(HistoryRegistry::default());
+        }
+        Err(err) => return Err(format!("failed to read history registry: {err}")),
     };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(HistoryRegistry::default());
+    }
+    serde_json::from_slice(&bytes).map_err(|err| format!("failed to parse history registry: {err}"))
 }
 
 fn save_registry(history_root: &Path, registry: &HistoryRegistry) -> Result<(), String> {
@@ -118,7 +125,7 @@ pub(crate) fn resolve_or_register_vault_id(
         .to_string();
     let current_fs_id = format_dir_fs_id(canonical_vault);
     let now_ms = unix_ms_now();
-    let mut registry = load_registry(history_root);
+    let mut registry = load_registry(history_root)?;
 
     // 1. Exact canonical path match.
     if let Some(entry) = registry
@@ -229,7 +236,9 @@ pub(crate) fn refresh_registry_fingerprints(
     vault_id: &str,
     index: &VaultHistoryIndex,
 ) {
-    let mut registry = load_registry(history_root);
+    let Ok(mut registry) = load_registry(history_root) else {
+        return;
+    };
     let Some(entry) = registry.entries.iter_mut().find(|e| e.vault_id == vault_id) else {
         return;
     };

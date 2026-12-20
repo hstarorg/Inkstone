@@ -261,6 +261,11 @@ pub fn mtime_ms(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+pub fn next_case_swap_name() -> String {
+    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!(".inkstone-case-swap-{}-{seq}", std::process::id())
+}
+
 pub fn atomic_write(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = target
         .parent()
@@ -291,6 +296,11 @@ pub fn atomic_write(target: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 pub fn sweep_temp_files(dir: &Path) {
+    let own_marker = format!("{TEMP_MARKER}{}-", std::process::id());
+    sweep_temp_files_excluding(dir, &own_marker);
+}
+
+fn sweep_temp_files_excluding(dir: &Path, own_marker: &str) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -306,7 +316,7 @@ pub fn sweep_temp_files(dir: &Path) {
             continue;
         }
         let path = entry.path();
-        if name_str.contains(TEMP_MARKER) && file_type.is_file() {
+        if name_str.contains(TEMP_MARKER) && !name_str.contains(own_marker) && file_type.is_file() {
             let _ = fs::remove_file(&path);
             continue;
         }
@@ -314,7 +324,7 @@ pub fn sweep_temp_files(dir: &Path) {
             continue;
         }
         if file_type.is_dir() {
-            sweep_temp_files(&path);
+            sweep_temp_files_excluding(&path, own_marker);
         }
     }
 }

@@ -22,6 +22,7 @@ struct IndexedDoc {
 #[derive(Debug, Default)]
 struct IndexInner {
     docs: HashMap<String, IndexedDoc>,
+    tombstones: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -68,6 +69,7 @@ impl SearchIndex {
         };
         if let Ok(mut guard) = self.inner.write() {
             guard.docs.clear();
+            guard.tombstones.clear();
         }
         generation
     }
@@ -84,6 +86,7 @@ impl SearchIndex {
         }
         if let Ok(mut guard) = self.inner.write() {
             guard.docs.clear();
+            guard.tombstones.clear();
         }
         self.rebuild_sync.1.notify_all();
     }
@@ -116,7 +119,18 @@ impl SearchIndex {
         let res = match build_result {
             Ok(docs) => match self.inner.write() {
                 Ok(mut guard) => {
-                    guard.docs = docs;
+                    let tombstones = std::mem::take(&mut guard.tombstones);
+                    for (rel, doc) in docs {
+                        let was_removed = tombstones.iter().any(|t| {
+                            rel == *t
+                                || rel
+                                    .strip_prefix(t.as_str())
+                                    .is_some_and(|rest| rest.starts_with('/'))
+                        });
+                        if !was_removed {
+                            guard.docs.entry(rel).or_insert(doc);
+                        }
+                    }
                     Ok(())
                 }
                 Err(_) => Err("search index lock poisoned".to_string()),
@@ -159,6 +173,7 @@ impl SearchIndex {
         collect_docs(abs_dir, rel_prefix, &mut found);
         if let Ok(mut guard) = self.inner.write() {
             for (k, v) in found {
+                guard.tombstones.retain(|t| t != &k);
                 guard.docs.insert(k, v);
             }
         }
@@ -166,6 +181,7 @@ impl SearchIndex {
 
     pub fn upsert_doc(&self, rel_path: String, content: String, mtime_ms: u64) -> bool {
         if let Ok(mut guard) = self.inner.write() {
+            guard.tombstones.retain(|t| t != &rel_path);
             let doc = build_indexed_doc(rel_path.clone(), content, mtime_ms);
             return guard.docs.insert(rel_path, doc).is_none();
         }
@@ -191,7 +207,16 @@ impl SearchIndex {
     }
 
     pub fn remove_path(&self, rel_path: &str) {
+        let building = self
+            .rebuild_sync
+            .0
+            .lock()
+            .map(|s| s.completed_gen < s.target_gen)
+            .unwrap_or(false);
         if let Ok(mut guard) = self.inner.write() {
+            if building {
+                guard.tombstones.push(rel_path.to_string());
+            }
             let folder_prefix = format!("{rel_path}/");
             guard
                 .docs
@@ -200,7 +225,16 @@ impl SearchIndex {
     }
 
     pub fn rename_path(&self, old_rel: &str, new_rel: &str) {
+        let building = self
+            .rebuild_sync
+            .0
+            .lock()
+            .map(|s| s.completed_gen < s.target_gen)
+            .unwrap_or(false);
         if let Ok(mut guard) = self.inner.write() {
+            if building {
+                guard.tombstones.push(old_rel.to_string());
+            }
             let folder_prefix = format!("{old_rel}/");
             let affected: Vec<String> = guard
                 .docs

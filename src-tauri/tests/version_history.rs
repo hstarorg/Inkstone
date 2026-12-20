@@ -398,4 +398,53 @@ fn conflict_overwrite_preserves_unrecorded_external_disk_bytes_and_bom_renames_r
     let bom_migrated = session.list_snapshots(vault, "bom-renamed.md").unwrap();
     assert_eq!(bom_migrated.len(), 1);
     assert_eq!(bom_migrated[0].source, SnapshotSource::Baseline);
+
+    // 3. CRLF note saved via `write_doc`: LF in-memory diff must not report false line_ending_changed,
+    // and a failed CONFLICT `write_doc` must not poison watcher self-write suppression.
+    let crlf_abs = vault_dir.join("crlf.md");
+    fs::write(&crlf_abs, "# Title\r\n\r\nLine one.\r\n").unwrap();
+    let crlf_doc = session.read_doc(vault, "crlf.md").unwrap();
+    let crlf_saved = session
+        .write_doc(
+            vault,
+            "crlf.md",
+            "# Title\n\nLine two.\n",
+            Some(&crlf_doc.content_hash),
+        )
+        .unwrap();
+    let crlf_snaps = session.list_snapshots(vault, "crlf.md").unwrap();
+    let crlf_diff = session
+        .diff_snapshot(
+            vault,
+            "crlf.md",
+            &crlf_snaps[0].id,
+            Some("# Title\n\nLine two.\n"),
+        )
+        .unwrap();
+    assert!(crlf_diff.identical && !crlf_diff.line_ending_changed);
+
+    fs::write(&crlf_abs, "# Title\r\n\r\nExternal CRLF edit.\r\n").unwrap();
+    assert!(session
+        .write_doc(
+            vault,
+            "crlf.md",
+            "# Title\n\nStale local.\n",
+            Some(&crlf_saved.content_hash),
+        )
+        .is_err());
+    let ext_ev = session.watcher.process_paths_with_history(
+        &session.search_index,
+        &vault_dir,
+        hook.as_ref(),
+        vec![crlf_abs],
+    );
+    assert!(
+        ext_ev.is_some(),
+        "failed CONFLICT write must not suppress external watcher event"
+    );
+    assert_eq!(
+        session.list_snapshots(vault, "crlf.md").unwrap().len(),
+        3,
+        "CRLF external edit must not append a duplicate LF BeforeExternal snapshot"
+    );
 }
