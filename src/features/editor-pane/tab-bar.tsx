@@ -336,7 +336,7 @@ export function TabBar({
                     <>
                       <svg
                         aria-hidden="true"
-                        data-slot="tab-curve-left"
+                        data-testid="tab-curve-left"
                         viewBox="0 0 10 10"
                         className="pointer-events-none absolute bottom-0 -left-2.5 size-2.5"
                       >
@@ -353,7 +353,7 @@ export function TabBar({
                       </svg>
                       <svg
                         aria-hidden="true"
-                        data-slot="tab-curve-right"
+                        data-testid="tab-curve-right"
                         viewBox="0 0 10 10"
                         className="pointer-events-none absolute -right-2.5 bottom-0 size-2.5"
                       >

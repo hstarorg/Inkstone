@@ -151,7 +151,7 @@ class AssetImageView implements NodeView {
 
     const brokenBox = doc.createElement("span");
     brokenBox.className = "inkstone-image-broken";
-    brokenBox.dataset.slot = "broken-image-placeholder";
+    brokenBox.dataset.testid = "broken-image-placeholder";
     brokenBox.appendChild(createBrokenImageSvg(doc));
 
     this.brokenLabelEl = doc.createElement("span");

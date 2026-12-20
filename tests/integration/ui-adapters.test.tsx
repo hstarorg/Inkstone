@@ -3,6 +3,10 @@ import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
+  ActionTooltip,
+  ActionTooltipProvider,
+} from "@/components/action-tooltip";
+import {
   CompactInput,
   CompactInputGroup,
   CompactInputGroupInput,
@@ -20,11 +24,13 @@ import {
   SidebarTabsList,
   SidebarTabsTrigger,
 } from "@/components/navigation-tabs";
+import { Button } from "@/components/ui/button";
 
 const SRC_ROOT = path.resolve(__dirname, "../../src");
 const ADAPTER_ALLOWLIST = new Set([
   path.join(SRC_ROOT, "components", "navigation-tabs.tsx"),
   path.join(SRC_ROOT, "components", "form-controls.tsx"),
+  path.join(SRC_ROOT, "components", "action-tooltip.tsx"),
 ]);
 
 const DIRECT_UI_IMPORT_RE =
@@ -32,6 +38,8 @@ const DIRECT_UI_IMPORT_RE =
 
 const VARIANT_WORKAROUND_RE =
   /group-data-|data-horizontal:|data-vertical:|md:text-|dark:data-active:|field-sizing-|data-unchecked:|\*\*:data-\[slot=/;
+
+const CUSTOM_DATA_SLOT_RE = /\bdata-slot\s*=|\bdataset\.slot\b/;
 
 function collectBusinessSourceFiles(dir: string): string[] {
   const results: string[] = [];
@@ -58,6 +66,7 @@ describe("Application UI adapter seam & variant override hygiene", () => {
 
     const directImportViolations: string[] = [];
     const variantOverrideViolations: string[] = [];
+    const customDataSlotViolations: string[] = [];
 
     for (const file of files) {
       const content = fs.readFileSync(file, "utf8");
@@ -68,10 +77,40 @@ describe("Application UI adapter seam & variant override hygiene", () => {
       if (VARIANT_WORKAROUND_RE.test(content)) {
         variantOverrideViolations.push(rel);
       }
+      if (CUSTOM_DATA_SLOT_RE.test(content)) {
+        customDataSlotViolations.push(rel);
+      }
     }
 
     expect(directImportViolations).toEqual([]);
     expect(variantOverrideViolations).toEqual([]);
+    expect(customDataSlotViolations).toEqual([]);
+  });
+
+  it("preserves child data-slot attributes when composing ActionTooltip via Base UI render prop", () => {
+    const html = renderToStaticMarkup(
+      <ActionTooltipProvider>
+        <div>
+          <ActionTooltip label="Save note">
+            <Button>Save</Button>
+          </ActionTooltip>
+          <AppTabs value="edit">
+            <PillTabsList size="sm" aria-label="View mode">
+              <ActionTooltip label="Edit view">
+                <PillTabsTrigger size="sm" value="edit">
+                  Edit
+                </PillTabsTrigger>
+              </ActionTooltip>
+            </PillTabsList>
+          </AppTabs>
+        </div>
+      </ActionTooltipProvider>,
+    );
+
+    expect(html).toContain('data-slot="button"');
+    expect(html).toContain('data-slot="tabs-trigger"');
+    expect(html).toContain("data-base-ui-tooltip-trigger");
+    expect(html).not.toContain('data-slot="tooltip-trigger"');
   });
 
   it("forwards vertical orientation to Base UI TabsRoot and applies min-w-0 flex overflow protection", () => {

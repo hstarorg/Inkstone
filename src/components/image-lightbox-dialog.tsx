@@ -35,7 +35,7 @@ export function ImageLightboxDialog({
         className="print-hide inset-0 top-0 left-0 h-full max-h-none w-full max-w-none translate-x-0 translate-y-0 gap-0 rounded-none border-0 bg-black/80 p-0 shadow-none ring-0 backdrop-blur-xs sm:max-w-none"
       >
         <div
-          data-slot="editor-image-lightbox"
+          data-testid="editor-image-lightbox"
           className="relative flex size-full flex-col items-center justify-center p-8"
           onClick={onClose}
         >

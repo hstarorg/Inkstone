@@ -172,7 +172,7 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     await assertHorizontalRowLayout(
       'header [data-slot="tabs-list"]',
-      'button[role="tab"]',
+      '[data-slot="tabs-trigger"]',
       {
         label: "WorkspaceHeader Edit/Source Tabs",
         exactCount: 2,
@@ -1047,7 +1047,7 @@ describe("Inkstone native desktop E2E workflows", () => {
         '[role="tab"][aria-selected="false"]',
       );
       const breadcrumbs = document.querySelector<HTMLElement>(
-        '[data-slot="note-breadcrumbs"]',
+        '[data-testid="note-breadcrumbs"]',
       );
       if (
         !header ||
@@ -1081,10 +1081,10 @@ describe("Inkstone native desktop E2E workflows", () => {
         topLeftRadiusPx: Number.parseFloat(style.borderTopLeftRadius),
         bottomLeftRadiusPx: Number.parseFloat(style.borderBottomLeftRadius),
         hasLeftCurve: Boolean(
-          activeTab.querySelector('[data-slot="tab-curve-left"]'),
+          activeTab.querySelector('[data-testid="tab-curve-left"]'),
         ),
         hasRightCurve: Boolean(
-          activeTab.querySelector('[data-slot="tab-curve-right"]'),
+          activeTab.querySelector('[data-testid="tab-curve-right"]'),
         ),
         bottomDeltaPx: Math.abs(headerRect.bottom - activeRect.bottom),
         headerAlignDeltaPx: sidebarHeaderRect
@@ -1378,7 +1378,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     await sourceTab.click();
     await $('.cm-content[contenteditable="true"]').waitForDisplayed();
 
-    const sourceStatsBadge = await $('[data-slot="source-stats-badge"]');
+    const sourceStatsBadge = await $('[data-testid="source-stats-badge"]');
     await sourceStatsBadge.waitForDisplayed();
     expect(await sourceStatsBadge.getText()).toContain("words");
 
@@ -1595,7 +1595,7 @@ describe("Inkstone native desktop E2E workflows", () => {
         (
           await browser.execute(
             () =>
-              document.querySelector('[data-slot="note-breadcrumbs"]')
+              document.querySelector('[data-testid="note-breadcrumbs"]')
                 ?.textContent ?? "",
           )
         ).includes("specs"),
@@ -2149,14 +2149,14 @@ describe("Inkstone native desktop E2E workflows", () => {
     await $("h1*=quick-draft").waitForDisplayed();
 
     // 3. Click the filename segment in NoteBreadcrumbs and rename `specs/quick-draft.md` -> `specs/search-created.md`.
-    const breadcrumbsBar = await $('[data-slot="note-breadcrumbs"]');
+    const breadcrumbsBar = await $('[data-testid="note-breadcrumbs"]');
     await breadcrumbsBar.waitForDisplayed();
     const breadcrumbFileBtn = await breadcrumbsBar.$("button=quick-draft.md");
     await breadcrumbFileBtn.waitForDisplayed();
     await breadcrumbFileBtn.click();
 
     const breadcrumbInput = await $(
-      '[data-slot="note-breadcrumbs"] input[aria-label="Rename"]',
+      '[data-testid="note-breadcrumbs"] input[aria-label="Rename"]',
     );
     await breadcrumbInput.waitForDisplayed();
     await breadcrumbInput.setValue("search-created");
@@ -2176,7 +2176,7 @@ describe("Inkstone native desktop E2E workflows", () => {
       async () => {
         const nodes = await browser.execute(() =>
           Array.from(
-            document.querySelectorAll('[data-slot="note-breadcrumbs"]'),
+            document.querySelectorAll('[data-testid="note-breadcrumbs"]'),
           ).map((el) => el.textContent ?? ""),
         );
         return nodes.length === 1 && nodes[0].includes("search-created.md");
@@ -2281,7 +2281,7 @@ describe("Inkstone native desktop E2E workflows", () => {
       minHeight: 160,
     });
     await assertControlBoxAndStyle(
-      '[data-slot="code-language-picker"] [data-slot="command-input-wrapper"]',
+      '[data-testid="code-language-picker"] [data-slot="command-input-wrapper"]',
       {
         label: "CodeBlockView language CommandInput wrapper",
         minWidth: 190,
@@ -2382,16 +2382,16 @@ describe("Inkstone native desktop E2E workflows", () => {
       window.dispatchEvent(new CustomEvent("inkstone:open-find-in-note"));
     });
 
-    const searchPanel = await $('[data-slot="editor-search-panel"]');
+    const searchPanel = await $('[data-testid="editor-search-panel"]');
     await searchPanel.waitForDisplayed();
-    await assertControlBoxAndStyle('[data-slot="editor-search-panel"]', {
+    await assertControlBoxAndStyle('[data-testid="editor-search-panel"]', {
       label: "Editor SearchPanel container",
       minWidth: 320,
       minHeight: 56,
       maxHeight: 84,
     });
     await assertHorizontalRowLayout(
-      '[data-slot="editor-search-panel"] [data-slot="toggle-group"]',
+      '[data-testid="editor-search-panel"] [data-slot="toggle-group"]',
       '[data-slot="toggle-group-item"]',
       {
         label: "Editor SearchPanel match mode ToggleGroup",
@@ -2402,7 +2402,7 @@ describe("Inkstone native desktop E2E workflows", () => {
       },
     );
     await assertControlBoxAndStyle(
-      '[data-slot="editor-search-panel"] input[placeholder="Find"]',
+      '[data-testid="editor-search-panel"] input[placeholder="Find"]',
       {
         label: "Editor SearchPanel Find input",
         minWidth: 120,
@@ -2410,7 +2410,7 @@ describe("Inkstone native desktop E2E workflows", () => {
       },
     );
     await assertControlBoxAndStyle(
-      '[data-slot="editor-search-panel"] input[placeholder="Replace"]',
+      '[data-testid="editor-search-panel"] input[placeholder="Replace"]',
       {
         label: "Editor SearchPanel Replace input",
         minWidth: 200,
@@ -2621,10 +2621,10 @@ describe("Inkstone native desktop E2E workflows", () => {
     // Click edge quick-add `+` column and `+` row buttons.
     await browser.execute(() => {
       const addCol = document.querySelector<HTMLButtonElement>(
-        '[data-slot="table-add-col"]',
+        '[data-testid="table-add-col"]',
       );
       const addRow = document.querySelector<HTMLButtonElement>(
-        '[data-slot="table-add-row"]',
+        '[data-testid="table-add-row"]',
       );
       if (!addCol || !addRow) {
         throw new Error("Quick-add table buttons missing");
@@ -2753,7 +2753,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     // - `/tp` (Pinyin for `/image`) in Slash Menu imports a disk image via Rust `asset_import_files` into `assets/<hash>.png`,
     // - tall/large images obey CSS `max-height` constraint,
     // - clicking the image opens the floating toolbar to edit `alt` text (`![Architecture sketch](../assets/<hash>.png)`), preview in Lightbox, and show Reveal button,
-    // - broken relative image paths render `[data-slot="broken-image-placeholder"]` with the missing path.
+    // - broken relative image paths render `[data-testid="broken-image-placeholder"]` with the missing path.
     const externalPickedPng = path.join(getDataDir(), "picked-diagram.png");
     const samplePngBytes = Buffer.from([
       137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1,
@@ -2825,10 +2825,10 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     // Click the image to select it and open the floating image toolbar.
     await $(".tiptap .inkstone-image-node").click();
-    const imageBubble = await $('[data-slot="image-bubble-controls"]');
+    const imageBubble = await $('[data-testid="image-bubble-controls"]');
     await imageBubble.waitForDisplayed({ timeout: 5000 });
     await assertHorizontalRowLayout(
-      '[data-slot="image-bubble-controls"]',
+      '[data-testid="image-bubble-controls"]',
       "button",
       {
         label: "BubbleMenu image controls",
@@ -2838,13 +2838,13 @@ describe("Inkstone native desktop E2E workflows", () => {
         maxItemHeight: 32,
       },
     );
-    await assertVerticalSeparators('[data-slot="image-bubble-controls"]', {
+    await assertVerticalSeparators('[data-testid="image-bubble-controls"]', {
       label: "BubbleMenu image separator",
       expectedCount: 1,
       minHeight: 16,
       maxHeight: 24,
     });
-    await assertControlBoxAndStyle('[data-slot="image-alt-input"]', {
+    await assertControlBoxAndStyle('[data-testid="image-alt-input"]', {
       label: "BubbleMenu image alt input",
       minWidth: 170,
       minHeight: 26,
@@ -2856,7 +2856,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     const hasRevealButton = await browser.execute(() =>
       Array.from(
         document.querySelectorAll<HTMLButtonElement>(
-          '[data-slot="image-bubble-controls"] button',
+          '[data-testid="image-bubble-controls"] button',
         ),
       ).some((btn) =>
         /Finder|Explorer|file manager/i.test(
@@ -2867,7 +2867,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(hasRevealButton).toBe(true);
 
     // Edit `alt` text directly in the floating bar and commit with Enter.
-    const altInput = await imageBubble.$('[data-slot="image-alt-input"]');
+    const altInput = await imageBubble.$('[data-testid="image-alt-input"]');
     await altInput.click();
     await altInput.setValue("Architecture sketch");
     await browser.keys("Enter");
@@ -2886,10 +2886,10 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     // Click Preview image button in Edit mode to open Lightbox with alt caption, then close with Escape.
     const previewBtn = await $(
-      '[data-slot="image-bubble-controls"] button[aria-label="Preview image"]',
+      '[data-testid="image-bubble-controls"] button[aria-label="Preview image"]',
     );
     await previewBtn.click();
-    const lightbox = await $('[data-slot="editor-image-lightbox"]');
+    const lightbox = await $('[data-testid="editor-image-lightbox"]');
     await lightbox.waitForDisplayed({ timeout: 3000 });
     expect(await lightbox.getText()).toContain("Architecture sketch");
     await browser.keys("Escape");
@@ -2904,7 +2904,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     await $("h1*=Broken Asset").waitForDisplayed({ timeout: 10000 });
 
     const brokenPlaceholder = await $(
-      '.tiptap .inkstone-image-node[data-status="broken"] [data-slot="broken-image-placeholder"]',
+      '.tiptap .inkstone-image-node[data-status="broken"] [data-testid="broken-image-placeholder"]',
     );
     await brokenPlaceholder.waitForDisplayed({ timeout: 5000 });
     const brokenText = await brokenPlaceholder.getText();
@@ -2918,7 +2918,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     await $("h1*=Mermaid Spec").waitForDisplayed({ timeout: 10000 });
 
     const diagramSurface = await $(
-      '.tiptap .code-block[data-mermaid="true"] [data-slot="mermaid-diagram"] svg',
+      '.tiptap .code-block[data-mermaid="true"] [data-testid="mermaid-diagram"] svg',
     );
     await diagramSurface.waitForDisplayed({ timeout: 10000 });
 
@@ -2928,7 +2928,7 @@ describe("Inkstone native desktop E2E workflows", () => {
       );
       const body = block?.querySelector<HTMLElement>(".code-block-body");
       const svgText =
-        block?.querySelector('[data-slot="mermaid-diagram"] svg')
+        block?.querySelector('[data-testid="mermaid-diagram"] svg')
           ?.textContent ?? "";
       return {
         mode: block?.getAttribute("data-mermaid-mode"),
@@ -2946,7 +2946,7 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     // Clicking the rendered diagram enters Split edit mode (editable source on top + live diagram preview below).
     await $(
-      '.tiptap .code-block[data-mermaid="true"] [data-slot="mermaid-diagram"]',
+      '.tiptap .code-block[data-mermaid="true"] [data-testid="mermaid-diagram"]',
     ).click();
     await browser.waitUntil(
       async () =>
@@ -2970,7 +2970,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     });
     expect(splitBodyDisplay).toBe("flex");
     await assertHorizontalRowLayout(
-      '[data-slot="mermaid-mode-bar"]',
+      '[data-testid="mermaid-mode-bar"]',
       '[data-slot="toggle-group-item"]',
       {
         label: "Mermaid header mode ToggleGroup",
@@ -2983,7 +2983,7 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     // Clicking the `Preview` pill in the Mermaid header folds the code editor back to pure diagram preview.
     await $(
-      '[data-slot="mermaid-mode-bar"] button[aria-label="Preview"]',
+      '[data-testid="mermaid-mode-bar"] button[aria-label="Preview"]',
     ).click();
     await browser.waitUntil(
       async () =>
@@ -3019,7 +3019,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     await slashMermaidBtn.click();
 
     await $(
-      '.tiptap .code-block[data-mermaid="true"] [data-slot="mermaid-diagram"] svg',
+      '.tiptap .code-block[data-mermaid="true"] [data-testid="mermaid-diagram"] svg',
     ).waitForDisplayed({ timeout: 10000 });
 
     await browser.waitUntil(
@@ -3052,15 +3052,15 @@ describe("Inkstone native desktop E2E workflows", () => {
     await $("h1*=KaTeX Notes").waitForDisplayed({ timeout: 10000 });
 
     await $(
-      '.tiptap [data-slot="math-inline"][data-status="rendered"] .katex',
+      '.tiptap [data-testid="math-inline"][data-status="rendered"] .katex',
     ).waitForDisplayed({ timeout: 10000 });
     await $(
-      '.tiptap [data-slot="math-block-display"] .katex-display',
+      '.tiptap [data-testid="math-block-display"] .katex-display',
     ).waitForDisplayed({ timeout: 10000 });
 
     const mathDomSnapshot = await browser.execute(() => ({
       inlineMathCount: document.querySelectorAll(
-        '.tiptap [data-slot="math-inline"]',
+        '.tiptap [data-testid="math-inline"]',
       ).length,
       paragraphText: document.querySelector(".tiptap p")?.textContent ?? "",
     }));
@@ -3070,13 +3070,13 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(fs.readFileSync(renamedPath, "utf8")).toBe(rawMathDoc);
 
     // Click the inline `$E = mc^2$` formula to open the floating LaTeX bar and update it to `a^2 + b^2 = c^2`.
-    await $('.tiptap [data-slot="math-inline"]').click();
+    await $('.tiptap [data-testid="math-inline"]').click();
     const inlineMathBubble = await $(
-      '[data-slot="math-inline-bubble-controls"]',
+      '[data-testid="math-inline-bubble-controls"]',
     );
     await inlineMathBubble.waitForDisplayed({ timeout: 5000 });
     await assertHorizontalRowLayout(
-      '[data-slot="math-inline-bubble-controls"]',
+      '[data-testid="math-inline-bubble-controls"]',
       "button",
       {
         label: "BubbleMenu inline math controls",
@@ -3086,7 +3086,7 @@ describe("Inkstone native desktop E2E workflows", () => {
         maxItemHeight: 32,
       },
     );
-    await assertControlBoxAndStyle('[data-slot="math-inline-input"]', {
+    await assertControlBoxAndStyle('[data-testid="math-inline-input"]', {
       label: "BubbleMenu inline math input",
       minWidth: 170,
       minHeight: 26,
@@ -3095,7 +3095,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     });
 
     const inlineMathInput = await inlineMathBubble.$(
-      '[data-slot="math-inline-input"]',
+      '[data-testid="math-inline-input"]',
     );
     await inlineMathInput.click();
     await inlineMathInput.setValue("a^2 + b^2 = c^2");
@@ -3132,13 +3132,13 @@ describe("Inkstone native desktop E2E workflows", () => {
     await slashMathBtn.waitForDisplayed({ timeout: 5000 });
     await slashMathBtn.click();
 
-    const mathBlockTextarea = await $('[data-slot="math-block-input"]');
+    const mathBlockTextarea = await $('[data-testid="math-block-input"]');
     await mathBlockTextarea.waitForDisplayed({ timeout: 5000 });
     await mathBlockTextarea.setValue("\\sum_{i=1}^n i = \\frac{n(n+1)}{2}");
     await browser.keys("Escape");
 
     await $(
-      '.tiptap [data-type="math-block"][data-editing="false"] [data-slot="math-block-display"] .katex-display',
+      '.tiptap [data-type="math-block"][data-editing="false"] [data-testid="math-block-display"] .katex-display',
     ).waitForDisplayed({ timeout: 5000 });
 
     await browser.waitUntil(

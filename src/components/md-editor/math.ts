@@ -196,7 +196,7 @@ class MathInlineNodeView implements NodeView {
     this.dom = doc.createElement("span");
     this.dom.className = "inkstone-math-inline";
     this.dom.dataset.type = "math-inline";
-    this.dom.dataset.slot = "math-inline";
+    this.dom.dataset.testid = "math-inline";
     this.dom.dataset.nodeViewWrapper = "true";
     this.dom.contentEditable = "false";
 

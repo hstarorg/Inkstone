@@ -119,7 +119,7 @@ export function MathBlockView({
           </div>
           <textarea
             ref={textareaRef}
-            data-slot="math-block-input"
+            data-testid="math-block-input"
             value={latex}
             spellCheck={false}
             placeholder={t("editor.math.blockPlaceholder")}
@@ -159,7 +159,7 @@ export function MathBlockView({
       )}
 
       <div
-        data-slot="math-block-display"
+        data-testid="math-block-display"
         contentEditable={false}
         title={
           editable && !showSourceEditor
@@ -187,7 +187,7 @@ export function MathBlockView({
           <>
             {renderState.error && (
               <div
-                data-slot="math-block-error"
+                data-testid="math-block-error"
                 className="inkstone-math-error"
                 role="status"
               >

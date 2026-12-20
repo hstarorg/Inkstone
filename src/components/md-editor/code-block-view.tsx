@@ -438,7 +438,7 @@ export function CodeBlockView({
                 className="print-hide w-56 gap-0 overflow-hidden rounded-xl border p-0 text-xs shadow-xl select-none"
               >
                 <Command
-                  data-slot="code-language-picker"
+                  data-testid="code-language-picker"
                   shouldFilter={false}
                   value={effectiveSelectedKey}
                   onValueChange={setSelectedKey}
@@ -512,7 +512,7 @@ export function CodeBlockView({
         <div className="flex items-center gap-1">
           {isMermaid && !collapsed && selectionSnapshot.editable && (
             <ToggleGroup
-              data-slot="mermaid-mode-bar"
+              data-testid="mermaid-mode-bar"
               spacing={1}
               aria-label={t("editor.mermaid.modeGroupLabel")}
               value={effectiveMermaidMode ? [effectiveMermaidMode] : []}
@@ -611,7 +611,7 @@ export function CodeBlockView({
 
       {showMermaidPreviewPanel && (
         <div
-          data-slot="mermaid-preview-panel"
+          data-testid="mermaid-preview-panel"
           className="mermaid-preview-panel"
           contentEditable={false}
         >
@@ -623,7 +623,7 @@ export function CodeBlockView({
             <>
               {mermaidState.error && (
                 <div
-                  data-slot="mermaid-error"
+                  data-testid="mermaid-error"
                   className="mermaid-error-banner"
                   role="status"
                 >
@@ -640,7 +640,7 @@ export function CodeBlockView({
               )}
               {mermaidState.svg ? (
                 <div
-                  data-slot="mermaid-diagram"
+                  data-testid="mermaid-diagram"
                   title={
                     selectionSnapshot.editable &&
                     effectiveMermaidMode === "preview"

@@ -266,7 +266,7 @@ function ImageBubbleControls({
 
   return (
     <div
-      data-slot="image-bubble-controls"
+      data-testid="image-bubble-controls"
       className="flex items-center gap-1"
       onBlur={(event) => {
         const next = event.relatedTarget as Node | null;
@@ -289,7 +289,7 @@ function ImageBubbleControls({
         {t("editor.image.altLabel")}
       </span>
       <CompactInput
-        data-slot="image-alt-input"
+        data-testid="image-alt-input"
         surface="subtle"
         value={altDraft}
         onChange={(event) => setAltDraft(event.target.value)}
@@ -392,7 +392,7 @@ function MathInlineBubbleControls({
 
   return (
     <div
-      data-slot="math-inline-bubble-controls"
+      data-testid="math-inline-bubble-controls"
       className="flex items-center gap-1"
       onBlur={(event) => {
         const next = event.relatedTarget as Node | null;
@@ -415,7 +415,7 @@ function MathInlineBubbleControls({
         $
       </span>
       <CompactInput
-        data-slot="math-inline-input"
+        data-testid="math-inline-input"
         surface="subtle"
         value={draft}
         spellCheck={false}

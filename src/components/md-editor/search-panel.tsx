@@ -92,7 +92,7 @@ export function SearchPanel({
 
   return (
     <div
-      data-slot="editor-search-panel"
+      data-testid="editor-search-panel"
       className="print-hide absolute top-2 right-4 z-30 flex items-center gap-1.5 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md"
       onKeyDown={handleKeyDown}
     >

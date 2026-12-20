@@ -7,6 +7,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandShortcut,
 } from "@/components/ui/command";
 import {
   parseSearchCreateTarget,
@@ -161,12 +162,9 @@ export function SearchPalette({
                       })}
                     </span>
                   </span>
-                  <kbd
-                    data-slot="command-shortcut"
-                    className="shrink-0 rounded border bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground"
-                  >
+                  <CommandShortcut className="shrink-0 rounded border bg-background/80 px-1.5 py-0.5 font-sans text-[10px] tracking-normal text-muted-foreground">
                     ↵
-                  </kbd>
+                  </CommandShortcut>
                 </CommandItem>
               </div>
             ) : (
