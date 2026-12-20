@@ -16,6 +16,7 @@ import {
   resolveVaultRelativeImagePath,
 } from "@/lib/markdown";
 import { isDraftTabId } from "@/lib/tabs";
+import { normalizeDialogDirectoryPath } from "@/lib/vault";
 
 function toBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -83,7 +84,9 @@ export function useEditorBridge({
       ],
     });
     if (!selected) return [];
-    const paths = Array.isArray(selected) ? selected : [selected];
+    const paths = (Array.isArray(selected) ? selected : [selected])
+      .map(normalizeDialogDirectoryPath)
+      .filter((p): p is string => Boolean(p));
     if (paths.length === 0) return [];
     return workspace.importImageAssets(paths, docPath, origVault);
   }, [workspace]);

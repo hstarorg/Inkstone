@@ -289,6 +289,10 @@ export function useWorkspaceShortcuts({
         if (isActionBlockedByOverlay("save", overlayCtx)) return;
         event.preventDefault();
         void workspace.flushActiveTabSave();
+      } else if (key === "f" && hasActiveDoc) {
+        if (isActionBlockedByOverlay("find_in_note", overlayCtx)) return;
+        event.preventDefault();
+        createTarget().openFindInNote();
       }
     };
 

@@ -56,7 +56,7 @@ export function BackupSectionPanel({
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDraftRef = useRef<string | null>(null);
 
-  const commitExcludes = (rawText: string) => {
+  const commitExcludes = async (rawText: string): Promise<boolean> => {
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
@@ -66,8 +66,9 @@ export function BackupSectionPanel({
     if (
       JSON.stringify(parsed) !== JSON.stringify(backup.settings.excludePatterns)
     ) {
-      void onUpdateBackupSettings({ excludePatterns: parsed });
+      return onUpdateBackupSettings({ excludePatterns: parsed });
     }
+    return true;
   };
 
   const commitExcludesRef = useRef(commitExcludes);
@@ -81,7 +82,7 @@ export function BackupSectionPanel({
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
         if (pendingDraftRef.current !== null) {
-          commitExcludesRef.current(pendingDraftRef.current);
+          void commitExcludesRef.current(pendingDraftRef.current);
         }
       }
     };
@@ -259,7 +260,12 @@ export function BackupSectionPanel({
             size="sm"
             variant="ghost"
             disabled={isDefaultExcludes}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
+              if (debounceTimerRef.current) {
+                clearTimeout(debounceTimerRef.current);
+                debounceTimerRef.current = null;
+              }
               pendingDraftRef.current = null;
               setExcludeDraft(null);
               onResetBackupExcludes();
@@ -286,12 +292,16 @@ export function BackupSectionPanel({
             }
             debounceTimerRef.current = setTimeout(() => {
               debounceTimerRef.current = null;
-              commitExcludes(nextText);
+              void commitExcludes(nextText);
             }, 400);
           }}
           onBlur={(event) => {
-            commitExcludes(event.target.value);
-            setExcludeDraft(null);
+            const blurredText = event.target.value;
+            void commitExcludes(blurredText).then((ok) => {
+              if (ok) {
+                setExcludeDraft((curr) => (curr === blurredText ? null : curr));
+              }
+            });
           }}
           className="resize-y px-3 py-2 font-mono leading-relaxed"
         />

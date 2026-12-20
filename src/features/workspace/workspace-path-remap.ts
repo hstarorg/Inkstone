@@ -44,7 +44,9 @@ export function buildSnapshotWorkspacePatch(
       pendingSearchHighlight: null,
       missingLinkTarget: null,
       pendingDelete: null,
+      noteLocked: false,
       activeHeadingIdx: 0,
+      error: null,
     };
   }
 
@@ -68,7 +70,9 @@ export function buildSnapshotWorkspacePatch(
     pendingSearchHighlight: null,
     missingLinkTarget: null,
     pendingDelete: null,
+    noteLocked: false,
     activeHeadingIdx: 0,
+    error: null,
   };
 }
 

@@ -1612,4 +1612,63 @@ describe("Platform window close and application quit lifecycle", () => {
 
     ws.dispose();
   });
+
+  it("resolves external-deletion conflicts cleanly on both Reload and Keep branches and resets lock state across vault switches", async () => {
+    const fake = createFakeVault({
+      "/vaultA": {
+        "keep.md": "# Keep Me\n",
+        "drop.md": "# Drop Me\n",
+      },
+      "/vaultB": {
+        "other.md": "# Other Vault\n",
+      },
+    });
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      saveDebounceMs: 5000,
+    });
+    const layout = new LayoutController();
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+
+    // 1. External deletion while dirty -> "Reload from disk" closes the deleted tab without trapping ConflictBanner.
+    await ws.openDocument("drop.md", { newTab: true });
+    ws.switchViewMode("source");
+    ws.handleSourceChange("# Unsaved Drop Edit\n");
+    fake.externalDelete("/vaultA", "drop.md");
+    await vi.waitFor(() => expect(ws.getActiveDoc()?.conflict).toBe(true));
+
+    await ws.reloadActiveFromDisk();
+    expect(ws.getState().tabOrder).not.toContain("drop.md");
+    expect(ws.getState().error).toBeNull();
+
+    // 2. External deletion while dirty -> "Keep my edits" recreates the file and refreshes the FileTree.
+    await ws.activateTab("keep.md");
+    ws.switchViewMode("source");
+    ws.handleSourceChange("# Resurrected Keep\n");
+    fake.externalDelete("/vaultA", "keep.md");
+    await vi.waitFor(() => expect(ws.getActiveDoc()?.conflict).toBe(true));
+
+    await ws.overwriteDiskWithLocal();
+    expect(ws.getActiveDoc()?.conflict).toBe(false);
+    expect(ws.getActiveDoc()?.dirty).toBe(false);
+    expect(
+      ws.getState().tree.some((n) => n.kind === "file" && n.path === "keep.md"),
+    ).toBe(true);
+
+    // 3. `zenMode` sidebar/outline toggles exit Expanded Editor, and `noteLocked` resets on vault switch.
+    layout.toggleZenMode();
+    expect(layout.getState().zenMode).toBe(true);
+    layout.toggleOutline();
+    expect(layout.getState().zenMode).toBe(false);
+    expect(layout.getState().outlineOpen).toBe(true);
+
+    ws.toggleNoteLocked();
+    expect(ws.getState().noteLocked).toBe(true);
+    await ws.openVault("/vaultB");
+    expect(ws.getState().noteLocked).toBe(false);
+
+    ws.dispose();
+    layout.dispose();
+  });
 });

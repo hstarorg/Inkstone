@@ -19,7 +19,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { revealInFileManagerKey } from "@/lib/platform";
+import { formatModShortcut, revealInFileManagerKey } from "@/lib/platform";
 import {
   buildTabPresentation,
   collectOtherTabPaths,
@@ -273,7 +273,9 @@ export function TabBar({
                     }
                   }}
                   onKeyDown={(event) => {
-                    if (isRenaming) return;
+                    if (isRenaming || event.target !== event.currentTarget) {
+                      return;
+                    }
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
                       onSelect(tab.path);
@@ -355,6 +357,7 @@ export function TabBar({
                   {isRenaming ? (
                     <input
                       autoFocus
+                      aria-label={t("common.rename")}
                       value={renameValue}
                       onChange={(event) => setRenameValue(event.target.value)}
                       onFocus={(event) => event.currentTarget.select()}
@@ -403,7 +406,7 @@ export function TabBar({
                         onClose(tab.path);
                       }}
                       className={cn(
-                        "inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.09] hover:text-foreground active:bg-foreground/[0.14]",
+                        "inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 active:bg-foreground/[0.14]",
                         tab.dirty && !tab.conflict
                           ? "opacity-100"
                           : tab.active
@@ -523,7 +526,7 @@ export function TabBar({
 
       <ActionTooltip
         label={t("tabs.newTabTooltip")}
-        shortcut={isMac ? "⌘T" : "Ctrl+T"}
+        shortcut={formatModShortcut("T", isMac)}
       >
         <Button
           type="button"

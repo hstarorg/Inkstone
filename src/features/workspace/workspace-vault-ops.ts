@@ -201,38 +201,6 @@ export class WorkspaceVaultCollaborator {
     }
   };
 
-  closeVault = async (): Promise<boolean> => {
-    const previousVaultPath = this.#host.getState().vaultInfo?.path ?? null;
-    if (!previousVaultPath) return true;
-    const gen = ++this.#openVaultGen;
-    if (!(await this.#prepareVaultTransition(gen))) {
-      return false;
-    }
-
-    this.#host.setState({ error: null });
-    try {
-      const snapshot: VaultSessionSnapshot = this.#host.vault.close
-        ? await this.#host.vault.close()
-        : {
-            recentVaults: await this.#host.vault.recent(),
-            vault: null,
-            tree: [],
-            openTabs: [],
-            activeDoc: null,
-            rustElapsedMs: 0,
-          };
-      if (this.#host.isDisposed() || gen !== this.#openVaultGen) return false;
-      this.#applyVaultSnapshot(snapshot);
-      this.#triggerSwitchBackupInBackground(previousVaultPath, null);
-      return true;
-    } catch (closeError) {
-      if (!this.#host.isDisposed() && gen === this.#openVaultGen) {
-        this.#host.setState({ error: String(closeError) });
-      }
-      return false;
-    }
-  };
-
   removeRecentVault = async (targetPath: string): Promise<boolean> => {
     if (!this.#host.vault.removeRecent) return false;
     const normalizedTarget = trimTrailingPathSeparators(targetPath);

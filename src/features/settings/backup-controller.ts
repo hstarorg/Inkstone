@@ -400,44 +400,44 @@ export class BackupController extends ExternalStore<BackupState> {
     if (!this.#deps.isTauriRuntime() || this.getState().running) {
       return null;
     }
-    if (this.#scheduledInFlight) {
-      await this.#scheduledInFlight;
-    }
-    const vault = this.getState().activeVaultPath;
-    if (!vault) {
-      this.setState({
-        error: "No active vault is open.",
-        errorKey: "noActiveVault",
-      });
-      return null;
-    }
-
-    if (safetyGate.hasConflict()) {
-      this.setState({
-        error: "Resolve external document conflicts before backing up.",
-        errorKey: "conflictBeforeBackup",
-      });
-      return null;
-    }
-
-    await safetyGate.flushAllPendingSaves();
-    if (safetyGate.hasConflict()) {
-      this.setState({
-        error: "Resolve external document conflicts before backing up.",
-        errorKey: "conflictBeforeBackup",
-      });
-      return null;
-    }
-    if (safetyGate.hasUnsavedChanges()) {
-      this.setState({
-        error: "Could not save all open notes before backing up.",
-        errorKey: "saveBeforeBackupFailed",
-      });
-      return null;
-    }
-
     this.setState({ running: true, error: null, errorKey: null });
     try {
+      if (this.#scheduledInFlight) {
+        await this.#scheduledInFlight;
+      }
+      const vault = this.getState().activeVaultPath;
+      if (!vault) {
+        this.setState({
+          error: "No active vault is open.",
+          errorKey: "noActiveVault",
+        });
+        return null;
+      }
+
+      if (safetyGate.hasConflict()) {
+        this.setState({
+          error: "Resolve external document conflicts before backing up.",
+          errorKey: "conflictBeforeBackup",
+        });
+        return null;
+      }
+
+      await safetyGate.flushAllPendingSaves();
+      if (safetyGate.hasConflict()) {
+        this.setState({
+          error: "Resolve external document conflicts before backing up.",
+          errorKey: "conflictBeforeBackup",
+        });
+        return null;
+      }
+      if (safetyGate.hasUnsavedChanges()) {
+        this.setState({
+          error: "Could not save all open notes before backing up.",
+          errorKey: "saveBeforeBackupFailed",
+        });
+        return null;
+      }
+
       const result = await this.#deps.runBackup(vault, "manual");
       await this.refreshVaultStatus(vault);
       if (result.performed && result.record) {
@@ -445,7 +445,8 @@ export class BackupController extends ExternalStore<BackupState> {
       }
       return result;
     } catch (err) {
-      if (this.getState().activeVaultPath === vault) {
+      const vault = this.getState().activeVaultPath;
+      if (vault) {
         const { error, errorKey } = classifyBackupError(err);
         this.setState({ error, errorKey });
       }

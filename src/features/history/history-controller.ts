@@ -442,7 +442,9 @@ export class HistoryController extends ExternalStore<HistoryState> {
         error: message,
         errorKey: message.startsWith("CONFLICT:")
           ? "conflictBeforeRestore"
-          : null,
+          : message.startsWith("SAVE_FAILED:")
+            ? "saveBeforeRestoreFailed"
+            : null,
       });
       return null;
     } finally {
@@ -470,24 +472,24 @@ export class HistoryController extends ExternalStore<HistoryState> {
       return false;
     }
 
-    await safetyGate.flushAllPendingSaves();
-    if (safetyGate.hasConflict()) {
-      this.setState({
-        error: "Resolve external document conflicts before restoring.",
-        errorKey: "conflictBeforeRestore",
-      });
-      return false;
-    }
-    if (safetyGate.hasUnsavedChanges()) {
-      this.setState({
-        error: "Could not save all open notes before restoring.",
-        errorKey: "saveBeforeRestoreFailed",
-      });
-      return false;
-    }
-
     this.setState({ restoring: true, error: null, errorKey: null });
     try {
+      await safetyGate.flushAllPendingSaves();
+      if (safetyGate.hasConflict()) {
+        this.setState({
+          error: "Resolve external document conflicts before restoring.",
+          errorKey: "conflictBeforeRestore",
+        });
+        return false;
+      }
+      if (safetyGate.hasUnsavedChanges()) {
+        this.setState({
+          error: "Could not save all open notes before restoring.",
+          errorKey: "saveBeforeRestoreFailed",
+        });
+        return false;
+      }
+
       const payload = await this.#deps.restoreSnapshot(
         vaultPath,
         docPath,
@@ -581,24 +583,24 @@ export class HistoryController extends ExternalStore<HistoryState> {
       return false;
     }
 
-    await safetyGate.flushAllPendingSaves();
-    if (safetyGate.hasConflict()) {
-      this.setState({
-        error: "Resolve external document conflicts before restoring.",
-        errorKey: "conflictBeforeRestore",
-      });
-      return false;
-    }
-    if (safetyGate.hasUnsavedChanges()) {
-      this.setState({
-        error: "Could not save all open notes before restoring.",
-        errorKey: "saveBeforeRestoreFailed",
-      });
-      return false;
-    }
-
     this.setState({ restoring: true, error: null, errorKey: null });
     try {
+      await safetyGate.flushAllPendingSaves();
+      if (safetyGate.hasConflict()) {
+        this.setState({
+          error: "Resolve external document conflicts before restoring.",
+          errorKey: "conflictBeforeRestore",
+        });
+        return false;
+      }
+      if (safetyGate.hasUnsavedChanges()) {
+        this.setState({
+          error: "Could not save all open notes before restoring.",
+          errorKey: "saveBeforeRestoreFailed",
+        });
+        return false;
+      }
+
       const payload = await this.#deps.restoreSnapshot(
         vaultPath,
         entry.path,

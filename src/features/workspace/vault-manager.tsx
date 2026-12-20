@@ -189,6 +189,7 @@ export function VaultManagerView({
     const picked = await workspace.pickDirectory();
     if (picked) {
       setParentDir(picked);
+      setFormError(null);
       if (!nameInputRef.current?.value.trim()) {
         requestAnimationFrame(() => {
           nameInputRef.current?.focus();
@@ -525,6 +526,7 @@ export function VaultManagerView({
                     value={newVaultName}
                     onChange={(event) => {
                       setNewVaultName(event.target.value);
+                      if (formError) setFormError(null);
                       if (error) workspace.setError(null);
                     }}
                     placeholder={t("vault.vaultNamePlaceholder")}

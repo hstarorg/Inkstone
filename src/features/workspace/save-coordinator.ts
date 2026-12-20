@@ -124,10 +124,21 @@ export class DocumentSaveCoordinator {
     this.#pendingSaves.clear();
   }
 
+  #getInFlightForPath(path: string): Promise<void> | undefined {
+    const direct = this.#inFlightSaves.get(path);
+    if (direct) return direct;
+    for (const [origKey, mappedKey] of this.#inFlightRemap.entries()) {
+      if (mappedKey === path) {
+        return this.#inFlightSaves.get(origKey);
+      }
+    }
+    return undefined;
+  }
+
   async cancelAndWait(path: string): Promise<void> {
     this.bumpSeq(path);
     this.cancel(path);
-    const inflight = this.#inFlightSaves.get(path);
+    const inflight = this.#getInFlightForPath(path);
     if (inflight) {
       await inflight.catch(() => {});
     }
@@ -147,7 +158,7 @@ export class DocumentSaveCoordinator {
   }
 
   async flush(path: string, forceOverwrite = false): Promise<void> {
-    const existing = this.#inFlightSaves.get(path);
+    const existing = this.#getInFlightForPath(path);
     if (existing) {
       await existing;
     }
@@ -272,7 +283,10 @@ export class DocumentSaveCoordinator {
 
   async flushAll(): Promise<void> {
     const allPaths = new Set([
-      ...this.#inFlightSaves.keys(),
+      ...Array.from(
+        this.#inFlightSaves.keys(),
+        (key) => this.#inFlightRemap.get(key) ?? key,
+      ),
       ...this.#pendingSaves.keys(),
       ...Object.values(this.#host.getAllTabs())
         .filter((tab) => tab.dirty && !tab.conflict)
@@ -281,7 +295,7 @@ export class DocumentSaveCoordinator {
 
     await Promise.all(
       Array.from(allPaths).map(async (path) => {
-        const active = this.#inFlightSaves.get(path);
+        const active = this.#getInFlightForPath(path);
         if (active) await active;
         const tab = this.#host.getTab(path);
         if (

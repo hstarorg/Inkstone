@@ -25,7 +25,10 @@ import {
   isDraftTabId,
   resolveTabOrderOnOpen,
 } from "@/lib/tabs";
-import { noteDisplayName } from "@/lib/tree-utils";
+import {
+  findTreeFilePathCaseInsensitive,
+  noteDisplayName,
+} from "@/lib/tree-utils";
 import type { InstallSafetyGate } from "@/lib/workspace-safety";
 import {
   vaultApi,
@@ -93,7 +96,6 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   readonly pickAndOpenFolder: () => Promise<boolean>;
   readonly openVault: (path: string) => Promise<boolean>;
   readonly createVault: (parentDir: string, name: string) => Promise<boolean>;
-  readonly closeVault: () => Promise<boolean>;
   readonly removeRecentVault: (targetPath: string) => Promise<boolean>;
   readonly revealVaultInFileManager: (targetPath: string) => void;
   readonly refreshTree: (vaultPath?: string) => Promise<TreeNode[]>;
@@ -253,7 +255,6 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     this.pickAndOpenFolder = this.#vaultOps.pickAndOpenFolder;
     this.openVault = this.#vaultOps.openVault;
     this.createVault = this.#vaultOps.createVault;
-    this.closeVault = this.#vaultOps.closeVault;
     this.removeRecentVault = this.#vaultOps.removeRecentVault;
     this.revealVaultInFileManager = this.#vaultOps.revealVaultInFileManager;
     this.refreshTree = this.#vaultOps.refreshTree;
@@ -377,7 +378,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       throw new Error(
         active.conflict
           ? "CONFLICT: resolve external changes before saving a snapshot"
-          : "failed to save current changes before creating snapshot",
+          : "SAVE_FAILED: failed to save current changes before creating snapshot",
       );
     }
     return {
@@ -638,6 +639,13 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         },
       });
     } catch (readError) {
+      if (this.getState().vaultInfo?.path === vault) {
+        const nextTree = await this.refreshTree(vault);
+        if (!findTreeFilePathCaseInsensitive(nextTree, current.path)) {
+          await this.closeTab(current.path, true);
+          return;
+        }
+      }
       this.setState({ error: String(readError) });
     }
   };
@@ -657,6 +665,13 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       seq,
     });
     await this.flushTabSave(current.path, true);
+    if (
+      this.getState().vaultInfo?.path === vault &&
+      !this.getState().tabs[current.path]?.conflict &&
+      !findTreeFilePathCaseInsensitive(this.getState().tree, current.path)
+    ) {
+      await this.refreshTree(vault);
+    }
   };
 
   handleFsChanged = (event: FsChangedEvent): void => {

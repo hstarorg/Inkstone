@@ -13,6 +13,7 @@ import {
   parseSearchCreateTarget,
   resolveHitHighlightTerm,
 } from "@/features/search/search-utils";
+import { IS_MAC } from "@/lib/platform";
 import { vaultApi, type SearchHit } from "@/lib/vault";
 
 const CREATE_NOTE_ITEM_VALUE = "__create_note__";
@@ -118,10 +119,10 @@ export function SearchPalette({
         value={effectiveValue}
         onValueChange={setSelectedValue}
         onKeyDownCapture={(event) => {
-          modKeyRef.current = event.metaKey || event.ctrlKey;
+          modKeyRef.current = IS_MAC ? event.metaKey : event.ctrlKey;
         }}
         onPointerDownCapture={(event) => {
-          modKeyRef.current = event.metaKey || event.ctrlKey;
+          modKeyRef.current = IS_MAC ? event.metaKey : event.ctrlKey;
         }}
         className="p-0"
       >
@@ -130,8 +131,12 @@ export function SearchPalette({
             autoFocus
             value={query}
             onValueChange={(next) => {
+              const nextTrimmed = next.trim();
               setQuery(next);
-              if (!next.trim()) {
+              if (nextTrimmed !== trimmedQuery) {
+                setQueryHits([]);
+              }
+              if (!nextTrimmed) {
                 setSearching(false);
                 setSelectedValue("");
               } else {
@@ -167,7 +172,7 @@ export function SearchPalette({
                   </CommandShortcut>
                 </CommandItem>
               </div>
-            ) : (
+            ) : searching ? null : (
               <p className="px-3 py-8 text-center text-sm text-muted-foreground">
                 {trimmedQuery ? t("search.noMatches") : t("search.emptyVault")}
               </p>

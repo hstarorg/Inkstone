@@ -251,6 +251,7 @@ export class WorkspaceTreeCollaborator {
           this.#host.setTabOrderAndPersist(remaining, {
             tabs: nextTabs,
             activeTabPath: nextActive,
+            missingLinkTarget: null,
             activeHeadingIdx: 0,
           });
           if (nextActive && !isDraftTabId(nextActive)) {
