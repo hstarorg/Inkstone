@@ -1,13 +1,47 @@
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 const host = process.env.TAURI_DEV_HOST;
 const collabStub = path.resolve(__dirname, "./src/lib/tiptap-collab-stub.ts");
+const ENTRY_CHUNK_BUDGET_BYTES = 450_000;
+const MAX_CHUNK_BUDGET_BYTES = 500_000;
+
+function bundleBudgetGuard(): Plugin {
+  return {
+    name: "inkstone-bundle-budget-guard",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const violations: string[] = [];
+      for (const item of Object.values(bundle)) {
+        if (item.type !== "chunk" || !item.fileName.endsWith(".js")) {
+          continue;
+        }
+        const bytes = Buffer.byteLength(item.code, "utf8");
+        const limit = item.isEntry
+          ? ENTRY_CHUNK_BUDGET_BYTES
+          : MAX_CHUNK_BUDGET_BYTES;
+        if (bytes > limit) {
+          const actualKb = (bytes / 1000).toFixed(2);
+          const limitKb = (limit / 1000).toFixed(2);
+          const kind = item.isEntry ? "entry chunk" : "chunk";
+          violations.push(
+            `${item.fileName} (${kind}: ${actualKb} kB > ${limitKb} kB budget)`,
+          );
+        }
+      }
+      if (violations.length > 0) {
+        this.error(
+          `Bundle size budget exceeded:\n  - ${violations.join("\n  - ")}`,
+        );
+      }
+    },
+  };
+}
 
 export default defineConfig(async () => ({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), bundleBudgetGuard()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
