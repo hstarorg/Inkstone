@@ -27,9 +27,8 @@ import {
   Trash2,
   type LucideIcon,
 } from "lucide-react";
+import { CompactInput, ToolbarSeparator } from "@/components/form-controls";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
 import { Toggle } from "@/components/ui/toggle";
 import { IS_MAC, resolvePlatformKind } from "@/lib/platform";
 import { updateSelectedImageAltCommand } from "./asset-image";
@@ -289,8 +288,9 @@ function ImageBubbleControls({
       <span className="px-1.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase select-none">
         {t("editor.image.altLabel")}
       </span>
-      <Input
+      <CompactInput
         data-slot="image-alt-input"
+        surface="subtle"
         value={altDraft}
         onChange={(event) => setAltDraft(event.target.value)}
         onKeyDown={(event) => {
@@ -304,7 +304,7 @@ function ImageBubbleControls({
           }
         }}
         placeholder={t("editor.image.altPlaceholder")}
-        className="h-7 w-48 rounded-md border-0 bg-muted/45 px-2 text-xs shadow-none focus-visible:bg-muted/70 focus-visible:ring-0 md:text-xs dark:bg-muted/45 dark:focus-visible:bg-muted/70"
+        className="h-7 w-48 rounded-md px-2"
       />
       <Button
         type="button"
@@ -319,10 +319,7 @@ function ImageBubbleControls({
       >
         <Check className="size-3.5" />
       </Button>
-      <Separator
-        orientation="vertical"
-        className="mx-0.5 h-5 data-vertical:h-5 data-vertical:self-center"
-      />
+      <ToolbarSeparator />
       {onPreviewImage && (
         <Button
           type="button"
@@ -417,8 +414,9 @@ function MathInlineBubbleControls({
       <span className="px-1 font-mono text-xs font-semibold text-muted-foreground select-none">
         $
       </span>
-      <Input
+      <CompactInput
         data-slot="math-inline-input"
+        surface="subtle"
         value={draft}
         spellCheck={false}
         onChange={(event) => {
@@ -446,7 +444,7 @@ function MathInlineBubbleControls({
           }
         }}
         placeholder={t("editor.math.inlinePlaceholder")}
-        className="h-7 w-48 rounded-md border-0 bg-muted/45 px-2 font-mono text-xs shadow-none focus-visible:bg-muted/70 focus-visible:ring-0 md:text-xs dark:bg-muted/45 dark:focus-visible:bg-muted/70"
+        className="h-7 w-48 rounded-md px-2 font-mono"
       />
       <span className="px-1 font-mono text-xs font-semibold text-muted-foreground select-none">
         $
@@ -683,10 +681,7 @@ export function MdEditorBubbleMenu({
           </Toggle>
         );
       })}
-      <Separator
-        orientation="vertical"
-        className="mx-0.5 h-5 data-vertical:h-5 data-vertical:self-center"
-      />
+      <ToolbarSeparator />
       {TABLE_ACTIONS.map((action) => {
         const label = t(`editor.bubbleMenu.${action.key}`);
         return (
@@ -780,8 +775,10 @@ export function MdEditorBubbleMenu({
             }
           }}
         >
-          <Input
+          <CompactInput
             ref={linkInputRef}
+            surface="ghost"
+            textSize="sm"
             autoFocus
             value={url}
             onChange={(event) => setUrl(event.target.value)}
@@ -796,7 +793,7 @@ export function MdEditorBubbleMenu({
               }
             }}
             placeholder="https://"
-            className="h-7 w-56 border-0 bg-transparent px-2 text-sm shadow-none focus-visible:ring-0 md:text-sm dark:bg-transparent"
+            className="h-7 w-56 border-0 px-2 shadow-none focus-visible:ring-0"
           />
           <Button
             type="button"
@@ -834,10 +831,7 @@ export function MdEditorBubbleMenu({
               editor={editor}
             />
           ))}
-          <Separator
-            orientation="vertical"
-            className="mx-0.5 h-5 data-vertical:h-5 data-vertical:self-center"
-          />
+          <ToolbarSeparator />
           {MARK_ACTIONS.map((action, index) => (
             <ActionButton
               key={action.key}
@@ -847,10 +841,7 @@ export function MdEditorBubbleMenu({
               editor={editor}
             />
           ))}
-          <Separator
-            orientation="vertical"
-            className="mx-0.5 h-5 data-vertical:h-5 data-vertical:self-center"
-          />
+          <ToolbarSeparator />
           <Toggle
             size="sm"
             pressed={state.link}
@@ -876,10 +867,7 @@ export function MdEditorBubbleMenu({
           </Button>
           {state.table && (
             <>
-              <Separator
-                orientation="vertical"
-                className="mx-0.5 h-5 data-vertical:h-5 data-vertical:self-center"
-              />
+              <ToolbarSeparator />
               {tableControls}
             </>
           )}

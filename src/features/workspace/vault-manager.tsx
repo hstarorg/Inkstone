@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
+import { CompactInput } from "@/components/form-controls";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import {
@@ -25,7 +26,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   useSettingsController,
@@ -520,7 +520,7 @@ export function VaultManagerView({
                       {t("vault.vaultNameDescription")}
                     </span>
                   </div>
-                  <Input
+                  <CompactInput
                     ref={nameInputRef}
                     id="inkstone-new-vault-name"
                     type="text"
@@ -532,7 +532,7 @@ export function VaultManagerView({
                     placeholder={t("vault.vaultNamePlaceholder")}
                     autoFocus
                     spellCheck={false}
-                    className="h-8 w-44 shrink-0 bg-background/80 text-xs md:text-xs dark:bg-background/80"
+                    className="h-8 w-44 shrink-0"
                   />
                 </div>
 

@@ -1,0 +1,150 @@
+import fs from "node:fs";
+import path from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import {
+  CompactInput,
+  CompactInputGroup,
+  CompactInputGroupInput,
+  CompactTextarea,
+  InkSlider,
+  InkSwitch,
+  ToolbarSeparator,
+} from "@/components/form-controls";
+import {
+  AppTabs,
+  AppTabsContent,
+  PillTabsList,
+  PillTabsTrigger,
+  SegmentedControl,
+  SidebarTabsList,
+  SidebarTabsTrigger,
+} from "@/components/navigation-tabs";
+
+const SRC_ROOT = path.resolve(__dirname, "../../src");
+const ADAPTER_ALLOWLIST = new Set([
+  path.join(SRC_ROOT, "components", "navigation-tabs.tsx"),
+  path.join(SRC_ROOT, "components", "form-controls.tsx"),
+]);
+
+const DIRECT_UI_IMPORT_RE =
+  /from\s+["']@\/components\/ui\/(input|input-group|textarea|slider|switch|separator|tabs)["']/;
+
+const VARIANT_WORKAROUND_RE =
+  /group-data-|data-horizontal:|data-vertical:|md:text-|dark:data-active:|field-sizing-|data-unchecked:|\*\*:data-\[slot=/;
+
+function collectBusinessSourceFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (fullPath === path.join(SRC_ROOT, "components", "ui")) {
+        continue;
+      }
+      results.push(...collectBusinessSourceFiles(fullPath));
+    } else if (/\.(ts|tsx)$/.test(entry.name)) {
+      if (!ADAPTER_ALLOWLIST.has(fullPath)) {
+        results.push(fullPath);
+      }
+    }
+  }
+  return results;
+}
+
+describe("Application UI adapter seam & variant override hygiene", () => {
+  it("routes all form, tab, and toolbar separator primitives through UI adapters without raw variant overrides in business modules", () => {
+    const files = collectBusinessSourceFiles(SRC_ROOT);
+    expect(files.length).toBeGreaterThan(20);
+
+    const directImportViolations: string[] = [];
+    const variantOverrideViolations: string[] = [];
+
+    for (const file of files) {
+      const content = fs.readFileSync(file, "utf8");
+      const rel = path.relative(SRC_ROOT, file);
+      if (DIRECT_UI_IMPORT_RE.test(content)) {
+        directImportViolations.push(rel);
+      }
+      if (VARIANT_WORKAROUND_RE.test(content)) {
+        variantOverrideViolations.push(rel);
+      }
+    }
+
+    expect(directImportViolations).toEqual([]);
+    expect(variantOverrideViolations).toEqual([]);
+  });
+
+  it("forwards vertical orientation to Base UI TabsRoot and applies min-w-0 flex overflow protection", () => {
+    const verticalHtml = renderToStaticMarkup(
+      <AppTabs orientation="vertical" value="typography">
+        <SidebarTabsList aria-label="Preferences">
+          <SidebarTabsTrigger value="general">General</SidebarTabsTrigger>
+          <SidebarTabsTrigger value="typography">Typography</SidebarTabsTrigger>
+        </SidebarTabsList>
+        <AppTabsContent value="typography">Body</AppTabsContent>
+      </AppTabs>,
+    );
+
+    expect(verticalHtml).toContain('data-orientation="vertical"');
+    expect(verticalHtml).toContain('aria-orientation="vertical"');
+    expect(verticalHtml).toContain("min-w-0");
+    expect(verticalHtml).toContain("flex-none");
+    expect(verticalHtml).not.toContain("flex-1 items-center");
+
+    const horizontalHtml = renderToStaticMarkup(
+      <AppTabs value="edit">
+        <PillTabsList size="sm" aria-label="View mode">
+          <PillTabsTrigger size="sm" value="edit">
+            Edit
+          </PillTabsTrigger>
+          <PillTabsTrigger size="sm" value="source">
+            Source
+          </PillTabsTrigger>
+        </PillTabsList>
+      </AppTabs>,
+    );
+
+    expect(horizontalHtml).toContain("group-data-horizontal/tabs:h-7");
+    expect(horizontalHtml).not.toContain("group-data-horizontal/tabs:h-8");
+    expect(horizontalHtml).toContain("dark:data-active:border-transparent");
+  });
+
+  it("neutralizes mobile/web defaults across SegmentedControl, CompactInput, CompactTextarea, InkSwitch, InkSlider, and ToolbarSeparator", () => {
+    const segmentedHtml = renderToStaticMarkup(
+      <SegmentedControl
+        aria-label="Line spacing"
+        value="comfortable"
+        options={[
+          { value: "compact", label: "Compact" },
+          { value: "comfortable", label: "Normal" },
+        ]}
+        onChange={() => {}}
+      />,
+    );
+    expect(segmentedHtml).toContain('data-spacing="0.5"');
+    expect(segmentedHtml).toContain('aria-pressed="true"');
+
+    const controlsHtml = renderToStaticMarkup(
+      <div>
+        <CompactInput defaultValue="note" />
+        <CompactInput surface="subtle" defaultValue="alt" />
+        <CompactInput surface="ghost" textSize="sm" defaultValue="https://" />
+        <CompactInputGroup surface="ghost">
+          <CompactInputGroupInput defaultValue="query" />
+        </CompactInputGroup>
+        <CompactTextarea rows={6} defaultValue="node_modules" />
+        <InkSwitch checked />
+        <InkSlider min={12} max={24} value={[16]} className="w-36" />
+        <ToolbarSeparator size="sm" />
+        <ToolbarSeparator size="md" />
+      </div>,
+    );
+
+    expect(controlsHtml).toContain("md:text-xs");
+    expect(controlsHtml).toContain("field-sizing-fixed");
+    expect(controlsHtml).not.toContain("field-sizing-content");
+    expect(controlsHtml).not.toContain("dark:bg-input/30");
+    expect(controlsHtml).not.toContain("data-vertical:self-stretch");
+    expect(controlsHtml).toContain("flex shrink-0 items-center w-36");
+  });
+});

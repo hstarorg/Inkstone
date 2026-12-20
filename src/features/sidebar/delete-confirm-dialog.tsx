@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Trash2 } from "lucide-react";
+import { CompactInput } from "@/components/form-controls";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -10,7 +11,6 @@ import {
   AlertDialogFooter,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { DeleteEntryTarget } from "@/features/workspace/workspace-types";
 
@@ -148,9 +148,10 @@ export function DeleteConfirmDialog({
                 </span>{" "}
                 {t("dialogs.delete.typeToConfirmAfter")}
               </Label>
-              <Input
+              <CompactInput
                 id="delete-confirm-folder-input"
                 ref={nameInputRef}
+                surface="solid"
                 type="text"
                 value={typedName}
                 disabled={deleting}
@@ -168,7 +169,7 @@ export function DeleteConfirmDialog({
                     onConfirm();
                   }
                 }}
-                className="h-8 bg-background font-mono text-xs md:text-xs dark:bg-background"
+                className="h-8 font-mono"
               />
             </div>
           )}

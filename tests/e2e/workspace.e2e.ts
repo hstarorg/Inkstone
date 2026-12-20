@@ -485,10 +485,39 @@ describe("Inkstone native desktop E2E workflows", () => {
     });
     expect(themeGridOk).toBe(true);
 
+    const generalTab = await $('[role="dialog"]').$(
+      '[role="tab"]*=General & appearance',
+    );
     const typographyTab = await $('[role="dialog"]').$(
       '[role="tab"]*=Typography',
     );
-    await typographyTab.click();
+    await browser.execute(() => {
+      document
+        .querySelector<HTMLElement>(
+          '[role="dialog"] aside [role="tab"][aria-selected="true"]',
+        )
+        ?.focus();
+    });
+    await browser.keys("ArrowDown");
+    await browser.waitUntil(
+      async () =>
+        (await typographyTab.getAttribute("aria-selected")) === "true",
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected ArrowDown on vertical Preferences tablist to activate Typography",
+      },
+    );
+    await browser.keys("ArrowUp");
+    await browser.waitUntil(
+      async () => (await generalTab.getAttribute("aria-selected")) === "true",
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected ArrowUp on vertical Preferences tablist to return to General & appearance",
+      },
+    );
+    await browser.keys("ArrowDown");
 
     const fontSlider = await $('[role="dialog"] [data-slot="slider"]');
     await fontSlider.waitForDisplayed();

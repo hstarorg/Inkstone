@@ -19,13 +19,20 @@ import {
   Type,
   X,
 } from "lucide-react";
+import {
+  CompactTextarea,
+  InkSlider,
+  InkSwitch,
+} from "@/components/form-controls";
+import {
+  AppTabs,
+  AppTabsContent,
+  SegmentedControl,
+  SidebarTabsList,
+  SidebarTabsTrigger,
+} from "@/components/navigation-tabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
-import { Slider } from "@/components/ui/slider";
-import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { SettingsSectionId } from "@/features/settings/settings-controller";
 import { changeLanguage, locales, type Language } from "@/i18n";
 import {
@@ -103,11 +110,10 @@ function ToggleRow({
           {description}
         </span>
       </span>
-      <Switch
+      <InkSwitch
         aria-label={label}
         checked={checked}
         onCheckedChange={onChange}
-        className="data-unchecked:bg-muted-foreground/25 dark:data-unchecked:bg-white/20 **:data-[slot=switch-thumb]:shadow-xs"
       />
     </label>
   );
@@ -127,28 +133,12 @@ function SegmentedRow<T extends string>({
   return (
     <div className="flex items-center justify-between gap-4 px-4 py-3">
       <span className="text-sm font-medium text-foreground">{label}</span>
-      <ToggleGroup
+      <SegmentedControl
         aria-label={label}
-        spacing={0.5}
-        value={[value]}
-        onValueChange={(vals) => {
-          const next = vals[0] as T | undefined;
-          if (next && next !== value) {
-            onChange(next);
-          }
-        }}
-        className="gap-0.5 rounded-lg border bg-muted/50 p-0.5"
-      >
-        {options.map((opt) => (
-          <ToggleGroupItem
-            key={opt.value}
-            value={opt.value}
-            className="h-7 min-w-0 rounded-md px-3 py-1 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-xs data-[state=on]:bg-background data-pressed:bg-background data-pressed:font-medium data-pressed:text-foreground data-pressed:shadow-xs"
-          >
-            {opt.label}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
+        value={value}
+        options={options}
+        onChange={onChange}
+      />
     </div>
   );
 }
@@ -468,7 +458,7 @@ function BackupSectionPanel({
           </Button>
         </div>
 
-        <Textarea
+        <CompactTextarea
           value={excludeDraft ?? committedText}
           aria-label={t("settings.backup.excludesAriaLabel")}
           spellCheck={false}
@@ -489,7 +479,7 @@ function BackupSectionPanel({
             commitExcludes(event.target.value);
             setExcludeDraft(null);
           }}
-          className="field-sizing-fixed resize-y bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed md:text-xs dark:bg-background/70"
+          className="resize-y px-3 py-2 font-mono leading-relaxed"
         />
       </div>
 
@@ -630,7 +620,7 @@ export function SettingsModal({
         aria-label={t("settings.title")}
         className="print-hide flex h-[min(560px,84vh)] w-full max-w-[760px] gap-0 overflow-hidden rounded-2xl border p-0 shadow-2xl sm:max-w-[760px]"
       >
-        <Tabs
+        <AppTabs
           orientation="vertical"
           value={activeSection}
           onValueChange={(next) => {
@@ -638,7 +628,7 @@ export function SettingsModal({
               onSelectSection(next as SettingsSectionId);
             }
           }}
-          className="flex min-h-0 min-w-0 flex-1 flex-row gap-0"
+          className="min-h-0 flex-1 flex-row gap-0"
         >
           <aside className="flex w-52 shrink-0 flex-col justify-between border-r bg-sidebar/65 p-3 select-none">
             <div className="space-y-3">
@@ -648,20 +638,12 @@ export function SettingsModal({
                 </h2>
               </div>
 
-              <TabsList
-                aria-orientation="vertical"
-                aria-label={t("settings.title")}
-                className="flex w-full flex-col items-stretch gap-0.5 bg-transparent p-0"
-              >
+              <SidebarTabsList aria-label={t("settings.title")}>
                 {SETTINGS_SECTIONS.map((section) => {
                   const Icon = section.icon;
                   const selected = activeSection === section.id;
                   return (
-                    <TabsTrigger
-                      key={section.id}
-                      value={section.id}
-                      className="h-auto w-full flex-none justify-start gap-2.5 rounded-lg border-0 px-2.5 py-2.5 text-left text-[13px] font-normal text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80 data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground group-data-[variant=default]/tabs-list:data-active:shadow-2xs dark:text-sidebar-foreground/75 dark:hover:text-sidebar-accent-foreground dark:data-active:border-transparent dark:data-active:bg-sidebar-accent dark:data-active:text-sidebar-accent-foreground"
-                    >
+                    <SidebarTabsTrigger key={section.id} value={section.id}>
                       <Icon
                         className={cn(
                           "size-4 shrink-0",
@@ -674,10 +656,10 @@ export function SettingsModal({
                       {section.id === "updates" && hasUpdateBadge && (
                         <span className="size-2 shrink-0 rounded-full bg-primary" />
                       )}
-                    </TabsTrigger>
+                    </SidebarTabsTrigger>
                   );
                 })}
-              </TabsList>
+              </SidebarTabsList>
             </div>
 
             <div className="space-y-2 border-t pt-3">
@@ -718,7 +700,7 @@ export function SettingsModal({
             </div>
 
             <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
-              <TabsContent value="general" className="space-y-5">
+              <AppTabsContent value="general" className="space-y-5">
                 <div className="overflow-hidden rounded-xl border bg-card/40">
                   <SegmentedRow
                     label={t("settings.general.language")}
@@ -735,12 +717,11 @@ export function SettingsModal({
                     </span>
                     <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors select-none hover:bg-accent/50 hover:text-foreground">
                       <span>{t("theme.followSystem")}</span>
-                      <Switch
+                      <InkSwitch
                         size="sm"
                         aria-label={t("theme.followSystem")}
                         checked={themePreference.followSystem}
                         onCheckedChange={onToggleFollowSystem}
-                        className="data-unchecked:bg-muted-foreground/25 dark:data-unchecked:bg-white/20 **:data-[slot=switch-thumb]:shadow-xs"
                       />
                     </label>
                   </div>
@@ -758,9 +739,9 @@ export function SettingsModal({
                     ))}
                   </div>
                 </div>
-              </TabsContent>
+              </AppTabsContent>
 
-              <TabsContent value="typography">
+              <AppTabsContent value="typography">
                 <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                     <span className="text-sm font-medium text-foreground">
@@ -781,7 +762,7 @@ export function SettingsModal({
                       >
                         <Minus className="size-3.5" />
                       </Button>
-                      <Slider
+                      <InkSlider
                         min={MIN_FONT_SIZE}
                         max={MAX_FONT_SIZE}
                         step={1}
@@ -793,7 +774,7 @@ export function SettingsModal({
                           }
                         }}
                         aria-label={t("settings.typography.fontSize")}
-                        className="w-36 shrink-0 data-horizontal:w-36 **:data-[slot=slider-track]:bg-foreground/15 **:data-[slot=slider-track]:data-horizontal:h-1.5 **:data-[slot=slider-thumb]:size-3.5 **:data-[slot=slider-thumb]:shadow-xs"
+                        className="w-36"
                       />
                       <Button
                         type="button"
@@ -829,9 +810,9 @@ export function SettingsModal({
                     onChange={(pageWidth) => onUpdate({ pageWidth })}
                   />
                 </div>
-              </TabsContent>
+              </AppTabsContent>
 
-              <TabsContent value="writing">
+              <AppTabsContent value="writing">
                 <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
                   <ToggleRow
                     label={t("settings.writing.smartTypography")}
@@ -870,9 +851,9 @@ export function SettingsModal({
                     onChange={(showStats) => onUpdate({ showStats })}
                   />
                 </div>
-              </TabsContent>
+              </AppTabsContent>
 
-              <TabsContent value="codeAndMarkdown">
+              <AppTabsContent value="codeAndMarkdown">
                 <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
                   <ToggleRow
                     label={t("settings.codeAndMarkdown.codeLineNumbers")}
@@ -907,9 +888,9 @@ export function SettingsModal({
                     }
                   />
                 </div>
-              </TabsContent>
+              </AppTabsContent>
 
-              <TabsContent value="backup">
+              <AppTabsContent value="backup">
                 <BackupSectionPanel
                   backup={backup}
                   historyStats={historyStats}
@@ -922,9 +903,9 @@ export function SettingsModal({
                   onRevealBackupDirectory={onRevealBackupDirectory}
                   onClearVaultHistory={onClearVaultHistory}
                 />
-              </TabsContent>
+              </AppTabsContent>
 
-              <TabsContent value="updates" className="space-y-3">
+              <AppTabsContent value="updates" className="space-y-3">
                 <div className="flex items-center justify-between gap-4 rounded-xl border bg-card/40 px-4 py-4">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <span className="block text-sm font-medium text-foreground">
@@ -1024,10 +1005,10 @@ export function SettingsModal({
                     {updaterErrorText}
                   </p>
                 )}
-              </TabsContent>
+              </AppTabsContent>
             </div>
           </div>
-        </Tabs>
+        </AppTabs>
       </DialogContent>
     </Dialog>
   );

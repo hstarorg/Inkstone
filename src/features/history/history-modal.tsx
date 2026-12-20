@@ -10,16 +10,20 @@ import {
   Search,
   X,
 } from "lucide-react";
+import {
+  CompactInput,
+  CompactInputGroup,
+  CompactInputGroupAddon,
+  CompactInputGroupInput,
+} from "@/components/form-controls";
+import {
+  AppTabs,
+  PillTabsList,
+  PillTabsTrigger,
+} from "@/components/navigation-tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStore } from "@/hooks/use-store";
 import { formatArchiveSize } from "@/lib/backup";
 import {
@@ -269,7 +273,7 @@ export function HistoryModal({
               </h2>
             </div>
 
-            <Tabs
+            <AppTabs
               value={state.activeTab}
               onValueChange={(next) => {
                 if (next === "document" || next === "deleted") {
@@ -278,24 +282,15 @@ export function HistoryModal({
               }}
               className="shrink-0 gap-0"
             >
-              <TabsList
-                aria-label={t("history.title")}
-                className="h-auto rounded-lg border bg-muted/50 p-0.5 group-data-horizontal/tabs:h-auto"
-              >
-                <TabsTrigger
-                  value="document"
-                  className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
-                >
+              <PillTabsList aria-label={t("history.title")}>
+                <PillTabsTrigger value="document">
                   {t("history.tabs.document")}
-                </TabsTrigger>
-                <TabsTrigger
-                  value="deleted"
-                  className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
-                >
+                </PillTabsTrigger>
+                <PillTabsTrigger value="deleted">
                   {t("history.tabs.deleted")}
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
+                </PillTabsTrigger>
+              </PillTabsList>
+            </AppTabs>
           </div>
 
           <DialogClose
@@ -336,7 +331,7 @@ export function HistoryModal({
             <div className="flex min-h-0 min-w-0 flex-1">
               <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar/55">
                 <div className="space-y-1.5 border-b p-2.5">
-                  <Input
+                  <CompactInput
                     ref={snapshotLabelInputRef}
                     type="text"
                     value={snapshotLabel}
@@ -352,7 +347,7 @@ export function HistoryModal({
                     }}
                     placeholder={t("history.snapshotLabelPlaceholder")}
                     aria-label={t("history.snapshotLabelPlaceholder")}
-                    className="h-7 bg-background/80 px-2.5 text-xs md:text-xs dark:bg-background/80"
+                    className="h-7 px-2.5"
                   />
                   <Button
                     type="button"
@@ -443,7 +438,7 @@ export function HistoryModal({
               <div className="flex min-w-0 flex-1 flex-col bg-popover">
                 <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b px-4">
                   <div className="flex items-center gap-3">
-                    <Tabs
+                    <AppTabs
                       value={state.detailMode}
                       onValueChange={(next) => {
                         if (next === "diff" || next === "preview") {
@@ -452,24 +447,15 @@ export function HistoryModal({
                       }}
                       className="gap-0"
                     >
-                      <TabsList
-                        aria-label={t("history.modes.diff")}
-                        className="h-auto rounded-lg border bg-muted/50 p-0.5 group-data-horizontal/tabs:h-auto"
-                      >
-                        <TabsTrigger
-                          value="diff"
-                          className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
-                        >
+                      <PillTabsList aria-label={t("history.modes.diff")}>
+                        <PillTabsTrigger value="diff">
                           {t("history.modes.diff")}
-                        </TabsTrigger>
-                        <TabsTrigger
-                          value="preview"
-                          className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
-                        >
+                        </PillTabsTrigger>
+                        <PillTabsTrigger value="preview">
                           {t("history.modes.preview")}
-                        </TabsTrigger>
-                      </TabsList>
-                    </Tabs>
+                        </PillTabsTrigger>
+                      </PillTabsList>
+                    </AppTabs>
 
                     {state.detailMode === "diff" && state.selectedDiff && (
                       <div className="flex items-center gap-1.5 font-mono text-xs">
@@ -552,20 +538,19 @@ export function HistoryModal({
           <div className="flex min-h-0 min-w-0 flex-1">
             <aside className="flex w-72 shrink-0 flex-col border-r bg-sidebar/55">
               <div className="border-b p-2.5">
-                <InputGroup className="h-8 bg-background/75 dark:bg-background/75">
-                  <InputGroupAddon>
+                <CompactInputGroup className="h-8">
+                  <CompactInputGroupAddon>
                     <Search className="size-3.5 shrink-0 text-muted-foreground" />
-                  </InputGroupAddon>
-                  <InputGroupInput
+                  </CompactInputGroupAddon>
+                  <CompactInputGroupInput
                     type="text"
                     value={state.deletedQuery}
                     onChange={(event) =>
                       void controller.setDeletedQuery(event.target.value)
                     }
                     placeholder={t("history.deleted.searchPlaceholder")}
-                    className="text-xs md:text-xs"
                   />
-                </InputGroup>
+                </CompactInputGroup>
               </div>
 
               <div className="flex-1 overflow-y-auto p-2">
