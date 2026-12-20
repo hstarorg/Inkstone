@@ -403,7 +403,7 @@
     },
     "callout": {
       "ariaLabel": "Alert: {{label}}",
-      "cycleTitle": "{{label}} — click to cycle alert type",
+      "cycleTitle": "{{label}} — click to change alert type",
       "variants": {
         "note": "Note",
         "tip": "Tip",

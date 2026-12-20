@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FilePlus2, FileText, SearchIcon } from "lucide-react";
+import { FilePlus2, FileText } from "lucide-react";
+import {
+  Command,
+  CommandDialog,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import {
   parseSearchCreateTarget,
   resolveHitHighlightTerm,
 } from "@/features/search/search-utils";
-import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
-import { cn } from "@/lib/utils";
 import { vaultApi, type SearchHit } from "@/lib/vault";
+
+const CREATE_NOTE_ITEM_VALUE = "__create_note__";
 
 export function SearchPalette({
   initialHits,
@@ -24,14 +31,13 @@ export function SearchPalette({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const backdropDismiss = useBackdropDismiss(onClose);
   const [query, setQuery] = useState("");
   const [queryHits, setQueryHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
-  const [selected, setSelected] = useState(0);
+  const [selectedValue, setSelectedValue] = useState("");
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeqRef = useRef(0);
-  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const modKeyRef = useRef(false);
 
   const trimmedQuery = query.trim();
   const hits = trimmedQuery ? queryHits : initialHits;
@@ -40,9 +46,14 @@ export function SearchPalette({
       ? parseSearchCreateTarget(trimmedQuery)
       : null;
 
-  useEffect(() => {
-    itemRefs.current[selected]?.scrollIntoView({ block: "nearest" });
-  }, [selected, hits]);
+  const effectiveValue =
+    hits.length > 0
+      ? hits.some((hit) => hit.path === selectedValue)
+        ? selectedValue
+        : hits[0].path
+      : createTarget
+        ? CREATE_NOTE_ITEM_VALUE
+        : "";
 
   useEffect(() => {
     if (debounce.current) clearTimeout(debounce.current);
@@ -59,12 +70,13 @@ export function SearchPalette({
           if (cancelled || seq !== requestSeqRef.current) return;
           setQueryHits(results);
           setSearching(false);
-          setSelected(0);
+          setSelectedValue(results[0]?.path ?? "");
         })
         .catch(() => {
           if (cancelled || seq !== requestSeqRef.current) return;
           setQueryHits([]);
           setSearching(false);
+          setSelectedValue("");
         });
     }, 80);
     return () => {
@@ -88,87 +100,60 @@ export function SearchPalette({
     onClose();
   };
 
-  const handleKeyDown = (event: React.KeyboardEvent) => {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onClose();
-    }
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setSelected((current) =>
-        hits.length === 0 ? 0 : Math.min(current + 1, hits.length - 1),
-      );
-    }
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setSelected((current) => Math.max(current - 1, 0));
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      if (hits.length > 0) {
-        openHit(hits[selected], event.metaKey || event.ctrlKey);
-      } else if (createTarget) {
-        triggerCreateNote();
-      }
-    }
-  };
-
   return (
-    <div
-      className="print-hide fixed inset-0 z-[60] flex items-start justify-center bg-black/25 pt-[14vh]"
-      onPointerDown={backdropDismiss.onPointerDown}
-      onClick={backdropDismiss.onClick}
+    <CommandDialog
+      open
+      title={t("app.searchNotes")}
+      description={t("search.placeholder")}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          onClose();
+        }
+      }}
+      className="print-hide top-[14vh] max-w-xl translate-y-0 border shadow-2xl sm:max-w-xl"
     >
-      <div
-        className="w-full max-w-xl overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
-        onKeyDown={handleKeyDown}
+      <Command
+        shouldFilter={false}
+        value={effectiveValue}
+        onValueChange={setSelectedValue}
+        onKeyDownCapture={(event) => {
+          modKeyRef.current = event.metaKey || event.ctrlKey;
+        }}
+        onPointerDownCapture={(event) => {
+          modKeyRef.current = event.metaKey || event.ctrlKey;
+        }}
+        className="p-0"
       >
-        <div className="flex items-center gap-2.5 border-b px-3.5">
-          <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
-          <input
+        <div className="border-b p-1.5">
+          <CommandInput
             autoFocus
             value={query}
-            onChange={(event) => {
-              const next = event.target.value;
+            onValueChange={(next) => {
               setQuery(next);
               if (!next.trim()) {
                 setSearching(false);
-                setSelected(0);
+                setSelectedValue("");
               } else {
                 setSearching(true);
               }
             }}
             placeholder={t("search.placeholder")}
-            className="h-11 flex-1 bg-transparent text-sm focus:outline-none"
           />
-          <kbd className="rounded border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            ESC
-          </kbd>
         </div>
-        <div className="max-h-96 overflow-y-auto p-1.5">
+
+        <CommandList className="max-h-96 p-1.5">
           {hits.length === 0 ? (
             createTarget ? (
               <div className="space-y-1">
                 <p className="px-3 pt-3 pb-1 text-xs text-muted-foreground">
                   {t("search.noMatches")}
                 </p>
-                <button
-                  type="button"
-                  onPointerDown={(event) => {
-                    if (event.button === 0) {
-                      event.preventDefault();
-                      triggerCreateNote();
-                    }
-                  }}
-                  onClick={(event) => {
-                    if (event.detail === 0) {
-                      triggerCreateNote();
-                    }
-                  }}
-                  className="flex w-full items-center justify-between gap-2.5 rounded-lg bg-accent px-3 py-2.5 text-left text-accent-foreground transition-colors"
+                <CommandItem
+                  value={CREATE_NOTE_ITEM_VALUE}
+                  onSelect={triggerCreateNote}
+                  className="justify-between gap-2.5 rounded-lg px-3 py-2.5 data-selected:bg-accent data-selected:text-accent-foreground"
                 >
-                  <span className="pointer-events-none flex min-w-0 items-center gap-2.5">
+                  <span className="flex min-w-0 items-center gap-2.5">
                     <FilePlus2 className="size-4 shrink-0 text-primary" />
                     <span className="truncate text-sm font-medium">
                       {t("search.createNoteAction", {
@@ -176,10 +161,13 @@ export function SearchPalette({
                       })}
                     </span>
                   </span>
-                  <kbd className="pointer-events-none shrink-0 rounded border bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <kbd
+                    data-slot="command-shortcut"
+                    className="shrink-0 rounded border bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                  >
                     ↵
                   </kbd>
-                </button>
+                </CommandItem>
               </div>
             ) : (
               <p className="px-3 py-8 text-center text-sm text-muted-foreground">
@@ -187,24 +175,11 @@ export function SearchPalette({
               </p>
             )
           ) : (
-            hits.map((hit, index) => (
-              <button
+            hits.map((hit) => (
+              <CommandItem
                 key={hit.path}
-                ref={(el) => {
-                  itemRefs.current[index] = el;
-                }}
-                type="button"
-                onPointerDown={(event) => {
-                  if (event.button === 0) {
-                    event.preventDefault();
-                    openHit(hit, event.metaKey || event.ctrlKey);
-                  }
-                }}
-                onClick={(event) => {
-                  if (event.detail === 0) {
-                    openHit(hit, event.metaKey || event.ctrlKey);
-                  }
-                }}
+                value={hit.path}
+                onSelect={() => openHit(hit, modKeyRef.current)}
                 onMouseDown={(event) => {
                   if (event.button === 1) {
                     event.preventDefault();
@@ -216,14 +191,10 @@ export function SearchPalette({
                     openHit(hit, true);
                   }
                 }}
-                onMouseEnter={() => setSelected(index)}
-                className={cn(
-                  "flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors",
-                  index === selected && "bg-accent text-accent-foreground",
-                )}
+                className="items-start gap-2.5 rounded-lg px-3 py-2 data-selected:bg-accent data-selected:text-accent-foreground [&>svg:last-child]:hidden"
               >
-                <FileText className="pointer-events-none mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <span className="pointer-events-none min-w-0 flex-1">
+                <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1">
                   <span className="flex items-baseline gap-2">
                     <span className="truncate text-sm font-medium">
                       {hit.displayName}
@@ -248,11 +219,11 @@ export function SearchPalette({
                     </span>
                   )}
                 </span>
-              </button>
+              </CommandItem>
             ))
           )}
-        </div>
-      </div>
-    </div>
+        </CommandList>
+      </Command>
+    </CommandDialog>
   );
 }

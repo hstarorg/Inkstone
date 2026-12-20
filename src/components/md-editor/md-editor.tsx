@@ -25,7 +25,8 @@ import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import NodeRange from "@tiptap/extension-node-range";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
-import { GripVertical, X } from "lucide-react";
+import { GripVertical } from "lucide-react";
+import { ImageLightboxDialog } from "@/components/image-lightbox-dialog";
 import {
   computeScrollRatio,
   resolveScrollTopFromRatio,
@@ -239,7 +240,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     },
     ref,
   ) {
-    const { t, i18n: activeI18n } = useTranslation();
+    const { i18n: activeI18n } = useTranslation();
     const [instanceId] = useState(() => nextMdEditorInstanceId++);
     const [searchPanelState, setSearchPanelState] = useState<{
       docKey: string;
@@ -759,7 +760,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       }
     }, [editor, externalRevision, externalValue]);
 
-    // Global keyboard listeners so Cmd/Ctrl+F and lightbox Esc work even when focus is on body in Read mode.
+    // Global keyboard listener so Cmd/Ctrl+F works even when focus is on body in Read mode.
     useEffect(() => {
       const openFindWithSelection = () => {
         let selectedSeed = "";
@@ -798,9 +799,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         ) {
           event.preventDefault();
           openFindWithSelection();
-        } else if (event.key === "Escape" && activeLightbox) {
-          event.preventDefault();
-          setLightbox(null);
         }
       };
       const onOpenFind = () => {
@@ -812,7 +810,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         window.removeEventListener("keydown", onWindowKeyDown);
         window.removeEventListener("inkstone:open-find-in-note", onOpenFind);
       };
-    }, [activeLightbox, docKey, editor]);
+    }, [docKey, editor]);
 
     useEffect(() => {
       if (!editor || editor.isDestroyed) return;
@@ -1227,36 +1225,13 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         {editor && showStats && (
           <StatsBadge editor={editor} readingMinutes={readingMinutes} />
         )}
-        {activeLightbox && (
-          <div
-            data-slot="editor-image-lightbox"
-            className="print-hide fixed inset-0 z-[60] flex flex-col items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
-            onClick={() => setLightbox(null)}
-          >
-            <button
-              type="button"
-              aria-label={t("editor.closeImagePreview")}
-              onClick={() => setLightbox(null)}
-              className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
-            >
-              <X className="size-5" />
-            </button>
-            <img
-              src={activeLightbox.src}
-              alt={activeLightbox.alt}
-              className="max-h-full min-h-0 max-w-full rounded-lg object-contain shadow-2xl"
-              onClick={(event) => event.stopPropagation()}
-            />
-            {activeLightbox.alt && (
-              <p
-                className="mt-3 max-w-2xl shrink-0 text-center text-xs text-white/80"
-                onClick={(event) => event.stopPropagation()}
-              >
-                {activeLightbox.alt}
-              </p>
-            )}
-          </div>
-        )}
+        <ImageLightboxDialog
+          open={activeLightbox !== null}
+          src={activeLightbox?.src ?? ""}
+          alt={activeLightbox?.alt ?? ""}
+          caption={activeLightbox?.alt || undefined}
+          onClose={() => setLightbox(null)}
+        />
       </div>
     );
   },

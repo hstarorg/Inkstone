@@ -329,9 +329,9 @@ describe("Inkstone native desktop E2E workflows", () => {
     await searchInput.waitForDisplayed();
     await searchInput.setValue("砚台端到端");
 
-    const hitButton = await $("button*=architecture");
-    await hitButton.waitForDisplayed({ timeout: 10000 });
-    await hitButton.click();
+    const hitItem = await $('[data-slot="command-item"]*=architecture');
+    await hitItem.waitForDisplayed({ timeout: 10000 });
+    await hitItem.click();
 
     const archHeading = await $("h1*=Storage Architecture");
     await archHeading.waitForDisplayed();
@@ -1223,7 +1223,11 @@ describe("Inkstone native desktop E2E workflows", () => {
         items,
         uniqueCount: new Set(items).size,
         hasAdjacentSeparators,
-        portaledToBody: menu.parentElement === document.body,
+        portaledToBody: Boolean(
+          menu.parentElement &&
+          !document.querySelector("aside")?.contains(menu) &&
+          document.body.contains(menu),
+        ),
       };
     });
     expect(fileMenuAudit).not.toBeNull();
@@ -1687,8 +1691,10 @@ describe("Inkstone native desktop E2E workflows", () => {
     await searchInput.waitForDisplayed();
     await searchInput.setValue("specs/quick-draft");
 
-    const createFromSearchBtn = await $("button*=specs/quick-draft.md");
-    await createFromSearchBtn.waitForDisplayed({ timeout: 5000 });
+    const createFromSearchItem = await $(
+      '[data-slot="command-item"]*=specs/quick-draft.md',
+    );
+    await createFromSearchItem.waitForDisplayed({ timeout: 5000 });
     await browser.keys("Enter");
 
     const quickDraftPath = path.join(vaultDir, "specs", "quick-draft.md");
@@ -1794,7 +1800,9 @@ describe("Inkstone native desktop E2E workflows", () => {
       );
     });
 
-    const closeOthersItem = await $('[role="menu"]').$("button*=Close others");
+    const closeOthersItem = await $('[role="menu"]').$(
+      '[role="menuitem"]*=Close others',
+    );
     await closeOthersItem.waitForDisplayed();
     await closeOthersItem.click();
 

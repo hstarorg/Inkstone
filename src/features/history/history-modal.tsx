@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
+import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { useStore } from "@/hooks/use-store";
 import { formatArchiveSize } from "@/lib/backup";
 import {
@@ -147,7 +147,6 @@ export function HistoryModal({
   const snapshotLabelInputRef = useRef<HTMLInputElement>(null);
   const timelineRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const deletedRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const backdropDismiss = useBackdropDismiss(onClose);
   const liveDocRef = useRef({ currentContent, currentContentHash });
 
   useEffect(() => {
@@ -171,14 +170,9 @@ export function HistoryModal({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-        return;
-      }
       if (
         (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-        document.activeElement !== snapshotLabelInputRef.current
+        !(document.activeElement instanceof HTMLInputElement)
       ) {
         event.preventDefault();
         void controller.stepSelection(event.key === "ArrowDown" ? 1 : -1);
@@ -186,7 +180,7 @@ export function HistoryModal({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [controller, onClose]);
+  }, [controller]);
 
   useEffect(() => {
     if (state.activeTab === "document" && state.selectedSnapshotId) {
@@ -242,16 +236,18 @@ export function HistoryModal({
     : state.error;
 
   return (
-    <div
-      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6"
-      onPointerDown={backdropDismiss.onPointerDown}
-      onClick={backdropDismiss.onClick}
+    <Dialog
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          onClose();
+        }
+      }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
+      <DialogContent
+        showCloseButton={false}
         aria-label={t("history.title")}
-        className="flex h-[min(640px,86vh)] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl"
+        className="print-hide flex h-[min(640px,86vh)] w-full max-w-[920px] flex-col gap-0 overflow-hidden rounded-2xl border p-0 shadow-2xl sm:max-w-[920px]"
       >
         <div className="flex h-13 shrink-0 items-center justify-between gap-4 border-b px-5">
           <div className="flex min-w-0 items-center gap-3">
@@ -301,15 +297,18 @@ export function HistoryModal({
             </div>
           </div>
 
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
-            aria-label={t("history.closeAriaLabel")}
-            onClick={onClose}
+          <DialogClose
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+                aria-label={t("history.closeAriaLabel")}
+              />
+            }
           >
             <X className="size-4" />
-          </Button>
+          </DialogClose>
         </div>
 
         {errorText && (
@@ -691,7 +690,7 @@ export function HistoryModal({
             </div>
           </div>
         )}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

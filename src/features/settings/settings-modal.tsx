@@ -20,8 +20,8 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import type { SettingsSectionId } from "@/features/settings/settings-controller";
-import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
 import { changeLanguage, locales, type Language } from "@/i18n";
 import {
   areDefaultExcludePatterns,
@@ -600,18 +600,6 @@ export function SettingsModal({
 }) {
   const { t, i18n } = useTranslation();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const backdropDismiss = useBackdropDismiss(onClose);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   const isDefault =
     JSON.stringify(preferences) === JSON.stringify(DEFAULT_PREFERENCES);
@@ -641,16 +629,18 @@ export function SettingsModal({
     SETTINGS_SECTIONS[0];
 
   return (
-    <div
-      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6"
-      onPointerDown={backdropDismiss.onPointerDown}
-      onClick={backdropDismiss.onClick}
+    <Dialog
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          onClose();
+        }
+      }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
+      <DialogContent
+        showCloseButton={false}
         aria-label={t("settings.title")}
-        className="flex h-[min(560px,84vh)] w-full max-w-[760px] overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl"
+        className="print-hide flex h-[min(560px,84vh)] w-full max-w-[760px] gap-0 overflow-hidden rounded-2xl border p-0 shadow-2xl sm:max-w-[760px]"
       >
         <aside className="flex w-52 shrink-0 flex-col justify-between border-r bg-sidebar/65 p-3 select-none">
           <div className="space-y-3">
@@ -752,15 +742,18 @@ export function SettingsModal({
             <h3 className="text-[15px] font-semibold tracking-tight text-foreground">
               {t(activeSectionMeta.labelKey)}
             </h3>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 text-muted-foreground hover:text-foreground"
-              aria-label={t("settings.closeAriaLabel")}
-              onClick={onClose}
+            <DialogClose
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                  aria-label={t("settings.closeAriaLabel")}
+                />
+              }
             >
               <X className="size-4" />
-            </Button>
+            </DialogClose>
           </div>
 
           <div className="flex-1 overflow-y-auto px-6 py-5">
@@ -1069,7 +1062,7 @@ export function SettingsModal({
             )}
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

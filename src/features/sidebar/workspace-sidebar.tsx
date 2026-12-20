@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
@@ -11,9 +10,9 @@ import {
   FolderPlus,
   Search,
   Settings,
-  X,
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
+import { ImageLightboxDialog } from "@/components/image-lightbox-dialog";
 import { Button } from "@/components/ui/button";
 import { UpdateBanner } from "@/features/settings/update-banner";
 import {
@@ -97,19 +96,6 @@ export function WorkspaceSidebar({
   );
 
   useSidebarResize(resizingSidebar, layout);
-
-  useEffect(() => {
-    if (!previewImage) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setPreviewImage(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [previewImage]);
 
   const handlePreviewImage = useCallback(
     (relPath: string) => {
@@ -370,35 +356,14 @@ export function WorkspaceSidebar({
         )}
       />
 
-      {previewImage &&
-        createPortal(
-          <div
-            className="print-hide fixed inset-0 z-[70] flex flex-col items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
-            onClick={() => setPreviewImage(null)}
-          >
-            <button
-              type="button"
-              aria-label={t("editor.closeImagePreview")}
-              onClick={() => setPreviewImage(null)}
-              className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white transition-colors hover:bg-white/20"
-            >
-              <X className="size-5" />
-            </button>
-            <img
-              src={previewImage.src}
-              alt={previewImage.label}
-              className="max-h-[calc(100%-3rem)] max-w-full rounded-lg object-contain shadow-2xl"
-              onClick={(event) => event.stopPropagation()}
-            />
-            <div
-              className="mt-3 max-w-full truncate rounded-full bg-black/50 px-3 py-1 font-mono text-xs text-white/85"
-              onClick={(event) => event.stopPropagation()}
-            >
-              {previewImage.label}
-            </div>
-          </div>,
-          document.body,
-        )}
+      <ImageLightboxDialog
+        open={previewImage !== null}
+        src={previewImage?.src ?? ""}
+        alt={previewImage?.label ?? ""}
+        caption={previewImage?.label}
+        monoCaption
+        onClose={() => setPreviewImage(null)}
+      />
     </aside>
   );
 }

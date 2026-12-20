@@ -1,13 +1,11 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { TextSelection } from "@tiptap/pm/state";
 import {
@@ -25,8 +23,18 @@ import {
   Copy,
   Eye,
   Rows2,
-  Search,
 } from "lucide-react";
+import {
+  Command,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import {
   areCodeBlockGrammarsLoaded,
@@ -44,6 +52,11 @@ import {
 } from "./mermaid-renderer";
 
 const FALLBACK_COMMON_LANGUAGES = Object.keys(COMMON_LANGUAGE_ALIASES).sort();
+const PLAIN_OPTION_KEY = "__plain__";
+
+function toOptionKey(value: string | null): string {
+  return value ?? PLAIN_OPTION_KEY;
+}
 
 type MermaidPinnedMode = "split" | "code" | null;
 type MermaidEffectiveMode = "preview" | "split" | "code";
@@ -90,21 +103,13 @@ export function CodeBlockView({
   );
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [highlightedIdx, setHighlightedIdx] = useState(0);
-  const [dropdownRect, setDropdownRect] = useState<{
-    left: number;
-    top?: number;
-    bottom?: number;
-  } | null>(null);
+  const [selectedKey, setSelectedKey] = useState(PLAIN_OPTION_KEY);
   const [pinnedMode, setPinnedMode] = useState<MermaidPinnedMode>(null);
   const [editorFocused, setEditorFocused] = useState(() =>
     editor.isDestroyed ? false : editor.view.hasFocus(),
   );
 
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const language = (node.attrs.language as string | null) ?? "";
   const isMermaid = isMermaidLanguage(language);
@@ -276,34 +281,12 @@ export function CodeBlockView({
     [allOptions, query],
   );
 
-  const clampedIdx =
+  const effectiveSelectedKey =
     filteredOptions.length === 0
-      ? 0
-      : Math.min(highlightedIdx, filteredOptions.length - 1);
-
-  const updateDropdownPosition = useCallback(() => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const menuWidth = 208;
-    const estimatedHeight = 264;
-    const left = Math.max(
-      8,
-      Math.min(rect.left, window.innerWidth - menuWidth - 8),
-    );
-    const spaceBelow = window.innerHeight - rect.bottom;
-    if (spaceBelow < estimatedHeight && rect.top > spaceBelow) {
-      setDropdownRect({
-        left,
-        bottom: window.innerHeight - rect.top + 4,
-      });
-    } else {
-      setDropdownRect({
-        left,
-        top: rect.bottom + 4,
-      });
-    }
-  }, []);
+      ? ""
+      : filteredOptions.some((opt) => toOptionKey(opt.value) === selectedKey)
+        ? selectedKey
+        : toOptionKey(filteredOptions[0].value);
 
   const focusCodeInterior = useCallback(() => {
     if (editor.isDestroyed || !editor.isEditable) return;
@@ -337,89 +320,22 @@ export function CodeBlockView({
     editor.view.focus();
   }, [editor, getPos, node.nodeSize]);
 
-  const closePicker = useCallback(
-    (restoreCodeFocus: boolean) => {
-      setPickerOpen(false);
-      setQuery("");
-      if (restoreCodeFocus) {
-        setTimeout(() => {
-          focusCodeInterior();
-        }, 0);
-      }
-    },
-    [focusCodeInterior],
-  );
-
   const selectLanguage = useCallback(
     (nextValue: string | null) => {
       updateAttributes({ language: nextValue });
       if (!isMermaidLanguage(nextValue)) {
         setPinnedMode(null);
       }
-      if (collapsed) {
-        setPickerOpen(false);
-        setQuery("");
-      } else {
-        closePicker(true);
-      }
-    },
-    [closePicker, collapsed, updateAttributes],
-  );
-
-  const openPicker = () => {
-    const activeIndex = Math.max(
-      0,
-      allOptions.findIndex((opt) => (opt.value ?? "") === language),
-    );
-    setQuery("");
-    setHighlightedIdx(activeIndex);
-    updateDropdownPosition();
-    setPickerOpen(true);
-  };
-
-  useLayoutEffect(() => {
-    if (!pickerOpen) return;
-    updateDropdownPosition();
-    searchInputRef.current?.focus();
-  }, [pickerOpen, updateDropdownPosition]);
-
-  useEffect(() => {
-    if (!pickerOpen) return;
-    optionRefs.current[clampedIdx]?.scrollIntoView({ block: "nearest" });
-  }, [clampedIdx, filteredOptions, pickerOpen]);
-
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (
-        target &&
-        (popoverRef.current?.contains(target) ||
-          triggerRef.current?.contains(target))
-      ) {
-        return;
-      }
       setPickerOpen(false);
       setQuery("");
-    };
-    const onScrollOrResize = (event: Event) => {
-      if (
-        event.target instanceof Node &&
-        popoverRef.current?.contains(event.target)
-      ) {
-        return;
+      if (!collapsed) {
+        setTimeout(() => {
+          focusCodeInterior();
+        }, 0);
       }
-      updateDropdownPosition();
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("resize", onScrollOrResize);
-    window.addEventListener("scroll", onScrollOrResize, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("resize", onScrollOrResize);
-      window.removeEventListener("scroll", onScrollOrResize, true);
-    };
-  }, [pickerOpen, updateDropdownPosition]);
+    },
+    [collapsed, focusCodeInterior, updateAttributes],
+  );
 
   const lineCount = useMemo(() => {
     if (!codeText) return 1;
@@ -474,163 +390,112 @@ export function CodeBlockView({
             )}
           </button>
           {selectionSnapshot.editable ? (
-            <>
-              <button
-                ref={triggerRef}
-                type="button"
-                aria-label={t("editor.codeBlock.languageAriaLabel")}
-                aria-haspopup="listbox"
-                aria-expanded={pickerOpen}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  if (pickerOpen) {
-                    closePicker(false);
-                  } else {
-                    openPicker();
+            <Popover
+              open={pickerOpen}
+              onOpenChange={(nextOpen, eventDetails) => {
+                if (nextOpen) {
+                  setQuery("");
+                  setSelectedKey(toOptionKey(language || null));
+                  setPickerOpen(true);
+                } else {
+                  setPickerOpen(false);
+                  setQuery("");
+                  if (eventDetails.reason === "escape-key" && !collapsed) {
+                    setTimeout(() => {
+                      focusCodeInterior();
+                    }, 0);
                   }
-                }}
-                className={cn(
-                  "code-block-lang-trigger",
-                  pickerOpen && "code-block-lang-trigger-open",
-                )}
+                }
+              }}
+            >
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={t("editor.codeBlock.languageAriaLabel")}
+                    onMouseDown={(event) => event.preventDefault()}
+                    className={cn(
+                      "code-block-lang-trigger",
+                      pickerOpen && "code-block-lang-trigger-open",
+                    )}
+                  />
+                }
               >
                 <span className="pointer-events-none">
                   {language || plainLabel}
                 </span>
                 <ChevronDown className="pointer-events-none size-3 opacity-65" />
-              </button>
+              </PopoverTrigger>
 
-              {pickerOpen &&
-                dropdownRect &&
-                createPortal(
-                  <div
-                    ref={popoverRef}
-                    data-slot="code-language-picker"
-                    data-tauri-drag-region="false"
-                    style={{
-                      left: dropdownRect.left,
-                      top: dropdownRect.top,
-                      bottom: dropdownRect.bottom,
-                    }}
-                    className="print-hide fixed z-[80] flex w-52 flex-col overflow-hidden rounded-xl border bg-popover text-xs text-popover-foreground shadow-xl select-none"
-                  >
-                    <div className="flex items-center gap-1.5 border-b px-2.5 py-1.5">
-                      <Search className="size-3.5 shrink-0 text-muted-foreground" />
-                      <input
-                        ref={searchInputRef}
-                        type="text"
-                        value={query}
-                        spellCheck={false}
-                        autoComplete="off"
-                        aria-label={t(
-                          "editor.codeBlock.searchLanguagePlaceholder",
-                        )}
-                        placeholder={t(
-                          "editor.codeBlock.searchLanguagePlaceholder",
-                        )}
-                        onChange={(event) => {
-                          setQuery(event.target.value);
-                          setHighlightedIdx(0);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.nativeEvent.isComposing) return;
-                          if (event.key === "ArrowDown") {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            if (filteredOptions.length > 0) {
-                              setHighlightedIdx(
-                                (idx) => (idx + 1) % filteredOptions.length,
-                              );
-                            }
-                          } else if (event.key === "ArrowUp") {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            if (filteredOptions.length > 0) {
-                              setHighlightedIdx(
-                                (idx) =>
-                                  (idx - 1 + filteredOptions.length) %
-                                  filteredOptions.length,
-                              );
-                            }
-                          } else if (event.key === "Enter") {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            const picked = filteredOptions[clampedIdx];
-                            if (picked) {
-                              selectLanguage(picked.value);
-                            }
-                          } else if (event.key === "Escape") {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            closePicker(!collapsed);
-                          }
-                        }}
-                        className="h-6 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground placeholder:font-sans placeholder:text-muted-foreground focus:outline-none"
-                      />
-                    </div>
-
-                    <div
-                      role="listbox"
-                      aria-label={t("editor.codeBlock.languageAriaLabel")}
-                      className="max-h-52 overflow-y-auto p-1"
-                    >
-                      {filteredOptions.length === 0 ? (
-                        <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                          {t("editor.codeBlock.noMatchingLanguage")}
-                        </p>
-                      ) : (
-                        filteredOptions.map((option, idx) => {
-                          const isSelected = (option.value ?? "") === language;
-                          const isHighlighted = idx === clampedIdx;
-                          return (
-                            <button
-                              key={option.value ?? "__plain__"}
-                              ref={(el) => {
-                                optionRefs.current[idx] = el;
-                              }}
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected}
-                              onMouseEnter={() => setHighlightedIdx(idx)}
-                              onPointerDown={(event) => {
-                                if (event.button !== 0) return;
-                                event.preventDefault();
-                                event.stopPropagation();
-                                selectLanguage(option.value);
-                              }}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                if (event.detail === 0) {
-                                  selectLanguage(option.value);
-                                }
-                              }}
-                              className={cn(
-                                "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left font-mono text-xs transition-colors",
-                                isHighlighted
-                                  ? "bg-accent text-accent-foreground"
-                                  : "text-popover-foreground hover:bg-accent/60",
-                              )}
-                            >
-                              <span className="pointer-events-none flex min-w-0 flex-1 items-baseline gap-1.5">
-                                <span className="truncate">{option.label}</span>
-                                {option.aliases.length > 0 && (
-                                  <span className="truncate font-sans text-[10px] text-muted-foreground">
-                                    {option.aliases.slice(0, 2).join(", ")}
-                                  </span>
-                                )}
-                              </span>
-                              {isSelected && (
-                                <Check className="pointer-events-none size-3.5 shrink-0 text-primary" />
-                              )}
-                            </button>
-                          );
-                        })
+              <PopoverContent
+                side="bottom"
+                align="start"
+                sideOffset={4}
+                initialFocus={searchInputRef}
+                finalFocus={false}
+                data-tauri-drag-region="false"
+                className="print-hide w-56 gap-0 overflow-hidden rounded-xl border p-0 text-xs shadow-xl select-none"
+              >
+                <Command
+                  data-slot="code-language-picker"
+                  shouldFilter={false}
+                  value={effectiveSelectedKey}
+                  onValueChange={setSelectedKey}
+                  className="p-0"
+                >
+                  <div className="border-b p-1">
+                    <CommandInput
+                      ref={searchInputRef}
+                      value={query}
+                      onValueChange={setQuery}
+                      spellCheck={false}
+                      autoComplete="off"
+                      aria-label={t(
+                        "editor.codeBlock.searchLanguagePlaceholder",
                       )}
-                    </div>
-                  </div>,
-                  document.body,
-                )}
-            </>
+                      placeholder={t(
+                        "editor.codeBlock.searchLanguagePlaceholder",
+                      )}
+                      className="font-mono text-xs placeholder:font-sans"
+                    />
+                  </div>
+
+                  <CommandList
+                    aria-label={t("editor.codeBlock.languageAriaLabel")}
+                    className="max-h-52 p-1"
+                  >
+                    {filteredOptions.length === 0 ? (
+                      <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                        {t("editor.codeBlock.noMatchingLanguage")}
+                      </p>
+                    ) : (
+                      filteredOptions.map((option) => {
+                        const key = toOptionKey(option.value);
+                        const isSelected = (option.value ?? "") === language;
+                        return (
+                          <CommandItem
+                            key={key}
+                            value={key}
+                            data-checked={isSelected ? "true" : undefined}
+                            onSelect={() => selectLanguage(option.value)}
+                            className="gap-2 rounded-lg px-2 py-1.5 font-mono text-xs data-selected:bg-accent data-selected:text-accent-foreground"
+                          >
+                            <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                              <span className="truncate">{option.label}</span>
+                              {option.aliases.length > 0 && (
+                                <span className="truncate font-sans text-[10px] text-muted-foreground">
+                                  {option.aliases.slice(0, 2).join(", ")}
+                                </span>
+                              )}
+                            </span>
+                          </CommandItem>
+                        );
+                      })
+                    )}
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
           ) : (
             <span className="code-block-lang">{language || plainLabel}</span>
           )}
