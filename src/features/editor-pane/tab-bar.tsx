@@ -19,7 +19,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { resolvePlatformKind } from "@/lib/platform";
+import { revealInFileManagerKey } from "@/lib/platform";
 import {
   buildTabPresentation,
   collectOtherTabPaths,
@@ -36,16 +36,6 @@ interface TabContextMenuTarget {
   path: string;
   displayName: string;
   isDraft: boolean;
-}
-
-function revealLabelKey():
-  | "fileTree.revealInFinder"
-  | "fileTree.revealInExplorer"
-  | "fileTree.revealInFileManager" {
-  const kind = resolvePlatformKind();
-  if (kind === "mac") return "fileTree.revealInFinder";
-  if (kind === "windows") return "fileTree.revealInExplorer";
-  return "fileTree.revealInFileManager";
 }
 
 export function TabBar({
@@ -520,7 +510,7 @@ export function TabBar({
                     >
                       <FolderSearch className="size-3.5 text-muted-foreground" />
                       <span className="min-w-0 flex-1 truncate">
-                        {t(revealLabelKey())}
+                        {t(revealInFileManagerKey())}
                       </span>
                     </ContextMenuItem>
                   )}

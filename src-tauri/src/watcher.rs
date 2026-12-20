@@ -1,8 +1,9 @@
 use crate::history::HistoryManager;
 use crate::index::SearchIndex;
 use crate::paths::{
-    canonicalize_allowing_missing, canonicalize_clean, is_ignored_name, is_image_file,
-    is_markdown_file, mtime_ms, sha256_hex, to_rel_posix,
+    canonicalize_allowing_missing, canonicalize_clean, collect_dir_markdown_files,
+    exact_rel_exists, is_ignored_name, is_image_file, is_markdown_file, mtime_ms, sha256_hex,
+    to_rel_posix,
 };
 use notify_debouncer_mini::notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebouncedEvent, Debouncer};
@@ -99,10 +100,7 @@ impl VaultWatcher {
     pub fn clear_unhashed_self_write(&self, abs_path: &Path) {
         let key = canonicalize_allowing_missing(abs_path).unwrap_or_else(|| abs_path.to_path_buf());
         if let Ok(mut map) = self.self_writes.lock() {
-            if map
-                .get(&key)
-                .is_some_and(|rec| rec.expected_hash.is_none() && !rec.is_dir_prefix)
-            {
+            if map.get(&key).is_some_and(|rec| rec.expected_hash.is_none()) {
                 map.remove(&key);
             }
         }
@@ -149,17 +147,6 @@ impl VaultWatcher {
         collect_fs_changes(index, &root, &self.self_writes, history, paths)
     }
 
-    pub fn watch(
-        &self,
-        app: tauri::AppHandle,
-        index: SearchIndex,
-        history: Option<HistoryHook>,
-        vault_root: PathBuf,
-    ) {
-        let watch_gen = self.begin_watch();
-        self.watch_for_generation(watch_gen, app, index, history, vault_root);
-    }
-
     pub fn watch_for_generation(
         &self,
         watch_gen: u64,
@@ -177,26 +164,6 @@ impl VaultWatcher {
                 let _ = app.emit("vault:fs-changed", payload);
             },
         );
-    }
-
-    pub fn watch_with<F>(&self, index: SearchIndex, vault_root: PathBuf, on_change: F)
-    where
-        F: Fn(FsChangedEvent) + Send + 'static,
-    {
-        self.watch_with_history(index, None, vault_root, on_change);
-    }
-
-    pub fn watch_with_history<F>(
-        &self,
-        index: SearchIndex,
-        history: Option<HistoryHook>,
-        vault_root: PathBuf,
-        on_change: F,
-    ) where
-        F: Fn(FsChangedEvent) + Send + 'static,
-    {
-        let watch_gen = self.begin_watch();
-        self.watch_with_history_for_generation(watch_gen, index, history, vault_root, on_change);
     }
 
     pub fn watch_with_history_for_generation<F>(
@@ -301,40 +268,6 @@ fn is_recent_self_write(
     true
 }
 
-fn collect_dir_markdown_files(dir: &Path, rel_prefix: &str, out: &mut Vec<(String, Vec<u8>)>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let os_name = entry.file_name();
-        let Some(name) = os_name.to_str() else {
-            continue;
-        };
-        if is_ignored_name(name) {
-            continue;
-        }
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() {
-            continue;
-        }
-        let abs = entry.path();
-        let rel = if rel_prefix.is_empty() {
-            name.to_string()
-        } else {
-            format!("{rel_prefix}/{name}")
-        };
-        if ft.is_dir() {
-            collect_dir_markdown_files(&abs, &rel, out);
-        } else if ft.is_file() && is_markdown_file(&abs) {
-            if let Ok(bytes) = fs::read(&abs) {
-                out.push((rel, bytes));
-            }
-        }
-    }
-}
-
 fn collect_fs_changes(
     index: &SearchIndex,
     vault_root: &Path,
@@ -394,6 +327,13 @@ fn collect_fs_changes(
     }
 
     for (path, rel) in existing_items {
+        for stale_key in index.collect_case_colliding_keys(&rel) {
+            if !exact_rel_exists(vault_root, &stale_key) {
+                index.remove_path(&stale_key);
+                changed_paths.insert(stale_key);
+                structural = true;
+            }
+        }
         if path.is_dir() {
             if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
                 let mut dir_docs = Vec::new();

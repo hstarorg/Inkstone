@@ -499,3 +499,95 @@ fn conflict_overwrite_preserves_unrecorded_external_disk_bytes_and_bom_renames_r
     let deleted_batch = session.list_deleted_docs(vault, Some("imported")).unwrap();
     assert_eq!(deleted_batch.len(), 2);
 }
+
+#[test]
+fn fixed_autosave_window_bounds_continuous_typing_and_merges_deleted_streams() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault_dir = tmp.path().join("vault");
+    let history_root = tmp.path().join("history");
+    fs::create_dir_all(&vault_dir).unwrap();
+
+    let session = WorkspaceSession::with_history_root(history_root.clone());
+    let info = session.open_vault(vault_dir.to_str().unwrap()).unwrap();
+    let vault = &info.path;
+
+    // Continuous typing every ~2-3 minutes must still checkpoint once 5 minutes elapse from window start.
+    session
+        .history
+        .record_autosave(
+            &history_root,
+            vault,
+            "draft.md",
+            Some(b"v0\n"),
+            b"v1\n",
+            Some(1_000),
+        )
+        .unwrap();
+    session
+        .history
+        .record_autosave(
+            &history_root,
+            vault,
+            "draft.md",
+            Some(b"v1\n"),
+            b"v2\n",
+            Some(121_000),
+        )
+        .unwrap();
+    assert_eq!(session.list_snapshots(vault, "draft.md").unwrap().len(), 2);
+
+    session
+        .history
+        .record_autosave(
+            &history_root,
+            vault,
+            "draft.md",
+            Some(b"v2\n"),
+            b"v3\n",
+            Some(302_000),
+        )
+        .unwrap();
+    let draft_snaps = session.list_snapshots(vault, "draft.md").unwrap();
+    assert_eq!(
+        draft_snaps.len(),
+        3,
+        "autosave window must not slide indefinitely past 5 minutes"
+    );
+
+    // Renaming a live doc onto a previously deleted path preserves the deleted Manual history and live tip.
+    session
+        .create_doc(vault, "archive.md", Some("old archived body\n"))
+        .unwrap();
+    session
+        .create_manual_snapshot(vault, "archive.md", Some("Pinned Old".to_string()))
+        .unwrap();
+    session
+        .delete_entry_with(vault, "archive.md", |p| {
+            fs::remove_file(p).map_err(|e| e.to_string())
+        })
+        .unwrap();
+
+    let live = session
+        .create_doc(vault, "fresh.md", Some("current live body\n"))
+        .unwrap();
+    let _ = session
+        .write_doc(
+            vault,
+            "fresh.md",
+            "current live body v2\n",
+            Some(&live.content_hash),
+        )
+        .unwrap();
+    session
+        .rename_entry(vault, "fresh.md", "archive.md")
+        .unwrap();
+
+    let merged = session.list_snapshots(vault, "archive.md").unwrap();
+    assert!(merged
+        .iter()
+        .any(|s| s.label.as_deref() == Some("Pinned Old")));
+    let tip_text = session
+        .read_snapshot(vault, "archive.md", &merged[0].id)
+        .unwrap();
+    assert_eq!(tip_text, "current live body v2\n");
+}

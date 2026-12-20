@@ -248,7 +248,9 @@ export interface WindowLifecycleDeps {
   isMac: boolean;
   flushAllPendingSaves: () => Promise<void>;
   hasUnsavedOrConflictTabs: () => boolean;
-  confirmCanCloseWindow: () => Promise<boolean>;
+  confirmCanCloseWindow: (options?: {
+    alreadyFlushed?: boolean;
+  }) => Promise<boolean>;
   onBeforeExit?: () => Promise<void>;
   hideWindow: () => Promise<void>;
   showAndFocusWindow: () => Promise<void>;
@@ -295,7 +297,7 @@ export async function handleAppQuitRequest(
 
   let shouldQuit = false;
   try {
-    shouldQuit = await deps.confirmCanCloseWindow();
+    shouldQuit = await deps.confirmCanCloseWindow({ alreadyFlushed: true });
     if (shouldQuit && deps.onBeforeExit) {
       await deps.onBeforeExit().catch(() => {});
     }
@@ -371,7 +373,8 @@ export function useWindowCloseGuard(
         Object.values(workspace.getState().tabs).some(
           (tab) => tab.conflict || tab.dirty,
         ),
-      confirmCanCloseWindow: () => workspace.confirmCanCloseWindow(),
+      confirmCanCloseWindow: (options) =>
+        workspace.confirmCanCloseWindow(options),
       onBeforeExit: beforeDestroyRef.current,
       hideWindow: () => win.hide(),
       showAndFocusWindow: async () => {
@@ -423,7 +426,10 @@ export function useWindowCloseGuard(
     return () => {
       disposed = true;
       unlistenClose?.();
-      unlistenQuit?.();
+      if (unlistenQuit) {
+        unlistenQuit();
+        void invoke("app_unmark_quit_guard_ready").catch(() => {});
+      }
     };
   }, [workspace]);
 }

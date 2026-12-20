@@ -90,14 +90,17 @@ fn remove_vault_from_config(config: &mut AppConfig, vault_path: &str) -> bool {
     let prev_recent_len = config.recent_vaults.len();
     let prev_docs_len = config.last_docs.len();
     let prev_tabs_len = config.open_tabs.len();
+    let prev_backups_len = config.vault_backups.len();
 
     config.recent_vaults.retain(|p| !matches(p));
     config.last_docs.retain(|k, _| !matches(k));
     config.open_tabs.retain(|k, _| !matches(k));
+    config.vault_backups.retain(|k, _| !matches(k));
 
     config.recent_vaults.len() != prev_recent_len
         || config.last_docs.len() != prev_docs_len
         || config.open_tabs.len() != prev_tabs_len
+        || config.vault_backups.len() != prev_backups_len
 }
 
 struct ConfigStoreInner {

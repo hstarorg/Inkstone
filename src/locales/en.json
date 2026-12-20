@@ -25,9 +25,6 @@
   },
   "app": {
     "brand": "Inkstone",
-    "welcomeTagline": "Open any folder of Markdown files. Zero hidden metadata, clean reading & writing, ready for Git and AI tools.",
-    "openFolder": "Open folder",
-    "recentFolders": "Recent folders",
     "couldNotOpenFolder": "Could not open folder: {{detail}}",
     "movedToTrashToast": "Moved \"{{name}}\" to Trash",
     "noActiveDocument": "No active document",
@@ -44,7 +41,6 @@
     "resizeSidebar": "Resize sidebar",
     "resizeSidebarTitle": "Drag to resize sidebar (double-click to reset)",
     "toggleSidebar": "Toggle sidebar",
-    "unsavedChanges": "Unsaved changes",
     "viewMode": "View mode",
     "edit": "Edit",
     "editViewTooltip": "Rich text view",

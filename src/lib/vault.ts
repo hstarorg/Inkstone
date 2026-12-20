@@ -61,8 +61,6 @@ export interface VaultSessionSnapshot {
   rustElapsedMs: number;
 }
 
-export type BootstrapPayload = VaultSessionSnapshot;
-
 export interface RemoveRecentVaultResult {
   sessionChanged: boolean;
   recentVaults: string[];

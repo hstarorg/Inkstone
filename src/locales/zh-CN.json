@@ -25,9 +25,6 @@
   },
   "app": {
     "brand": "Inkstone",
-    "welcomeTagline": "打开任意包含 Markdown 文件的文件夹。零隐藏文件侵入，纯粹的阅读与写作体验，原生契合 Git 与 AI 工具。",
-    "openFolder": "打开文件夹",
-    "recentFolders": "最近打开的文件夹",
     "couldNotOpenFolder": "无法打开文件夹：{{detail}}",
     "movedToTrashToast": "已将“{{name}}”移至废纸篓",
     "noActiveDocument": "当前没有打开的文档",
@@ -44,7 +41,6 @@
     "resizeSidebar": "调整侧边栏宽度",
     "resizeSidebarTitle": "拖动调整侧边栏宽度（双击重置）",
     "toggleSidebar": "切换侧边栏",
-    "unsavedChanges": "有未保存的更改",
     "viewMode": "视图模式",
     "edit": "编辑",
     "editViewTooltip": "所见即所得视图",

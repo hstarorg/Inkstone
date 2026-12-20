@@ -74,14 +74,24 @@ export function buildFocusDecorations(state: EditorState): DecorationSet {
   return DecorationSet.create(state.doc, decorations);
 }
 
-export const FocusMode = Extension.create({
+export const FocusMode = Extension.create<
+  Record<string, never>,
+  { enabled: boolean }
+>({
   name: "focusMode",
+
+  addStorage() {
+    return {
+      enabled: false,
+    };
+  },
 
   addCommands() {
     return {
       setFocusMode:
         (enabled) =>
         ({ tr, editor, dispatch }) => {
+          this.storage.enabled = enabled;
           if (dispatch) {
             const dom = !editor.isDestroyed ? editor.view.dom : null;
             const hasDomFocus = Boolean(
@@ -105,11 +115,26 @@ export const FocusMode = Extension.create({
       new Plugin<FocusModeState>({
         key: focusModePluginKey,
         state: {
-          init: () => ({
-            enabled: false,
-            focused: false,
-            decorations: DecorationSet.empty,
-          }),
+          init: (_, state) => {
+            const enabled = this.storage.enabled;
+            const view = !this.editor.isDestroyed
+              ? (this.editor as { view?: { dom?: HTMLElement } }).view
+              : undefined;
+            const dom = view?.dom ?? null;
+            const focused = Boolean(
+              dom &&
+              (this.editor.isFocused ||
+                dom.contains(dom.ownerDocument.activeElement)),
+            );
+            return {
+              enabled,
+              focused,
+              decorations:
+                enabled && focused
+                  ? buildFocusDecorations(state)
+                  : DecorationSet.empty,
+            };
+          },
           apply(tr, value, _oldState, newState) {
             const meta = tr.getMeta(focusModePluginKey) as
               FocusModeMeta | undefined;

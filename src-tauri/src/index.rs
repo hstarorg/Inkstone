@@ -172,11 +172,39 @@ impl SearchIndex {
         let mut found = HashMap::new();
         collect_docs(abs_dir, rel_prefix, &mut found);
         if let Ok(mut guard) = self.inner.write() {
+            let folder_prefix = format!("{rel_prefix}/");
+            guard.docs.retain(|k, _| {
+                if k == rel_prefix || k.starts_with(&folder_prefix) {
+                    found.contains_key(k)
+                } else {
+                    true
+                }
+            });
             for (k, v) in found {
                 guard.tombstones.retain(|t| t != &k);
                 guard.docs.insert(k, v);
             }
         }
+    }
+
+    pub fn collect_case_colliding_keys(&self, rel_path: &str) -> Vec<String> {
+        let Ok(guard) = self.inner.read() else {
+            return Vec::new();
+        };
+        let target_lower = rel_path.to_lowercase();
+        let prefix_lower = format!("{target_lower}/");
+        guard
+            .docs
+            .keys()
+            .filter(|k| {
+                if k.as_str() == rel_path {
+                    return false;
+                }
+                let k_lower = k.to_lowercase();
+                k_lower == target_lower || k_lower.starts_with(&prefix_lower)
+            })
+            .cloned()
+            .collect()
     }
 
     pub fn upsert_doc(&self, rel_path: String, content: String, mtime_ms: u64) -> bool {

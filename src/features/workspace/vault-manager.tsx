@@ -38,7 +38,7 @@ import {
 import {
   formatModShortcut,
   IS_MAC_OVERLAY,
-  resolvePlatformKind,
+  revealInFileManagerKey,
 } from "@/lib/platform";
 import {
   folderDisplayName,
@@ -46,16 +46,6 @@ import {
   parentDirectoryOfVaultPath,
 } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
-
-function revealFolderKey():
-  | "vault.revealInFinder"
-  | "vault.revealInExplorer"
-  | "vault.revealInFileManager" {
-  const kind = resolvePlatformKind();
-  if (kind === "mac") return "vault.revealInFinder";
-  if (kind === "windows") return "vault.revealInExplorer";
-  return "vault.revealInFileManager";
-}
 
 function joinPreviewPath(parentDir: string, vaultName: string): string {
   const useBackslash = parentDir.includes("\\") && !parentDir.includes("/");
@@ -374,7 +364,9 @@ export function VaultManagerView({
                         className="cursor-pointer gap-2 rounded-lg px-2.5 py-1.5 text-xs"
                       >
                         <FolderSearch className="size-3.5 text-muted-foreground" />
-                        <span className="truncate">{t(revealFolderKey())}</span>
+                        <span className="truncate">
+                          {t(revealInFileManagerKey("vault"))}
+                        </span>
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => void handleRemoveFromList(path)}

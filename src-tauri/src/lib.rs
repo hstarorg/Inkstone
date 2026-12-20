@@ -12,13 +12,12 @@ pub mod vault;
 pub mod watcher;
 
 pub use commands::app::{resolve_update_mode, UpdateCapability, RELEASES_LATEST_URL};
-pub use commands::vault::{BootstrapPayload, RemoveRecentVaultResult, VaultSessionSnapshot};
+pub use commands::vault::{RemoveRecentVaultResult, VaultSessionSnapshot};
 pub use session::{ActiveVault, WorkspaceSession};
 
 use commands::app::QuitGuardState;
 use commands::history_backup::BackupRunLock;
 use commands::vault::{compute_bootstrap, StartupPrefetch};
-#[cfg(target_os = "macos")]
 use std::sync::atomic::Ordering;
 #[cfg(target_os = "macos")]
 use tauri::Emitter;
@@ -30,6 +29,15 @@ pub const APP_MENU_ACTION_EVENT: &str = "inkstone://menu-action";
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        .on_page_load(|window, payload| {
+            if window.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                let quit_guard = window.state::<QuitGuardState>();
+                quit_guard.listener_ready.store(false, Ordering::SeqCst);
+                quit_guard.in_flight.store(false, Ordering::SeqCst);
+            }
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init());
@@ -125,6 +133,7 @@ pub fn run() {
             commands::app::app_set_window_theme,
             commands::app::app_update_capability,
             commands::app::app_mark_quit_guard_ready,
+            commands::app::app_unmark_quit_guard_ready,
             commands::app::app_confirm_exit,
             commands::app::app_cancel_exit,
             commands::history_backup::backup_get_settings,

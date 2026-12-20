@@ -63,7 +63,14 @@ pub(crate) fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
 
 #[tauri::command]
 pub(crate) fn app_mark_quit_guard_ready(quit_guard: tauri::State<'_, QuitGuardState>) {
+    quit_guard.in_flight.store(false, Ordering::SeqCst);
     quit_guard.listener_ready.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub(crate) fn app_unmark_quit_guard_ready(quit_guard: tauri::State<'_, QuitGuardState>) {
+    quit_guard.listener_ready.store(false, Ordering::SeqCst);
+    quit_guard.in_flight.store(false, Ordering::SeqCst);
 }
 
 #[tauri::command]

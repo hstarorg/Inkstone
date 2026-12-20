@@ -198,8 +198,8 @@ export class SettingsController extends ExternalStore<SettingsState> {
 
   #attachSubscriptions(): void {
     if (!this.#unlistenUpdater) {
-      this.#unlistenUpdater = this.#updater.subscribe((updaterState) => {
-        this.setState({ updater: updaterState });
+      this.#unlistenUpdater = this.#updater.subscribe(() => {
+        this.setState({ updater: this.#updater.getState() });
       });
     }
     if (!this.#unlistenBackup) {

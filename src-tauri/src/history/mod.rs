@@ -162,7 +162,10 @@ impl HistoryManager {
     ) -> Result<(Option<SnapshotEntry>, bool, Vec<String>), String> {
         let hash = sha256_hex(raw_bytes);
         let mut index_mutated = false;
-        if !index.streams.contains_key(norm_rel)
+        let tip_matches = index.streams.get(norm_rel).is_some_and(|stream| {
+            stream_tip_matches_bytes_or_bom_stripped(vault_dir, stream, raw_bytes, &hash)
+        });
+        if !tip_matches
             && try_reconcile_external_rename(
                 canonical, vault_dir, index, norm_rel, raw_bytes, &hash,
             )
@@ -307,6 +310,7 @@ impl HistoryManager {
             if last.content_hash == hash {
                 // Promote existing identical tip (e.g. from AutoSave) to Manual so future autosaves cannot coalesce over it.
                 last.source = SnapshotSource::Manual;
+                last.window_started_at_ms = None;
                 last.created_at_ms = now_ms;
                 if clean_label.is_some() {
                     last.label = clean_label;
@@ -324,6 +328,7 @@ impl HistoryManager {
             byte_size: raw_bytes.len() as u64,
             source: SnapshotSource::Manual,
             label: clean_label,
+            window_started_at_ms: None,
         };
         stream.snapshots.push(entry.clone());
         let evicted = trim_stream_snapshots(stream);
@@ -379,16 +384,16 @@ impl HistoryManager {
                     }
                 }
             }
-        } else if !index.streams.contains_key(&norm_rel)
-            && try_reconcile_external_rename(
-                &canonical,
-                &vault_dir,
-                &mut index,
-                &norm_rel,
-                new_disk_bytes,
-                &new_hash,
-            )
-        {
+        } else if !index.streams.get(&norm_rel).is_some_and(|stream| {
+            stream_tip_matches_bytes_or_bom_stripped(&vault_dir, stream, new_disk_bytes, &new_hash)
+        }) && try_reconcile_external_rename(
+            &canonical,
+            &vault_dir,
+            &mut index,
+            &norm_rel,
+            new_disk_bytes,
+            &new_hash,
+        ) {
             mutated = true;
         }
 
@@ -668,6 +673,7 @@ impl HistoryManager {
                 if let Some(tip) = promoted_tip {
                     if tip.source == SnapshotSource::AutoSave {
                         tip.source = SnapshotSource::BeforeRestore;
+                        tip.window_started_at_ms = None;
                         mutated = true;
                     }
                 } else {

@@ -243,7 +243,7 @@ pub fn read_doc_with_bytes(vault: &str, rel_path: &str) -> Result<(DocPayload, V
     ))
 }
 
-fn detect_crlf(existing_bytes: &[u8]) -> bool {
+pub(crate) fn detect_crlf(existing_bytes: &[u8]) -> bool {
     let mut crlf = 0usize;
     let mut lf = 0usize;
     for (idx, &byte) in existing_bytes.iter().enumerate() {
@@ -259,7 +259,8 @@ fn detect_crlf(existing_bytes: &[u8]) -> bool {
 }
 
 fn apply_line_ending(content: &str, use_crlf: bool) -> String {
-    let normalized = content.replace("\r\n", "\n");
+    let clean = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let normalized = clean.replace("\r\n", "\n");
     if use_crlf {
         normalized.replace('\n', "\r\n")
     } else {
@@ -272,16 +273,6 @@ pub struct WriteDocOutcome {
     pub abs_path: PathBuf,
     pub previous_bytes: Option<Vec<u8>>,
     pub outgoing_bytes: Vec<u8>,
-}
-
-pub fn write_doc(
-    vault: &str,
-    rel_path: &str,
-    content: &str,
-    expected_hash: Option<&str>,
-) -> Result<(WriteResult, PathBuf), String> {
-    write_doc_with_bytes(vault, rel_path, content, expected_hash)
-        .map(|out| (out.result, out.abs_path))
 }
 
 pub fn write_doc_with_bytes(
@@ -338,11 +329,12 @@ fn sibling_exists_case_insensitive(parent: &Path, target_name: &str) -> bool {
     let Ok(entries) = fs::read_dir(parent) else {
         return false;
     };
+    let target_lower = target_name.to_lowercase();
     entries.flatten().any(|entry| {
         entry
             .file_name()
             .to_str()
-            .map(|name| name.eq_ignore_ascii_case(target_name))
+            .map(|name| name.to_lowercase() == target_lower)
             .unwrap_or(false)
     })
 }
@@ -353,10 +345,7 @@ pub fn create_file(
     initial_content: &str,
 ) -> Result<(DocPayload, PathBuf), String> {
     let normalized = normalize_rel_posix(rel_path)?;
-    let normalized = if normalized.ends_with(".md")
-        || normalized.ends_with(".MD")
-        || normalized.ends_with(".markdown")
-    {
+    let normalized = if is_markdown_file(Path::new(&normalized)) {
         normalized
     } else {
         format!("{normalized}.md")
@@ -389,6 +378,10 @@ pub fn create_file(
 
 pub fn create_folder(vault: &str, rel_path: &str) -> Result<(String, PathBuf), String> {
     let normalized = normalize_rel_posix(rel_path)?;
+    let leaf = normalized.rsplit('/').next().unwrap_or(&normalized);
+    if crate::paths::is_ignored_dir_segment(leaf) {
+        return Err(format!("folder name '{leaf}' is reserved in vaults"));
+    }
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
     if abs.exists() {
         return Err(format!("folder already exists: {normalized}"));
@@ -432,25 +425,30 @@ pub fn rename_entry(
 ) -> Result<(String, PathBuf, PathBuf), String> {
     let old_norm = normalize_rel_posix(old_rel)?;
     let new_norm = normalize_rel_posix(new_rel)?;
-    if old_norm == new_norm {
-        let abs = resolve_vault_path(Path::new(vault), &old_norm)?;
-        return Ok((new_norm, abs.clone(), abs));
-    }
-
     let old_abs = resolve_vault_path(Path::new(vault), &old_norm)?;
-    let new_abs = resolve_vault_path(Path::new(vault), &new_norm)?;
     if !old_abs.exists() {
         return Err(format!("source path does not exist: {old_norm}"));
     }
+    if old_norm == new_norm {
+        return Ok((new_norm, old_abs.clone(), old_abs));
+    }
 
-    let old_lower = old_norm.to_ascii_lowercase();
-    let new_lower = new_norm.to_ascii_lowercase();
+    if old_abs.is_dir() {
+        let leaf = new_norm.rsplit('/').next().unwrap_or(&new_norm);
+        if crate::paths::is_ignored_dir_segment(leaf) {
+            return Err(format!("folder name '{leaf}' is reserved in vaults"));
+        }
+    }
+
+    let new_abs = resolve_vault_path(Path::new(vault), &new_norm)?;
+    let old_lower = old_norm.to_lowercase();
+    let new_lower = new_norm.to_lowercase();
     let nested_prefix = format!("{old_lower}/");
     if old_abs.is_dir() && new_lower.starts_with(&nested_prefix) {
         return Err("cannot move a folder inside itself".to_string());
     }
 
-    let is_case_only_rename = old_norm.eq_ignore_ascii_case(&new_norm);
+    let is_case_only_rename = old_lower == new_lower;
     if is_case_only_rename {
         // On case-sensitive filesystems, a differently-cased sibling is a distinct file.
         if new_abs.exists() && !is_same_entry(&old_abs, &new_abs) {
@@ -487,7 +485,8 @@ pub fn rename_entry(
         fs::rename(&old_abs, &new_abs).map_err(|err| err.to_string())?;
     }
 
-    Ok((new_norm, old_abs, new_abs))
+    let actual_rel = crate::paths::to_rel_posix(Path::new(vault), &new_abs).unwrap_or(new_norm);
+    Ok((actual_rel, old_abs, new_abs))
 }
 
 pub fn move_to_os_trash(path: &Path) -> Result<(), String> {

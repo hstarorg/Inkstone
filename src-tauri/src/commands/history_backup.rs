@@ -141,6 +141,13 @@ pub(crate) async fn backup_reveal_dir(
             dir
         } else if let Some(custom) = settings.custom_directory.as_deref() {
             let custom_path = PathBuf::from(custom);
+            if !custom_path.is_absolute()
+                || custom_path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err("backup directory must be a clean absolute path".to_string());
+            }
             if let Some(current_vault) = active_vault.get() {
                 if let Ok(canonical_vault) = paths::canonicalize_clean(Path::new(&current_vault)) {
                     backup::validate_backup_dir_outside_vault(&canonical_vault, &custom_path)?;

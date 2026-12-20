@@ -16,8 +16,6 @@ pub struct VaultSessionSnapshot {
     pub rust_elapsed_ms: u64,
 }
 
-pub type BootstrapPayload = VaultSessionSnapshot;
-
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoveRecentVaultResult {
@@ -43,6 +41,9 @@ fn spawn_vault_watcher(
     canonical: PathBuf,
     generation: u64,
 ) {
+    if !session.search_index.is_current_gen(generation) {
+        return;
+    }
     let watch_gen = session.watcher.begin_watch();
     std::thread::spawn(move || {
         if !session.search_index.is_current_gen(generation)
@@ -168,6 +169,7 @@ pub(crate) fn compute_bootstrap(
     session: &WorkspaceSession,
     config_store: &config::ConfigStore,
 ) -> VaultSessionSnapshot {
+    let _lifecycle = session.lock_lifecycle().ok();
     let started = Instant::now();
     let cfg = config_store.load();
     let recent_vaults = load_existing_recent_vaults(config_store);
@@ -220,12 +222,15 @@ pub(crate) async fn vault_open(
     app: tauri::AppHandle,
     config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
+    prefetch: tauri::State<'_, StartupPrefetch>,
     path: String,
 ) -> Result<VaultSessionSnapshot, String> {
+    let _ = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
     let store = config_store.inner().clone();
     let session = session.inner().clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        let _lifecycle = session.lock_lifecycle()?;
         let started = Instant::now();
         let (info, canonical, generation) = session.open_vault_fast(&path)?;
         Ok(finalize_activated_vault(
@@ -241,13 +246,16 @@ pub(crate) async fn vault_create(
     app: tauri::AppHandle,
     config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
+    prefetch: tauri::State<'_, StartupPrefetch>,
     parent_dir: String,
     name: String,
 ) -> Result<VaultSessionSnapshot, String> {
+    let _ = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
     let store = config_store.inner().clone();
     let session = session.inner().clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        let _lifecycle = session.lock_lifecycle()?;
         let started = Instant::now();
         let (info, canonical, generation) = session.create_vault_fast(&parent_dir, &name)?;
         Ok(finalize_activated_vault(
@@ -262,18 +270,21 @@ pub(crate) async fn vault_create(
 pub(crate) async fn vault_close(
     config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
+    prefetch: tauri::State<'_, StartupPrefetch>,
 ) -> Result<VaultSessionSnapshot, String> {
+    let _ = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
     let store = config_store.inner().clone();
     let session = session.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _lifecycle = session.lock_lifecycle()?;
         let started = Instant::now();
         session.close_vault();
         store.set_active_vault_closed(true);
         let recent_vaults = load_existing_recent_vaults(&store);
-        empty_vault_snapshot(recent_vaults, started)
+        Ok(empty_vault_snapshot(recent_vaults, started))
     })
     .await
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -281,13 +292,22 @@ pub(crate) async fn vault_remove_recent(
     app: tauri::AppHandle,
     config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
+    prefetch: tauri::State<'_, StartupPrefetch>,
     path: String,
 ) -> Result<RemoveRecentVaultResult, String> {
+    let _ = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
     let store = config_store.inner().clone();
     let session = session.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _lifecycle = session.lock_lifecycle()?;
         let started = Instant::now();
         let target_canonical = paths::canonicalize_clean(Path::new(&path)).ok();
+        if let Some(ref canon) = target_canonical {
+            if let Some(s) = canon.to_str() {
+                session.active_vault.clear_previous_matching(s);
+            }
+        }
+        session.active_vault.clear_previous_matching(&path);
         let was_active = session.active_vault.get().is_some_and(|cur| {
             cur == path
                 || cur.trim_end_matches(['/', '\\']) == path.trim_end_matches(['/', '\\'])
@@ -299,37 +319,49 @@ pub(crate) async fn vault_remove_recent(
         let recent_vaults = load_existing_recent_vaults(&store);
 
         if !was_active {
-            return RemoveRecentVaultResult {
+            return Ok(RemoveRecentVaultResult {
                 session_changed: false,
                 recent_vaults,
                 snapshot: None,
-            };
+            });
         }
 
         for candidate in &recent_vaults {
             if let Ok((info, canonical, generation)) = session.open_vault_fast(candidate) {
+                if let Some(ref canon) = target_canonical {
+                    if let Some(s) = canon.to_str() {
+                        session.active_vault.clear_previous_matching(s);
+                    }
+                }
+                session.active_vault.clear_previous_matching(&path);
                 let snap = finalize_activated_vault(
                     &app, &session, &store, info, canonical, generation, started,
                 );
-                return RemoveRecentVaultResult {
+                return Ok(RemoveRecentVaultResult {
                     session_changed: true,
                     recent_vaults: snap.recent_vaults.clone(),
                     snapshot: Some(snap),
-                };
+                });
             }
         }
 
         session.close_vault();
+        if let Some(ref canon) = target_canonical {
+            if let Some(s) = canon.to_str() {
+                session.active_vault.clear_previous_matching(s);
+            }
+        }
+        session.active_vault.clear_previous_matching(&path);
         store.set_active_vault_closed(true);
         let snap = empty_vault_snapshot(recent_vaults.clone(), started);
-        RemoveRecentVaultResult {
+        Ok(RemoveRecentVaultResult {
             session_changed: true,
             recent_vaults,
             snapshot: Some(snap),
-        }
+        })
     })
     .await
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]

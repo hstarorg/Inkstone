@@ -28,7 +28,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import type { InlineCreateTarget } from "@/features/workspace/workspace-types";
-import { resolvePlatformKind } from "@/lib/platform";
+import { revealInFileManagerKey } from "@/lib/platform";
 import {
   collectFolderPaths,
   hasAnyVisibleExpandedFolder,
@@ -70,16 +70,6 @@ function parentDirectory(path: string): string {
 function baseName(path: string): string {
   const idx = path.lastIndexOf("/");
   return idx === -1 ? path : path.slice(idx + 1);
-}
-
-function revealLabelKey():
-  | "fileTree.revealInFinder"
-  | "fileTree.revealInExplorer"
-  | "fileTree.revealInFileManager" {
-  const kind = resolvePlatformKind();
-  if (kind === "mac") return "fileTree.revealInFinder";
-  if (kind === "windows") return "fileTree.revealInExplorer";
-  return "fileTree.revealInFileManager";
 }
 
 export interface FileTreeProps {
@@ -716,7 +706,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
           >
             <FolderSearch className="size-3.5 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate">
-              {t(revealLabelKey())}
+              {t(revealInFileManagerKey())}
             </span>
           </ContextMenuItem>
 

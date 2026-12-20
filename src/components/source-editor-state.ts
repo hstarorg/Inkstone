@@ -20,7 +20,7 @@ import {
   SearchQuery,
   setSearchQuery,
 } from "@codemirror/search";
-import { Annotation, Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import {
   drawSelection,
   dropCursor,
@@ -58,7 +58,6 @@ import {
 } from "@/lib/clipboard-images";
 import type { LineEnding } from "@/lib/markdown";
 
-export const externalSync = Annotation.define<boolean>();
 export const i18nCompartment = new Compartment();
 export const editableCompartment = new Compartment();
 
@@ -304,10 +303,7 @@ export function createSourceEditorFreshState(options: {
         if (update.docChanged || update.selectionSet) {
           bridge.syncActiveHeadingFromView(update.view);
         }
-        if (
-          !update.docChanged ||
-          update.transactions.some((tr) => tr.annotation(externalSync))
-        ) {
+        if (!update.docChanged) {
           return;
         }
         // Preserve the document's original CRLF/LF line endings on save.

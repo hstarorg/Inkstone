@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
+import { IS_TAURI } from "@/lib/platform";
+import { ExternalStore } from "@/lib/store";
 import type { InstallSafetyGate } from "@/lib/workspace-safety";
 
 export type { InstallSafetyGate };
@@ -86,12 +88,8 @@ export const INITIAL_UPDATER_STATE: UpdaterState = {
 
 const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
-function isTauriEnvironment(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
-
 export const defaultUpdaterDeps: UpdaterDeps = {
-  isTauriRuntime: isTauriEnvironment,
+  isTauriRuntime: () => IS_TAURI,
   getCapability: () => invoke<UpdateCapability>("app_update_capability"),
   checkUpdate: () => check({ timeout: UPDATE_CHECK_TIMEOUT_MS }),
   relaunchApp: () => relaunch(),
@@ -111,9 +109,7 @@ function formatError(err: unknown): {
     : { error: "Failed to check for updates.", errorKey: "checkFailed" };
 }
 
-export class UpdaterController {
-  private state: UpdaterState = { ...INITIAL_UPDATER_STATE };
-  private listeners = new Set<(state: UpdaterState) => void>();
+export class UpdaterController extends ExternalStore<UpdaterState> {
   private pendingHandle: UpdateHandle | null = null;
   private downloadedVersion: string | null = null;
   private checkInFlight: Promise<void> | null = null;
@@ -121,25 +117,8 @@ export class UpdaterController {
   private readonly deps: UpdaterDeps;
 
   constructor(deps: UpdaterDeps = defaultUpdaterDeps) {
+    super(INITIAL_UPDATER_STATE);
     this.deps = deps;
-  }
-
-  getState(): UpdaterState {
-    return this.state;
-  }
-
-  subscribe(listener: (state: UpdaterState) => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-
-  private setState(patch: Partial<UpdaterState>) {
-    this.state = { ...this.state, ...patch };
-    for (const listener of this.listeners) {
-      listener(this.state);
-    }
   }
 
   private async releasePendingHandle() {
@@ -191,9 +170,9 @@ export class UpdaterController {
         const capability =
           (await this.loadCapability()) ??
           ({
-            currentVersion: this.state.currentVersion,
-            mode: this.state.mode,
-            releaseUrl: this.state.releaseUrl,
+            currentVersion: this.getState().currentVersion,
+            mode: this.getState().mode,
+            releaseUrl: this.getState().releaseUrl,
           } satisfies UpdateCapability);
 
         const update = await this.deps.checkUpdate();
@@ -260,7 +239,7 @@ export class UpdaterController {
   }
 
   async installAndRelaunch(gate: InstallSafetyGate): Promise<void> {
-    const available = this.state.available;
+    const available = this.getState().available;
     if (!available || this.installInFlight) return;
 
     if (available.mode !== "install" || !this.pendingHandle) {
@@ -353,7 +332,8 @@ export class UpdaterController {
   }
 
   async openReleasePage(): Promise<void> {
-    const url = this.state.available?.releaseUrl ?? this.state.releaseUrl;
+    const state = this.getState();
+    const url = state.available?.releaseUrl ?? state.releaseUrl;
     try {
       await this.deps.openExternalUrl(url);
     } catch (err) {
@@ -362,9 +342,10 @@ export class UpdaterController {
   }
 
   dismissBanner() {
-    if (this.state.available) {
+    const available = this.getState().available;
+    if (available) {
       this.setState({
-        dismissedVersion: this.state.available.version,
+        dismissedVersion: available.version,
         error: null,
         errorKey: null,
       });
@@ -373,6 +354,6 @@ export class UpdaterController {
 
   dispose() {
     void this.releasePendingHandle();
-    this.listeners.clear();
+    this.clearListeners();
   }
 }

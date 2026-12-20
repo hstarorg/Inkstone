@@ -301,3 +301,45 @@ fn creates_new_vault_folder_safely_and_closes_active_vault_cleanly() {
     assert!(session.search_docs("needle-token", 10).is_empty());
     assert!(created_dir.join("inbox.md").is_file());
 }
+
+#[test]
+fn rejects_ignored_folder_names_and_preserves_unix_permissions_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = WorkspaceSession::default();
+    let info = session.open_vault(dir.path().to_str().unwrap()).unwrap();
+    let vault = &info.path;
+
+    for ignored in ["target", "node_modules", "docs/node_modules", ".git"] {
+        assert!(
+            session.create_folder(vault, ignored).is_err(),
+            "expected ignored folder '{ignored}' creation to be rejected"
+        );
+    }
+
+    session.create_folder(vault, "notes").unwrap();
+    assert!(session
+        .rename_entry(vault, "notes", "node_modules")
+        .is_err());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let created = session
+            .create_doc(vault, "private.md", Some("top secret\n"))
+            .unwrap();
+        let abs = dir.path().join("private.md");
+        fs::set_permissions(&abs, fs::Permissions::from_mode(0o600)).unwrap();
+
+        session
+            .write_doc(
+                vault,
+                "private.md",
+                "still secret\n",
+                Some(&created.content_hash),
+            )
+            .unwrap();
+        let mode = fs::metadata(&abs).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}

@@ -12,6 +12,7 @@ import {
   resolveScrollTopFromRatio,
   type EditorSessionCache,
 } from "@/features/editor-pane/editor-session-cache";
+import { searchPluginKey } from "./search";
 
 function buildClampedSelection(
   doc: import("@tiptap/pm/model").Node,
@@ -275,6 +276,7 @@ export function useMdEditorSession({
     if (!externalValue) return;
     suppressingUpdateRef.current = true;
     try {
+      const prevSearch = searchPluginKey.getState(editor.state);
       const nextDoc = editor.schema.nodeFromJSON(externalValue);
       const selection = buildClampedSelection(
         nextDoc,
@@ -287,6 +289,9 @@ export function useMdEditorSession({
         plugins: editor.state.plugins,
       });
       editor.view.updateState(freshState);
+      if (prevSearch?.term) {
+        editor.commands.setSearchQuery(prevSearch.term, prevSearch.options);
+      }
       editor.view.dispatch(
         editor.state.tr
           .setMeta("externalReload", true)

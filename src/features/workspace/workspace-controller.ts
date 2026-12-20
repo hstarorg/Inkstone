@@ -457,8 +457,12 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     );
   };
 
-  confirmCanCloseWindow = async (): Promise<boolean> => {
-    await this.flushAllPendingSaves();
+  confirmCanCloseWindow = async (options?: {
+    alreadyFlushed?: boolean;
+  }): Promise<boolean> => {
+    if (!options?.alreadyFlushed) {
+      await this.flushAllPendingSaves();
+    }
     const unsaved = Object.values(this.getState().tabs).filter(
       (tab) => tab.conflict || tab.dirty,
     );

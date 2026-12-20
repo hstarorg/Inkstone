@@ -2,10 +2,6 @@ export const IS_MAC =
   typeof navigator !== "undefined" &&
   /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
 
-export const IS_WINDOWS =
-  typeof navigator !== "undefined" &&
-  /win/i.test(navigator.platform || navigator.userAgent);
-
 export const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -35,4 +31,18 @@ export function resolvePlatformKind(
   if (/mac|iphone|ipad|ipod/i.test(raw)) return "mac";
   if (/win/i.test(raw)) return "windows";
   return "other";
+}
+
+export function revealInFileManagerKey<
+  TPrefix extends "fileTree" | "vault" = "fileTree",
+>(
+  prefix: TPrefix = "fileTree" as TPrefix,
+):
+  | `${TPrefix}.revealInFinder`
+  | `${TPrefix}.revealInExplorer`
+  | `${TPrefix}.revealInFileManager` {
+  const kind = resolvePlatformKind();
+  if (kind === "mac") return `${prefix}.revealInFinder`;
+  if (kind === "windows") return `${prefix}.revealInExplorer`;
+  return `${prefix}.revealInFileManager`;
 }

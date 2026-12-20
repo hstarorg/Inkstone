@@ -32,6 +32,8 @@ pub struct SnapshotEntry {
     pub source: SnapshotSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) window_started_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,18 +164,33 @@ pub(crate) fn merge_streams(
     dest: &mut DocHistoryStream,
     incoming: DocHistoryStream,
 ) -> Vec<String> {
+    let incoming_tip = incoming.snapshots.last().cloned();
     let mut combined = Vec::with_capacity(dest.snapshots.len() + incoming.snapshots.len());
     combined.append(&mut dest.snapshots);
     combined.extend(incoming.snapshots);
     combined.sort_by_key(|a| a.created_at_ms);
+    if let Some(tip) = incoming_tip {
+        if let Some(pos) = combined.iter().rposition(|s| s.id == tip.id) {
+            if pos + 1 < combined.len() {
+                let live_tip = combined.remove(pos);
+                combined.push(live_tip);
+            }
+        }
+    }
 
     let mut deduped: Vec<SnapshotEntry> = Vec::with_capacity(combined.len());
     for snap in combined {
-        if deduped
-            .last()
-            .is_some_and(|prev| prev.content_hash == snap.content_hash)
-        {
-            continue;
+        if let Some(prev) = deduped.last_mut() {
+            if prev.content_hash == snap.content_hash {
+                if snap.source == SnapshotSource::Manual {
+                    prev.source = SnapshotSource::Manual;
+                    prev.window_started_at_ms = None;
+                }
+                if snap.label.is_some() {
+                    prev.label = snap.label;
+                }
+                continue;
+            }
         }
         deduped.push(snap);
     }
@@ -182,11 +199,7 @@ pub(crate) fn merge_streams(
 }
 
 pub(crate) fn rel_exists_in_vault(canonical_vault: &Path, rel_posix: &str) -> bool {
-    let mut path = canonical_vault.to_path_buf();
-    for seg in rel_posix.split('/') {
-        path.push(seg);
-    }
-    path.exists()
+    crate::paths::exact_rel_exists(canonical_vault, rel_posix)
 }
 
 fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
@@ -255,7 +268,15 @@ pub(crate) fn try_reconcile_external_rename(
 
     if let Some((old_key, _, _)) = candidate_key {
         if let Some(moved_stream) = index.streams.remove(&old_key) {
-            index.streams.insert(new_rel.to_string(), moved_stream);
+            match index.streams.get_mut(new_rel) {
+                Some(existing_dest) => {
+                    let evicted = merge_streams(existing_dest, moved_stream);
+                    gc_evicted_blobs(vault_history_dir, index, &evicted);
+                }
+                None => {
+                    index.streams.insert(new_rel.to_string(), moved_stream);
+                }
+            }
             return true;
         }
     }
@@ -280,15 +301,17 @@ pub(crate) fn append_snapshot_unlocked(
 
     write_blob(vault_history_dir, hash, raw_bytes)?;
 
-    // Coalesce rapid debounced AutoSave edits within the same window, while always keeping snapshot[0] intact.
+    // Coalesce rapid debounced AutoSave edits within the same fixed 5-minute window, while always keeping snapshot[0] intact.
     if source == SnapshotSource::AutoSave && stream.snapshots.len() >= 2 {
         if let Some(tip) = stream.snapshots.last_mut() {
+            let window_anchor = tip.window_started_at_ms.unwrap_or(tip.created_at_ms);
             if tip.source == SnapshotSource::AutoSave
-                && now_ms.saturating_sub(tip.created_at_ms) < AUTOSAVE_COALESCE_WINDOW_MS
+                && now_ms.saturating_sub(window_anchor) < AUTOSAVE_COALESCE_WINDOW_MS
             {
                 let evicted_hash = std::mem::replace(&mut tip.content_hash, hash.to_string());
                 tip.id = next_snapshot_id(now_ms);
                 tip.created_at_ms = now_ms;
+                tip.window_started_at_ms = Some(window_anchor);
                 tip.byte_size = raw_bytes.len() as u64;
                 let evicted = if evicted_hash != hash {
                     vec![evicted_hash]
@@ -307,6 +330,7 @@ pub(crate) fn append_snapshot_unlocked(
         byte_size: raw_bytes.len() as u64,
         source,
         label,
+        window_started_at_ms: (source == SnapshotSource::AutoSave).then_some(now_ms),
     };
     stream.snapshots.push(entry.clone());
     let evicted = trim_stream_snapshots(stream);

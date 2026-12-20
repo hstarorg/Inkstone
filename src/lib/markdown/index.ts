@@ -1,13 +1,13 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Heading, PhrasingContent, Root, RootContent } from "mdast";
+import { serializeMarkdownBodyWithPreservation } from "./block-preservation";
+import { serializeMarkdownBody } from "./doc-to-mdast";
 import {
   parseMarkdownBody,
   parseMarkdownBodyWithBlocks,
-  serializeMarkdownBody,
-  serializeMarkdownBodyWithPreservation,
   type BlockPreservationMap,
   type BlockSnapshot,
-} from "./converter";
+} from "./mdast-to-doc";
 import {
   joinFrontmatter,
   splitFrontmatter,

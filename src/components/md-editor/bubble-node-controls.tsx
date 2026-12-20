@@ -4,19 +4,9 @@ import type { Editor } from "@tiptap/react";
 import { Check, FolderOpen, Maximize2, Trash2 } from "lucide-react";
 import { CompactInput, ToolbarSeparator } from "@/components/form-controls";
 import { Button } from "@/components/ui/button";
-import { resolvePlatformKind } from "@/lib/platform";
+import { revealInFileManagerKey } from "@/lib/platform";
 import { updateSelectedImageAltCommand } from "./asset-image";
 import { updateSelectedMathInlineCommand } from "./math";
-
-function revealImageLabelKey():
-  | "fileTree.revealInFinder"
-  | "fileTree.revealInExplorer"
-  | "fileTree.revealInFileManager" {
-  const kind = resolvePlatformKind();
-  if (kind === "mac") return "fileTree.revealInFinder";
-  if (kind === "windows") return "fileTree.revealInExplorer";
-  return "fileTree.revealInFileManager";
-}
 
 function hideBubbleMenuWhenFocusLeavesEditor(
   editor: Editor,
@@ -69,7 +59,7 @@ export function ImageBubbleControls({
   const showReveal = Boolean(
     !imageBroken && imageSrc && canRevealImage?.(imageSrc) && onRevealImage,
   );
-  const revealLabel = t(revealImageLabelKey());
+  const revealLabel = t(revealInFileManagerKey());
   const previewLabel = t("editor.image.preview");
   const removeLabel = t("editor.image.remove");
   const applyAltLabel = t("editor.image.applyAlt");
