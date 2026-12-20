@@ -220,16 +220,20 @@ export function TextFormattingBubbleControls({
 
   return (
     <>
-      {BLOCK_ACTIONS.map((action, index) => (
-        <ActionButton
-          key={action.key}
-          action={action}
-          label={t(`editor.bubbleMenu.${action.key}`)}
-          active={activeBlocks[index]}
-          editor={editor}
-        />
-      ))}
-      <ToolbarSeparator />
+      {!inTable && (
+        <>
+          {BLOCK_ACTIONS.map((action, index) => (
+            <ActionButton
+              key={action.key}
+              action={action}
+              label={t(`editor.bubbleMenu.${action.key}`)}
+              active={activeBlocks[index]}
+              editor={editor}
+            />
+          ))}
+          <ToolbarSeparator />
+        </>
+      )}
       {MARK_ACTIONS.map((action, index) => (
         <ActionButton
           key={action.key}

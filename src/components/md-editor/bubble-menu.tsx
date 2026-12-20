@@ -176,9 +176,11 @@ export function MdEditorBubbleMenu({
 
   const applyLink = () => {
     const href = url.trim();
+    const prevTitle = editor.getAttributes("link").title as
+      string | null | undefined;
     const chain = editor.chain().focus().extendMarkRange("link");
     if (href) {
-      chain.setLink({ href }).run();
+      chain.setLink(prevTitle ? { href, title: prevTitle } : { href }).run();
     } else {
       chain.unsetLink().run();
     }

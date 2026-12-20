@@ -123,10 +123,8 @@ export const MathBlock = MathBlockBase.extend({
         handler: ({ state, range }) => {
           const $from = state.doc.resolve(range.from);
           if (
-            !$from.parent.isTextblock ||
-            $from.parent.type.name === "codeBlock" ||
-            $from.parent.type.name === "tableCell" ||
-            $from.parent.type.name === "tableHeader"
+            $from.parent.type.name !== "paragraph" ||
+            $from.parent.content.size !== range.to - range.from
           ) {
             return null;
           }
@@ -298,7 +296,7 @@ export const MathInline = MathInlineBase.extend({
         find: INLINE_MATH_INPUT_REGEX,
         handler: ({ state, range, match }) => {
           const latex = match[1];
-          if (!latex) return null;
+          if (!latex || /^\d[\d.,]*[-+*/~–—]$/.test(latex)) return null;
 
           const $from = state.doc.resolve(range.from);
           if ($from.parent.type.name === "codeBlock") return null;

@@ -1593,6 +1593,23 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       ),
     ).toBeNull();
 
+    // TSV cells starting with `1. `, `1) `, or `---` preserve literal text without `\1.` artifacts or empty hr drops.
+    const blockTriggerTsv = parseTsvToInlineTable(
+      "Step\tDetail\n1. Build\t1) Test\nFallback\t---\n",
+      flattenBlocksToInline,
+    );
+    expect(blockTriggerTsv).not.toBeNull();
+    const blockTriggerMd = normalizeTableSpacing(
+      serializeMarkdownDocument({
+        doc: { type: "doc", content: [blockTriggerTsv!] },
+        rawFrontmatter: null,
+        lineEnding: "\n",
+      }),
+    );
+    expect(blockTriggerMd).not.toContain("\\1.");
+    expect(blockTriggerMd).toContain("1) Test");
+    expect(blockTriggerMd).toContain("---");
+
     // 3. Quick-add row/column commands preserve header column alignment and place cursor inside the new cell.
     let tableState = EditorState.create({
       schema,
@@ -1658,6 +1675,12 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     });
     expect(
       resolveVaultImagePath("/Users/demo/Vault", "a.md", "..%2Fsecret.png"),
+    ).toBeNull();
+    expect(
+      resolveVaultImagePath("C:\\Vault", "a.md", "C:\\Users\\a.png"),
+    ).toBeNull();
+    expect(
+      resolveVaultImagePath("/Users/demo/Vault", "a.md", "file:///tmp/a.png"),
     ).toBeNull();
     expect(joinVaultDiskPath("/Users/demo/Vault", "assets/Shot #2?.png")).toBe(
       "/Users/demo/Vault/assets/Shot #2?.png",

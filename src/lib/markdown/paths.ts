@@ -168,8 +168,9 @@ export function resolveVaultRelativeImagePath(
   const trimmed = imageSrc.trim();
   if (
     !trimmed ||
-    /^(https?:|data:|blob:|asset:|mailto:|#)/i.test(trimmed) ||
-    trimmed.startsWith("/")
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("/") ||
+    /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/|\\\\)/.test(trimmed)
   ) {
     return null;
   }
@@ -208,7 +209,7 @@ export function resolveVaultMarkdownLink(
   if (
     !trimmed ||
     trimmed.startsWith("#") ||
-    /^(https?:|mailto:|tel:|data:|blob:|javascript:)/i.test(trimmed)
+    /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/|\\\\)/.test(trimmed)
   ) {
     return null;
   }

@@ -33,6 +33,19 @@ function markKey(mark: MarkSpec): string {
   return mark.type;
 }
 
+function sameMarks(a: readonly MarkSpec[], b: readonly MarkSpec[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((mark, idx) => markKey(mark) === markKey(b[idx]))
+  );
+}
+
+function escapeUnescapedPipes(value: string): string {
+  return value.replace(/(\\*)\|/g, (full, slashes: string) =>
+    slashes.length % 2 === 0 ? `${slashes}\\|` : full,
+  );
+}
+
 function sortMarks(marks: MarkSpec[] | undefined): MarkSpec[] {
   if (!marks || marks.length === 0) return [];
   return [...marks].sort((a, b) => {
@@ -111,7 +124,11 @@ function serializeLeafInline(
       .trim();
     if (!value) return [];
     if (inTableCell) {
-      value = value.replace(/(?<!\\)\|/g, "\\|");
+      value = escapeUnescapedPipes(value);
+    }
+    const endsWithOddBackslash = /(?:^|[^\\])(?:\\\\)*\\$/.test(value);
+    if (endsWithOddBackslash && !value.includes("$$")) {
+      return [{ type: "html", value: `$$ ${value} $$` }];
     }
     if (followedByDigit && !value.includes("$")) {
       return [{ type: "html", value: `$$${value}$$` }];
@@ -122,7 +139,7 @@ function serializeLeafInline(
     let value = String(node.attrs?.markdown ?? "");
     if (!value) return [];
     if (inTableCell) {
-      value = value.replace(/(?<!\\)\|/g, "\\|");
+      value = escapeUnescapedPipes(value);
     }
     const html: Html = { type: "html", value };
     return [html];
@@ -142,14 +159,15 @@ function serializeInlineNodes(
     followedByDigit: boolean;
   }
 
+  const sortedMarks = nodes.map((node) => sortMarks(node.marks));
   const items: AnnotatedNode[] = nodes.map((node, idx) => ({
     node,
-    marks: sortMarks(node.marks),
+    marks: sortedMarks[idx],
     followedByDigit:
-      !node.marks?.length &&
-      !nodes[idx + 1]?.marks?.length &&
+      idx + 1 < nodes.length &&
       nodes[idx + 1]?.type === "text" &&
-      /^[0-9]/.test(nodes[idx + 1]?.text ?? ""),
+      /^[0-9]/.test(nodes[idx + 1]?.text ?? "") &&
+      sameMarks(sortedMarks[idx], sortedMarks[idx + 1]),
   }));
 
   const build = (slice: AnnotatedNode[], depth: number): PhrasingContent[] => {
@@ -305,6 +323,14 @@ function serializeCallout(node: JSONContent): Blockquote {
   for (const child of node.content ?? []) {
     const converted = serializeBlockNode(child);
     if (converted) blocks.push(converted as BlockContent);
+  }
+
+  while (
+    blocks.length > 1 &&
+    blocks[0].type === "paragraph" &&
+    blocks[0].children.length === 0
+  ) {
+    blocks.shift();
   }
 
   // Use an mdast `html` node for `[!VARIANT]` so remark-stringify never escapes `[`.

@@ -866,12 +866,66 @@ describe("Markdown converter & frontmatter edge-case workflows", () => {
   it("preserves idempotency for $$x$$2 digit adjacency, consecutive table-cell pipes, and BOM-prefixed inputs", () => {
     for (const sample of [
       "$$x$$2\n",
+      "**$$x$$2** and [$$x_1$$2](https://example.com)\n",
       "| Norm | Ref |\n| --- | --- |\n| $\\|\\|x\\|\\| = 1$ | [a \\| b][r] |\n\n[r]: https://example.com\n",
     ]) {
       const md1 = roundTrip(sample);
       const md2 = roundTrip(md1);
       expect(md2).toBe(md1);
     }
+
+    const edgeDoc = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "mathInline", attrs: { latex: "a\\" } },
+            { type: "text", text: " and $10" },
+          ],
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "text", text: "Expr" }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    { type: "mathInline", attrs: { latex: "\\text{a}\\\\|" } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "callout",
+          attrs: { variant: "note" },
+          content: [
+            { type: "paragraph" },
+            { type: "paragraph", content: [{ type: "text", text: "Second" }] },
+          ],
+        },
+      ],
+    };
+    const edgeMd1 = serializeMarkdownDocument({
+      doc: edgeDoc,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    const edgeMd2 = roundTrip(edgeMd1);
+    expect(edgeMd2).toBe(edgeMd1);
 
     const bomRaw =
       "\uFEFF---\ntitle: BOM Test\n---\n\n# Heading\n\nFirst paragraph.\n\nUntouched __second__.\n";

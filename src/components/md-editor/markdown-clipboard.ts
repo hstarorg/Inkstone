@@ -16,7 +16,8 @@ const MARKDOWN_PATTERNS = [
   /^[ \t]*>[ \t]/m,
   /```/,
   /\*\*[^*\n]+\*\*/,
-  /\[[^[\]\n]+\]\([^()\n]+\)/,
+  /~~[^~\n]+~~/,
+  /!?\[[^[\]\n]*\]\([^()\n]+\)/,
   /^[ \t]*[-*_]{3,}[ \t]*$/m,
   /^\|[^\n]*\|/m,
   /^\$\$[\s\S]*\$\$$/m,
@@ -337,7 +338,8 @@ export const MarkdownClipboard = Extension.create({
                 const { $from } = editor.state.selection;
                 if (
                   $from.parent.isTextblock &&
-                  $from.parent.textContent.length > 0
+                  ($from.parent.type.name !== "paragraph" ||
+                    $from.parent.textContent.length > 0)
                 ) {
                   editor.commands.insertContent(content[0].content);
                   return true;

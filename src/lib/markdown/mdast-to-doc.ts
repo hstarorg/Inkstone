@@ -400,10 +400,11 @@ function convertPhrasingList(
         break;
 
       case "inlineMath": {
-        if (node.value.length > 0) {
+        const latex = node.value.trim();
+        if (latex.length > 0) {
           const mathNode: JSONContent = {
             type: "mathInline",
-            attrs: { latex: node.value },
+            attrs: { latex },
           };
           if (marks.length > 0) {
             mathNode.marks = [...marks];
