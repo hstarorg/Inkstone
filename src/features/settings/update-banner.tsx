@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ArrowDownToLine, ExternalLink, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { UpdaterState } from "@/lib/updater";
+import type { UpdaterState } from "@/features/settings/updater-controller";
 
 function formatDownloadPercent(
   downloadedBytes: number,

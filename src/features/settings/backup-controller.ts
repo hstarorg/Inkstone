@@ -2,8 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { IS_TAURI } from "@/lib/platform";
 import { ExternalStore } from "@/lib/store";
-import type { InstallSafetyGate } from "@/lib/updater";
 import { normalizeDialogDirectoryPath } from "@/lib/vault";
+import {
+  formatArchiveSize,
+  type InstallSafetyGate,
+} from "@/lib/workspace-safety";
+
+export { formatArchiveSize };
 
 export type BackupInterval = "off" | "hourly" | "every_6_hours" | "daily";
 
@@ -158,25 +163,6 @@ export function areDefaultExcludePatterns(
     return false;
   }
   return patterns.every((val, idx) => val === DEFAULT_EXCLUDE_PATTERNS[idx]);
-}
-
-export function formatArchiveSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) {
-    return "0 B";
-  }
-  if (bytes < 1024) {
-    return `${Math.round(bytes)} B`;
-  }
-  const kb = bytes / 1024;
-  if (kb < 1024) {
-    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
-  }
-  const mb = kb / 1024;
-  if (mb < 1024) {
-    return `${mb.toFixed(1)} MB`;
-  }
-  const gb = mb / 1024;
-  return `${gb.toFixed(2)} GB`;
 }
 
 export function backupIntervalDurationMs(

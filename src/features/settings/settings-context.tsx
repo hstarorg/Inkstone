@@ -5,8 +5,10 @@ import type { SettingsController } from "@/features/settings/settings-controller
 import { SettingsContext } from "@/features/settings/use-settings";
 import { useStore } from "@/hooks/use-store";
 import { i18n } from "@/i18n";
-import { formatArchiveSize } from "@/lib/backup";
-import type { InstallSafetyGate } from "@/lib/updater";
+import {
+  formatArchiveSize,
+  type InstallSafetyGate,
+} from "@/lib/workspace-safety";
 
 const SettingsModal = lazy(() =>
   import("@/features/settings/settings-modal").then((mod) => ({

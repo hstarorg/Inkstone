@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { LayoutController } from "@/features/workspace/layout-controller";
-import { WorkspaceController } from "@/features/workspace/workspace-controller";
-import type { VaultGateway } from "@/features/workspace/workspace-types";
 import {
   HistoryController,
   type DeletedDocHistoryEntry,
   type HistoryDeps,
   type SnapshotEntry,
-} from "@/lib/history";
+} from "@/features/history/history-controller";
+import { LayoutController } from "@/features/workspace/layout-controller";
+import { WorkspaceController } from "@/features/workspace/workspace-controller";
+import type { VaultGateway } from "@/features/workspace/workspace-types";
 
 function createFakeHistoryDeps() {
   const snapshots: SnapshotEntry[] = [

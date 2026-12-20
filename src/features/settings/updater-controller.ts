@@ -2,6 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
+import type { InstallSafetyGate } from "@/lib/workspace-safety";
+
+export type { InstallSafetyGate };
 
 export const RELEASES_LATEST_URL =
   "https://github.com/hstarorg/Inkstone/releases/latest";
@@ -65,12 +68,6 @@ export interface UpdaterDeps {
   checkUpdate: () => Promise<UpdateHandle | null>;
   relaunchApp: () => Promise<void>;
   openExternalUrl: (url: string) => Promise<void>;
-}
-
-export interface InstallSafetyGate {
-  hasConflict: () => boolean;
-  flushAllPendingSaves: () => Promise<void>;
-  hasUnsavedChanges: () => boolean;
 }
 
 export const INITIAL_UPDATER_STATE: UpdaterState = {

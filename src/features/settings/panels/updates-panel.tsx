@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { UpdaterState } from "@/lib/updater";
+import type { UpdaterState } from "@/features/settings/updater-controller";
 
 export function UpdatesSectionPanel({
   updater,

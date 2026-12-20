@@ -10,11 +10,10 @@ import {
 } from "lucide-react";
 import { CompactTextarea } from "@/components/form-controls";
 import { Button } from "@/components/ui/button";
-import { SegmentedRow } from "@/features/settings/settings-primitives";
+import type { HistoryStorageStats } from "@/features/history/history-controller";
 import {
   areDefaultExcludePatterns,
   BACKUP_INTERVAL_OPTIONS,
-  formatArchiveSize,
   formatExcludePatternsInput,
   parseExcludePatternsInput,
   RETENTION_COUNT_OPTIONS,
@@ -22,8 +21,9 @@ import {
   type BackupSettings,
   type BackupState,
   type RetentionCount,
-} from "@/lib/backup";
-import type { HistoryStorageStats } from "@/lib/history";
+} from "@/features/settings/backup-controller";
+import { SegmentedRow } from "@/features/settings/settings-primitives";
+import { formatArchiveSize } from "@/lib/workspace-safety";
 
 export function BackupSectionPanel({
   backup,

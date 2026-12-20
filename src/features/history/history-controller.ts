@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "@/lib/platform";
 import { ExternalStore } from "@/lib/store";
-import type { InstallSafetyGate } from "@/lib/updater";
 import type { DocPayload } from "@/lib/vault";
+import type { InstallSafetyGate } from "@/lib/workspace-safety";
 
 export type SnapshotSource =
   | "baseline"

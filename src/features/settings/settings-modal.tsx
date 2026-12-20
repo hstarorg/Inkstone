@@ -18,6 +18,11 @@ import {
 } from "@/components/navigation-tabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
+import type { HistoryStorageStats } from "@/features/history/history-controller";
+import type {
+  BackupSettings,
+  BackupState,
+} from "@/features/settings/backup-controller";
 import { AppearanceSectionPanel } from "@/features/settings/panels/appearance-panel";
 import { BackupSectionPanel } from "@/features/settings/panels/backup-panel";
 import {
@@ -27,11 +32,9 @@ import {
 } from "@/features/settings/panels/typography-writing-panels";
 import { UpdatesSectionPanel } from "@/features/settings/panels/updates-panel";
 import type { SettingsSectionId } from "@/features/settings/settings-controller";
-import type { BackupSettings, BackupState } from "@/lib/backup";
-import type { HistoryStorageStats } from "@/lib/history";
+import type { UpdaterState } from "@/features/settings/updater-controller";
 import { DEFAULT_PREFERENCES, type EditorPreferences } from "@/lib/preferences";
 import type { ThemeId, ThemePreference, ThemePreset } from "@/lib/theme";
-import type { UpdaterState } from "@/lib/updater";
 import { cn } from "@/lib/utils";
 
 const SETTINGS_SECTIONS: readonly {

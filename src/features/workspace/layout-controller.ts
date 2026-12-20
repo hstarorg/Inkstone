@@ -1,4 +1,4 @@
-import type { HistoryModalTab } from "@/lib/history";
+import type { HistoryModalTab } from "@/features/history/history-controller";
 import { ExternalStore } from "@/lib/store";
 import type { FileTreeSortOrder } from "@/lib/tree-utils";
 import type { InlineCreateTarget } from "@/features/workspace/workspace-types";

@@ -24,18 +24,20 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
-import { useStore } from "@/hooks/use-store";
-import { formatArchiveSize } from "@/lib/backup";
 import {
   HistoryController,
   type DiffHunk,
   type HistoryModalTab,
   type SnapshotSource,
-} from "@/lib/history";
+} from "@/features/history/history-controller";
+import { useStore } from "@/hooks/use-store";
 import { noteDisplayName } from "@/lib/tree-utils";
-import type { InstallSafetyGate } from "@/lib/updater";
 import { cn } from "@/lib/utils";
 import type { DocPayload } from "@/lib/vault";
+import {
+  formatArchiveSize,
+  type InstallSafetyGate,
+} from "@/lib/workspace-safety";
 
 function sourceBadgeClass(source: SnapshotSource): string {
   switch (source) {

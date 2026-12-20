@@ -26,7 +26,7 @@ import {
   resolveTabOrderOnOpen,
 } from "@/lib/tabs";
 import { noteDisplayName } from "@/lib/tree-utils";
-import type { InstallSafetyGate } from "@/lib/updater";
+import type { InstallSafetyGate } from "@/lib/workspace-safety";
 import {
   vaultApi,
   type DocPayload,

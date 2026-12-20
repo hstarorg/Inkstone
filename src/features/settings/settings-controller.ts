@@ -1,10 +1,17 @@
 import {
+  historyApi,
+  type HistoryStorageStats,
+} from "@/features/history/history-controller";
+import {
   BackupController,
   type BackupSettings,
   type BackupState,
   type VaultBackupRecord,
-} from "@/lib/backup";
-import { historyApi, type HistoryStorageStats } from "@/lib/history";
+} from "@/features/settings/backup-controller";
+import {
+  UpdaterController,
+  type UpdaterState,
+} from "@/features/settings/updater-controller";
 import { IS_TAURI } from "@/lib/platform";
 import {
   applyTypographyPreferences,
@@ -25,12 +32,8 @@ import {
   type ThemePreference,
   type ThemePreset,
 } from "@/lib/theme";
-import {
-  UpdaterController,
-  type InstallSafetyGate,
-  type UpdaterState,
-} from "@/lib/updater";
 import { vaultApi } from "@/lib/vault";
+import type { InstallSafetyGate } from "@/lib/workspace-safety";
 
 export type SettingsSectionId =
   | "general"

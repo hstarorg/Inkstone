@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { SettingsController } from "@/features/settings/settings-controller";
 import {
   areDefaultExcludePatterns,
   BackupController,
@@ -11,7 +10,8 @@ import {
   type BackupDeps,
   type BackupSettings,
   type VaultBackupRecord,
-} from "@/lib/backup";
+} from "@/features/settings/backup-controller";
+import { SettingsController } from "@/features/settings/settings-controller";
 
 function createFakeBackupHarness(overrides: Partial<BackupDeps> = {}) {
   let storedSettings: BackupSettings = {
