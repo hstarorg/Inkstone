@@ -444,7 +444,7 @@ export function CodeBlockView({
                   onValueChange={setSelectedKey}
                   className="p-0"
                 >
-                  <div className="border-b p-1">
+                  <div className="border-b pb-1">
                     <CommandInput
                       ref={searchInputRef}
                       value={query}

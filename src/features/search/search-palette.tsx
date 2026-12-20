@@ -124,7 +124,7 @@ export function SearchPalette({
         }}
         className="p-0"
       >
-        <div className="border-b p-1.5">
+        <div className="border-b pb-1">
           <CommandInput
             autoFocus
             value={query}

@@ -168,7 +168,7 @@ export function DeleteConfirmDialog({
                     onConfirm();
                   }
                 }}
-                className="h-8 bg-background font-mono text-xs"
+                className="h-8 bg-background font-mono text-xs md:text-xs dark:bg-background"
               />
             </div>
           )}

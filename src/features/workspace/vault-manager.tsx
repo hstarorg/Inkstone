@@ -532,7 +532,7 @@ export function VaultManagerView({
                     placeholder={t("vault.vaultNamePlaceholder")}
                     autoFocus
                     spellCheck={false}
-                    className="h-8 w-44 shrink-0 bg-background/80 text-xs"
+                    className="h-8 w-44 shrink-0 bg-background/80 text-xs md:text-xs dark:bg-background/80"
                   />
                 </div>
 

@@ -280,17 +280,17 @@ export function HistoryModal({
             >
               <TabsList
                 aria-label={t("history.title")}
-                className="h-auto rounded-lg border bg-muted/50 p-0.5"
+                className="h-auto rounded-lg border bg-muted/50 p-0.5 group-data-horizontal/tabs:h-auto"
               >
                 <TabsTrigger
                   value="document"
-                  className="rounded-md px-2.5 py-1 text-xs"
+                  className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
                 >
                   {t("history.tabs.document")}
                 </TabsTrigger>
                 <TabsTrigger
                   value="deleted"
-                  className="rounded-md px-2.5 py-1 text-xs"
+                  className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
                 >
                   {t("history.tabs.deleted")}
                 </TabsTrigger>
@@ -352,7 +352,7 @@ export function HistoryModal({
                     }}
                     placeholder={t("history.snapshotLabelPlaceholder")}
                     aria-label={t("history.snapshotLabelPlaceholder")}
-                    className="h-7 bg-background/80 px-2.5 text-xs"
+                    className="h-7 bg-background/80 px-2.5 text-xs md:text-xs dark:bg-background/80"
                   />
                   <Button
                     type="button"
@@ -454,17 +454,17 @@ export function HistoryModal({
                     >
                       <TabsList
                         aria-label={t("history.modes.diff")}
-                        className="h-auto rounded-lg border bg-muted/50 p-0.5"
+                        className="h-auto rounded-lg border bg-muted/50 p-0.5 group-data-horizontal/tabs:h-auto"
                       >
                         <TabsTrigger
                           value="diff"
-                          className="rounded-md px-2.5 py-1 text-xs"
+                          className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
                         >
                           {t("history.modes.diff")}
                         </TabsTrigger>
                         <TabsTrigger
                           value="preview"
-                          className="rounded-md px-2.5 py-1 text-xs"
+                          className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
                         >
                           {t("history.modes.preview")}
                         </TabsTrigger>
@@ -552,7 +552,7 @@ export function HistoryModal({
           <div className="flex min-h-0 flex-1">
             <aside className="flex w-72 shrink-0 flex-col border-r bg-sidebar/55">
               <div className="border-b p-2.5">
-                <InputGroup className="h-8 bg-background/75">
+                <InputGroup className="h-8 bg-background/75 dark:bg-background/75">
                   <InputGroupAddon>
                     <Search className="size-3.5 shrink-0 text-muted-foreground" />
                   </InputGroupAddon>
@@ -563,7 +563,7 @@ export function HistoryModal({
                       void controller.setDeletedQuery(event.target.value)
                     }
                     placeholder={t("history.deleted.searchPlaceholder")}
-                    className="text-xs"
+                    className="text-xs md:text-xs"
                   />
                 </InputGroup>
               </div>

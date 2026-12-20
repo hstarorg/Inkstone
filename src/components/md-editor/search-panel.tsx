@@ -98,7 +98,7 @@ export function SearchPanel({
     >
       <div className="flex flex-col gap-1">
         <InputGroup
-          className="h-7 w-56 rounded-md bg-transparent"
+          className="h-7 w-56 rounded-md bg-transparent dark:bg-transparent"
           title={regexError ? t("editor.searchPanel.invalidRegex") : undefined}
         >
           <InputGroupInput
@@ -157,7 +157,7 @@ export function SearchPanel({
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
             placeholder={t("editor.searchPanel.replacePlaceholder")}
-            className="h-7 w-56 rounded-md bg-transparent px-2 text-xs md:text-xs"
+            className="h-7 w-56 rounded-md bg-transparent px-2 text-xs md:text-xs dark:bg-transparent"
           />
         )}
       </div>

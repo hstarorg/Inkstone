@@ -25,6 +25,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { SettingsSectionId } from "@/features/settings/settings-controller";
 import { changeLanguage, locales, type Language } from "@/i18n";
 import {
@@ -102,7 +103,12 @@ function ToggleRow({
           {description}
         </span>
       </span>
-      <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
+      <Switch
+        aria-label={label}
+        checked={checked}
+        onCheckedChange={onChange}
+        className="data-unchecked:bg-muted-foreground/25 dark:data-unchecked:bg-white/20 **:data-[slot=switch-thumb]:shadow-xs"
+      />
     </label>
   );
 }
@@ -121,29 +127,28 @@ function SegmentedRow<T extends string>({
   return (
     <div className="flex items-center justify-between gap-4 px-4 py-3">
       <span className="text-sm font-medium text-foreground">{label}</span>
-      <Tabs
-        value={value}
-        onValueChange={(next) => {
-          if (next) {
-            onChange(next as T);
+      <ToggleGroup
+        aria-label={label}
+        spacing={0.5}
+        value={[value]}
+        onValueChange={(vals) => {
+          const next = vals[0] as T | undefined;
+          if (next && next !== value) {
+            onChange(next);
           }
         }}
+        className="gap-0.5 rounded-lg border bg-muted/50 p-0.5"
       >
-        <TabsList
-          aria-label={label}
-          className="h-auto rounded-lg border bg-muted/50 p-0.5"
-        >
-          {options.map((opt) => (
-            <TabsTrigger
-              key={opt.value}
-              value={opt.value}
-              className="rounded-md px-3 py-1.5 text-xs"
-            >
-              {opt.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+        {options.map((opt) => (
+          <ToggleGroupItem
+            key={opt.value}
+            value={opt.value}
+            className="h-7 min-w-0 rounded-md px-3 py-1 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-xs data-[state=on]:bg-background data-pressed:bg-background data-pressed:font-medium data-pressed:text-foreground data-pressed:shadow-xs"
+          >
+            {opt.label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
     </div>
   );
 }
@@ -484,7 +489,7 @@ function BackupSectionPanel({
             commitExcludes(event.target.value);
             setExcludeDraft(null);
           }}
-          className="resize-y bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed"
+          className="field-sizing-fixed resize-y bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed md:text-xs dark:bg-background/70"
         />
       </div>
 
@@ -644,6 +649,7 @@ export function SettingsModal({
               </div>
 
               <TabsList
+                aria-orientation="vertical"
                 aria-label={t("settings.title")}
                 className="flex w-full flex-col items-stretch gap-0.5 bg-transparent p-0"
               >
@@ -654,7 +660,7 @@ export function SettingsModal({
                     <TabsTrigger
                       key={section.id}
                       value={section.id}
-                      className="h-auto w-full justify-start gap-2.5 rounded-lg border-0 px-2.5 py-2.5 text-left text-[13px] font-normal text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80 data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground data-active:shadow-2xs dark:text-sidebar-foreground/75 dark:hover:text-sidebar-accent-foreground dark:data-active:bg-sidebar-accent dark:data-active:text-sidebar-accent-foreground"
+                      className="h-auto w-full flex-none justify-start gap-2.5 rounded-lg border-0 px-2.5 py-2.5 text-left text-[13px] font-normal text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80 data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground group-data-[variant=default]/tabs-list:data-active:shadow-2xs dark:text-sidebar-foreground/75 dark:hover:text-sidebar-accent-foreground dark:data-active:border-transparent dark:data-active:bg-sidebar-accent dark:data-active:text-sidebar-accent-foreground"
                     >
                       <Icon
                         className={cn(
@@ -734,6 +740,7 @@ export function SettingsModal({
                         aria-label={t("theme.followSystem")}
                         checked={themePreference.followSystem}
                         onCheckedChange={onToggleFollowSystem}
+                        className="data-unchecked:bg-muted-foreground/25 dark:data-unchecked:bg-white/20 **:data-[slot=switch-thumb]:shadow-xs"
                       />
                     </label>
                   </div>
@@ -786,7 +793,7 @@ export function SettingsModal({
                           }
                         }}
                         aria-label={t("settings.typography.fontSize")}
-                        className="w-36"
+                        className="w-36 shrink-0 data-horizontal:w-36 **:data-[slot=slider-track]:bg-foreground/15 **:data-[slot=slider-track]:data-horizontal:h-1.5 **:data-[slot=slider-thumb]:size-3.5 **:data-[slot=slider-thumb]:shadow-xs"
                       />
                       <Button
                         type="button"

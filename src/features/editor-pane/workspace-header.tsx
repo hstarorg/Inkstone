@@ -208,12 +208,12 @@ export function WorkspaceHeader({
           >
             <TabsList
               aria-label={t("app.viewMode")}
-              className="h-7 rounded-lg border border-[var(--tabbar-border)] bg-background/40 p-0.5 text-xs dark:bg-white/[0.04]"
+              className="h-7 rounded-lg border border-[var(--tabbar-border)] bg-background/40 p-0.5 text-xs group-data-horizontal/tabs:h-7 dark:bg-white/[0.04]"
             >
               <ActionTooltip label={t("app.editViewTooltip")}>
                 <TabsTrigger
                   value="edit"
-                  className="h-full gap-1 rounded-md border-0 px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-background/60 hover:text-foreground data-active:bg-background data-active:font-medium data-active:text-foreground data-active:shadow-xs dark:hover:bg-white/[0.06] dark:data-active:bg-background"
+                  className="h-full gap-1 rounded-md border-0 px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-background/60 hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:hover:bg-white/[0.06] dark:data-active:border-transparent dark:data-active:bg-background"
                 >
                   <Pencil className="size-3.5" />
                   <span>{t("app.edit")}</span>
@@ -222,7 +222,7 @@ export function WorkspaceHeader({
               <ActionTooltip label={t("app.sourceViewTooltip")}>
                 <TabsTrigger
                   value="source"
-                  className="h-full gap-1 rounded-md border-0 px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-background/60 hover:text-foreground data-active:bg-background data-active:font-medium data-active:text-foreground data-active:shadow-xs dark:hover:bg-white/[0.06] dark:data-active:bg-background"
+                  className="h-full gap-1 rounded-md border-0 px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-background/60 hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:hover:bg-white/[0.06] dark:data-active:border-transparent dark:data-active:bg-background"
                 >
                   <Code2 className="size-3.5" />
                   <span>{t("app.source")}</span>

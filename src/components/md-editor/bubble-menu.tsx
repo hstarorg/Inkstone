@@ -304,7 +304,7 @@ function ImageBubbleControls({
           }
         }}
         placeholder={t("editor.image.altPlaceholder")}
-        className="h-7 w-48 rounded-md border-0 bg-muted/45 px-2 text-xs shadow-none focus-visible:bg-muted/70 focus-visible:ring-0 md:text-xs"
+        className="h-7 w-48 rounded-md border-0 bg-muted/45 px-2 text-xs shadow-none focus-visible:bg-muted/70 focus-visible:ring-0 md:text-xs dark:bg-muted/45 dark:focus-visible:bg-muted/70"
       />
       <Button
         type="button"
@@ -319,7 +319,10 @@ function ImageBubbleControls({
       >
         <Check className="size-3.5" />
       </Button>
-      <Separator orientation="vertical" className="mx-0.5 h-5 self-auto" />
+      <Separator
+        orientation="vertical"
+        className="mx-0.5 h-5 data-vertical:h-5 data-vertical:self-center"
+      />
       {onPreviewImage && (
         <Button
           type="button"
@@ -443,7 +446,7 @@ function MathInlineBubbleControls({
           }
         }}
         placeholder={t("editor.math.inlinePlaceholder")}
-        className="h-7 w-48 rounded-md border-0 bg-muted/45 px-2 font-mono text-xs shadow-none focus-visible:bg-muted/70 focus-visible:ring-0 md:text-xs"
+        className="h-7 w-48 rounded-md border-0 bg-muted/45 px-2 font-mono text-xs shadow-none focus-visible:bg-muted/70 focus-visible:ring-0 md:text-xs dark:bg-muted/45 dark:focus-visible:bg-muted/70"
       />
       <span className="px-1 font-mono text-xs font-semibold text-muted-foreground select-none">
         $
@@ -680,7 +683,10 @@ export function MdEditorBubbleMenu({
           </Toggle>
         );
       })}
-      <Separator orientation="vertical" className="mx-0.5 h-5 self-auto" />
+      <Separator
+        orientation="vertical"
+        className="mx-0.5 h-5 data-vertical:h-5 data-vertical:self-center"
+      />
       {TABLE_ACTIONS.map((action) => {
         const label = t(`editor.bubbleMenu.${action.key}`);
         return (
@@ -790,7 +796,7 @@ export function MdEditorBubbleMenu({
               }
             }}
             placeholder="https://"
-            className="h-7 w-56 border-0 bg-transparent px-2 text-sm shadow-none focus-visible:ring-0"
+            className="h-7 w-56 border-0 bg-transparent px-2 text-sm shadow-none focus-visible:ring-0 md:text-sm dark:bg-transparent"
           />
           <Button
             type="button"
@@ -828,7 +834,10 @@ export function MdEditorBubbleMenu({
               editor={editor}
             />
           ))}
-          <Separator orientation="vertical" className="mx-0.5 h-5 self-auto" />
+          <Separator
+            orientation="vertical"
+            className="mx-0.5 h-5 data-vertical:h-5 data-vertical:self-center"
+          />
           {MARK_ACTIONS.map((action, index) => (
             <ActionButton
               key={action.key}
@@ -838,7 +847,10 @@ export function MdEditorBubbleMenu({
               editor={editor}
             />
           ))}
-          <Separator orientation="vertical" className="mx-0.5 h-5 self-auto" />
+          <Separator
+            orientation="vertical"
+            className="mx-0.5 h-5 data-vertical:h-5 data-vertical:self-center"
+          />
           <Toggle
             size="sm"
             pressed={state.link}
@@ -866,7 +878,7 @@ export function MdEditorBubbleMenu({
             <>
               <Separator
                 orientation="vertical"
-                className="mx-0.5 h-5 self-auto"
+                className="mx-0.5 h-5 data-vertical:h-5 data-vertical:self-center"
               />
               {tableControls}
             </>

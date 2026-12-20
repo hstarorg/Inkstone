@@ -365,6 +365,83 @@ describe("Inkstone native desktop E2E workflows", () => {
     );
     expect(appliedTheme).toBe("sumi");
 
+    const typographyTab = await $('[role="dialog"]').$(
+      '[role="tab"]*=Typography',
+    );
+    await typographyTab.click();
+
+    const fontSlider = await $('[role="dialog"] [data-slot="slider"]');
+    await fontSlider.waitForDisplayed();
+
+    const typographyGeometry = await browser.execute(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      if (!dialog) return null;
+
+      const navTabs = Array.from(
+        dialog.querySelectorAll<HTMLElement>('aside [role="tab"]'),
+      ).map((el) => Math.round(el.getBoundingClientRect().height));
+
+      const sliderRect = dialog
+        .querySelector<HTMLElement>('[data-slot="slider"]')
+        ?.getBoundingClientRect();
+      const trackRect = dialog
+        .querySelector<HTMLElement>('[data-slot="slider-track"]')
+        ?.getBoundingClientRect();
+
+      const segmentedGroups = Array.from(
+        dialog.querySelectorAll<HTMLElement>('[data-slot="toggle-group"]'),
+      )
+        .filter((group) => group.offsetParent !== null)
+        .map((group) => {
+          const rects = Array.from(
+            group.querySelectorAll<HTMLElement>(
+              '[data-slot="toggle-group-item"]',
+            ),
+          ).map((item) => item.getBoundingClientRect());
+          let horizontal = rects.length >= 2;
+          for (let i = 1; i < rects.length; i += 1) {
+            if (
+              Math.abs(rects[i].top - rects[i - 1].top) > 2 ||
+              rects[i].left < rects[i - 1].right - 1
+            ) {
+              horizontal = false;
+            }
+          }
+          return { count: rects.length, horizontal };
+        });
+
+      return {
+        navTabs,
+        sliderWidth: Math.round(sliderRect?.width ?? 0),
+        trackWidth: Math.round(trackRect?.width ?? 0),
+        trackHeight: Math.round(trackRect?.height ?? 0),
+        segmentedGroups,
+      };
+    });
+
+    expect(typographyGeometry).not.toBeNull();
+    expect(typographyGeometry!.navTabs).toHaveLength(6);
+    for (const h of typographyGeometry!.navTabs) {
+      expect(h).toBeGreaterThanOrEqual(30);
+      expect(h).toBeLessThanOrEqual(44);
+    }
+    expect(typographyGeometry!.sliderWidth).toBeGreaterThanOrEqual(130);
+    expect(typographyGeometry!.trackWidth).toBeGreaterThanOrEqual(130);
+    expect(typographyGeometry!.trackHeight).toBeGreaterThanOrEqual(4);
+    expect(typographyGeometry!.segmentedGroups).toEqual([
+      { count: 3, horizontal: true },
+      { count: 4, horizontal: true },
+    ]);
+
+    const relaxedBtn = await $('[role="dialog"]').$("button=Relaxed");
+    await relaxedBtn.click();
+    expect(await relaxedBtn.getAttribute("aria-pressed")).toBe("true");
+    await relaxedBtn.click();
+    expect(await relaxedBtn.getAttribute("aria-pressed")).toBe("true");
+    const normalLineBtn = await $('[role="dialog"]').$("button=Normal");
+    await normalLineBtn.click();
+    expect(await normalLineBtn.getAttribute("aria-pressed")).toBe("true");
+
     const writingTab = await $('[role="dialog"]').$('[role="tab"]*=Writing');
     await writingTab.click();
 

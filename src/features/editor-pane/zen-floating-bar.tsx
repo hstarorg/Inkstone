@@ -79,7 +79,10 @@ export function ZenFloatingBar({
         </ActionTooltip>
         {viewMode === "edit" && !noteLocked && (
           <>
-            <Separator orientation="vertical" className="h-3.5 self-auto" />
+            <Separator
+              orientation="vertical"
+              className="h-3.5 data-vertical:h-3.5 data-vertical:self-center"
+            />
             <ActionTooltip label={t("app.focusTooltip")}>
               <Button
                 type="button"
@@ -107,7 +110,10 @@ export function ZenFloatingBar({
             </ActionTooltip>
           </>
         )}
-        <Separator orientation="vertical" className="h-3.5 self-auto" />
+        <Separator
+          orientation="vertical"
+          className="h-3.5 data-vertical:h-3.5 data-vertical:self-center"
+        />
         <ActionTooltip
           label={t("app.exitExpandedTooltip")}
           shortcut="Esc"
