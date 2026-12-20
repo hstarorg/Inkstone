@@ -8,7 +8,7 @@ import type { FsChangedEvent, TreeNode } from "@/lib/vault";
 
 export interface WorkspaceFsSyncHost {
   vault: VaultGateway;
-  cancelPendingSave: (path: string) => void;
+  invalidatePendingSave: (path: string) => void;
   isDisposed: () => boolean;
   getState: () => WorkspaceState;
   setState: (patch: Partial<WorkspaceState>) => void;
@@ -59,6 +59,7 @@ export function reconcileExternalFsChange(
         }
 
         if (!latestTab.dirty) {
+          host.invalidatePendingSave(tabPath);
           const reloaded = buildTabState(
             diskDoc.path,
             diskDoc.content,
@@ -72,7 +73,7 @@ export function reconcileExternalFsChange(
             },
           });
         } else {
-          host.cancelPendingSave(tabPath);
+          host.invalidatePendingSave(tabPath);
           host.setState({
             tabs: {
               ...host.getState().tabs,
@@ -91,6 +92,7 @@ export function reconcileExternalFsChange(
         ) {
           return;
         }
+        host.invalidatePendingSave(tabPath);
         const latestTab = host.getState().tabs[tabPath];
         if (!latestTab) {
           if (host.getState().tabOrder.includes(tabPath)) {

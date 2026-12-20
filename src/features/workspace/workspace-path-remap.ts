@@ -20,7 +20,9 @@ export function reparseSourceTab(tab: OpenTabState): OpenTabState {
     rawFrontmatter: parsed.rawFrontmatter,
     frontmatterData: parsed.frontmatterData,
     frontmatterError: parsed.frontmatterError,
-    lineEnding: parsed.lineEnding,
+    lineEnding: /[\r\n]/.test(tab.rawMarkdown)
+      ? parsed.lineEnding
+      : tab.lineEnding,
     blockMap: parsed.blockMap,
     doc: parsed.doc,
     externalRevision: tab.externalRevision + 1,

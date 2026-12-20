@@ -59,8 +59,10 @@ export class WorkspaceTabCollaborator {
     this.#host.setState({ pendingOpenPath: null, missingLinkTarget: null });
     const currentActive = this.#host.getState().activeTabPath;
     if (currentActive && !isDraftTabId(currentActive)) {
-      this.#host.syncSourceTabBeforeLeaving(currentActive);
       await this.#host.flushTabSave(currentActive);
+      if (this.#host.getState().activeTabPath === currentActive) {
+        this.#host.syncSourceTabBeforeLeaving(currentActive);
+      }
     }
     this.#host.onExitZenMode?.();
 
@@ -109,8 +111,10 @@ export class WorkspaceTabCollaborator {
       }
       this.#host.setState({ pendingOpenPath: null, missingLinkTarget: null });
       if (currentActive && !isDraftTabId(currentActive)) {
-        this.#host.syncSourceTabBeforeLeaving(currentActive);
         await this.#host.flushTabSave(currentActive);
+        if (this.#host.getState().activeTabPath === currentActive) {
+          this.#host.syncSourceTabBeforeLeaving(currentActive);
+        }
       }
       const { nextOrder } = resolveTabOrderOnOpen(
         this.#host.getState().tabOrder,
@@ -220,8 +224,10 @@ export class WorkspaceTabCollaborator {
     if (isDraftTabId(path)) {
       if (currentActive === path) return;
       if (currentActive && !isDraftTabId(currentActive)) {
-        this.#host.syncSourceTabBeforeLeaving(currentActive);
         await this.#host.flushTabSave(currentActive);
+        if (this.#host.getState().activeTabPath === currentActive) {
+          this.#host.syncSourceTabBeforeLeaving(currentActive);
+        }
       }
       this.#host.setState({ activeTabPath: path, activeHeadingIdx: 0 });
       return;
@@ -229,15 +235,17 @@ export class WorkspaceTabCollaborator {
 
     if (!this.#host.getState().tabs[path]) {
       if (vault) {
-        await this.openDocument(path);
+        await this.openDocument(path, { newTab: true });
       }
       return;
     }
 
     if (currentActive === path) return;
     if (currentActive && !isDraftTabId(currentActive)) {
-      this.#host.syncSourceTabBeforeLeaving(currentActive);
       await this.#host.flushTabSave(currentActive);
+      if (this.#host.getState().activeTabPath === currentActive) {
+        this.#host.syncSourceTabBeforeLeaving(currentActive);
+      }
     }
     this.#host.setState({ activeTabPath: path, activeHeadingIdx: 0 });
     if (vault) {
@@ -249,6 +257,12 @@ export class WorkspaceTabCollaborator {
     path: string,
     skipConflictPrompt = false,
   ): Promise<void> => {
+    if (
+      this.#host.getState().pendingOpenPath === path ||
+      this.#host.getState().activeTabPath === path
+    ) {
+      this.#openDocGen += 1;
+    }
     const closingDraft = isDraftTabId(path);
     if (!closingDraft) {
       await this.#host.flushTabSave(path);
@@ -345,9 +359,8 @@ export class WorkspaceTabCollaborator {
       await this.activateTab(keepPath);
     }
     for (const path of toClose) {
-      const beforeLen = this.#host.getState().tabOrder.length;
       await this.closeTab(path);
-      if (this.#host.getState().tabOrder.length === beforeLen) {
+      if (this.#host.getState().tabOrder.includes(path)) {
         break;
       }
     }
@@ -364,9 +377,8 @@ export class WorkspaceTabCollaborator {
       await this.activateTab(anchorPath);
     }
     for (const path of toClose) {
-      const beforeLen = this.#host.getState().tabOrder.length;
       await this.closeTab(path);
-      if (this.#host.getState().tabOrder.length === beforeLen) {
+      if (this.#host.getState().tabOrder.includes(path)) {
         break;
       }
     }

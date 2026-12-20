@@ -1557,4 +1557,59 @@ describe("Platform window close and application quit lifecycle", () => {
     layout.dispose();
     settings.dispose();
   });
+
+  it("preserves active draft tab when clicking unhydrated tabs, preserves CRLF on single-line Source edits, and guards external conflicts against stale in-flight writes", async () => {
+    const fake = createFakeVault({
+      "/vault": {
+        "a.md": "# Title\r\n\r\nCRLF body.\r\n",
+        "b.md": "# Unhydrated B\n",
+      },
+    });
+    fake.setOpenTabsSeed("/vault", ["a.md", "b.md"], "a.md");
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      saveDebounceMs: 20,
+    });
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+
+    // 1. Opening a draft tab then clicking unhydrated `b.md` keeps the draft tab in `tabOrder`.
+    await ws.openNewBlankTab();
+    expect(ws.getState().tabOrder).toHaveLength(3);
+    await ws.activateTab("b.md");
+    expect(ws.getState().tabOrder).toHaveLength(3);
+    expect(ws.getState().activeTabPath).toBe("b.md");
+
+    // 2. Replacing a CRLF note with a single newline-free line in Source mode keeps `lineEnding === "\r\n"`.
+    await ws.activateTab("a.md");
+    ws.switchViewMode("source");
+    ws.handleSourceChange("# Single Line Only");
+    await ws.flushActiveTabSave();
+    expect(ws.getActiveDoc()?.lineEnding).toBe("\r\n");
+    ws.switchViewMode("edit");
+    expect(ws.getActiveDoc()?.lineEnding).toBe("\r\n");
+
+    // 3. Stale in-flight `writeDoc` resolving after an external conflict must not clear `conflict: true`.
+    let releaseWrite!: () => void;
+    fake.setWriteDelay(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseWrite = resolve;
+        }),
+    );
+    ws.switchViewMode("source");
+    ws.handleSourceChange("# First save in flight\r\n");
+    const savePromise = ws.flushActiveTabSave();
+    await Promise.resolve();
+    ws.handleSourceChange(
+      "# Newer local edit while first save is in flight\r\n",
+    );
+    fake.externalWrite("/vault", "a.md", "# Concurrent external change\r\n");
+    await vi.waitFor(() => expect(ws.getActiveDoc()?.conflict).toBe(true));
+    releaseWrite();
+    await savePromise;
+    expect(ws.getActiveDoc()?.conflict).toBe(true);
+
+    ws.dispose();
+  });
 });

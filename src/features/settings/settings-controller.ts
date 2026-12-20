@@ -385,7 +385,18 @@ export class SettingsController extends ExternalStore<SettingsState> {
     vaultPath: string | null,
     flushCleanSaves?: () => Promise<void>,
   ): void => {
+    const prevVault = this.getState().backup.activeVaultPath;
     this.#backup.setActiveVault(vaultPath, flushCleanSaves);
+    if (prevVault !== vaultPath) {
+      this.setState({ historyStats: null });
+      if (
+        vaultPath &&
+        this.getState().settingsOpen &&
+        this.getState().settingsSection === "backup"
+      ) {
+        void this.refreshHistoryStats();
+      }
+    }
   };
 
   runExitOrSwitchBackup = async (vaultPath?: string | null): Promise<void> => {
@@ -423,7 +434,9 @@ export class SettingsController extends ExternalStore<SettingsState> {
     const vault = this.getState().backup.activeVaultPath;
     try {
       const stats = await historyApi.getStorageStats(vault);
-      this.setState({ historyStats: stats });
+      if (this.getState().backup.activeVaultPath === vault) {
+        this.setState({ historyStats: stats });
+      }
     } catch {
       // Ignore transient stats read errors.
     }
@@ -437,8 +450,10 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.setState({ clearingHistory: true });
     try {
       const stats = await historyApi.clearVaultHistory(vault);
-      this.setState({ historyStats: stats });
-      onCleared?.();
+      if (this.getState().backup.activeVaultPath === vault) {
+        this.setState({ historyStats: stats });
+        onCleared?.();
+      }
     } catch {
       // Ignore cleanup errors.
     } finally {

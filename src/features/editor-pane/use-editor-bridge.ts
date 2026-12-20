@@ -40,14 +40,19 @@ export function useEditorBridge({
 }) {
   const uploadImage = useCallback(
     async (file: File) => {
-      const docPath = workspace.getState().activeTabPath ?? undefined;
+      const snap = workspace.getState();
+      const origVault = snap.vaultInfo?.path ?? undefined;
+      const docPath = snap.activeTabPath ?? undefined;
       const ext = inferImageExtension(file) ?? "png";
       const rel = await workspace.saveImageAsset(
         toBase64(await file.arrayBuffer()),
         ext,
         docPath,
+        origVault,
       );
-      return docPath && workspace.getState().activeTabPath !== docPath
+      const latest = workspace.getState();
+      return (origVault && latest.vaultInfo?.path !== origVault) ||
+        (docPath && latest.activeTabPath !== docPath)
         ? ""
         : rel;
     },
@@ -55,13 +60,18 @@ export function useEditorBridge({
   );
 
   const pasteNativeClipboardImages = useCallback(() => {
-    const docPath = workspace.getState().activeTabPath ?? undefined;
-    return workspace.pasteNativeClipboardImages(docPath);
+    const snap = workspace.getState();
+    return workspace.pasteNativeClipboardImages(
+      snap.activeTabPath ?? undefined,
+      snap.vaultInfo?.path ?? undefined,
+    );
   }, [workspace]);
 
   const pickImages = useCallback(async (): Promise<string[]> => {
-    const docPath = workspace.getState().activeTabPath;
-    if (!docPath || isDraftTabId(docPath)) return [];
+    const snap = workspace.getState();
+    const origVault = snap.vaultInfo?.path;
+    const docPath = snap.activeTabPath;
+    if (!origVault || !docPath || isDraftTabId(docPath)) return [];
     const selected = await openDialog({
       multiple: true,
       directory: false,
@@ -75,7 +85,7 @@ export function useEditorBridge({
     if (!selected) return [];
     const paths = Array.isArray(selected) ? selected : [selected];
     if (paths.length === 0) return [];
-    return workspace.importImageAssets(paths, docPath);
+    return workspace.importImageAssets(paths, docPath, origVault);
   }, [workspace]);
 
   const resolveAssetSrc = useCallback(

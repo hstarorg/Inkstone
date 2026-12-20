@@ -35,6 +35,7 @@ export class DocumentSaveCoordinator {
   readonly #debounceMs: number;
   readonly #pendingSaves = new Map<string, PendingSaveEntry>();
   readonly #inFlightSaves = new Map<string, Promise<void>>();
+  readonly #inFlightRemap = new Map<string, string>();
   readonly #editSeq = new Map<string, number>();
 
   constructor(host: SaveCoordinatorHost, debounceMs = 500) {
@@ -54,12 +55,25 @@ export class DocumentSaveCoordinator {
 
   clearSeq(): void {
     this.#editSeq.clear();
+    this.#inFlightRemap.clear();
   }
 
   remapPath(
     matches: (path: string) => boolean,
     rewrite: (path: string) => string,
   ): void {
+    for (const [origKey, mappedKey] of Array.from(
+      this.#inFlightRemap.entries(),
+    )) {
+      if (matches(mappedKey)) {
+        this.#inFlightRemap.set(origKey, rewrite(mappedKey));
+      }
+    }
+    for (const key of this.#inFlightSaves.keys()) {
+      if (!this.#inFlightRemap.has(key) && matches(key)) {
+        this.#inFlightRemap.set(key, rewrite(key));
+      }
+    }
     for (const [key, seq] of Array.from(this.#editSeq.entries())) {
       if (matches(key)) {
         this.#editSeq.delete(key);
@@ -188,44 +202,52 @@ export class DocumentSaveCoordinator {
         );
         if (this.#host.getCurrentVaultPath() !== vault) return;
 
-        const stillLatest = this.getSeq(result.path) === savePayload.seq;
+        const targetPath = this.#inFlightRemap.get(path) ?? result.path;
+        const stillLatest = this.getSeq(targetPath) === savePayload.seq;
+        const wasSourceMode = this.#host.getCurrentViewMode() === "source";
+
+        if (!stillLatest) {
+          this.#host.updateTab(targetPath, (current) =>
+            current.conflict
+              ? current
+              : {
+                  ...current,
+                  contentHash: result.contentHash,
+                  savedMarkdown: savePayload.markdown,
+                },
+          );
+          return;
+        }
+
         // Refresh parsed doc & block snapshots from the saved markdown so Source-mode
         // autosaves stay in sync and subsequent edits preserve minimal diffs.
         const reparsed = parseMarkdownDocument(savePayload.markdown);
-        const wasSourceMode = this.#host.getCurrentViewMode() === "source";
+        const hasLineBreak = /[\r\n]/.test(savePayload.markdown);
 
-        this.#host.updateTab(result.path, (current) => {
-          if (!stillLatest) {
-            return {
-              ...current,
-              contentHash: result.contentHash,
-              savedMarkdown: savePayload.markdown,
-            };
-          }
-          return {
-            ...current,
-            contentHash: result.contentHash,
-            savedMarkdown: savePayload.markdown,
-            rawMarkdown: savePayload.markdown,
-            rawFrontmatter: reparsed.rawFrontmatter,
-            frontmatterData: reparsed.frontmatterData,
-            frontmatterError: reparsed.frontmatterError,
-            lineEnding: reparsed.lineEnding,
-            blockMap: reparsed.blockMap,
-            doc: reparsed.doc,
-            dirty: false,
-            conflict: false,
-            externalRevision: wasSourceMode
-              ? current.externalRevision + 1
-              : current.externalRevision,
-          };
-        });
+        this.#host.updateTab(targetPath, (current) => ({
+          ...current,
+          contentHash: result.contentHash,
+          savedMarkdown: savePayload.markdown,
+          rawMarkdown: savePayload.markdown,
+          rawFrontmatter: reparsed.rawFrontmatter,
+          frontmatterData: reparsed.frontmatterData,
+          frontmatterError: reparsed.frontmatterError,
+          lineEnding: hasLineBreak ? reparsed.lineEnding : current.lineEnding,
+          blockMap: reparsed.blockMap,
+          doc: reparsed.doc,
+          dirty: false,
+          conflict: false,
+          externalRevision: wasSourceMode
+            ? current.externalRevision + 1
+            : current.externalRevision,
+        }));
       } catch (writeError) {
         if (this.#host.getCurrentVaultPath() !== vault) return;
-        if (this.getSeq(savePayload.path) !== savePayload.seq) return;
+        const targetPath = this.#inFlightRemap.get(path) ?? savePayload.path;
+        if (this.getSeq(targetPath) !== savePayload.seq) return;
         const message = String(writeError);
         if (message.includes("CONFLICT:")) {
-          this.#host.updateTab(savePayload.path, (current) => ({
+          this.#host.updateTab(targetPath, (current) => ({
             ...current,
             conflict: true,
             dirty: true,
@@ -243,6 +265,7 @@ export class DocumentSaveCoordinator {
     } finally {
       if (this.#inFlightSaves.get(path) === promise) {
         this.#inFlightSaves.delete(path);
+        this.#inFlightRemap.delete(path);
       }
     }
   }

@@ -98,6 +98,7 @@ export function VaultManagerView({
   const [newVaultName, setNewVaultName] = useState("");
   const [parentDir, setParentDir] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [switchingPath, setSwitchingPath] = useState<string | null>(null);
   const [openRowMenuPath, setOpenRowMenuPath] = useState<string | null>(null);
 
@@ -108,6 +109,7 @@ export function VaultManagerView({
     escapeInterceptRef.current = () => {
       if (subview === "create") {
         if (!creating) {
+          setFormError(null);
           workspace.setError(null);
           setSubview("actions");
         }
@@ -125,6 +127,7 @@ export function VaultManagerView({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || creating) return;
       event.preventDefault();
+      setFormError(null);
       workspace.setError(null);
       setSubview("actions");
     };
@@ -172,6 +175,7 @@ export function VaultManagerView({
 
   const handleEnterCreate = useCallback(() => {
     setOpenRowMenuPath(null);
+    setFormError(null);
     workspace.setError(null);
     setParentDir(
       (prev) =>
@@ -186,6 +190,7 @@ export function VaultManagerView({
 
   const handleExitCreate = useCallback(() => {
     if (creating) return;
+    setFormError(null);
     workspace.setError(null);
     setSubview("actions");
   }, [creating, workspace]);
@@ -214,7 +219,7 @@ export function VaultManagerView({
       event.preventDefault();
       if (creating) return;
       if (!trimmedName) {
-        workspace.setError(t("vault.vaultNameRequired"));
+        setFormError(t("vault.vaultNameRequired"));
         nameInputRef.current?.focus();
         return;
       }
@@ -224,7 +229,7 @@ export function VaultManagerView({
         const picked = await workspace.pickDirectory();
         if (!picked) {
           if (!workspace.getState().error) {
-            workspace.setError(t("vault.locationRequired"));
+            setFormError(t("vault.locationRequired"));
           }
           return;
         }
@@ -232,6 +237,7 @@ export function VaultManagerView({
         targetParent = picked;
       }
 
+      setFormError(null);
       setCreating(true);
       try {
         const created = await workspace.createVault(targetParent, trimmedName);
@@ -595,12 +601,12 @@ export function VaultManagerView({
             </form>
           )}
 
-          {error && (
+          {(formError || error) && (
             <p
               role="alert"
               className="mt-4 w-full max-w-[440px] rounded-lg border border-destructive/25 bg-destructive/10 px-3.5 py-2 text-xs break-words text-destructive"
             >
-              {error}
+              {formError ?? error}
             </p>
           )}
         </div>

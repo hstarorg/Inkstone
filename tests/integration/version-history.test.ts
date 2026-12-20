@@ -362,6 +362,18 @@ describe("HistoryController and WorkspaceController version restoration", () => 
     expect(blockedDeleted).toBe(false);
     expect(history.getState().errorKey).toBe("conflictBeforeRestore");
 
+    const blockedUnsaved = await history.restoreDeletedDoc(
+      targetDeleted,
+      {
+        hasConflict: () => false,
+        flushAllPendingSaves: async () => {},
+        hasUnsavedChanges: () => true,
+      },
+      async () => {},
+    );
+    expect(blockedUnsaved).toBe(false);
+    expect(history.getState().errorKey).toBe("saveBeforeRestoreFailed");
+
     const flushPending = vi.fn(async () => {});
     const restoredOk = await history.restoreDeletedDoc(
       targetDeleted,

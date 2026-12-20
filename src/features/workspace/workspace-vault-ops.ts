@@ -312,7 +312,9 @@ export class WorkspaceVaultCollaborator {
       }
       return nextTree;
     } catch (listError) {
-      this.#host.setState({ error: String(listError) });
+      if (this.#host.getState().vaultInfo?.path === targetVault) {
+        this.#host.setState({ error: String(listError) });
+      }
       return [];
     }
   };

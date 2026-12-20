@@ -507,7 +507,8 @@
       "restoreNote": "Restore note"
     },
     "errors": {
-      "conflictBeforeRestore": "Resolve external document conflicts before restoring a historical version."
+      "conflictBeforeRestore": "Resolve external document conflicts before restoring a historical version.",
+      "saveBeforeRestoreFailed": "Could not save all open notes before restoring a historical version."
     }
   }
 }

@@ -34,6 +34,8 @@ export interface WorkspaceTreeOpsHost {
     options?: { newTab?: boolean; highlightTerm?: string },
   ) => Promise<void>;
   flushAllPendingSaves: () => Promise<void>;
+  bumpOpenDocGen: () => void;
+  onExitZenMode?: () => void;
   onToast?: (message: string) => void;
 }
 
@@ -151,6 +153,7 @@ export class WorkspaceTreeCollaborator {
     const newPath = parent ? `${parent}/${finalName}` : finalName;
     if (newPath === oldPath) return;
 
+    this.#host.bumpOpenDocGen();
     await this.#host.flushAllPendingSaves();
     try {
       const renamed = await this.#host.vault.renameEntry(
@@ -174,10 +177,14 @@ export class WorkspaceTreeCollaborator {
     const newPath = targetFolder ? `${targetFolder}/${name}` : name;
     if (newPath === oldPath) return;
 
+    const isFolder =
+      (!isMarkdownPath(oldPath) && !isImagePath(oldPath)) ||
+      this.#host.getState().tabOrder.some((p) => p.startsWith(`${oldPath}/`));
+
+    this.#host.bumpOpenDocGen();
     await this.#host.flushAllPendingSaves();
     try {
       const moved = await this.#host.vault.renameEntry(vault, oldPath, newPath);
-      const isFolder = !isMarkdownPath(oldPath) && !isImagePath(oldPath);
       this.#host.remapOpenTabsPath(oldPath, moved, isFolder);
       await this.#host.refreshTree(vault);
     } catch (moveError) {
@@ -219,6 +226,7 @@ export class WorkspaceTreeCollaborator {
       .tabOrder.filter(
         (p) => p === path || (isFolder && p.startsWith(`${path}/`)),
       );
+    this.#host.bumpOpenDocGen();
     this.#host.setState({ deletingEntry: true, error: null });
     try {
       await Promise.all(affected.map((p) => this.#host.saves.cancelAndWait(p)));
@@ -243,14 +251,18 @@ export class WorkspaceTreeCollaborator {
           this.#host.setTabOrderAndPersist(remaining, {
             tabs: nextTabs,
             activeTabPath: nextActive,
+            activeHeadingIdx: 0,
           });
           if (nextActive && !isDraftTabId(nextActive)) {
             void this.#host.vault.setLastDoc(vault, nextActive);
             if (!this.#host.getState().tabs[nextActive]) {
-              void this.#host.openDocument(nextActive);
+              void this.#host.openDocument(nextActive, { newTab: true });
             }
           } else if (!nextActive) {
             void this.#host.vault.setLastDoc(vault, null);
+          }
+          if (!nextActive || isDraftTabId(nextActive)) {
+            this.#host.onExitZenMode?.();
           }
         } else {
           this.#host.setTabOrderAndPersist(remaining, { tabs: nextTabs });
@@ -282,8 +294,9 @@ export class WorkspaceTreeCollaborator {
     base64Data: string,
     ext: string,
     expectedDocPath?: string,
+    expectedVaultPath?: string,
   ): Promise<string> => {
-    const vault = this.#host.getState().vaultInfo?.path;
+    const vault = expectedVaultPath ?? this.#host.getState().vaultInfo?.path;
     const docPath = expectedDocPath ?? this.#host.getState().activeTabPath;
     if (!vault || !docPath || isDraftTabId(docPath)) {
       const msg = i18n.t("app.noActiveDocument");
@@ -297,24 +310,30 @@ export class WorkspaceTreeCollaborator {
         base64Data,
         ext,
       );
-      void this.#host.refreshTree(vault);
+      if (this.#host.getState().vaultInfo?.path === vault) {
+        void this.#host.refreshTree(vault);
+      }
       return markdownRel;
     } catch (err) {
-      this.#host.setState({ error: String(err) });
+      if (this.#host.getState().vaultInfo?.path === vault) {
+        this.#host.setState({ error: String(err) });
+      }
       throw err;
     }
   };
 
   pasteNativeClipboardImages = async (
     expectedDocPath?: string,
+    expectedVaultPath?: string,
   ): Promise<string[]> => {
     if (!this.#host.vault.pasteClipboardAssets) return [];
-    const vault = this.#host.getState().vaultInfo?.path;
+    const vault = expectedVaultPath ?? this.#host.getState().vaultInfo?.path;
     const docPath = expectedDocPath ?? this.#host.getState().activeTabPath;
     if (
       !vault ||
       !docPath ||
       isDraftTabId(docPath) ||
+      this.#host.getState().vaultInfo?.path !== vault ||
       (expectedDocPath &&
         this.#host.getState().activeTabPath !== expectedDocPath)
     ) {
@@ -322,18 +341,21 @@ export class WorkspaceTreeCollaborator {
     }
     try {
       const saved = await this.#host.vault.pasteClipboardAssets(vault, docPath);
-      if (saved.length > 0) {
+      if (saved.length > 0 && this.#host.getState().vaultInfo?.path === vault) {
         void this.#host.refreshTree(vault);
       }
       if (
-        expectedDocPath &&
-        this.#host.getState().activeTabPath !== expectedDocPath
+        this.#host.getState().vaultInfo?.path !== vault ||
+        (expectedDocPath &&
+          this.#host.getState().activeTabPath !== expectedDocPath)
       ) {
         return [];
       }
       return saved;
     } catch (err) {
-      this.#host.setState({ error: String(err) });
+      if (this.#host.getState().vaultInfo?.path === vault) {
+        this.#host.setState({ error: String(err) });
+      }
       throw err;
     }
   };
@@ -341,14 +363,16 @@ export class WorkspaceTreeCollaborator {
   importImageAssets = async (
     filePaths: string[],
     expectedDocPath?: string,
+    expectedVaultPath?: string,
   ): Promise<string[]> => {
     if (!this.#host.vault.importAssetFiles || filePaths.length === 0) return [];
-    const vault = this.#host.getState().vaultInfo?.path;
+    const vault = expectedVaultPath ?? this.#host.getState().vaultInfo?.path;
     const docPath = expectedDocPath ?? this.#host.getState().activeTabPath;
     if (
       !vault ||
       !docPath ||
       isDraftTabId(docPath) ||
+      this.#host.getState().vaultInfo?.path !== vault ||
       (expectedDocPath &&
         this.#host.getState().activeTabPath !== expectedDocPath)
     ) {
@@ -360,18 +384,21 @@ export class WorkspaceTreeCollaborator {
         docPath,
         filePaths,
       );
-      if (saved.length > 0) {
+      if (saved.length > 0 && this.#host.getState().vaultInfo?.path === vault) {
         void this.#host.refreshTree(vault);
       }
       if (
-        expectedDocPath &&
-        this.#host.getState().activeTabPath !== expectedDocPath
+        this.#host.getState().vaultInfo?.path !== vault ||
+        (expectedDocPath &&
+          this.#host.getState().activeTabPath !== expectedDocPath)
       ) {
         return [];
       }
       return saved;
     } catch (err) {
-      this.#host.setState({ error: String(err) });
+      if (this.#host.getState().vaultInfo?.path === vault) {
+        this.#host.setState({ error: String(err) });
+      }
       throw err;
     }
   };

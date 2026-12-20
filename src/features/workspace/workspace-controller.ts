@@ -143,13 +143,16 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     base64Data: string,
     ext: string,
     expectedDocPath?: string,
+    expectedVaultPath?: string,
   ) => Promise<string>;
   readonly pasteNativeClipboardImages: (
     expectedDocPath?: string,
+    expectedVaultPath?: string,
   ) => Promise<string[]>;
   readonly importImageAssets: (
     filePaths: string[],
     expectedDocPath?: string,
+    expectedVaultPath?: string,
   ) => Promise<string[]>;
 
   constructor(deps: WorkspaceControllerDeps = {}) {
@@ -240,6 +243,8 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       openDocument: (relPath, options) =>
         this.#tabOps.openDocument(relPath, options),
       flushAllPendingSaves: () => this.flushAllPendingSaves(),
+      bumpOpenDocGen: () => this.#tabOps.bumpOpenDocGen(),
+      onExitZenMode: deps.onExitZenMode,
       onToast: this.#onToast,
     });
 
@@ -389,6 +394,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     this.#saves.bumpSeq(payload.path);
     this.#saves.cancel(payload.path);
     await this.refreshTree(vaultPath);
+    if (this.#disposed || this.getState().vaultInfo?.path !== vaultPath) {
+      return;
+    }
 
     const currentTabs = this.getState().tabs;
     const existing = currentTabs[payload.path];
@@ -650,7 +658,10 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   handleFsChanged = (event: FsChangedEvent): void => {
     reconcileExternalFsChange(event, {
       vault: this.#vault,
-      cancelPendingSave: (path) => this.#saves.cancel(path),
+      invalidatePendingSave: (path) => {
+        this.#saves.bumpSeq(path);
+        this.#saves.cancel(path);
+      },
       isDisposed: () => this.#disposed,
       getState: () => this.getState(),
       setState: (patch) => this.setState(patch),

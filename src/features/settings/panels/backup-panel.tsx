@@ -54,20 +54,14 @@ export function BackupSectionPanel({
   );
   const [excludeDraft, setExcludeDraft] = useState<string | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-    };
-  }, []);
+  const pendingDraftRef = useRef<string | null>(null);
 
   const commitExcludes = (rawText: string) => {
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
+    pendingDraftRef.current = null;
     const parsed = parseExcludePatternsInput(rawText);
     if (
       JSON.stringify(parsed) !== JSON.stringify(backup.settings.excludePatterns)
@@ -75,6 +69,23 @@ export function BackupSectionPanel({
       void onUpdateBackupSettings({ excludePatterns: parsed });
     }
   };
+
+  const commitExcludesRef = useRef(commitExcludes);
+  useEffect(() => {
+    commitExcludesRef.current = commitExcludes;
+  });
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+        if (pendingDraftRef.current !== null) {
+          commitExcludesRef.current(pendingDraftRef.current);
+        }
+      }
+    };
+  }, []);
 
   const intervalOptions = BACKUP_INTERVAL_OPTIONS.map((value) => ({
     value,
@@ -249,6 +260,7 @@ export function BackupSectionPanel({
             variant="ghost"
             disabled={isDefaultExcludes}
             onClick={() => {
+              pendingDraftRef.current = null;
               setExcludeDraft(null);
               onResetBackupExcludes();
             }}
@@ -268,6 +280,7 @@ export function BackupSectionPanel({
           onChange={(event) => {
             const nextText = event.target.value;
             setExcludeDraft(nextText);
+            pendingDraftRef.current = nextText;
             if (debounceTimerRef.current) {
               clearTimeout(debounceTimerRef.current);
             }

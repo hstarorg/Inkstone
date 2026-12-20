@@ -507,7 +507,8 @@
       "restoreNote": "恢复笔记"
     },
     "errors": {
-      "conflictBeforeRestore": "请先解决外部文档冲突，再恢复历史版本。"
+      "conflictBeforeRestore": "请先解决外部文档冲突，再恢复历史版本。",
+      "saveBeforeRestoreFailed": "无法在恢复历史版本前保存所有已打开的笔记。"
     }
   }
 }

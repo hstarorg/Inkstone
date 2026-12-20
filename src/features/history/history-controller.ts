@@ -71,7 +71,8 @@ export interface TextDiffResult {
 export type HistoryModalTab = "document" | "deleted";
 export type HistoryDetailMode = "diff" | "preview";
 
-export type HistoryErrorKey = "conflictBeforeRestore";
+export type HistoryErrorKey =
+  "conflictBeforeRestore" | "saveBeforeRestoreFailed";
 
 export interface HistoryState {
   activeTab: HistoryModalTab;
@@ -477,6 +478,13 @@ export class HistoryController extends ExternalStore<HistoryState> {
       });
       return false;
     }
+    if (safetyGate.hasUnsavedChanges()) {
+      this.setState({
+        error: "Could not save all open notes before restoring.",
+        errorKey: "saveBeforeRestoreFailed",
+      });
+      return false;
+    }
 
     this.setState({ restoring: true, error: null, errorKey: null });
     try {
@@ -578,6 +586,13 @@ export class HistoryController extends ExternalStore<HistoryState> {
       this.setState({
         error: "Resolve external document conflicts before restoring.",
         errorKey: "conflictBeforeRestore",
+      });
+      return false;
+    }
+    if (safetyGate.hasUnsavedChanges()) {
+      this.setState({
+        error: "Could not save all open notes before restoring.",
+        errorKey: "saveBeforeRestoreFailed",
       });
       return false;
     }

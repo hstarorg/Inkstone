@@ -445,8 +445,10 @@ export class BackupController extends ExternalStore<BackupState> {
       }
       return result;
     } catch (err) {
-      const { error, errorKey } = classifyBackupError(err);
-      this.setState({ error, errorKey });
+      if (this.getState().activeVaultPath === vault) {
+        const { error, errorKey } = classifyBackupError(err);
+        this.setState({ error, errorKey });
+      }
       return null;
     } finally {
       this.setState({ running: false });
