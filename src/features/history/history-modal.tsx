@@ -333,7 +333,7 @@ export function HistoryModal({
               </Button>
             </div>
           ) : (
-            <div className="flex min-h-0 flex-1">
+            <div className="flex min-h-0 min-w-0 flex-1">
               <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar/55">
                 <div className="space-y-1.5 border-b p-2.5">
                   <Input
@@ -549,7 +549,7 @@ export function HistoryModal({
             </div>
           )
         ) : (
-          <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1">
             <aside className="flex w-72 shrink-0 flex-col border-r bg-sidebar/55">
               <div className="border-b p-2.5">
                 <InputGroup className="h-8 bg-background/75 dark:bg-background/75">

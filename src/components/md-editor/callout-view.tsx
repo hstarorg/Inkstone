@@ -93,6 +93,7 @@ export function CalloutView({
                   <DropdownMenuRadioItem
                     key={item}
                     value={item}
+                    closeOnClick
                     className="gap-2 rounded-lg py-1.5 text-xs"
                   >
                     <ItemIcon className="size-3.5 text-muted-foreground" />

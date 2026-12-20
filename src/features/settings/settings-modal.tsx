@@ -638,7 +638,7 @@ export function SettingsModal({
               onSelectSection(next as SettingsSectionId);
             }
           }}
-          className="flex min-h-0 flex-1 flex-row gap-0"
+          className="flex min-h-0 min-w-0 flex-1 flex-row gap-0"
         >
           <aside className="flex w-52 shrink-0 flex-col justify-between border-r bg-sidebar/65 p-3 select-none">
             <div className="space-y-3">
@@ -717,7 +717,7 @@ export function SettingsModal({
               </DialogClose>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-6 py-5">
+            <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
               <TabsContent value="general" className="space-y-5">
                 <div className="overflow-hidden rounded-xl border bg-card/40">
                   <SegmentedRow

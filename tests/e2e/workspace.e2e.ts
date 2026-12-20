@@ -1,6 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { $, browser, expect } from "@wdio/globals";
+import {
+  assertControlBoxAndStyle,
+  assertHorizontalRowLayout,
+  assertSwitchesGeometry,
+  assertVerticalSeparators,
+  assertVerticalStackLayout,
+} from "./layout-invariants";
 
 const getVaultDir = () => process.env.INKSTONE_E2E_VAULT_DIR!;
 const getDataDir = () => process.env.INKSTONE_E2E_DATA_DIR!;
@@ -162,6 +169,51 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     const propertiesBtn = await $("button*=Properties (2)");
     await expect(propertiesBtn).toBeDisplayed();
+
+    await assertHorizontalRowLayout(
+      'header [data-slot="tabs-list"]',
+      'button[role="tab"]',
+      {
+        label: "WorkspaceHeader Edit/Source Tabs",
+        exactCount: 2,
+        minContainerHeight: 26,
+        maxContainerHeight: 30,
+        minItemWidth: 44,
+        minItemHeight: 20,
+        maxItemHeight: 28,
+      },
+    );
+
+    const collapsedFmHeight = await browser.execute(
+      () =>
+        document
+          .querySelector<HTMLElement>('[data-slot="collapsible"]')
+          ?.getBoundingClientRect().height ?? 0,
+    );
+    expect(collapsedFmHeight).toBeGreaterThanOrEqual(28);
+    expect(collapsedFmHeight).toBeLessThanOrEqual(42);
+
+    await propertiesBtn.click();
+    await $('[data-slot="collapsible-content"]').waitForDisplayed();
+    const expandedFmHeight = await browser.execute(
+      () =>
+        document
+          .querySelector<HTMLElement>('[data-slot="collapsible"]')
+          ?.getBoundingClientRect().height ?? 0,
+    );
+    expect(expandedFmHeight - collapsedFmHeight).toBeGreaterThanOrEqual(36);
+    await assertHorizontalRowLayout(
+      '[data-slot="collapsible-content"] span.flex.flex-wrap',
+      '[data-slot="badge"]',
+      {
+        label: "Frontmatter tag badges",
+        exactCount: 2,
+        minItemWidth: 36,
+        minItemHeight: 16,
+        maxItemHeight: 26,
+      },
+    );
+    await propertiesBtn.click();
 
     // Verify strict zero-intrusion contract on the real filesystem (only `.git`, `README.md`, `projects`).
     const entries = fs.readdirSync(vaultDir).sort();
@@ -331,6 +383,29 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     const hitItem = await $('[data-slot="command-item"]*=architecture');
     await hitItem.waitForDisplayed({ timeout: 10000 });
+    await assertControlBoxAndStyle('[role="dialog"]', {
+      label: "SearchPalette dialog",
+      minWidth: 460,
+      maxWidth: 640,
+      minHeight: 96,
+    });
+    await assertControlBoxAndStyle(
+      '[role="dialog"] [data-slot="command-input-wrapper"]',
+      {
+        label: "SearchPalette CommandInput wrapper",
+        minWidth: 440,
+        minHeight: 36,
+        maxHeight: 48,
+      },
+    );
+    await assertControlBoxAndStyle(
+      'input[placeholder="Find a note or search full text…"]',
+      {
+        label: "SearchPalette input",
+        minWidth: 380,
+        expectedFontSizePx: 14,
+      },
+    );
     await hitItem.click();
 
     const archHeading = await $("h1*=Storage Architecture");
@@ -364,6 +439,51 @@ describe("Inkstone native desktop E2E workflows", () => {
       () => document.documentElement.dataset.theme,
     );
     expect(appliedTheme).toBe("sumi");
+
+    await assertVerticalStackLayout(
+      '[role="dialog"] aside [role="tablist"]',
+      '[role="tab"]',
+      {
+        label: "SettingsModal vertical navigation tabs",
+        exactCount: 6,
+        minItemWidth: 160,
+        minItemHeight: 30,
+        maxItemHeight: 44,
+      },
+    );
+    await assertHorizontalRowLayout(
+      '[role="dialog"] [data-slot="toggle-group"][aria-label="Language"]',
+      '[data-slot="toggle-group-item"]',
+      {
+        label: "SettingsModal Language SegmentedRow",
+        exactCount: 2,
+        minContainerHeight: 30,
+        maxContainerHeight: 38,
+        minItemWidth: 52,
+        minItemHeight: 24,
+        maxItemHeight: 32,
+      },
+    );
+    await assertSwitchesGeometry('[role="dialog"]', {
+      label: "SettingsModal Follow system switch",
+      minCount: 1,
+    });
+    const themeGridOk = await browser.execute(() => {
+      const cards = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[role="dialog"] .grid.grid-cols-2 > button[aria-pressed]',
+        ),
+      ).map((el) => el.getBoundingClientRect());
+      if (cards.length !== 4) return false;
+      return (
+        cards.every((r) => r.width >= 200 && r.height >= 100) &&
+        Math.abs(cards[0].top - cards[1].top) <= 2 &&
+        Math.abs(cards[2].top - cards[3].top) <= 2 &&
+        cards[1].left > cards[0].right &&
+        cards[2].top > cards[0].bottom
+      );
+    });
+    expect(themeGridOk).toBe(true);
 
     const typographyTab = await $('[role="dialog"]').$(
       '[role="tab"]*=Typography',
@@ -441,9 +561,45 @@ describe("Inkstone native desktop E2E workflows", () => {
     const normalLineBtn = await $('[role="dialog"]').$("button=Normal");
     await normalLineBtn.click();
     expect(await normalLineBtn.getAttribute("aria-pressed")).toBe("true");
+    await assertControlBoxAndStyle(
+      '[role="dialog"] [data-slot="slider-thumb"]',
+      {
+        label: "SettingsModal Font size SliderThumb",
+        minWidth: 12,
+        maxWidth: 18,
+        minHeight: 12,
+        maxHeight: 18,
+      },
+    );
+
+    const codeMdTab = await $('[role="dialog"]').$('[role="tab"]*=Code blocks');
+    await codeMdTab.click();
+    await assertSwitchesGeometry('[role="dialog"]', {
+      label: "SettingsModal Code blocks & Markdown switches",
+      minCount: 3,
+    });
+
+    const updatesTab = await $('[role="dialog"]').$('[role="tab"]*=Updates');
+    await updatesTab.click();
+    const checkUpdatesBtn = await $('[role="dialog"]').$(
+      "button*=Check for updates",
+    );
+    await checkUpdatesBtn.waitForDisplayed();
+    await assertControlBoxAndStyle(
+      '[role="dialog"] [data-slot="tabs-content"] button[data-slot="button"]',
+      {
+        label: "SettingsModal Updates action button",
+        minWidth: 100,
+        minHeight: 28,
+      },
+    );
 
     const writingTab = await $('[role="dialog"]').$('[role="tab"]*=Writing');
     await writingTab.click();
+    await assertSwitchesGeometry('[role="dialog"]', {
+      label: "SettingsModal Writing switches before toggle",
+      minCount: 5,
+    });
 
     // Verify enabling Typewriter & focus mode:
     // 1) keeps short notes top-aligned (zero 40vh drop),
@@ -455,6 +611,10 @@ describe("Inkstone native desktop E2E workflows", () => {
     if ((await focusSwitch.getAttribute("aria-checked")) !== "true") {
       await focusSwitch.click();
     }
+    await assertSwitchesGeometry('[role="dialog"]', {
+      label: "SettingsModal Writing switches after toggle",
+      minCount: 5,
+    });
     const archPath = path.join(vaultDir, "projects", "architecture.md");
     try {
       const blurredFocusLayout = await browser.execute(() => ({
@@ -1234,6 +1394,26 @@ describe("Inkstone native desktop E2E workflows", () => {
     );
     expect(zenPanelsCount).toBe(0);
 
+    await assertHorizontalRowLayout(
+      "div.print-hide.fixed.top-3.right-4",
+      "button",
+      {
+        label: "ZenFloatingBar controls",
+        exactCount: 3,
+        minContainerHeight: 28,
+        maxContainerHeight: 38,
+        minItemWidth: 40,
+        minItemHeight: 20,
+        maxItemHeight: 28,
+      },
+    );
+    await assertVerticalSeparators("div.print-hide.fixed.top-3.right-4", {
+      label: "ZenFloatingBar vertical separators",
+      expectedCount: 2,
+      minHeight: 12,
+      maxHeight: 18,
+    });
+
     // Toggle Lock on and off inside the Zen floating toolbar to verify Zen controls work.
     const zenLockBtn = await $("button*=Lock");
     await zenLockBtn.click();
@@ -1278,6 +1458,14 @@ describe("Inkstone native desktop E2E workflows", () => {
       '[role="menuitem"]*=Open in new tab',
     );
     await openNewTabItem.waitForDisplayed();
+
+    await assertVerticalStackLayout('[role="menu"]', '[role="menuitem"]', {
+      label: "FileTree ContextMenu",
+      exactCount: 5,
+      minItemWidth: 130,
+      minItemHeight: 24,
+      maxItemHeight: 38,
+    });
 
     const fileMenuAudit = await browser.execute(() => {
       const menu = document.querySelector('[role="menu"]');
@@ -1481,6 +1669,31 @@ describe("Inkstone native desktop E2E workflows", () => {
     const confirmInput = await $("#delete-confirm-folder-input");
     await confirmInput.waitForDisplayed();
 
+    await assertControlBoxAndStyle('[role="alertdialog"]', {
+      label: "DeleteConfirmDialog alertdialog",
+      minWidth: 380,
+      maxWidth: 560,
+      minHeight: 180,
+    });
+    await assertControlBoxAndStyle("#delete-confirm-folder-input", {
+      label: "DeleteConfirmDialog folder name input",
+      minWidth: 320,
+      minHeight: 30,
+      maxHeight: 36,
+      expectedFontSizePx: 12,
+    });
+    await assertHorizontalRowLayout(
+      '[data-slot="alert-dialog-footer"]',
+      "button",
+      {
+        label: "DeleteConfirmDialog footer buttons",
+        exactCount: 2,
+        minItemWidth: 56,
+        minItemHeight: 28,
+        maxItemHeight: 40,
+      },
+    );
+
     const confirmTrashBtn = await $('[role="alertdialog"]').$(
       "button*=Move to Trash",
     );
@@ -1531,6 +1744,13 @@ describe("Inkstone native desktop E2E workflows", () => {
       '[role="menuitem"]*=secondary-vault',
     );
     await secondaryVaultItem.waitForDisplayed();
+    await assertVerticalStackLayout('[role="menu"]', '[role="menuitem"]', {
+      label: "VaultSwitcher DropdownMenu",
+      minItems: 3,
+      minItemWidth: 160,
+      minItemHeight: 24,
+      maxItemHeight: 46,
+    });
     await secondaryVaultItem.click();
 
     await $("h1*=Secondary Vault Note").waitForDisplayed({ timeout: 10000 });
@@ -1569,6 +1789,37 @@ describe("Inkstone native desktop E2E workflows", () => {
       'input[aria-label="Snapshot note (optional, e.g. Before AI edit)…"]',
     );
     await snapshotLabelInput.waitForDisplayed();
+    await assertControlBoxAndStyle(
+      '[role="dialog"][aria-label="Version history"]',
+      {
+        label: "HistoryModal dialog",
+        minWidth: 760,
+        minHeight: 480,
+      },
+    );
+    await assertHorizontalRowLayout(
+      '[role="dialog"][aria-label="Version history"] [data-slot="tabs-list"][aria-label="Version history"]',
+      '[data-slot="tabs-trigger"]',
+      {
+        label: "HistoryModal top navigation tabs",
+        exactCount: 2,
+        minContainerHeight: 26,
+        maxContainerHeight: 34,
+        minItemWidth: 60,
+        minItemHeight: 20,
+        maxItemHeight: 30,
+      },
+    );
+    await assertControlBoxAndStyle(
+      'input[aria-label="Snapshot note (optional, e.g. Before AI edit)…"]',
+      {
+        label: "HistoryModal snapshot label input",
+        minWidth: 180,
+        minHeight: 26,
+        maxHeight: 32,
+        expectedFontSizePx: 12,
+      },
+    );
     await snapshotLabelInput.setValue("Pre-AI Baseline");
 
     const saveSnapshotBtn = await historyDialog.$("button*=Save snapshot");
@@ -1625,6 +1876,19 @@ describe("Inkstone native desktop E2E workflows", () => {
       "button*=Restore this version",
     );
     expect(await restoreVersionBtn.isEnabled()).toBe(true);
+    await assertHorizontalRowLayout(
+      '[role="dialog"][aria-label="Version history"] [data-slot="tabs-list"][aria-label="Changes"]',
+      '[data-slot="tabs-trigger"]',
+      {
+        label: "HistoryModal detail mode tabs",
+        exactCount: 2,
+        minContainerHeight: 26,
+        maxContainerHeight: 34,
+        minItemWidth: 52,
+        minItemHeight: 20,
+        maxItemHeight: 30,
+      },
+    );
     await restoreVersionBtn.click();
     await reopenedHistoryDialog.waitForDisplayed({
       reverse: true,
@@ -1658,6 +1922,23 @@ describe("Inkstone native desktop E2E workflows", () => {
       'input[placeholder="Search deleted or renamed notes…"]',
     );
     await deletedSearchInput.waitForDisplayed();
+    await assertControlBoxAndStyle(
+      '[role="dialog"][aria-label="Version history"] [data-slot="input-group"]',
+      {
+        label: "HistoryModal deleted search InputGroup",
+        minWidth: 200,
+        minHeight: 30,
+        maxHeight: 36,
+      },
+    );
+    await assertControlBoxAndStyle(
+      'input[placeholder="Search deleted or renamed notes…"]',
+      {
+        label: "HistoryModal deleted search InputGroupInput",
+        minWidth: 160,
+        expectedFontSizePx: 12,
+      },
+    );
     await deletedSearchInput.setValue("architecture");
 
     const deletedItemBtn = await deletedHistoryDialog.$(
@@ -1695,6 +1976,56 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     const backUpNowBtn = await prefsDialog.$("button*=Back up now");
     await backUpNowBtn.waitForDisplayed();
+    await assertHorizontalRowLayout(
+      '[role="dialog"][aria-label="Preferences"] [data-slot="toggle-group"][aria-label="Automatic backup"]',
+      '[data-slot="toggle-group-item"]',
+      {
+        label: "SettingsModal Backup schedule SegmentedRow",
+        exactCount: 4,
+        minContainerHeight: 30,
+        maxContainerHeight: 38,
+        minItemWidth: 40,
+        minItemHeight: 24,
+        maxItemHeight: 32,
+      },
+    );
+    await assertHorizontalRowLayout(
+      '[role="dialog"][aria-label="Preferences"] [data-slot="toggle-group"][aria-label="Keep latest archives"]',
+      '[data-slot="toggle-group-item"]',
+      {
+        label: "SettingsModal Backup retention SegmentedRow",
+        exactCount: 4,
+        minContainerHeight: 30,
+        maxContainerHeight: 38,
+        minItemWidth: 28,
+        minItemHeight: 24,
+        maxItemHeight: 32,
+      },
+    );
+    await browser.execute(() => {
+      document
+        .querySelector<HTMLElement>(
+          'textarea[aria-label="Excluded backup patterns"]',
+        )
+        ?.scrollIntoView({ block: "nearest" });
+    });
+    await assertControlBoxAndStyle(
+      'textarea[aria-label="Excluded backup patterns"]',
+      {
+        label: "SettingsModal Backup excluded patterns Textarea",
+        minWidth: 380,
+        minHeight: 96,
+        expectedFontSizePx: 12,
+      },
+    );
+    await browser.execute(() => {
+      const btn = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[role="dialog"][aria-label="Preferences"] button',
+        ),
+      ).find((el) => el.textContent?.includes("Back up now"));
+      btn?.scrollIntoView({ block: "nearest" });
+    });
     await backUpNowBtn.click();
 
     const backupToast = await $('[role="status"]*=Backup saved');
@@ -1879,6 +2210,13 @@ describe("Inkstone native desktop E2E workflows", () => {
       '[role="menuitem"]*=Close others',
     );
     await closeOthersItem.waitForDisplayed();
+    await assertVerticalStackLayout('[role="menu"]', '[role="menuitem"]', {
+      label: "TabBar ContextMenu",
+      minItems: 2,
+      minItemWidth: 120,
+      minItemHeight: 24,
+      maxItemHeight: 38,
+    });
     await closeOthersItem.click();
 
     const remainingTabs = await browser.execute(() =>
@@ -1907,6 +2245,26 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     const langFilterInput = await $('input[aria-label="Filter languages…"]');
     await langFilterInput.waitForDisplayed();
+    await assertControlBoxAndStyle('[data-slot="popover-content"]', {
+      label: "CodeBlockView language PopoverContent",
+      minWidth: 210,
+      maxWidth: 250,
+      minHeight: 160,
+    });
+    await assertControlBoxAndStyle(
+      '[data-slot="code-language-picker"] [data-slot="command-input-wrapper"]',
+      {
+        label: "CodeBlockView language CommandInput wrapper",
+        minWidth: 190,
+        minHeight: 32,
+        maxHeight: 44,
+      },
+    );
+    await assertControlBoxAndStyle('input[aria-label="Filter languages…"]', {
+      label: "CodeBlockView language filter input",
+      minWidth: 150,
+      expectedFontSizePx: 12,
+    });
     await langFilterInput.setValue("py");
     await browser.keys("Enter");
 
@@ -1997,6 +2355,41 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     const searchPanel = await $('[data-slot="editor-search-panel"]');
     await searchPanel.waitForDisplayed();
+    await assertControlBoxAndStyle('[data-slot="editor-search-panel"]', {
+      label: "Editor SearchPanel container",
+      minWidth: 320,
+      minHeight: 56,
+      maxHeight: 84,
+    });
+    await assertHorizontalRowLayout(
+      '[data-slot="editor-search-panel"] [data-slot="toggle-group"]',
+      '[data-slot="toggle-group-item"]',
+      {
+        label: "Editor SearchPanel match mode ToggleGroup",
+        exactCount: 3,
+        minItemWidth: 18,
+        minItemHeight: 18,
+        maxItemHeight: 24,
+      },
+    );
+    await assertControlBoxAndStyle(
+      '[data-slot="editor-search-panel"] input[placeholder="Find"]',
+      {
+        label: "Editor SearchPanel Find input",
+        minWidth: 120,
+        expectedFontSizePx: 12,
+      },
+    );
+    await assertControlBoxAndStyle(
+      '[data-slot="editor-search-panel"] input[placeholder="Replace"]',
+      {
+        label: "Editor SearchPanel Replace input",
+        minWidth: 200,
+        minHeight: 26,
+        maxHeight: 32,
+        expectedFontSizePx: 12,
+      },
+    );
     const findInput = await searchPanel.$('input[placeholder="Find"]');
     expect(await findInput.getValue()).toBe("Cat");
 
@@ -2105,6 +2498,28 @@ describe("Inkstone native desktop E2E workflows", () => {
     // BubbleMenu shows Task list action and shortcut hint on Edit link.
     const bubbleTaskBtn = await $('button[aria-label="Task list"]');
     await bubbleTaskBtn.waitForDisplayed();
+    await assertHorizontalRowLayout(
+      'div.print-hide:has(> button[aria-label="Task list"])',
+      "button",
+      {
+        label: "BubbleMenu text formatting toolbar",
+        minItems: 8,
+        minContainerHeight: 32,
+        maxContainerHeight: 42,
+        minItemWidth: 24,
+        minItemHeight: 24,
+        maxItemHeight: 32,
+      },
+    );
+    await assertVerticalSeparators(
+      'div.print-hide:has(> button[aria-label="Task list"])',
+      {
+        label: "BubbleMenu text formatting separators",
+        expectedCount: 2,
+        minHeight: 16,
+        maxHeight: 24,
+      },
+    );
     const editLinkTitle = await $(
       'button[aria-label="Edit link"]',
     ).getAttribute("title");
@@ -2383,6 +2798,30 @@ describe("Inkstone native desktop E2E workflows", () => {
     await $(".tiptap .inkstone-image-node").click();
     const imageBubble = await $('[data-slot="image-bubble-controls"]');
     await imageBubble.waitForDisplayed({ timeout: 5000 });
+    await assertHorizontalRowLayout(
+      '[data-slot="image-bubble-controls"]',
+      "button",
+      {
+        label: "BubbleMenu image controls",
+        minItems: 3,
+        minItemWidth: 24,
+        minItemHeight: 24,
+        maxItemHeight: 32,
+      },
+    );
+    await assertVerticalSeparators('[data-slot="image-bubble-controls"]', {
+      label: "BubbleMenu image separator",
+      expectedCount: 1,
+      minHeight: 16,
+      maxHeight: 24,
+    });
+    await assertControlBoxAndStyle('[data-slot="image-alt-input"]', {
+      label: "BubbleMenu image alt input",
+      minWidth: 170,
+      minHeight: 26,
+      maxHeight: 30,
+      expectedFontSizePx: 12,
+    });
 
     // Local relative vault asset displays the platform Reveal button (`Reveal in Finder` / `Show in Explorer` / `Show in file manager`).
     const hasRevealButton = await browser.execute(() =>
@@ -2501,6 +2940,17 @@ describe("Inkstone native desktop E2E workflows", () => {
       return body ? window.getComputedStyle(body).display : null;
     });
     expect(splitBodyDisplay).toBe("flex");
+    await assertHorizontalRowLayout(
+      '[data-slot="mermaid-mode-bar"]',
+      '[data-slot="toggle-group-item"]',
+      {
+        label: "Mermaid header mode ToggleGroup",
+        exactCount: 3,
+        minItemWidth: 40,
+        minItemHeight: 18,
+        maxItemHeight: 28,
+      },
+    );
 
     // Clicking the `Preview` pill in the Mermaid header folds the code editor back to pure diagram preview.
     await $(
@@ -2596,6 +3046,24 @@ describe("Inkstone native desktop E2E workflows", () => {
       '[data-slot="math-inline-bubble-controls"]',
     );
     await inlineMathBubble.waitForDisplayed({ timeout: 5000 });
+    await assertHorizontalRowLayout(
+      '[data-slot="math-inline-bubble-controls"]',
+      "button",
+      {
+        label: "BubbleMenu inline math controls",
+        exactCount: 2,
+        minItemWidth: 24,
+        minItemHeight: 24,
+        maxItemHeight: 32,
+      },
+    );
+    await assertControlBoxAndStyle('[data-slot="math-inline-input"]', {
+      label: "BubbleMenu inline math input",
+      minWidth: 170,
+      minHeight: 26,
+      maxHeight: 30,
+      expectedFontSizePx: 12,
+    });
 
     const inlineMathInput = await inlineMathBubble.$(
       '[data-slot="math-inline-input"]',
@@ -2655,6 +3123,40 @@ describe("Inkstone native desktop E2E workflows", () => {
           "expected /math block insertion to flush '$$\\n\\\\sum_{i=1}^n i = \\\\frac{n(n+1)}{2}\\n$$' to disk",
       },
     );
+
+    // 12. Verify Callout variant DropdownMenu layout & disk persistence.
+    fs.writeFileSync(
+      renamedPath,
+      "# Callout Check\n\n> [!NOTE]\n> Guard layout invariants\n",
+      "utf8",
+    );
+    await $("h1*=Callout Check").waitForDisplayed({ timeout: 10000 });
+    const calloutTrigger = await $(
+      '.tiptap [data-type="callout"] button.callout-header',
+    );
+    await calloutTrigger.waitForDisplayed({ timeout: 5000 });
+    await calloutTrigger.click();
+    const warningRadioItem = await $('[role="menu"]').$(
+      '[role="menuitemradio"]*=Warning',
+    );
+    await warningRadioItem.waitForDisplayed({ timeout: 5000 });
+    await assertVerticalStackLayout('[role="menu"]', '[role="menuitemradio"]', {
+      label: "CalloutView variant DropdownMenu",
+      exactCount: 5,
+      minItemWidth: 120,
+      minItemHeight: 24,
+      maxItemHeight: 36,
+    });
+    await warningRadioItem.click();
+    await $('[role="menu"]').waitForDisplayed({ reverse: true, timeout: 3000 });
+    await browser.waitUntil(
+      () => fs.readFileSync(renamedPath, "utf8").includes("> [!WARNING]"),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "expected Callout variant switch to flush > [!WARNING] to disk",
+      },
+    );
   });
 
   it("creates a new vault from Vault Manager, switches vaults from both Vault Manager left list and VaultSwitcher, and removes the active vault cleanly", async () => {
@@ -2689,6 +3191,38 @@ describe("Inkstone native desktop E2E workflows", () => {
 
     const nameInput = await $("#inkstone-new-vault-name");
     await nameInput.waitForDisplayed({ timeout: 5000 });
+    await assertControlBoxAndStyle(
+      '[role="dialog"][aria-label="Manage vaults"]',
+      {
+        label: "VaultManager dialog",
+        minWidth: 640,
+        minHeight: 420,
+      },
+    );
+    const vaultManagerTwoColumn = await browser.execute(() => {
+      const dlg = document.querySelector(
+        '[role="dialog"][aria-label="Manage vaults"]',
+      );
+      const leftAside = dlg?.querySelector("aside");
+      const rightPane = leftAside?.nextElementSibling as HTMLElement | null;
+      if (!leftAside || !rightPane) return false;
+      const l = leftAside.getBoundingClientRect();
+      const r = rightPane.getBoundingClientRect();
+      return (
+        l.width >= 200 &&
+        r.width >= 380 &&
+        Math.abs(l.top - r.top) <= 2 &&
+        r.left >= l.right - 1.5
+      );
+    });
+    expect(vaultManagerTwoColumn).toBe(true);
+    await assertControlBoxAndStyle("#inkstone-new-vault-name", {
+      label: "VaultManager new vault name input",
+      minWidth: 160,
+      minHeight: 30,
+      maxHeight: 36,
+      expectedFontSizePx: 12,
+    });
 
     const prefilledLocation = await browser.execute(
       () => document.querySelector('[role="dialog"] form')?.textContent ?? "",
