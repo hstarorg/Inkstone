@@ -1,5 +1,13 @@
 import type { JSONContent } from "@/components/md-editor";
 import { DocumentSaveCoordinator } from "@/features/workspace/save-coordinator";
+import { reconcileExternalFsChange } from "@/features/workspace/workspace-fs-sync";
+import {
+  buildRemappedTabState,
+  formatUnsavedQuitMessage,
+  reparseSourceTab,
+} from "@/features/workspace/workspace-path-remap";
+import { WorkspaceTabCollaborator } from "@/features/workspace/workspace-tab-ops";
+import { WorkspaceTreeCollaborator } from "@/features/workspace/workspace-tree-ops";
 import {
   buildTabState,
   type OpenTabState,
@@ -8,39 +16,22 @@ import {
   type ViewMode,
   type WorkspaceState,
 } from "@/features/workspace/workspace-types";
+import { WorkspaceVaultCollaborator } from "@/features/workspace/workspace-vault-ops";
 import { i18n } from "@/i18n";
-import {
-  parseMarkdownDocument,
-  serializeMarkdownDocument,
-} from "@/lib/markdown";
+import { serializeMarkdownDocument } from "@/lib/markdown";
 import { ExternalStore } from "@/lib/store";
 import {
-  collectOtherTabPaths,
-  collectTabsToRightPaths,
-  createDraftTabId,
   filterPersistedTabPaths,
   isDraftTabId,
-  reorderTabOrder,
-  resolveTabOrderOnNewDraftTab,
   resolveTabOrderOnOpen,
 } from "@/lib/tabs";
-import {
-  countFolderDescendants,
-  findTreeFilePathCaseInsensitive,
-  isImagePath,
-  isMarkdownPath,
-  isSameVaultPath,
-  noteDisplayName,
-  resolveRenamedFileName,
-  trimTrailingPathSeparators,
-} from "@/lib/tree-utils";
+import { noteDisplayName } from "@/lib/tree-utils";
 import type { InstallSafetyGate } from "@/lib/updater";
 import {
   vaultApi,
   type DocPayload,
   type FsChangedEvent,
   type TreeNode,
-  type VaultSessionSnapshot,
 } from "@/lib/vault";
 
 export interface WorkspaceControllerDeps {
@@ -77,13 +68,13 @@ const INITIAL_WORKSPACE_STATE: WorkspaceState = {
 export class WorkspaceController extends ExternalStore<WorkspaceState> {
   readonly #vault: VaultGateway;
   readonly #confirm: (message: string) => boolean | Promise<boolean>;
-  readonly #pickFolderDialog?: () => Promise<string | null>;
   readonly #getPreserveUntouchedBlocks: () => boolean;
-  readonly #onExitZenMode?: () => void;
-  readonly #onBeforeSwitchVault?: (previousVaultPath: string) => Promise<void>;
   readonly #onToast?: (message: string) => void;
   readonly #nowMs: () => number;
   readonly #saves: DocumentSaveCoordinator;
+  readonly #vaultOps: WorkspaceVaultCollaborator;
+  readonly #tabOps: WorkspaceTabCollaborator;
+  readonly #treeOps: WorkspaceTreeCollaborator;
 
   readonly #startupMetrics: StartupMetrics = {
     rustBootstrapMs: null,
@@ -91,15 +82,69 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     firstPaintMs: null,
   };
 
-  #openVaultGen = 0;
-  #openDocGen = 0;
-  #draftTabSeq = 0;
-  #searchHighlightSeq = 0;
   #vaultHydrating = false;
   #bootstrappedOnce = false;
   #activeSessionGen = 0;
   #disposed = false;
   #unlistenFsChanged: (() => void) | null = null;
+
+  readonly bootstrap: () => Promise<void>;
+  readonly pickDirectory: () => Promise<string | null>;
+  readonly pickAndOpenFolder: () => Promise<boolean>;
+  readonly openVault: (path: string) => Promise<boolean>;
+  readonly createVault: (parentDir: string, name: string) => Promise<boolean>;
+  readonly closeVault: () => Promise<boolean>;
+  readonly removeRecentVault: (targetPath: string) => Promise<boolean>;
+  readonly revealVaultInFileManager: (targetPath: string) => void;
+  readonly refreshTree: (vaultPath?: string) => Promise<TreeNode[]>;
+
+  readonly openNewBlankTab: () => Promise<void>;
+  readonly clearPendingSearchHighlight: (seq?: number) => void;
+  readonly openDocument: (
+    relPath: string,
+    options?: { newTab?: boolean; highlightTerm?: string },
+  ) => Promise<void>;
+  readonly activateTab: (path: string) => Promise<void>;
+  readonly closeTab: (
+    path: string,
+    skipConflictPrompt?: boolean,
+  ) => Promise<void>;
+  readonly reorderTabs: (
+    draggedPath: string,
+    targetPath: string,
+    placement: "before" | "after",
+  ) => void;
+  readonly closeOtherTabs: (keepPath: string) => Promise<void>;
+  readonly closeTabsToRight: (anchorPath: string) => Promise<void>;
+
+  readonly clearMissingLinkTarget: () => void;
+  readonly createMissingLinkedNote: () => Promise<boolean>;
+  readonly openLinkedDocument: (relPath: string) => Promise<string | null>;
+  readonly createEntry: (
+    parentDir: string,
+    kind: "file" | "folder",
+    name: string,
+  ) => Promise<boolean>;
+  readonly renameEntry: (
+    oldPath: string,
+    newName: string,
+    isFolder: boolean,
+  ) => Promise<void>;
+  readonly moveEntry: (oldPath: string, targetFolder: string) => Promise<void>;
+  readonly requestDeleteEntry: (
+    path: string,
+    displayName: string,
+    isFolder: boolean,
+  ) => void;
+  readonly cancelDeleteEntry: () => void;
+  readonly confirmDeleteEntry: () => Promise<void>;
+  readonly revealEntry: (path?: string) => void;
+  readonly saveImageAsset: (base64Data: string, ext: string) => Promise<string>;
+  readonly pasteNativeClipboardImages: () => Promise<string[]>;
+  readonly importImageAssets: (
+    filePaths: string[],
+    expectedDocPath?: string,
+  ) => Promise<string[]>;
 
   constructor(deps: WorkspaceControllerDeps = {}) {
     super(INITIAL_WORKSPACE_STATE);
@@ -110,11 +155,8 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         typeof window !== "undefined"
           ? Promise.resolve(window.confirm(message))
           : true);
-    this.#pickFolderDialog = deps.pickFolderDialog;
     this.#getPreserveUntouchedBlocks =
       deps.getPreserveUntouchedBlocks ?? (() => true);
-    this.#onExitZenMode = deps.onExitZenMode;
-    this.#onBeforeSwitchVault = deps.onBeforeSwitchVault;
     this.#onToast = deps.onToast;
     this.#nowMs =
       deps.nowMs ??
@@ -145,6 +187,91 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       },
       deps.saveDebounceMs ?? 500,
     );
+
+    this.#tabOps = new WorkspaceTabCollaborator({
+      vault: this.#vault,
+      saves: this.#saves,
+      confirm: this.#confirm,
+      onExitZenMode: deps.onExitZenMode,
+      isDisposed: () => this.#disposed,
+      getState: () => this.getState(),
+      setState: (patch) => this.setState(patch),
+      setTabOrderAndPersist: (nextOrder, extraPatch) =>
+        this.#setTabOrderAndPersist(nextOrder, extraPatch),
+      syncSourceTabBeforeLeaving: (path) =>
+        this.#syncSourceTabBeforeLeaving(path),
+      flushTabSave: (path, forceOverwrite) =>
+        this.flushTabSave(path, forceOverwrite),
+    });
+
+    this.#vaultOps = new WorkspaceVaultCollaborator({
+      vault: this.#vault,
+      saves: this.#saves,
+      confirm: this.#confirm,
+      pickFolderDialog: deps.pickFolderDialog,
+      onExitZenMode: deps.onExitZenMode,
+      onBeforeSwitchVault: deps.onBeforeSwitchVault,
+      nowMs: this.#nowMs,
+      startupMetrics: this.#startupMetrics,
+      isDisposed: () => this.#disposed,
+      getState: () => this.getState(),
+      setState: (patch) => this.setState(patch),
+      flushAllPendingSaves: () => this.flushAllPendingSaves(),
+      bumpOpenDocGen: () => this.#tabOps.bumpOpenDocGen(),
+      setVaultHydrating: (hydrating) => {
+        this.#vaultHydrating = hydrating;
+      },
+      revealActiveVaultRoot: () => this.#treeOps.revealEntry(),
+    });
+
+    this.#treeOps = new WorkspaceTreeCollaborator({
+      vault: this.#vault,
+      saves: this.#saves,
+      getState: () => this.getState(),
+      setState: (patch) => this.setState(patch),
+      setTabOrderAndPersist: (nextOrder, extraPatch) =>
+        this.#setTabOrderAndPersist(nextOrder, extraPatch),
+      remapOpenTabsPath: (oldPath, newPath, isFolder) =>
+        this.#remapOpenTabsPath(oldPath, newPath, isFolder),
+      refreshTree: (vaultPath) => this.#vaultOps.refreshTree(vaultPath),
+      openDocument: (relPath, options) =>
+        this.#tabOps.openDocument(relPath, options),
+      flushAllPendingSaves: () => this.flushAllPendingSaves(),
+      onToast: this.#onToast,
+    });
+
+    this.bootstrap = this.#vaultOps.bootstrap;
+    this.pickDirectory = this.#vaultOps.pickDirectory;
+    this.pickAndOpenFolder = this.#vaultOps.pickAndOpenFolder;
+    this.openVault = this.#vaultOps.openVault;
+    this.createVault = this.#vaultOps.createVault;
+    this.closeVault = this.#vaultOps.closeVault;
+    this.removeRecentVault = this.#vaultOps.removeRecentVault;
+    this.revealVaultInFileManager = this.#vaultOps.revealVaultInFileManager;
+    this.refreshTree = this.#vaultOps.refreshTree;
+
+    this.openNewBlankTab = this.#tabOps.openNewBlankTab;
+    this.clearPendingSearchHighlight = this.#tabOps.clearPendingSearchHighlight;
+    this.openDocument = this.#tabOps.openDocument;
+    this.activateTab = this.#tabOps.activateTab;
+    this.closeTab = this.#tabOps.closeTab;
+    this.reorderTabs = this.#tabOps.reorderTabs;
+    this.closeOtherTabs = this.#tabOps.closeOtherTabs;
+    this.closeTabsToRight = this.#tabOps.closeTabsToRight;
+
+    this.clearMissingLinkTarget = this.#treeOps.clearMissingLinkTarget;
+    this.createMissingLinkedNote = this.#treeOps.createMissingLinkedNote;
+    this.openLinkedDocument = this.#treeOps.openLinkedDocument;
+    this.createEntry = this.#treeOps.createEntry;
+    this.renameEntry = this.#treeOps.renameEntry;
+    this.moveEntry = this.#treeOps.moveEntry;
+    this.requestDeleteEntry = this.#treeOps.requestDeleteEntry;
+    this.cancelDeleteEntry = this.#treeOps.cancelDeleteEntry;
+    this.confirmDeleteEntry = this.#treeOps.confirmDeleteEntry;
+    this.revealEntry = this.#treeOps.revealEntry;
+    this.saveImageAsset = this.#treeOps.saveImageAsset;
+    this.pasteNativeClipboardImages = this.#treeOps.pasteNativeClipboardImages;
+    this.importImageAssets = this.#treeOps.importImageAssets;
   }
 
   getStartupMetrics = (): StartupMetrics => ({ ...this.#startupMetrics });
@@ -312,713 +439,12 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     );
     if (unsaved.length === 0) return true;
 
-    const names = unsaved
-      .map((tab) => `"${noteDisplayName(tab.path)}"`)
-      .join(", ");
-    const hasConflict = unsaved.some((tab) => tab.conflict);
-    const message = hasConflict
-      ? unsaved.length === 1
-        ? i18n.t("app.confirmQuitConflictOne", { names })
-        : i18n.t("app.confirmQuitConflictMany", { names })
-      : i18n.t("app.confirmQuitSaveFailed", { names });
-    const confirmed = await this.#confirm(message);
+    const confirmed = await this.#confirm(formatUnsavedQuitMessage(unsaved));
     if (!confirmed) {
       this.setState({ activeTabPath: unsaved[0].path });
       return false;
     }
     return true;
-  };
-
-  #applyVaultSnapshot(snapshot: VaultSessionSnapshot): void {
-    this.#openDocGen += 1;
-    this.#saves.cancel();
-    this.#saves.clearSeq();
-    this.#onExitZenMode?.();
-
-    if (!snapshot.vault) {
-      this.setState({
-        vaultInfo: null,
-        recentVaults: snapshot.recentVaults,
-        tree: [],
-        tabs: {},
-        tabOrder: [],
-        activeTabPath: null,
-        pendingOpenPath: null,
-        pendingSearchHighlight: null,
-        missingLinkTarget: null,
-        pendingDelete: null,
-        activeHeadingIdx: 0,
-      });
-      return;
-    }
-
-    const initialTabs: Record<string, OpenTabState> = {};
-    if (snapshot.activeDoc) {
-      initialTabs[snapshot.activeDoc.path] = buildTabState(
-        snapshot.activeDoc.path,
-        snapshot.activeDoc.content,
-        snapshot.activeDoc.contentHash,
-      );
-    }
-
-    this.setState({
-      recentVaults: snapshot.recentVaults,
-      vaultInfo: snapshot.vault,
-      tree: snapshot.tree,
-      tabs: initialTabs,
-      tabOrder: snapshot.openTabs,
-      activeTabPath: snapshot.activeDoc?.path ?? null,
-      pendingOpenPath: null,
-      pendingSearchHighlight: null,
-      missingLinkTarget: null,
-      pendingDelete: null,
-      activeHeadingIdx: 0,
-    });
-  }
-
-  #triggerSwitchBackupInBackground(
-    previousVaultPath: string | null,
-    nextVaultPath: string | null,
-  ): void {
-    if (
-      previousVaultPath &&
-      !isSameVaultPath(previousVaultPath, nextVaultPath) &&
-      this.#onBeforeSwitchVault
-    ) {
-      void this.#onBeforeSwitchVault(previousVaultPath).catch(() => {});
-    }
-  }
-
-  bootstrap = async (): Promise<void> => {
-    const gen = ++this.#openVaultGen;
-    this.#vaultHydrating = true;
-    try {
-      const payload = await this.#vault.bootstrap();
-      if (this.#disposed || gen !== this.#openVaultGen) return;
-
-      this.#startupMetrics.rustBootstrapMs = payload.rustElapsedMs;
-      this.#startupMetrics.bootstrapResolvedMs = Math.round(this.#nowMs());
-      this.#applyVaultSnapshot(payload);
-    } catch (bootstrapError) {
-      if (!this.#disposed && gen === this.#openVaultGen) {
-        this.setState({ error: String(bootstrapError) });
-      }
-    } finally {
-      if (gen === this.#openVaultGen) {
-        this.#vaultHydrating = false;
-      }
-      if (!this.#disposed) {
-        this.setState({ bootstrapping: false });
-      }
-    }
-  };
-
-  pickDirectory = async (): Promise<string | null> => {
-    if (!this.#pickFolderDialog) return null;
-    this.setState({ error: null });
-    try {
-      const selected = await this.#pickFolderDialog();
-      return typeof selected === "string" ? selected : null;
-    } catch (pickError) {
-      this.setState({ error: String(pickError) });
-      return null;
-    }
-  };
-
-  pickAndOpenFolder = async (): Promise<boolean> => {
-    const selected = await this.pickDirectory();
-    if (typeof selected === "string") {
-      return this.openVault(selected);
-    }
-    return false;
-  };
-
-  async #prepareVaultTransition(gen: number): Promise<boolean> {
-    await this.flushAllPendingSaves();
-    if (this.#disposed || gen !== this.#openVaultGen) return false;
-
-    const unsaved = Object.values(this.getState().tabs).filter(
-      (tab) => tab.conflict || tab.dirty,
-    );
-    if (unsaved.length > 0) {
-      const hasConflict = unsaved.some((tab) => tab.conflict);
-      const message = hasConflict
-        ? unsaved.length === 1
-          ? i18n.t("app.confirmSwitchVaultConflictOne")
-          : i18n.t("app.confirmSwitchVaultConflictMany", {
-              count: unsaved.length,
-            })
-        : unsaved.length === 1
-          ? i18n.t("app.confirmSwitchVaultSaveFailedOne")
-          : i18n.t("app.confirmSwitchVaultSaveFailedMany", {
-              count: unsaved.length,
-            });
-      const confirmed = await this.#confirm(message);
-      if (this.#disposed || gen !== this.#openVaultGen) return false;
-      if (!confirmed) {
-        this.setState({ activeTabPath: unsaved[0].path });
-        return false;
-      }
-      this.#saves.cancel();
-    }
-
-    return true;
-  }
-
-  openVault = async (path: string): Promise<boolean> => {
-    const gen = ++this.#openVaultGen;
-    const previousVaultPath = this.getState().vaultInfo?.path ?? null;
-    if (!(await this.#prepareVaultTransition(gen))) {
-      return false;
-    }
-
-    this.setState({ error: null });
-    this.#vaultHydrating = true;
-    try {
-      const snapshot = await this.#vault.open(path);
-      if (this.#disposed || gen !== this.#openVaultGen) return false;
-      this.#applyVaultSnapshot(snapshot);
-      this.#triggerSwitchBackupInBackground(
-        previousVaultPath,
-        snapshot.vault?.path ?? null,
-      );
-      return true;
-    } catch (openError) {
-      if (!this.#disposed && gen === this.#openVaultGen) {
-        this.setState({
-          error: i18n.t("app.couldNotOpenFolder", {
-            detail: String(openError),
-          }),
-        });
-      }
-      return false;
-    } finally {
-      if (gen === this.#openVaultGen) {
-        this.#vaultHydrating = false;
-      }
-    }
-  };
-
-  createVault = async (parentDir: string, name: string): Promise<boolean> => {
-    if (!this.#vault.create) return false;
-    const gen = ++this.#openVaultGen;
-    const previousVaultPath = this.getState().vaultInfo?.path ?? null;
-    if (!(await this.#prepareVaultTransition(gen))) {
-      return false;
-    }
-
-    this.setState({ error: null });
-    this.#vaultHydrating = true;
-    try {
-      const snapshot = await this.#vault.create(parentDir, name);
-      if (this.#disposed || gen !== this.#openVaultGen) return false;
-      this.#applyVaultSnapshot(snapshot);
-      this.#triggerSwitchBackupInBackground(
-        previousVaultPath,
-        snapshot.vault?.path ?? null,
-      );
-      return true;
-    } catch (createError) {
-      if (!this.#disposed && gen === this.#openVaultGen) {
-        this.setState({
-          error: i18n.t("app.couldNotOpenFolder", {
-            detail: String(createError),
-          }),
-        });
-      }
-      return false;
-    } finally {
-      if (gen === this.#openVaultGen) {
-        this.#vaultHydrating = false;
-      }
-    }
-  };
-
-  closeVault = async (): Promise<boolean> => {
-    const previousVaultPath = this.getState().vaultInfo?.path ?? null;
-    if (!previousVaultPath) return true;
-    const gen = ++this.#openVaultGen;
-    if (!(await this.#prepareVaultTransition(gen))) {
-      return false;
-    }
-
-    this.setState({ error: null });
-    try {
-      const snapshot: VaultSessionSnapshot = this.#vault.close
-        ? await this.#vault.close()
-        : {
-            recentVaults: await this.#vault.recent(),
-            vault: null,
-            tree: [],
-            openTabs: [],
-            activeDoc: null,
-            rustElapsedMs: 0,
-          };
-      if (this.#disposed || gen !== this.#openVaultGen) return false;
-      this.#applyVaultSnapshot(snapshot);
-      this.#triggerSwitchBackupInBackground(previousVaultPath, null);
-      return true;
-    } catch (closeError) {
-      if (!this.#disposed && gen === this.#openVaultGen) {
-        this.setState({ error: String(closeError) });
-      }
-      return false;
-    }
-  };
-
-  removeRecentVault = async (targetPath: string): Promise<boolean> => {
-    if (!this.#vault.removeRecent) return false;
-    const normalizedTarget = trimTrailingPathSeparators(targetPath);
-    const activePath = this.getState().vaultInfo?.path ?? null;
-    const isRemovingActive = isSameVaultPath(activePath, normalizedTarget);
-
-    if (!isRemovingActive) {
-      try {
-        const result = await this.#vault.removeRecent(normalizedTarget);
-        if (result.sessionChanged && result.snapshot) {
-          this.#applyVaultSnapshot(result.snapshot);
-          this.#triggerSwitchBackupInBackground(
-            activePath,
-            result.snapshot.vault?.path ?? null,
-          );
-        } else {
-          this.setState({ recentVaults: result.recentVaults });
-        }
-        return true;
-      } catch (removeError) {
-        this.setState({ error: String(removeError) });
-        return false;
-      }
-    }
-
-    const gen = ++this.#openVaultGen;
-    if (!(await this.#prepareVaultTransition(gen))) {
-      return false;
-    }
-
-    this.setState({ error: null });
-    this.#vaultHydrating = true;
-    try {
-      const result = await this.#vault.removeRecent(normalizedTarget);
-      if (this.#disposed || gen !== this.#openVaultGen) return false;
-      if (result.sessionChanged && result.snapshot) {
-        this.#applyVaultSnapshot(result.snapshot);
-        this.#triggerSwitchBackupInBackground(
-          activePath,
-          result.snapshot.vault?.path ?? null,
-        );
-      } else {
-        this.setState({ recentVaults: result.recentVaults });
-      }
-      return true;
-    } catch (removeError) {
-      if (!this.#disposed && gen === this.#openVaultGen) {
-        this.setState({ error: String(removeError) });
-      }
-      return false;
-    } finally {
-      if (gen === this.#openVaultGen) {
-        this.#vaultHydrating = false;
-      }
-    }
-  };
-
-  revealVaultInFileManager = (targetPath: string): void => {
-    if (this.#vault.revealVault) {
-      void this.#vault
-        .revealVault(targetPath)
-        .catch((err) => this.setState({ error: String(err) }));
-      return;
-    }
-    if (isSameVaultPath(this.getState().vaultInfo?.path, targetPath)) {
-      this.revealEntry();
-    }
-  };
-
-  refreshTree = async (vaultPath?: string): Promise<TreeNode[]> => {
-    const targetVault = vaultPath ?? this.getState().vaultInfo?.path;
-    if (!targetVault) return [];
-    try {
-      const nextTree = await this.#vault.listTree(targetVault);
-      if (this.getState().vaultInfo?.path === targetVault) {
-        this.setState({ tree: nextTree });
-      }
-      return nextTree;
-    } catch (listError) {
-      this.setState({ error: String(listError) });
-      return [];
-    }
-  };
-
-  openNewBlankTab = async (): Promise<void> => {
-    if (!this.getState().vaultInfo) return;
-    this.setState({ pendingOpenPath: null });
-    const currentActive = this.getState().activeTabPath;
-    if (currentActive && !isDraftTabId(currentActive)) {
-      this.#syncSourceTabBeforeLeaving(currentActive);
-      await this.flushTabSave(currentActive);
-    }
-    this.#onExitZenMode?.();
-
-    const draftId = createDraftTabId(++this.#draftTabSeq);
-    const { nextOrder, nextActive } = resolveTabOrderOnNewDraftTab(
-      this.getState().tabOrder,
-      draftId,
-    );
-    this.#setTabOrderAndPersist(nextOrder, {
-      activeTabPath: nextActive,
-      activeHeadingIdx: 0,
-    });
-  };
-
-  clearPendingSearchHighlight = (seq?: number): void => {
-    const current = this.getState().pendingSearchHighlight;
-    if (!current) return;
-    if (seq !== undefined && current.seq !== seq) return;
-    this.setState({ pendingSearchHighlight: null });
-  };
-
-  clearMissingLinkTarget = (): void => {
-    if (this.getState().missingLinkTarget) {
-      this.setState({ missingLinkTarget: null });
-    }
-  };
-
-  createMissingLinkedNote = async (): Promise<boolean> => {
-    const target = this.getState().missingLinkTarget;
-    if (!target) return false;
-    this.setState({ missingLinkTarget: null });
-    const slashIdx = target.path.lastIndexOf("/");
-    const parentDir = slashIdx === -1 ? "" : target.path.slice(0, slashIdx);
-    const fileName =
-      slashIdx === -1 ? target.path : target.path.slice(slashIdx + 1);
-    return this.createEntry(parentDir, "file", fileName);
-  };
-
-  openLinkedDocument = async (relPath: string): Promise<string | null> => {
-    const vaultPath = this.getState().vaultInfo?.path;
-    if (!vaultPath) return null;
-
-    if (this.getState().tabs[relPath]) {
-      this.clearMissingLinkTarget();
-      await this.openDocument(relPath);
-      return this.getState().activeTabPath === relPath ? relPath : null;
-    }
-
-    const matchedInTree = findTreeFilePathCaseInsensitive(
-      this.getState().tree,
-      relPath,
-    );
-    if (matchedInTree) {
-      this.clearMissingLinkTarget();
-      await this.openDocument(matchedInTree);
-      return this.getState().activeTabPath === matchedInTree
-        ? matchedInTree
-        : null;
-    }
-
-    // Re-check disk tree once in case an external tool just created the linked file before watcher debounce fired.
-    const refreshedTree = await this.refreshTree(vaultPath);
-    const matchedAfterRefresh = findTreeFilePathCaseInsensitive(
-      refreshedTree,
-      relPath,
-    );
-    if (matchedAfterRefresh) {
-      this.clearMissingLinkTarget();
-      await this.openDocument(matchedAfterRefresh);
-      return this.getState().activeTabPath === matchedAfterRefresh
-        ? matchedAfterRefresh
-        : null;
-    }
-
-    this.setState({
-      missingLinkTarget: { path: relPath },
-      error: null,
-    });
-    return null;
-  };
-
-  openDocument = async (
-    relPath: string,
-    options?: { newTab?: boolean; highlightTerm?: string },
-  ): Promise<void> => {
-    const vaultPath = this.getState().vaultInfo?.path;
-    if (!vaultPath || !isMarkdownPath(relPath)) return;
-
-    const trimmedTerm = options?.highlightTerm?.trim() ?? "";
-    const makeHighlight = (targetPath: string) =>
-      trimmedTerm
-        ? {
-            path: targetPath,
-            term: trimmedTerm,
-            seq: ++this.#searchHighlightSeq,
-          }
-        : null;
-
-    const currentActive = this.getState().activeTabPath;
-    if (
-      this.getState().tabs[relPath] &&
-      this.getState().tabOrder.includes(relPath)
-    ) {
-      const nextHighlight = makeHighlight(relPath);
-      if (currentActive === relPath) {
-        this.setState({
-          pendingOpenPath: null,
-          ...(nextHighlight ? { pendingSearchHighlight: nextHighlight } : {}),
-        });
-        return;
-      }
-      this.setState({ pendingOpenPath: null });
-      if (currentActive && !isDraftTabId(currentActive)) {
-        this.#syncSourceTabBeforeLeaving(currentActive);
-        await this.flushTabSave(currentActive);
-      }
-      const { nextOrder } = resolveTabOrderOnOpen(
-        this.getState().tabOrder,
-        this.getState().activeTabPath,
-        relPath,
-        { newTab: options?.newTab },
-      );
-      this.#setTabOrderAndPersist(nextOrder, {
-        activeTabPath: relPath,
-        activeHeadingIdx: 0,
-        pendingSearchHighlight: nextHighlight,
-      });
-      void this.#vault.setLastDoc(vaultPath, relPath);
-      return;
-    }
-
-    const docGen = ++this.#openDocGen;
-    this.setState({
-      pendingOpenPath: relPath,
-      missingLinkTarget: null,
-      error: null,
-    });
-    const shouldFlushPrevious = Boolean(
-      currentActive &&
-      currentActive !== relPath &&
-      !isDraftTabId(currentActive),
-    );
-    if (shouldFlushPrevious && currentActive) {
-      this.#syncSourceTabBeforeLeaving(currentActive);
-    }
-
-    try {
-      const [, payload] = await Promise.all([
-        shouldFlushPrevious && currentActive
-          ? this.flushTabSave(currentActive)
-          : Promise.resolve(),
-        this.#vault.readDoc(vaultPath, relPath),
-      ]);
-      if (
-        this.#disposed ||
-        this.getState().vaultInfo?.path !== vaultPath ||
-        docGen !== this.#openDocGen
-      ) {
-        return;
-      }
-
-      const tabState = buildTabState(
-        payload.path,
-        payload.content,
-        payload.contentHash,
-      );
-      const latestActive = this.getState().activeTabPath;
-      const activeState =
-        latestActive && !isDraftTabId(latestActive)
-          ? this.getState().tabs[latestActive]
-          : undefined;
-      const preserveActive = Boolean(
-        activeState?.conflict || activeState?.dirty,
-      );
-      const { nextOrder, evictedPath } = resolveTabOrderOnOpen(
-        this.getState().tabOrder,
-        latestActive,
-        payload.path,
-        {
-          newTab: options?.newTab,
-          preserveActive,
-        },
-      );
-
-      const nextTabs = { ...this.getState().tabs, [payload.path]: tabState };
-      if (evictedPath && evictedPath !== payload.path) {
-        this.#saves.cancel(evictedPath);
-        delete nextTabs[evictedPath];
-      }
-
-      this.#setTabOrderAndPersist(nextOrder, {
-        tabs: nextTabs,
-        activeTabPath: payload.path,
-        pendingOpenPath: null,
-        pendingSearchHighlight: makeHighlight(payload.path),
-        activeHeadingIdx: 0,
-      });
-      void this.#vault.setLastDoc(vaultPath, payload.path);
-    } catch (readError) {
-      if (
-        !this.#disposed &&
-        this.getState().vaultInfo?.path === vaultPath &&
-        docGen === this.#openDocGen
-      ) {
-        this.setState({
-          pendingOpenPath: null,
-          error: String(readError),
-        });
-      }
-    }
-  };
-
-  activateTab = async (path: string): Promise<void> => {
-    const vault = this.getState().vaultInfo?.path;
-    const currentActive = this.getState().activeTabPath;
-    this.setState({ pendingOpenPath: null });
-
-    if (isDraftTabId(path)) {
-      if (currentActive === path) return;
-      if (currentActive && !isDraftTabId(currentActive)) {
-        this.#syncSourceTabBeforeLeaving(currentActive);
-        await this.flushTabSave(currentActive);
-      }
-      this.setState({ activeTabPath: path, activeHeadingIdx: 0 });
-      return;
-    }
-
-    if (!this.getState().tabs[path]) {
-      if (vault) {
-        await this.openDocument(path);
-      }
-      return;
-    }
-
-    if (currentActive === path) return;
-    if (currentActive && !isDraftTabId(currentActive)) {
-      this.#syncSourceTabBeforeLeaving(currentActive);
-      await this.flushTabSave(currentActive);
-    }
-    this.setState({ activeTabPath: path, activeHeadingIdx: 0 });
-    if (vault) {
-      void this.#vault.setLastDoc(vault, path);
-    }
-  };
-
-  closeTab = async (
-    path: string,
-    skipConflictPrompt = false,
-  ): Promise<void> => {
-    const closingDraft = isDraftTabId(path);
-    if (!closingDraft) {
-      await this.flushTabSave(path);
-      const tab = this.getState().tabs[path];
-      if (!skipConflictPrompt && (tab?.conflict || tab?.dirty)) {
-        const message = tab.conflict
-          ? i18n.t("app.confirmCloseTabConflict", {
-              name: noteDisplayName(path),
-            })
-          : i18n.t("app.confirmCloseTabSaveFailed", {
-              name: noteDisplayName(path),
-            });
-        const confirmed = await this.#confirm(message);
-        if (!confirmed) {
-          this.setState({ activeTabPath: path });
-          return;
-        }
-        this.#saves.cancel(path);
-      }
-    }
-
-    const order = this.getState().tabOrder;
-    const idx = order.indexOf(path);
-    if (idx === -1) return;
-
-    const nextOrder = order.filter((p) => p !== path);
-    const nextTabs = { ...this.getState().tabs };
-    if (!closingDraft) {
-      delete nextTabs[path];
-    }
-
-    const wasActive = this.getState().activeTabPath === path;
-    if (!wasActive) {
-      this.#setTabOrderAndPersist(nextOrder, { tabs: nextTabs });
-      return;
-    }
-
-    const nextActive = nextOrder[Math.min(idx, nextOrder.length - 1)] ?? null;
-    this.#setTabOrderAndPersist(nextOrder, {
-      tabs: nextTabs,
-      activeTabPath: nextActive,
-      activeHeadingIdx: 0,
-    });
-
-    const vault = this.getState().vaultInfo?.path;
-    if (vault) {
-      if (nextActive && !isDraftTabId(nextActive)) {
-        void this.#vault.setLastDoc(vault, nextActive);
-        if (!this.getState().tabs[nextActive]) {
-          void this.openDocument(nextActive);
-        }
-      } else if (!nextActive) {
-        void this.#vault.setLastDoc(vault, null);
-      }
-    }
-    if (!nextActive || isDraftTabId(nextActive)) {
-      this.#onExitZenMode?.();
-    }
-  };
-
-  reorderTabs = (
-    draggedPath: string,
-    targetPath: string,
-    placement: "before" | "after",
-  ): void => {
-    const currentOrder = this.getState().tabOrder;
-    const nextOrder = reorderTabOrder(
-      currentOrder,
-      draggedPath,
-      targetPath,
-      placement,
-    );
-    if (
-      nextOrder.length === currentOrder.length &&
-      nextOrder.every((id, idx) => id === currentOrder[idx])
-    ) {
-      return;
-    }
-    this.#setTabOrderAndPersist(nextOrder);
-  };
-
-  closeOtherTabs = async (keepPath: string): Promise<void> => {
-    const toClose = collectOtherTabPaths(this.getState().tabOrder, keepPath);
-    if (toClose.length === 0) return;
-    if (this.getState().activeTabPath !== keepPath) {
-      await this.activateTab(keepPath);
-    }
-    for (const path of toClose) {
-      const beforeLen = this.getState().tabOrder.length;
-      await this.closeTab(path);
-      if (this.getState().tabOrder.length === beforeLen) {
-        break;
-      }
-    }
-  };
-
-  closeTabsToRight = async (anchorPath: string): Promise<void> => {
-    const toClose = collectTabsToRightPaths(
-      this.getState().tabOrder,
-      anchorPath,
-    );
-    if (toClose.length === 0) return;
-    const currentActive = this.getState().activeTabPath;
-    if (currentActive && toClose.includes(currentActive)) {
-      await this.activateTab(anchorPath);
-    }
-    for (const path of toClose) {
-      const beforeLen = this.getState().tabOrder.length;
-      await this.closeTab(path);
-      if (this.getState().tabOrder.length === beforeLen) {
-        break;
-      }
-    }
   };
 
   switchViewMode = (nextMode: ViewMode): void => {
@@ -1030,19 +456,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     let nextTabs = this.getState().tabs;
 
     if (current && prevMode === "source" && nextMode !== "source") {
-      const parsed = parseMarkdownDocument(current.rawMarkdown);
       nextTabs = {
         ...nextTabs,
-        [current.path]: {
-          ...current,
-          rawFrontmatter: parsed.rawFrontmatter,
-          frontmatterData: parsed.frontmatterData,
-          frontmatterError: parsed.frontmatterError,
-          lineEnding: parsed.lineEnding,
-          blockMap: parsed.blockMap,
-          doc: parsed.doc,
-          externalRevision: current.externalRevision + 1,
-        },
+        [current.path]: reparseSourceTab(current),
       };
     } else if (current && prevMode !== "source" && nextMode === "source") {
       if (current.dirty) {
@@ -1173,326 +589,16 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     await this.flushTabSave(current.path, true);
   };
 
-  createEntry = async (
-    parentDir: string,
-    kind: "file" | "folder",
-    name: string,
-  ): Promise<boolean> => {
-    const vault = this.getState().vaultInfo?.path;
-    if (!vault) return false;
-    this.setState({ error: null });
-
-    const rel = parentDir ? `${parentDir}/${name}` : name;
-    try {
-      if (kind === "folder") {
-        await this.#vault.createFolder(vault, rel);
-        await this.refreshTree(vault);
-        return false;
-      }
-      const stem = name.replace(/\.(md|markdown)$/i, "");
-      const created = await this.#vault.createDoc(vault, rel, `# ${stem}\n\n`);
-      await this.refreshTree(vault);
-      await this.openDocument(created.path);
-      this.setState({ viewMode: "edit", noteLocked: false });
-      return true;
-    } catch (createError) {
-      this.setState({ error: String(createError) });
-      return false;
-    }
-  };
-
-  renameEntry = async (
-    oldPath: string,
-    newName: string,
-    isFolder: boolean,
-  ): Promise<void> => {
-    const vault = this.getState().vaultInfo?.path;
-    if (!vault) return;
-    this.setState({ error: null });
-
-    const slash = oldPath.lastIndexOf("/");
-    const parent = slash === -1 ? "" : oldPath.slice(0, slash);
-    const finalName = resolveRenamedFileName(oldPath, newName, isFolder);
-    const newPath = parent ? `${parent}/${finalName}` : finalName;
-    if (newPath === oldPath) return;
-
-    await this.flushAllPendingSaves();
-    try {
-      const renamed = await this.#vault.renameEntry(vault, oldPath, newPath);
-      this.#remapOpenTabsPath(oldPath, renamed, isFolder);
-      await this.refreshTree(vault);
-    } catch (renameError) {
-      this.setState({ error: String(renameError) });
-    }
-  };
-
-  moveEntry = async (oldPath: string, targetFolder: string): Promise<void> => {
-    const vault = this.getState().vaultInfo?.path;
-    if (!vault) return;
-    this.setState({ error: null });
-
-    const name = oldPath.split("/").pop() ?? oldPath;
-    const newPath = targetFolder ? `${targetFolder}/${name}` : name;
-    if (newPath === oldPath) return;
-
-    await this.flushAllPendingSaves();
-    try {
-      const moved = await this.#vault.renameEntry(vault, oldPath, newPath);
-      const isFolder = !isMarkdownPath(oldPath) && !isImagePath(oldPath);
-      this.#remapOpenTabsPath(oldPath, moved, isFolder);
-      await this.refreshTree(vault);
-    } catch (moveError) {
-      this.setState({ error: String(moveError) });
-    }
-  };
-
-  requestDeleteEntry = (
-    path: string,
-    displayName: string,
-    isFolder: boolean,
-  ): void => {
-    const { vaultInfo, tree, tabOrder, tabs } = this.getState();
-    if (!vaultInfo) return;
-    const counts = isFolder
-      ? countFolderDescendants(tree, path)
-      : { notes: 0, images: 0, folders: 0 };
-    const hasUnsavedChanges = tabOrder.some(
-      (p) =>
-        (p === path || (isFolder && p.startsWith(`${path}/`))) &&
-        Boolean(tabs[p]?.dirty),
-    );
-    this.setState({
-      pendingDelete: {
-        path,
-        displayName,
-        isFolder,
-        isImage: !isFolder && isImagePath(path),
-        nestedNoteCount: counts.notes,
-        nestedImageCount: counts.images,
-        nestedFolderCount: counts.folders,
-        hasUnsavedChanges,
-      },
-    });
-  };
-
-  cancelDeleteEntry = (): void => {
-    if (!this.getState().deletingEntry) {
-      this.setState({ pendingDelete: null });
-    }
-  };
-
-  confirmDeleteEntry = async (): Promise<void> => {
-    const vault = this.getState().vaultInfo?.path;
-    const target = this.getState().pendingDelete;
-    if (!vault || !target || this.getState().deletingEntry) return;
-
-    const { path, displayName, isFolder } = target;
-    const affected = this.getState().tabOrder.filter(
-      (p) => p === path || (isFolder && p.startsWith(`${path}/`)),
-    );
-    for (const p of affected) {
-      this.#saves.cancel(p);
-    }
-
-    this.setState({ deletingEntry: true, error: null });
-    try {
-      await this.#vault.deleteEntry(vault, path);
-      this.setState({ pendingDelete: null });
-      await this.refreshTree(vault);
-
-      if (affected.length > 0) {
-        const affectedSet = new Set(affected);
-        const remaining = this.getState().tabOrder.filter(
-          (p) => !affectedSet.has(p),
-        );
-        const nextTabs = { ...this.getState().tabs };
-        for (const p of affected) delete nextTabs[p];
-
-        const activeWasAffected = Boolean(
-          this.getState().activeTabPath &&
-          affectedSet.has(this.getState().activeTabPath!),
-        );
-        if (activeWasAffected) {
-          const nextActive = remaining[0] ?? null;
-          this.#setTabOrderAndPersist(remaining, {
-            tabs: nextTabs,
-            activeTabPath: nextActive,
-          });
-          if (nextActive && !isDraftTabId(nextActive)) {
-            void this.#vault.setLastDoc(vault, nextActive);
-            if (!this.getState().tabs[nextActive]) {
-              void this.openDocument(nextActive);
-            }
-          } else if (!nextActive) {
-            void this.#vault.setLastDoc(vault, null);
-          }
-        } else {
-          this.#setTabOrderAndPersist(remaining, { tabs: nextTabs });
-        }
-      }
-
-      this.#onToast?.(i18n.t("app.movedToTrashToast", { name: displayName }));
-    } catch (deleteError) {
-      this.setState({
-        pendingDelete: null,
-        error: String(deleteError),
-      });
-    } finally {
-      this.setState({ deletingEntry: false });
-    }
-  };
-
-  revealEntry = (path?: string): void => {
-    const vault = this.getState().vaultInfo?.path;
-    if (!vault) return;
-    void this.#vault
-      .revealEntry(vault, path)
-      .catch((err) => this.setState({ error: String(err) }));
-  };
-
-  saveImageAsset = async (base64Data: string, ext: string): Promise<string> => {
-    const vault = this.getState().vaultInfo?.path;
-    const docPath = this.getState().activeTabPath;
-    if (!vault || !docPath || isDraftTabId(docPath)) {
-      const msg = i18n.t("app.noActiveDocument");
-      this.setState({ error: msg });
-      throw new Error(msg);
-    }
-    try {
-      const markdownRel = await this.#vault.saveAsset(
-        vault,
-        docPath,
-        base64Data,
-        ext,
-      );
-      void this.refreshTree(vault);
-      return markdownRel;
-    } catch (err) {
-      this.setState({ error: String(err) });
-      throw err;
-    }
-  };
-
-  pasteNativeClipboardImages = async (): Promise<string[]> => {
-    if (!this.#vault.pasteClipboardAssets) return [];
-    const vault = this.getState().vaultInfo?.path;
-    const docPath = this.getState().activeTabPath;
-    if (!vault || !docPath || isDraftTabId(docPath)) {
-      return [];
-    }
-    try {
-      const saved = await this.#vault.pasteClipboardAssets(vault, docPath);
-      if (saved.length > 0) {
-        void this.refreshTree(vault);
-      }
-      return saved;
-    } catch (err) {
-      this.setState({ error: String(err) });
-      throw err;
-    }
-  };
-
-  importImageAssets = async (
-    filePaths: string[],
-    expectedDocPath?: string,
-  ): Promise<string[]> => {
-    if (!this.#vault.importAssetFiles || filePaths.length === 0) return [];
-    const vault = this.getState().vaultInfo?.path;
-    const docPath = expectedDocPath ?? this.getState().activeTabPath;
-    if (
-      !vault ||
-      !docPath ||
-      isDraftTabId(docPath) ||
-      (expectedDocPath && this.getState().activeTabPath !== expectedDocPath)
-    ) {
-      return [];
-    }
-    try {
-      const saved = await this.#vault.importAssetFiles(
-        vault,
-        docPath,
-        filePaths,
-      );
-      if (saved.length > 0) {
-        void this.refreshTree(vault);
-      }
-      return saved;
-    } catch (err) {
-      this.setState({ error: String(err) });
-      throw err;
-    }
-  };
-
   handleFsChanged = (event: FsChangedEvent): void => {
-    const vaultPath = this.getState().vaultInfo?.path;
-    if (!vaultPath) return;
-
-    if (event.structural) {
-      void this.refreshTree(vaultPath);
-    }
-
-    const openMap = this.getState().tabs;
-    for (const changedPath of event.changedPaths) {
-      const tab = openMap[changedPath];
-      if (!tab) continue;
-
-      void this.#vault
-        .readDoc(vaultPath, changedPath)
-        .then((diskDoc) => {
-          if (this.#disposed || this.getState().vaultInfo?.path !== vaultPath) {
-            return;
-          }
-          const latestTab = this.getState().tabs[changedPath];
-          if (!latestTab || diskDoc.contentHash === latestTab.contentHash) {
-            return;
-          }
-
-          if (!latestTab.dirty) {
-            const reloaded = buildTabState(
-              diskDoc.path,
-              diskDoc.content,
-              diskDoc.contentHash,
-              latestTab.externalRevision + 1,
-            );
-            this.setState({
-              tabs: {
-                ...this.getState().tabs,
-                [diskDoc.path]: reloaded,
-              },
-            });
-          } else {
-            this.setState({
-              tabs: {
-                ...this.getState().tabs,
-                [diskDoc.path]: {
-                  ...latestTab,
-                  conflict: true,
-                },
-              },
-            });
-          }
-        })
-        .catch(() => {
-          if (this.#disposed || this.getState().vaultInfo?.path !== vaultPath) {
-            return;
-          }
-          const latestTab = this.getState().tabs[changedPath];
-          if (!latestTab) return;
-          if (!latestTab.dirty) {
-            void this.closeTab(changedPath, true);
-          } else {
-            this.setState({
-              tabs: {
-                ...this.getState().tabs,
-                [changedPath]: {
-                  ...latestTab,
-                  conflict: true,
-                },
-              },
-            });
-          }
-        });
-    }
+    reconcileExternalFsChange(event, {
+      vault: this.#vault,
+      isDisposed: () => this.#disposed,
+      getState: () => this.getState(),
+      setState: (patch) => this.setState(patch),
+      refreshTree: (vaultPath) => this.refreshTree(vaultPath),
+      closeTab: (path, skipConflictPrompt) =>
+        this.closeTab(path, skipConflictPrompt),
+    });
   };
 
   async #subscribeFsChanges(sessionGen: number): Promise<void> {
@@ -1516,20 +622,10 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     if (!path || this.getState().viewMode !== "source") return;
     const current = this.getState().tabs[path];
     if (!current) return;
-    const parsed = parseMarkdownDocument(current.rawMarkdown);
     this.setState({
       tabs: {
         ...this.getState().tabs,
-        [path]: {
-          ...current,
-          rawFrontmatter: parsed.rawFrontmatter,
-          frontmatterData: parsed.frontmatterData,
-          frontmatterError: parsed.frontmatterError,
-          lineEnding: parsed.lineEnding,
-          blockMap: parsed.blockMap,
-          doc: parsed.doc,
-          externalRevision: current.externalRevision + 1,
-        },
+        [path]: reparseSourceTab(current),
       },
     });
   }
@@ -1540,37 +636,21 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     isFolder: boolean,
   ): void {
     const vault = this.getState().vaultInfo?.path;
-    const matches = (p: string) =>
-      p === oldPath || (isFolder && p.startsWith(`${oldPath}/`));
-    const rewrite = (p: string) =>
-      p === oldPath ? newPath : `${newPath}${p.slice(oldPath.length)}`;
-
-    this.#saves.remapPath(matches, rewrite);
-
-    const nextTabs: Record<string, OpenTabState> = {};
-    for (const [key, tab] of Object.entries(this.getState().tabs)) {
-      if (matches(key)) {
-        const updated = rewrite(key);
-        nextTabs[updated] = { ...tab, path: updated };
-      } else {
-        nextTabs[key] = tab;
-      }
-    }
-    const nextOrder = this.getState().tabOrder.map((p) =>
-      matches(p) ? rewrite(p) : p,
+    const remapped = buildRemappedTabState(
+      this.getState(),
+      oldPath,
+      newPath,
+      isFolder,
     );
-    const currentActive = this.getState().activeTabPath;
-    const nextActive =
-      currentActive && matches(currentActive)
-        ? rewrite(currentActive)
-        : currentActive;
 
-    this.#setTabOrderAndPersist(nextOrder, {
-      tabs: nextTabs,
-      activeTabPath: nextActive,
+    this.#saves.remapPath(remapped.matches, remapped.rewrite);
+
+    this.#setTabOrderAndPersist(remapped.nextOrder, {
+      tabs: remapped.nextTabs,
+      activeTabPath: remapped.nextActive,
     });
-    if (vault && currentActive && matches(currentActive)) {
-      void this.#vault.setLastDoc(vault, nextActive);
+    if (vault && remapped.activeWasRemapped) {
+      void this.#vault.setLastDoc(vault, remapped.nextActive);
     }
   }
 
