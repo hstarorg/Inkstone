@@ -74,6 +74,14 @@ export function buildFocusDecorations(state: EditorState): DecorationSet {
   return DecorationSet.create(state.doc, decorations);
 }
 
+function getMountedEditorDom(editor: {
+  isDestroyed?: boolean;
+  editorView?: { dom?: HTMLElement } | null;
+}): HTMLElement | null {
+  if (editor.isDestroyed) return null;
+  return editor.editorView?.dom ?? null;
+}
+
 export const FocusMode = Extension.create<
   Record<string, never>,
   { enabled: boolean }
@@ -93,7 +101,12 @@ export const FocusMode = Extension.create<
         ({ tr, editor, dispatch }) => {
           this.storage.enabled = enabled;
           if (dispatch) {
-            const dom = !editor.isDestroyed ? editor.view.dom : null;
+            const dom = getMountedEditorDom(
+              editor as unknown as {
+                isDestroyed?: boolean;
+                editorView?: { dom?: HTMLElement } | null;
+              },
+            );
             const hasDomFocus = Boolean(
               dom &&
               (editor.isFocused ||
@@ -117,10 +130,12 @@ export const FocusMode = Extension.create<
         state: {
           init: (_, state) => {
             const enabled = this.storage.enabled;
-            const view = !this.editor.isDestroyed
-              ? (this.editor as { view?: { dom?: HTMLElement } }).view
-              : undefined;
-            const dom = view?.dom ?? null;
+            const dom = getMountedEditorDom(
+              this.editor as unknown as {
+                isDestroyed?: boolean;
+                editorView?: { dom?: HTMLElement } | null;
+              },
+            );
             const focused = Boolean(
               dom &&
               (this.editor.isFocused ||

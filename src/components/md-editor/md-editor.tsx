@@ -193,17 +193,20 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             anchor &&
             (!editableRef.current || event.metaKey || event.ctrlKey)
           ) {
-            const href = anchor.getAttribute("href");
-            if (href && /^(https?:|mailto:)/i.test(href)) {
-              event.preventDefault();
+            event.preventDefault();
+            const href = anchor.getAttribute("href")?.trim() ?? "";
+            if (!href) {
+              return true;
+            }
+            if (/^(https?:|mailto:)/i.test(href)) {
               void openUrl(href);
               return true;
             }
-            if (href && onOpenLinkRef.current) {
-              event.preventDefault();
+            if (onOpenLinkRef.current) {
               onOpenLinkRef.current(href);
               return true;
             }
+            return true;
           }
 
           if (!editableRef.current && target.tagName === "IMG") {
@@ -263,12 +266,14 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     useLayoutEffect(() => {
       if (!editor || editor.isDestroyed) return;
       editor.commands.setAssetSrcResolver(resolveAssetSrc);
+      editor.commands.setImageDropPasteDocKey(docKey);
       editor.commands.setImageUploadHandler(uploadImage);
       editor.commands.setNativeClipboardPasteHandler(
         pasteNativeClipboardImages,
       );
       editor.commands.setImagePickerHandler(pickImages);
     }, [
+      docKey,
       editor,
       pasteNativeClipboardImages,
       pickImages,
@@ -286,6 +291,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       externalValue,
       editable,
       focusMode,
+      searchOpen,
       sessionCacheRef,
       scrollContainer,
       scrollContainerRef,
@@ -306,6 +312,9 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     // Synchronize edit vs reading mode in place without remounting or marking dirty.
     useEffect(() => {
       if (!editor || editor.isDestroyed) return;
+      if (!editable) {
+        editor.commands.dismissSlashMenu();
+      }
       editor.setEditable(editable, false);
     }, [editor, editable]);
 
@@ -410,10 +419,12 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     }, [onActiveHeadingChange, editor, docKey]);
 
     // Highlight links with pointer cursor & tooltip hint when holding Cmd/Ctrl in Edit mode.
+    // Never mutate `<a>` attributes inside ProseMirror's DOM (`DOMObserver` parses `<a title>` into `link.attrs.title`).
     useEffect(() => {
       const rootEl = rootWrapperRef.current;
       if (!rootEl || !editable) {
         rootEl?.classList.remove("inkstone-mod-pressed");
+        rootEl?.removeAttribute("title");
         return;
       }
 
@@ -433,25 +444,34 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         syncModifierState(event.metaKey || event.ctrlKey);
         const target = event.target as HTMLElement | null;
         const anchor = target?.closest("a[href]") as HTMLAnchorElement | null;
-        if (!anchor) return;
+        if (!anchor || anchor.getAttribute("title")) {
+          rootEl.removeAttribute("title");
+          return;
+        }
         const hint = i18n.t("editor.followLinkHint", {
           shortcut: formatModShortcut("Click"),
         });
-        if (anchor.getAttribute("title") !== hint) {
-          anchor.setAttribute("title", hint);
+        if (rootEl.getAttribute("title") !== hint) {
+          rootEl.setAttribute("title", hint);
         }
+      };
+      const onPointerLeave = () => {
+        rootEl.removeAttribute("title");
       };
 
       window.addEventListener("keydown", onKeyDown);
       window.addEventListener("keyup", onKeyUp);
       window.addEventListener("blur", onBlur);
       rootEl.addEventListener("pointerover", onPointerOver);
+      rootEl.addEventListener("pointerleave", onPointerLeave);
       return () => {
         syncModifierState(false);
+        rootEl.removeAttribute("title");
         window.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("keyup", onKeyUp);
         window.removeEventListener("blur", onBlur);
         rootEl.removeEventListener("pointerover", onPointerOver);
+        rootEl.removeEventListener("pointerleave", onPointerLeave);
       };
     }, [activeI18n.language, editable]);
 

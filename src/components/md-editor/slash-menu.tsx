@@ -1,6 +1,8 @@
 import { Extension } from "@tiptap/core";
+import type { EditorView } from "@tiptap/pm/view";
 import { ReactRenderer } from "@tiptap/react";
 import Suggestion, {
+  exitSuggestion,
   type SuggestionKeyDownProps,
   type SuggestionProps,
 } from "@tiptap/suggestion";
@@ -182,29 +184,19 @@ export function filterSlashCommands(query: string): SlashCommandItem[] {
   });
 }
 
-function positionElement(
-  element: HTMLElement,
-  clientRect: (() => DOMRect | null) | null | undefined,
-) {
-  const rect = clientRect?.();
-  if (!rect) return;
-  element.style.position = "fixed";
-  element.style.zIndex = "50";
-  element.style.left = `${rect.left}px`;
-  const spaceBelow = window.innerHeight - rect.bottom;
-  if (spaceBelow < 320) {
-    element.style.top = "auto";
-    element.style.bottom = `${window.innerHeight - rect.top + 4}px`;
-  } else {
-    element.style.bottom = "auto";
-    element.style.top = `${rect.bottom + 4}px`;
-  }
+function getMountedView(editor: {
+  isDestroyed?: boolean;
+  editorView?: EditorView | null;
+}): EditorView | null {
+  if (editor.isDestroyed) return null;
+  return editor.editorView ?? null;
 }
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
     slashCommand: {
       setSlashCommandEnabled: (enabled: boolean) => ReturnType;
+      dismissSlashMenu: () => ReturnType;
     };
   }
 }
@@ -227,6 +219,25 @@ export const SlashCommand = Extension.create<
     return {
       setSlashCommandEnabled: (enabled: boolean) => () => {
         this.storage.enabled = enabled;
+        if (!enabled) {
+          const view = getMountedView(
+            this.editor as unknown as {
+              isDestroyed?: boolean;
+              editorView?: EditorView | null;
+            },
+          );
+          if (view) exitSuggestion(view);
+        }
+        return true;
+      },
+      dismissSlashMenu: () => () => {
+        const view = getMountedView(
+          this.editor as unknown as {
+            isDestroyed?: boolean;
+            editorView?: EditorView | null;
+          },
+        );
+        if (view) exitSuggestion(view);
         return true;
       },
     };
@@ -237,6 +248,7 @@ export const SlashCommand = Extension.create<
       Suggestion<SlashCommandItem>({
         editor: this.editor,
         char: "/",
+        floatingUi: { strategy: "fixed" },
         allow: ({ editor }) =>
           editor.isEditable &&
           this.storage.enabled &&
@@ -248,8 +260,11 @@ export const SlashCommand = Extension.create<
         render: () => {
           let component: ReactRenderer<SlashListRef, SlashListProps> | null =
             null;
+          let unmount: (() => void) | null = null;
 
           const destroy = () => {
+            unmount?.();
+            unmount = null;
             component?.element.remove();
             component?.destroy();
             component = null;
@@ -257,6 +272,7 @@ export const SlashCommand = Extension.create<
 
           return {
             onStart: (props: SuggestionProps<SlashCommandItem>) => {
+              destroy();
               component = new ReactRenderer(SlashList, {
                 props: {
                   items: props.items,
@@ -264,30 +280,22 @@ export const SlashCommand = Extension.create<
                 },
                 editor: props.editor,
               });
-              document.body.appendChild(component.element);
-              positionElement(
-                component.element as HTMLElement,
-                props.clientRect,
-              );
+              const el = component.element as HTMLElement;
+              el.style.zIndex = "50";
+              unmount = props.mount(el);
             },
             onUpdate: (props: SuggestionProps<SlashCommandItem>) => {
               component?.updateProps({
                 items: props.items,
                 command: (item: SlashCommandItem) => props.command(item),
               });
-              if (component) {
-                positionElement(
-                  component.element as HTMLElement,
-                  props.clientRect,
-                );
-              }
             },
             onKeyDown: (props: SuggestionKeyDownProps) => {
               if (props.event.isComposing || props.event.keyCode === 229) {
                 return false;
               }
               if (props.event.key === "Escape") {
-                destroy();
+                exitSuggestion(props.view);
                 return true;
               }
               return component?.ref?.onKeyDown(props.event) ?? false;

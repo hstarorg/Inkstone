@@ -21,6 +21,18 @@ export function MathBlockView({
   const trimmed = latex.trim();
   const [editing, setEditing] = useState(() => trimmed.length === 0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const shouldAutoFocusRef = useRef(
+    trimmed.length === 0 &&
+      !editor.isDestroyed &&
+      Boolean(
+        editor.isFocused ||
+        (
+          editor as unknown as {
+            editorView?: { dom?: HTMLElement } | null;
+          }
+        ).editorView?.dom?.contains(document.activeElement),
+      ),
+  );
 
   const editable = useEditorState({
     editor,
@@ -70,7 +82,8 @@ export function MathBlockView({
   const showSourceEditor = editable && (editing || trimmed.length === 0);
 
   useEffect(() => {
-    if (!showSourceEditor) return;
+    if (!showSourceEditor || !shouldAutoFocusRef.current) return;
+    shouldAutoFocusRef.current = false;
     const el = textareaRef.current;
     if (el && document.activeElement !== el) {
       el.focus();
@@ -168,6 +181,7 @@ export function MathBlockView({
         }
         onClick={() => {
           if (editable && !showSourceEditor) {
+            shouldAutoFocusRef.current = true;
             setEditing(true);
           }
         }}

@@ -951,4 +951,58 @@ describe("Markdown converter & frontmatter edge-case workflows", () => {
       extractOutline(parseMarkdownDocument(sampleOutlineMd).doc),
     );
   });
+
+  it("preserves block-first non-task list items, marks spanning boundary hardBreaks, strict Callout headers, and $$a\\$$ math idempotently", () => {
+    const blockFirstList = [
+      "- > Quote inside list",
+      "",
+      "  Follow-up paragraph.",
+      "",
+      "- # Heading inside list",
+      "",
+    ].join("\n");
+    const listMd1 = roundTrip(blockFirstList);
+    const listMd2 = roundTrip(listMd1);
+    expect(listMd2).toBe(listMd1);
+    expect(parseMarkdownDocument(listMd1).doc.content?.[0]?.type).toBe(
+      "bulletList",
+    );
+
+    const markAcrossBreakDoc = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Hello", marks: [{ type: "bold" }] },
+            { type: "hardBreak", marks: [{ type: "bold" }] },
+            { type: "text", text: "World" },
+          ],
+        },
+      ],
+    };
+    const breakMd1 = serializeMarkdownDocument({
+      doc: markAcrossBreakDoc,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    const breakMd2 = roundTrip(breakMd1);
+    expect(breakMd2).toBe(breakMd1);
+    expect(breakMd1).not.toContain("\\*\\*");
+
+    const sameLineQuote = parseMarkdownDocument("> [!NOTE]**not an alert**\n");
+    expect(sameLineQuote.doc.content?.[0]?.type).toBe("blockquote");
+
+    const trailingSpacesAlert = roundTrip("> [!NOTE]  \n> Body\n");
+    expect(trailingSpacesAlert).not.toContain("> \\");
+    expect(roundTrip(trailingSpacesAlert)).toBe(trailingSpacesAlert);
+
+    const doubleDollarBackslash = parseMarkdownDocument("Value $$a\\$$ end.\n");
+    const inlineNodes = doubleDollarBackslash.doc.content?.[0]?.content ?? [];
+    expect(
+      inlineNodes.some(
+        (n) => n.type === "mathInline" && n.attrs?.latex === "a\\",
+      ),
+    ).toBe(true);
+  });
 });

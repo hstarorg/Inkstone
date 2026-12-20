@@ -61,35 +61,59 @@ function wrapWithBoundarySpaces(
 ): PhrasingContent[] {
   if (children.length === 0) return [];
   const cloned = children.map((c) => ({ ...c }));
-  let leading = "";
-  let trailing = "";
+  const leadingNodes: PhrasingContent[] = [];
+  const trailingNodes: PhrasingContent[] = [];
 
-  const first = cloned[0];
-  if (first && first.type === "text") {
-    const m = /^(\s+)/.exec(first.value);
-    if (m) {
-      leading = m[1];
-      first.value = first.value.slice(leading.length);
+  while (cloned.length > 0) {
+    const first = cloned[0];
+    if (first.type === "break") {
+      leadingNodes.push(cloned.shift()!);
+      continue;
     }
+    if (first.type === "text") {
+      const m = /^(\s+)/.exec(first.value);
+      if (m) {
+        leadingNodes.push({ type: "text", value: m[1] });
+        first.value = first.value.slice(m[1].length);
+        if (!first.value) {
+          cloned.shift();
+          continue;
+        }
+      }
+    }
+    break;
   }
 
-  const last = cloned[cloned.length - 1];
-  if (last && last.type === "text") {
-    const trimmed = last.value.trimEnd();
-    if (trimmed.length < last.value.length) {
-      trailing = last.value.slice(trimmed.length);
-      last.value = trimmed;
+  while (cloned.length > 0) {
+    const last = cloned[cloned.length - 1];
+    if (last.type === "break") {
+      trailingNodes.unshift(cloned.pop()!);
+      continue;
     }
+    if (last.type === "text") {
+      const trimmed = last.value.trimEnd();
+      if (trimmed.length < last.value.length) {
+        trailingNodes.unshift({
+          type: "text",
+          value: last.value.slice(trimmed.length),
+        });
+        last.value = trimmed;
+        if (!last.value) {
+          cloned.pop();
+          continue;
+        }
+      }
+    }
+    break;
   }
 
   const filtered = cloned.filter(
     (item) => !(item.type === "text" && item.value === ""),
   );
 
-  const result: PhrasingContent[] = [];
-  if (leading) result.push({ type: "text", value: leading });
+  const result: PhrasingContent[] = [...leadingNodes];
   if (filtered.length > 0) result.push(wrap(filtered));
-  if (trailing) result.push({ type: "text", value: trailing });
+  result.push(...trailingNodes);
   return result;
 }
 
@@ -272,6 +296,15 @@ function serializeListItem(node: JSONContent, checked?: boolean): ListItem {
   for (const child of node.content ?? []) {
     const converted = serializeBlockNode(child);
     if (converted) children.push(converted as BlockContent);
+  }
+  if (typeof checked !== "boolean") {
+    while (
+      children.length > 1 &&
+      children[0].type === "paragraph" &&
+      children[0].children.length === 0
+    ) {
+      children.shift();
+    }
   }
   const hasMultipleParagraphs =
     children.filter((c) => c.type === "paragraph").length > 1;

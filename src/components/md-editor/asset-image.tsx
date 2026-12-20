@@ -28,6 +28,7 @@ declare module "@tiptap/core" {
       setAssetSrcResolver: (resolveSrc: ResolveAssetSrc) => ReturnType;
     };
     imageDropPaste: {
+      setImageDropPasteDocKey: (docKey: string) => ReturnType;
       setImageUploadHandler: (upload: UploadImage | undefined) => ReturnType;
       setNativeClipboardPasteHandler: (
         handler: PasteNativeClipboardImages | undefined,
@@ -44,6 +45,7 @@ export interface AssetImageStorage {
 }
 
 export interface ImageDropPasteStorage {
+  docKey: string;
   upload: UploadImage | undefined;
   pasteNativeClipboard: PasteNativeClipboardImages | undefined;
   pickImages: PickImages | undefined;
@@ -356,17 +358,24 @@ export function createAssetImage(resolveSrc: ResolveAssetSrc) {
   });
 }
 
+function isPosInsideCodeBlock(doc: ProseMirrorNode, pos: number): boolean {
+  const clamped = Math.min(Math.max(0, pos), doc.content.size);
+  return doc.resolve(clamped).parent.type.name === "codeBlock";
+}
+
 function insertUploadedImageSources(
   editor: Editor,
   sources: string[],
   dropPos?: number,
 ): void {
   const validSources = sources.filter(Boolean);
+  if (editor.isDestroyed || !editor.isEditable || validSources.length === 0) {
+    return;
+  }
   if (
-    editor.isDestroyed ||
-    !editor.isEditable ||
-    validSources.length === 0 ||
-    editor.isActive("codeBlock")
+    typeof dropPos === "number"
+      ? isPosInsideCodeBlock(editor.state.doc, dropPos)
+      : editor.isActive("codeBlock")
   ) {
     return;
   }
@@ -379,7 +388,10 @@ function insertUploadedImageSources(
         ],
   );
   if (typeof dropPos === "number") {
-    const clampedPos = Math.min(dropPos, editor.state.doc.content.size);
+    const clampedPos = Math.min(
+      Math.max(0, dropPos),
+      editor.state.doc.content.size,
+    );
     editor.chain().focus().insertContentAt(clampedPos, nodes).run();
   } else {
     editor.chain().focus().insertContent(nodes).run();
@@ -395,11 +407,20 @@ export function createImageDropPaste(
     name: "imageDropPaste",
 
     addStorage() {
-      return { upload, pasteNativeClipboard, pickImages };
+      return {
+        docKey: "__default__",
+        upload,
+        pasteNativeClipboard,
+        pickImages,
+      };
     },
 
     addCommands() {
       return {
+        setImageDropPasteDocKey: (docKey: string) => () => {
+          this.storage.docKey = docKey;
+          return true;
+        },
         setImageUploadHandler: (nextUpload: UploadImage | undefined) => () => {
           this.storage.upload = nextUpload;
           return true;
@@ -421,8 +442,10 @@ export function createImageDropPaste(
             }
             const activePicker = this.storage.pickImages;
             if (!activePicker) return false;
+            const targetDocKey = this.storage.docKey;
             void activePicker()
               .then((sources) => {
+                if (this.storage.docKey !== targetDocKey) return;
                 if (sources.length > 0) {
                   insertUploadedImageSources(editor, sources);
                 } else if (!editor.isDestroyed && editor.isEditable) {
@@ -442,11 +465,20 @@ export function createImageDropPaste(
       const storage = this.storage;
 
       const insertImages = (images: File[], dropPos?: number): boolean => {
-        if (!editor.isEditable || editor.isActive("codeBlock")) return false;
+        if (!editor.isEditable) return false;
+        if (
+          typeof dropPos === "number"
+            ? isPosInsideCodeBlock(editor.state.doc, dropPos)
+            : editor.isActive("codeBlock")
+        ) {
+          return false;
+        }
         const activeUpload = storage.upload;
         if (!activeUpload || images.length === 0) return false;
+        const targetDocKey = storage.docKey;
         void Promise.all(images.map((file) => activeUpload(file)))
           .then((sources) => {
+            if (storage.docKey !== targetDocKey) return;
             insertUploadedImageSources(editor, sources, dropPos);
           })
           .catch((err) => {
@@ -478,8 +510,10 @@ export function createImageDropPaste(
                 shouldAttemptNativeClipboardImagePaste(event.clipboardData)
               ) {
                 event.preventDefault();
+                const targetDocKey = storage.docKey;
                 void nativePaste()
                   .then((sources) => {
+                    if (storage.docKey !== targetDocKey) return;
                     insertUploadedImageSources(editor, sources);
                   })
                   .catch((err) => {
@@ -494,13 +528,20 @@ export function createImageDropPaste(
               return false;
             },
             handleDrop: (view, event) => {
-              if (!editor.isEditable || editor.isActive("codeBlock")) {
+              if (!editor.isEditable) {
                 return false;
               }
               const coords = view.posAtCoords({
                 left: event.clientX,
                 top: event.clientY,
               });
+              if (
+                coords
+                  ? isPosInsideCodeBlock(view.state.doc, coords.pos)
+                  : editor.isActive("codeBlock")
+              ) {
+                return false;
+              }
               const droppedImages = extractImageFilesFromDataTransfer(
                 event.dataTransfer,
               );

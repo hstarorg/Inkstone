@@ -785,16 +785,19 @@ function parseTsvCellInline(
     .trim();
   if (!singleLine) return [];
 
-  // Prevent leading list/heading/blockquote/hr prefixes inside a spreadsheet cell from parsing as block syntax.
+  // Prevent leading list/heading/blockquote/hr/fence/math prefixes inside a spreadsheet cell from parsing as block syntax.
   const escapedBlockTrigger = singleLine
-    .replace(/^([#>]|[-*+](?=\s))/, "\\$1")
+    .replace(/^([#>]|[-*+](?=\s)|[`~]{3,}|\$\$)/, "\\$1")
     .replace(/^([-*_])(?:\s*\1){2,}$/, "\\$&")
     .replace(/^(\d+)([.)])(?=\s)/, "$1\\$2");
 
   try {
     const doc = parseMarkdownBody(escapedBlockTrigger);
     if (doc.content && doc.content.length > 0) {
-      return normalizeInlineNodes(flattenBlocks(doc.content));
+      const inline = normalizeInlineNodes(flattenBlocks(doc.content));
+      if (inline.length > 0) {
+        return inline;
+      }
     }
   } catch {
     // Fall back to plain text if Markdown parsing fails.

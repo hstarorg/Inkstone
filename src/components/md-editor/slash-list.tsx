@@ -1,4 +1,10 @@
-import { forwardRef, useEffect, useImperativeHandle, useState } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { Editor, Range } from "@tiptap/core";
 import type { LucideIcon } from "lucide-react";
@@ -41,10 +47,17 @@ export const SlashList = forwardRef<SlashListRef, SlashListProps>(
   function SlashList({ items, command }, ref) {
     const { t } = useTranslation();
     const [selected, setSelected] = useState(0);
+    const listRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
       setSelected(0);
     }, [items]);
+
+    useEffect(() => {
+      listRef.current
+        ?.querySelector<HTMLElement>(`[data-slash-index="${selected}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+    }, [selected]);
 
     useImperativeHandle(ref, () => ({
       onKeyDown: (event) => {
@@ -76,11 +89,15 @@ export const SlashList = forwardRef<SlashListRef, SlashListProps>(
     }
 
     return (
-      <div className="max-h-72 w-48 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md select-none">
+      <div
+        ref={listRef}
+        className="max-h-72 w-48 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md select-none"
+      >
         {items.map((item, index) => (
           <button
             key={item.key}
             type="button"
+            data-slash-index={index}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => command(item)}
             onMouseEnter={() => setSelected(index)}

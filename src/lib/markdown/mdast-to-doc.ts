@@ -61,7 +61,15 @@ function parseAlertFromBlockquote(
     : "note";
 
   const remainingText = firstInline.value.slice(match[0].length);
-  const restInlines = first.children.slice(1);
+  let restInlines = first.children.slice(1);
+  if (!match[0].endsWith("\n")) {
+    if (restInlines.length > 0 && restInlines[0].type !== "break") {
+      return null;
+    }
+    if (restInlines[0]?.type === "break") {
+      restInlines = restInlines.slice(1);
+    }
+  }
   const nextFirstInlines: PhrasingContent[] = [];
   if (remainingText.length > 0) {
     nextFirstInlines.push({ type: "text", value: remainingText });

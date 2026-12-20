@@ -249,7 +249,7 @@ export const MarkdownClipboard = Extension.create({
             cut: (view, event) =>
               handleCodeBlockCopyOrCut(view, event as ClipboardEvent),
           },
-          handlePaste: (_view, event) => {
+          handlePaste: (_view, event, slice) => {
             if (!editor.isEditable) return false;
             const clipboard = event.clipboardData;
             if (!clipboard) return false;
@@ -291,6 +291,25 @@ export const MarkdownClipboard = Extension.create({
               if (pastedTable) {
                 event.preventDefault();
                 editor.commands.insertContent(pastedTable);
+                return true;
+              }
+            } else if (html && !("$anchorCell" in editor.state.selection)) {
+              const sliceJson =
+                (slice.content.toJSON() as JSONContent[] | null) ?? [];
+              const hasTableGridNode = sliceJson.some((n) =>
+                ["table", "tableRow", "tableCell", "tableHeader"].includes(
+                  n.type ?? "",
+                ),
+              );
+              const hasNonInlineBlocks =
+                sliceJson.length > 1 ||
+                sliceJson.some((n) => !INLINE_TYPES.has(n.type ?? ""));
+              if (!hasTableGridNode && hasNonInlineBlocks) {
+                const inline = flattenBlocksToInline(sliceJson);
+                event.preventDefault();
+                if (inline.length > 0) {
+                  editor.commands.insertContent(inline);
+                }
                 return true;
               }
             }

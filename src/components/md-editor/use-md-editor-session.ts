@@ -42,6 +42,7 @@ export function useMdEditorSession({
   externalValue,
   editable,
   focusMode,
+  searchOpen,
   sessionCacheRef,
   scrollContainer,
   scrollContainerRef,
@@ -56,6 +57,7 @@ export function useMdEditorSession({
   externalValue?: JSONContent;
   editable: boolean;
   focusMode: boolean;
+  searchOpen: boolean;
   sessionCacheRef: RefObject<
     EditorSessionCache<EditorState, unknown> | undefined
   >;
@@ -83,10 +85,9 @@ export function useMdEditorSession({
 
     // Rebuild a fresh EditorState when MdEditor remounted or when an external reload /
     // snapshot restore incremented `externalRevision`, clearing stale pre-reload undo steps.
+    const latestValue = externalValue ?? defaultValue;
     const rawDocJson =
-      revisionChanged && defaultValue
-        ? defaultValue
-        : cached.state.doc.toJSON();
+      revisionChanged && latestValue ? latestValue : cached.state.doc.toJSON();
     const doc = editor!.schema.nodeFromJSON(rawDocJson);
     const selection = buildClampedSelection(
       doc,
@@ -153,6 +154,9 @@ export function useMdEditorSession({
           });
           editor.view.updateState(freshState);
         }
+        if (!searchOpen && searchPluginKey.getState(editor.state)?.term) {
+          editor.commands.clearSearch();
+        }
         editor.view.dispatch(
           editor.state.tr
             .setMeta("externalReload", true)
@@ -202,6 +206,9 @@ export function useMdEditorSession({
         suppressingUpdateRef.current = true;
         try {
           restoreCachedEditState(cached, lastExternalRevisionRef.current);
+          if (!searchOpen && searchPluginKey.getState(editor.state)?.term) {
+            editor.commands.clearSearch();
+          }
           editor.view.dispatch(
             editor.state.tr
               .setMeta("externalReload", true)

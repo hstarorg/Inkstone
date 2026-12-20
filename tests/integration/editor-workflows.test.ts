@@ -1595,7 +1595,7 @@ describe("GFM table column alignment command & Source mode image Markdown insert
 
     // TSV cells starting with `1. `, `1) `, or `---` preserve literal text without `\1.` artifacts or empty hr drops.
     const blockTriggerTsv = parseTsvToInlineTable(
-      "Step\tDetail\n1. Build\t1) Test\nFallback\t---\n",
+      "Step\tDetail\n1. Build\t1) Test\nFallback\t---\nFence\t```ts\nMath\t$$\n",
       flattenBlocksToInline,
     );
     expect(blockTriggerTsv).not.toBeNull();
@@ -1609,6 +1609,11 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     expect(blockTriggerMd).not.toContain("\\1.");
     expect(blockTriggerMd).toContain("1) Test");
     expect(blockTriggerMd).toContain("---");
+    const reparsedTriggerText = JSON.stringify(
+      parseMarkdownDocument(blockTriggerMd).doc,
+    );
+    expect(reparsedTriggerText).toContain("```ts");
+    expect(reparsedTriggerText).toContain("$$");
 
     // 3. Quick-add row/column commands preserve header column alignment and place cursor inside the new cell.
     let tableState = EditorState.create({
@@ -1814,14 +1819,16 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       expect(badRes.error.length).toBeGreaterThan(0);
     }
 
-    // 3. Defense-in-depth SVG sanitizer strips script elements, inline event handlers, and javascript: hrefs.
+    // 3. Defense-in-depth SVG sanitizer strips script/SMIL elements, slash/quote-adjacent event handlers, and entity-encoded javascript:/data: URIs.
     const dirtySvg =
-      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><a href="javascript:evil()"><text>Safe</text></a></svg>';
+      '<svg/onload="alert(1)" xmlns="http://www.w3.org/2000/svg"><script>alert(2)</script><script href="data:text/javascript,alert(3)"/><set attributeName="onload" to="alert(4)"/><a href="&#106;avascript:evil()"><rect fill="red"onclick="alert(5)"/><text>Safe</text></a></svg>';
     const cleanSvg = sanitizeMermaidSvg(dirtySvg);
     expect(cleanSvg).toContain("<text>Safe</text>");
     expect(cleanSvg).not.toContain("<script");
+    expect(cleanSvg).not.toContain("<set");
     expect(cleanSvg).not.toContain("onload");
-    expect(cleanSvg).not.toContain("javascript:");
+    expect(cleanSvg).not.toContain("onclick");
+    expect(cleanSvg).not.toContain("evil()");
 
     // 4. Golden round-trip idempotency (`md1 === md2`) for ```mermaid fenced code blocks.
     const rawMd =
