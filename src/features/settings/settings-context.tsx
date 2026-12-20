@@ -1,12 +1,24 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { useConfirmDialog } from "@/components/confirm-dialog";
 import type { SettingsController } from "@/features/settings/settings-controller";
-import { SettingsModal } from "@/features/settings/settings-modal";
 import { SettingsContext } from "@/features/settings/use-settings";
 import { useStore } from "@/hooks/use-store";
 import { i18n } from "@/i18n";
 import { formatArchiveSize } from "@/lib/backup";
 import type { InstallSafetyGate } from "@/lib/updater";
+
+const SettingsModal = lazy(() =>
+  import("@/features/settings/settings-modal").then((mod) => ({
+    default: mod.SettingsModal,
+  })),
+);
 
 export function SettingsProvider({
   controller,
@@ -78,34 +90,36 @@ export function SettingsProvider({
     <SettingsContext.Provider value={{ controller, installUpdate }}>
       {children}
       {modalSlice.settingsOpen && (
-        <SettingsModal
-          activeSection={modalSlice.settingsSection}
-          preferences={modalSlice.preferences}
-          themePreference={modalSlice.themePreference}
-          activeTheme={modalSlice.activeTheme}
-          updater={modalSlice.updater}
-          backup={modalSlice.backup}
-          historyStats={modalSlice.historyStats}
-          clearingHistory={modalSlice.clearingHistory}
-          onSelectSection={controller.setSettingsSection}
-          onUpdate={controller.updatePreferences}
-          onSelectTheme={controller.selectTheme}
-          onToggleFollowSystem={controller.setFollowSystem}
-          onReset={controller.resetPreferences}
-          onCheckForUpdates={() =>
-            controller.checkForUpdates({ silent: false })
-          }
-          onInstallUpdate={installUpdate}
-          onOpenReleasePage={controller.openReleasePage}
-          onRunManualBackup={runManualBackup}
-          onUpdateBackupSettings={controller.updateBackupSettings}
-          onPickBackupDirectory={controller.pickBackupDirectory}
-          onResetBackupDirectory={controller.resetBackupDirectory}
-          onResetBackupExcludes={controller.resetBackupExcludes}
-          onRevealBackupDirectory={controller.revealBackupDirectory}
-          onClearVaultHistory={clearVaultHistory}
-          onClose={() => controller.setSettingsOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <SettingsModal
+            activeSection={modalSlice.settingsSection}
+            preferences={modalSlice.preferences}
+            themePreference={modalSlice.themePreference}
+            activeTheme={modalSlice.activeTheme}
+            updater={modalSlice.updater}
+            backup={modalSlice.backup}
+            historyStats={modalSlice.historyStats}
+            clearingHistory={modalSlice.clearingHistory}
+            onSelectSection={controller.setSettingsSection}
+            onUpdate={controller.updatePreferences}
+            onSelectTheme={controller.selectTheme}
+            onToggleFollowSystem={controller.setFollowSystem}
+            onReset={controller.resetPreferences}
+            onCheckForUpdates={() =>
+              controller.checkForUpdates({ silent: false })
+            }
+            onInstallUpdate={installUpdate}
+            onOpenReleasePage={controller.openReleasePage}
+            onRunManualBackup={runManualBackup}
+            onUpdateBackupSettings={controller.updateBackupSettings}
+            onPickBackupDirectory={controller.pickBackupDirectory}
+            onResetBackupDirectory={controller.resetBackupDirectory}
+            onResetBackupExcludes={controller.resetBackupExcludes}
+            onRevealBackupDirectory={controller.revealBackupDirectory}
+            onClearVaultHistory={clearVaultHistory}
+            onClose={() => controller.setSettingsOpen(false)}
+          />
+        </Suspense>
       )}
     </SettingsContext.Provider>
   );

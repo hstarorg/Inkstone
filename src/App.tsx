@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ActionTooltipProvider } from "@/components/action-tooltip";
 import {
@@ -20,8 +20,13 @@ import { useStore } from "@/hooks/use-store";
 import { useToast } from "@/hooks/use-toast";
 import { i18n } from "@/i18n";
 import { normalizeDialogDirectoryPath } from "@/lib/vault";
-import { WelcomePage } from "@/pages/welcome-page";
 import { WorkspacePage } from "@/pages/workspace-page";
+
+const WelcomePage = lazy(() =>
+  import("@/pages/welcome-page").then((mod) => ({
+    default: mod.WelcomePage,
+  })),
+);
 
 function App() {
   const { toastMessage, showToast } = useToast();
@@ -93,7 +98,9 @@ function App() {
             {!hasVault && bootstrapping ? (
               <div className="h-screen bg-background" />
             ) : !hasVault ? (
-              <WelcomePage />
+              <Suspense fallback={<div className="h-screen bg-background" />}>
+                <WelcomePage />
+              </Suspense>
             ) : (
               <WorkspacePage toastMessage={toastMessage} onToast={showToast} />
             )}

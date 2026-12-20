@@ -1,5 +1,7 @@
 import {
   forwardRef,
+  lazy,
+  Suspense,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -12,7 +14,6 @@ import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import type { EditorState } from "@tiptap/pm/state";
 import { EditorContent, useEditor, type JSONContent } from "@tiptap/react";
 import { GripVertical } from "lucide-react";
-import { ImageLightboxDialog } from "@/components/image-lightbox-dialog";
 import type { EditorSessionCache } from "@/features/editor-pane/editor-session-cache";
 import { i18n } from "@/i18n";
 import { formatModShortcut } from "@/lib/platform";
@@ -26,11 +27,21 @@ import type {
 import { MdEditorBubbleMenu } from "./bubble-menu";
 import { createMdEditorExtensions } from "./md-editor-extensions";
 import { extractSingleLineSelectionSearchSeed } from "./search";
-import { SearchPanel } from "./search-panel";
 import { StatsBadge } from "./stats-badge";
 import { useMdEditorSession } from "./use-md-editor-session";
 import { useTypewriterScroll } from "./use-typewriter-scroll";
 import "./md-editor.css";
+
+const SearchPanel = lazy(() =>
+  import("./search-panel").then((mod) => ({
+    default: mod.SearchPanel,
+  })),
+);
+const ImageLightboxDialog = lazy(() =>
+  import("@/components/image-lightbox-dialog").then((mod) => ({
+    default: mod.ImageLightboxDialog,
+  })),
+);
 
 let nextMdEditorInstanceId = 1;
 
@@ -525,17 +536,19 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           </DragHandle>
         )}
         {editor && searchOpen && searchPanelState && (
-          <SearchPanel
-            key={`${searchPanelState.docKey}:${searchPanelState.seedSeq}`}
-            editor={editor}
-            editable={editable}
-            initialTerm={searchPanelState.initialTerm}
-            autoFocusInput={searchPanelState.autoFocusInput}
-            onClose={() => {
-              setSearchPanelState(null);
-              if (editable) editor.commands.focus();
-            }}
-          />
+          <Suspense fallback={null}>
+            <SearchPanel
+              key={`${searchPanelState.docKey}:${searchPanelState.seedSeq}`}
+              editor={editor}
+              editable={editable}
+              initialTerm={searchPanelState.initialTerm}
+              autoFocusInput={searchPanelState.autoFocusInput}
+              onClose={() => {
+                setSearchPanelState(null);
+                if (editable) editor.commands.focus();
+              }}
+            />
+          </Suspense>
         )}
         <div
           ref={(node) => {
@@ -552,13 +565,17 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         {editor && showStats && (
           <StatsBadge editor={editor} readingMinutes={readingMinutes} />
         )}
-        <ImageLightboxDialog
-          open={activeLightbox !== null}
-          src={activeLightbox?.src ?? ""}
-          alt={activeLightbox?.alt ?? ""}
-          caption={activeLightbox?.alt || undefined}
-          onClose={() => setLightbox(null)}
-        />
+        {activeLightbox !== null && (
+          <Suspense fallback={null}>
+            <ImageLightboxDialog
+              open
+              src={activeLightbox.src}
+              alt={activeLightbox.alt}
+              caption={activeLightbox.alt || undefined}
+              onClose={() => setLightbox(null)}
+            />
+          </Suspense>
+        )}
       </div>
     );
   },
