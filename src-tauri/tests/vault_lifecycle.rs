@@ -321,6 +321,23 @@ fn rejects_ignored_folder_names_and_preserves_unix_permissions_on_save() {
         .rename_entry(vault, "notes", "node_modules")
         .is_err());
 
+    // Non-Markdown / non-image files cannot be renamed into .md, created via .md rename, or deleted.
+    let secret_json = dir.path().join("credentials.json");
+    fs::write(&secret_json, "{\"token\":\"secret\"}\n").unwrap();
+    assert!(session
+        .rename_entry(vault, "credentials.json", "leaked.md")
+        .is_err());
+    assert!(session
+        .delete_entry_with(vault, "credentials.json", |_| Ok(()))
+        .is_err());
+    session
+        .create_doc(vault, "stage.md", Some("payload\n"))
+        .unwrap();
+    assert!(session.rename_entry(vault, "stage.md", "Makefile").is_err());
+    assert!(session
+        .rename_entry(vault, "stage.md", "disguised.png")
+        .is_err());
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

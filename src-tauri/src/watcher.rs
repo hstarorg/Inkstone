@@ -281,6 +281,8 @@ fn collect_fs_changes(
 
     let mut missing_items: Vec<(PathBuf, String)> = Vec::new();
     let mut existing_items: Vec<(PathBuf, String)> = Vec::new();
+    let mut seen_missing = HashSet::new();
+    let mut seen_existing = HashSet::new();
 
     for path in paths {
         if path == vault_root {
@@ -296,8 +298,10 @@ fn collect_fs_changes(
             continue;
         }
         if path.exists() {
-            existing_items.push((path, rel));
-        } else {
+            if seen_existing.insert(rel.clone()) {
+                existing_items.push((path, rel));
+            }
+        } else if seen_missing.insert(rel.clone()) {
             missing_items.push((path, rel));
         }
     }
@@ -329,6 +333,18 @@ fn collect_fs_changes(
     for (path, rel) in existing_items {
         for stale_key in index.collect_case_colliding_keys(&rel) {
             if !exact_rel_exists(vault_root, &stale_key) {
+                if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
+                    let stale_docs = index.collect_docs_under_path(&stale_key);
+                    if !stale_docs.is_empty() {
+                        let refs: Vec<(&str, &[u8])> = stale_docs
+                            .iter()
+                            .map(|(doc_rel, content)| (doc_rel.as_str(), content.as_bytes()))
+                            .collect();
+                        let _ = hook
+                            .manager
+                            .record_before_delete_batch(&hook.root, v_str, &refs, None);
+                    }
+                }
                 index.remove_path(&stale_key);
                 changed_paths.insert(stale_key);
                 structural = true;

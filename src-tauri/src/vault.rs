@@ -214,10 +214,6 @@ fn scan_dir(dir: &Path, prefix: &str) -> Result<Vec<TreeNode>, String> {
     Ok(folders)
 }
 
-pub fn read_doc(vault: &str, rel_path: &str) -> Result<DocPayload, String> {
-    read_doc_with_bytes(vault, rel_path).map(|(payload, _)| payload)
-}
-
 pub fn read_doc_with_bytes(vault: &str, rel_path: &str) -> Result<(DocPayload, Vec<u8>), String> {
     let normalized = normalize_rel_posix(rel_path)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
@@ -325,7 +321,7 @@ pub fn write_doc_with_bytes(
     })
 }
 
-fn sibling_exists_case_insensitive(parent: &Path, target_name: &str) -> bool {
+pub(crate) fn sibling_exists_case_insensitive(parent: &Path, target_name: &str) -> bool {
     let Ok(entries) = fs::read_dir(parent) else {
         return false;
     };
@@ -367,8 +363,9 @@ pub fn create_file(
 
     let outgoing = apply_line_ending(initial_content, false);
     atomic_write(&abs, outgoing.as_bytes())?;
+    let actual_rel = crate::paths::to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
     let payload = DocPayload {
-        path: normalized,
+        path: actual_rel,
         content_hash: sha256_hex(outgoing.as_bytes()),
         content: outgoing,
         mtime_ms: mtime_ms(&abs),
@@ -397,7 +394,8 @@ pub fn create_folder(vault: &str, rel_path: &str) -> Result<(String, PathBuf), S
         }
     }
     fs::create_dir(&abs).map_err(|err| err.to_string())?;
-    Ok((normalized, abs))
+    let actual_rel = crate::paths::to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
+    Ok((actual_rel, abs))
 }
 
 fn is_same_entry(a: &Path, b: &Path) -> bool {
@@ -437,6 +435,15 @@ pub fn rename_entry(
         let leaf = new_norm.rsplit('/').next().unwrap_or(&new_norm);
         if crate::paths::is_ignored_dir_segment(leaf) {
             return Err(format!("folder name '{leaf}' is reserved in vaults"));
+        }
+    } else {
+        let new_check = Path::new(&new_norm);
+        let valid_same_kind = (is_markdown_file(&old_abs) && is_markdown_file(new_check))
+            || (is_image_file(&old_abs) && is_image_file(new_check));
+        if !valid_same_kind {
+            return Err(format!(
+                "unsupported file type rename: '{old_norm}' -> '{new_norm}'"
+            ));
         }
     }
 
@@ -508,10 +515,6 @@ pub fn move_to_os_trash(path: &Path) -> Result<(), String> {
     }
 }
 
-pub fn delete_entry(vault: &str, rel_path: &str) -> Result<PathBuf, String> {
-    delete_entry_with(vault, rel_path, move_to_os_trash)
-}
-
 pub fn delete_entry_with<F>(vault: &str, rel_path: &str, remover: F) -> Result<PathBuf, String>
 where
     F: FnOnce(&Path) -> Result<(), String>,
@@ -520,6 +523,9 @@ where
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
     if !abs.exists() {
         return Err(format!("path does not exist: {normalized}"));
+    }
+    if !abs.is_dir() && !is_markdown_file(&abs) && !is_image_file(&abs) {
+        return Err(format!("unsupported file type for deletion: {normalized}"));
     }
     remover(&abs).map_err(|err| format!("failed to move '{normalized}' to Trash: {err}"))?;
     Ok(abs)

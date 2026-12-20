@@ -108,8 +108,15 @@ pub(crate) async fn backup_run(
             None,
         )?;
         if res.performed {
-            if let Some(ref record) = res.record {
-                store.set_vault_backup_record(&active, record.clone());
+            let still_valid = if mode == backup::BackupTrigger::ExitOrSwitch {
+                active_vault.verify_active_or_previous(&active).is_ok()
+            } else {
+                active_vault.verify(&active).is_ok()
+            };
+            if still_valid {
+                if let Some(ref record) = res.record {
+                    store.set_vault_backup_record(&active, record.clone());
+                }
             }
         }
         Ok(res)

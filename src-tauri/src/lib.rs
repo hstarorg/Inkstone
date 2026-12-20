@@ -11,13 +11,12 @@ pub mod session;
 pub mod vault;
 pub mod watcher;
 
-pub use commands::app::{resolve_update_mode, UpdateCapability, RELEASES_LATEST_URL};
-pub use commands::vault::{RemoveRecentVaultResult, VaultSessionSnapshot};
-pub use session::{ActiveVault, WorkspaceSession};
+pub use commands::app::{resolve_update_mode, RELEASES_LATEST_URL};
+pub use session::WorkspaceSession;
 
 use commands::app::QuitGuardState;
 use commands::history_backup::BackupRunLock;
-use commands::vault::{compute_bootstrap, StartupPrefetch};
+use commands::vault::{compute_bootstrap_cancellable, StartupPrefetch};
 use std::sync::atomic::Ordering;
 #[cfg(target_os = "macos")]
 use tauri::Emitter;
@@ -98,10 +97,12 @@ pub fn run() {
             if let Ok(default_h_root) = config::default_history_root(&handle) {
                 session.set_default_history_root(default_h_root);
             }
+            let prefetch_state = app.state::<StartupPrefetch>();
+            let cancelled = prefetch_state.cancelled.clone();
             let prefetch_task = tauri::async_runtime::spawn_blocking(move || {
-                compute_bootstrap(&handle, &session, &config_store)
+                compute_bootstrap_cancellable(&handle, &session, &config_store, Some(&cancelled))
             });
-            if let Ok(mut slot) = app.state::<StartupPrefetch>().0.lock() {
+            if let Ok(mut slot) = prefetch_state.handle.lock() {
                 *slot = Some(prefetch_task);
             }
             Ok(())

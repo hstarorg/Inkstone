@@ -233,6 +233,9 @@ pub(crate) fn try_reconcile_external_rename(
     content_bytes: &[u8],
     content_hash: &str,
 ) -> bool {
+    if strip_utf8_bom(content_bytes).is_empty() {
+        return false;
+    }
     let new_filename = new_rel.rsplit('/').next().unwrap_or(new_rel);
     let mut candidate_key: Option<(String, bool, u64)> = None;
 

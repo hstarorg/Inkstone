@@ -400,4 +400,31 @@ fn switching_to_new_custom_directory_ignores_old_dir_baseline_and_sanitizes_wind
         .is_err(),
         "custom root whose <SafeVaultName> child equals the vault must be rejected"
     );
+
+    // Non-ASCII uppercase Unicode exclusion rules must match case-insensitively.
+    let unicode_dir = vault_dir.join("Ébauches");
+    fs::create_dir_all(&unicode_dir).unwrap();
+    fs::write(unicode_dir.join("draft.md"), "# Excluded French Draft\n").unwrap();
+    let mut unicode_settings = BackupSettings::default();
+    unicode_settings
+        .exclude_patterns
+        .push("Ébauches".to_string());
+    let unicode_run = execute_vault_backup(
+        vault_dir.to_str().unwrap(),
+        &default_root,
+        &unicode_settings,
+        None,
+        BackupTrigger::Manual,
+        Some(t0 + 10 * 60 * 1000),
+    )
+    .unwrap();
+    let unicode_zip = fs::File::open(unicode_run.record.unwrap().last_archive_path).unwrap();
+    let mut archive = zip::ZipArchive::new(unicode_zip).unwrap();
+    for idx in 0..archive.len() {
+        let name = archive.by_index(idx).unwrap().name().unwrap().into_owned();
+        assert!(
+            !name.contains("Ébauches"),
+            "expected non-ASCII folder 'Ébauches' to be excluded, found {name}"
+        );
+    }
 }

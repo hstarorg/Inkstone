@@ -590,4 +590,48 @@ fn fixed_autosave_window_bounds_continuous_typing_and_merges_deleted_streams() {
         .read_snapshot(vault, "archive.md", &merged[0].id)
         .unwrap();
     assert_eq!(tip_text, "current live body v2\n");
+
+    // 0-byte empty new files must not hijack deleted notes whose final content was empty.
+    let emptied = session
+        .create_doc(vault, "emptied.md", Some("had history\n"))
+        .unwrap();
+    let _ = session
+        .write_doc(vault, "emptied.md", "", Some(&emptied.content_hash))
+        .unwrap();
+    session
+        .delete_entry_with(vault, "emptied.md", |p| {
+            fs::remove_file(p).map_err(|e| e.to_string())
+        })
+        .unwrap();
+    fs::write(vault_dir.join("scratch.md"), b"").unwrap();
+    let _ = session.read_doc(vault, "scratch.md").unwrap();
+    assert!(
+        session
+            .list_deleted_docs(vault, Some("emptied"))
+            .unwrap()
+            .iter()
+            .any(|d| d.path == "emptied.md"),
+        "0-byte scratch.md must not hijack deleted emptied.md history"
+    );
+
+    // Restoring deleted `case.md` must not clobber a differently-cased live `Case.md`.
+    let cased = session
+        .create_doc(vault, "case.md", Some("deleted lowercase\n"))
+        .unwrap();
+    let cased_snaps = session.list_snapshots(vault, &cased.path).unwrap();
+    session
+        .delete_entry_with(vault, &cased.path, |p| {
+            fs::remove_file(p).map_err(|e| e.to_string())
+        })
+        .unwrap();
+    session
+        .create_doc(vault, "Case.md", Some("live uppercase\n"))
+        .unwrap();
+    assert!(session
+        .restore_snapshot(vault, "case.md", &cased_snaps[0].id)
+        .is_err());
+    assert_eq!(
+        session.read_doc(vault, "Case.md").unwrap().content,
+        "live uppercase\n"
+    );
 }

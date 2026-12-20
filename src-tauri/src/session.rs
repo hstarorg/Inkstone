@@ -372,8 +372,11 @@ impl WorkspaceSession {
             }
         };
         let old_norm = paths::normalize_rel_posix(old_path)?;
+        let affects_markdown = was_dir || paths::is_markdown_file(&new_abs);
         if self.active_vault.is_gen(v_gen) {
-            self.search_index.rename_path(&old_norm, &renamed);
+            if affects_markdown {
+                self.search_index.rename_path(&old_norm, &renamed);
+            }
             if was_dir {
                 self.watcher.expect_self_write_dir_prefix(&old_abs);
                 let mut nested = Vec::new();
@@ -400,9 +403,7 @@ impl WorkspaceSession {
                 let bytes = std::fs::read(&new_abs).ok();
                 let hash = bytes.as_deref().map(paths::sha256_hex);
                 self.watcher.expect_self_write(&new_abs, hash);
-                if paths::is_markdown_file(&new_abs)
-                    && self.search_index.get_doc_content(&renamed).is_none()
-                {
+                if affects_markdown && self.search_index.get_doc_content(&renamed).is_none() {
                     if let Some(raw) = bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
                         let text = raw.strip_prefix('\u{feff}').unwrap_or(raw).to_string();
                         self.search_index.upsert_doc(
@@ -414,10 +415,12 @@ impl WorkspaceSession {
                 }
             }
         }
-        if let Some(h_root) = self.resolved_history_root() {
-            let _ = self
-                .history
-                .rename_entry(&h_root, &active, &old_norm, &renamed);
+        if affects_markdown {
+            if let Some(h_root) = self.resolved_history_root() {
+                let _ = self
+                    .history
+                    .rename_entry(&h_root, &active, &old_norm, &renamed);
+            }
         }
         Ok(renamed)
     }
@@ -571,18 +574,51 @@ impl WorkspaceSession {
             Ok(meta) if meta.is_dir() => {
                 return Err(format!("cannot restore snapshot over directory '{norm}'"));
             }
-            Ok(_) => Some(std::fs::read(&target).map_err(|err| {
-                format!("failed to read existing '{norm}' before restore: {err}")
-            })?),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Ok(meta) if meta.permissions().readonly() => {
+                return Err("target file is read-only".to_string());
+            }
+            Ok(_) => {
+                let actual_existing = paths::to_rel_posix(Path::new(&active), &target)
+                    .unwrap_or_else(|_| norm.clone());
+                let existing_name = actual_existing
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&actual_existing);
+                let requested_name = norm.rsplit('/').next().unwrap_or(&norm);
+                if existing_name != requested_name {
+                    return Err(format!(
+                        "a file or folder with a conflicting name already exists: {norm}"
+                    ));
+                }
+                Some(std::fs::read(&target).map_err(|err| {
+                    format!("failed to read existing '{norm}' before restore: {err}")
+                })?)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if let (Some(parent), Some(name)) =
+                    (target.parent(), target.file_name().and_then(|s| s.to_str()))
+                {
+                    if vault::sibling_exists_case_insensitive(parent, name) {
+                        return Err(format!(
+                            "a file or folder with a conflicting name already exists: {norm}"
+                        ));
+                    }
+                }
+                None
+            }
             Err(err) => {
                 return Err(format!("failed to inspect '{norm}' before restore: {err}"));
             }
         };
 
-        let snapshot_bytes =
-            self.history
-                .read_snapshot_bytes(&h_root, &active, &norm, snapshot_id)?;
+        let snapshot_bytes = self.history.stage_before_restore(
+            &h_root,
+            &active,
+            &norm,
+            snapshot_id,
+            current_disk_bytes.as_deref(),
+            None,
+        )?;
         let raw_str = std::str::from_utf8(&snapshot_bytes)
             .map_err(|_| "historical snapshot contains invalid UTF-8".to_string())?;
         let content = raw_str
@@ -603,14 +639,20 @@ impl WorkspaceSession {
             return Err(err);
         }
 
-        let _ = self.history.prepare_restore_bytes(
+        let actual_rel =
+            paths::to_rel_posix(Path::new(&active), &target).unwrap_or_else(|_| norm.clone());
+        if actual_rel != norm {
+            let _ = self
+                .history
+                .rename_entry(&h_root, &active, &norm, &actual_rel);
+        }
+        let _ = self.history.record_restored_snapshot(
             &h_root,
             &active,
-            &norm,
-            snapshot_id,
-            current_disk_bytes.as_deref(),
+            &actual_rel,
+            &snapshot_bytes,
             None,
-        )?;
+        );
 
         let content_hash = paths::sha256_hex(&snapshot_bytes);
         let mtime = paths::mtime_ms(&target);
@@ -618,11 +660,11 @@ impl WorkspaceSession {
             self.watcher
                 .expect_self_write(&target, Some(content_hash.clone()));
             self.search_index
-                .upsert_doc(norm.clone(), content.clone(), mtime);
+                .upsert_doc(actual_rel.clone(), content.clone(), mtime);
         }
 
         Ok(vault::DocPayload {
-            path: norm,
+            path: actual_rel,
             content,
             mtime_ms: mtime,
             content_hash,

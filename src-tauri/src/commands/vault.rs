@@ -1,6 +1,7 @@
 use crate::{config, paths, session::WorkspaceSession, vault};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
@@ -25,9 +26,20 @@ pub struct RemoveRecentVaultResult {
 }
 
 #[derive(Default)]
-pub(crate) struct StartupPrefetch(
-    pub(crate) Mutex<Option<tauri::async_runtime::JoinHandle<VaultSessionSnapshot>>>,
-);
+pub(crate) struct StartupPrefetch {
+    pub(crate) handle:
+        Mutex<Option<tauri::async_runtime::JoinHandle<Option<VaultSessionSnapshot>>>>,
+    pub(crate) cancelled: Arc<AtomicBool>,
+}
+
+impl StartupPrefetch {
+    pub(crate) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Ok(mut slot) = self.handle.lock() {
+            let _ = slot.take();
+        }
+    }
+}
 
 fn allow_vault_assets(app: &tauri::AppHandle, vault_path: &str) {
     let _ = app
@@ -164,23 +176,27 @@ fn finalize_activated_vault(
     }
 }
 
-pub(crate) fn compute_bootstrap(
+pub(crate) fn compute_bootstrap_cancellable(
     app: &tauri::AppHandle,
     session: &WorkspaceSession,
     config_store: &config::ConfigStore,
-) -> VaultSessionSnapshot {
+    cancelled: Option<&AtomicBool>,
+) -> Option<VaultSessionSnapshot> {
     let _lifecycle = session.lock_lifecycle().ok();
+    if cancelled.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return None;
+    }
     let started = Instant::now();
     let cfg = config_store.load();
     let recent_vaults = load_existing_recent_vaults(config_store);
 
     if cfg.active_vault_closed {
-        return empty_vault_snapshot(recent_vaults, started);
+        return Some(empty_vault_snapshot(recent_vaults, started));
     }
 
     for candidate in &recent_vaults {
         if let Ok((info, canonical, generation)) = session.open_vault_fast(candidate) {
-            return finalize_activated_vault(
+            return Some(finalize_activated_vault(
                 app,
                 session,
                 config_store,
@@ -188,11 +204,11 @@ pub(crate) fn compute_bootstrap(
                 canonical,
                 generation,
                 started,
-            );
+            ));
         }
     }
 
-    empty_vault_snapshot(recent_vaults, started)
+    Some(empty_vault_snapshot(recent_vaults, started))
 }
 
 #[tauri::command]
@@ -202,19 +218,22 @@ pub(crate) async fn vault_bootstrap(
     session: tauri::State<'_, WorkspaceSession>,
     prefetch: tauri::State<'_, StartupPrefetch>,
 ) -> Result<VaultSessionSnapshot, String> {
-    let handle = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
+    let handle = prefetch.handle.lock().ok().and_then(|mut slot| slot.take());
 
     if let Some(handle) = handle {
-        if let Ok(payload) = handle.await {
+        if let Ok(Some(payload)) = handle.await {
             return Ok(payload);
         }
     }
 
     let store = config_store.inner().clone();
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || compute_bootstrap(&app, &session, &store))
-        .await
-        .map_err(|err| err.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        compute_bootstrap_cancellable(&app, &session, &store, None)
+            .ok_or_else(|| "bootstrap cancelled".to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -225,7 +244,7 @@ pub(crate) async fn vault_open(
     prefetch: tauri::State<'_, StartupPrefetch>,
     path: String,
 ) -> Result<VaultSessionSnapshot, String> {
-    let _ = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
+    prefetch.cancel();
     let store = config_store.inner().clone();
     let session = session.inner().clone();
 
@@ -250,7 +269,7 @@ pub(crate) async fn vault_create(
     parent_dir: String,
     name: String,
 ) -> Result<VaultSessionSnapshot, String> {
-    let _ = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
+    prefetch.cancel();
     let store = config_store.inner().clone();
     let session = session.inner().clone();
 
@@ -272,7 +291,7 @@ pub(crate) async fn vault_close(
     session: tauri::State<'_, WorkspaceSession>,
     prefetch: tauri::State<'_, StartupPrefetch>,
 ) -> Result<VaultSessionSnapshot, String> {
-    let _ = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
+    prefetch.cancel();
     let store = config_store.inner().clone();
     let session = session.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -295,7 +314,7 @@ pub(crate) async fn vault_remove_recent(
     prefetch: tauri::State<'_, StartupPrefetch>,
     path: String,
 ) -> Result<RemoveRecentVaultResult, String> {
-    let _ = prefetch.0.lock().ok().and_then(|mut slot| slot.take());
+    prefetch.cancel();
     let store = config_store.inner().clone();
     let session = session.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {

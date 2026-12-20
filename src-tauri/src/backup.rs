@@ -260,22 +260,22 @@ impl CompiledRule {
             return None;
         }
         if p.contains('/') {
-            return Some(Self::RelPathPrefix(p.to_ascii_lowercase()));
+            return Some(Self::RelPathPrefix(p.to_lowercase()));
         }
         if let Some(rest) = p.strip_prefix('*') {
             if !rest.is_empty() && !rest.contains('*') {
-                return Some(Self::Suffix(rest.to_ascii_lowercase()));
+                return Some(Self::Suffix(rest.to_lowercase()));
             }
         }
         if let Some((pre, suf)) = p.split_once('*') {
             if !suf.contains('*') {
                 return Some(Self::PrefixSegment {
-                    prefix: pre.to_ascii_lowercase(),
-                    suffix: suf.to_ascii_lowercase(),
+                    prefix: pre.to_lowercase(),
+                    suffix: suf.to_lowercase(),
                 });
             }
         }
-        Some(Self::ExactSegment(p.to_ascii_lowercase()))
+        Some(Self::ExactSegment(p.to_lowercase()))
     }
 
     fn matches(&self, segment_lower: &str, rel_posix_lower: &str) -> bool {

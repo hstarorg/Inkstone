@@ -628,7 +628,7 @@ impl HistoryManager {
         ))
     }
 
-    pub fn prepare_restore_bytes(
+    pub fn stage_before_restore(
         &self,
         history_root: &Path,
         vault_path: &str,
@@ -657,6 +657,8 @@ impl HistoryManager {
             snap.content_hash.clone()
         };
         let target_bytes = read_blob(&vault_dir, &target_hash)?;
+        let _ = std::str::from_utf8(&target_bytes)
+            .map_err(|_| "historical snapshot contains invalid UTF-8".to_string())?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
 
         let mut mutated = false;
@@ -695,21 +697,6 @@ impl HistoryManager {
             }
         }
 
-        let (restored_snap, ev) = append_snapshot_unlocked(
-            &vault_dir,
-            &mut index,
-            &norm_rel,
-            &target_bytes,
-            &target_hash,
-            SnapshotSource::Restored,
-            None,
-            now_ms,
-        )?;
-        evicted.extend(ev);
-        if restored_snap.is_some() {
-            mutated = true;
-        }
-
         if mutated {
             save_vault_index(&vault_dir, &index)?;
             gc_evicted_blobs(&vault_dir, &index, &evicted);
@@ -717,6 +704,41 @@ impl HistoryManager {
         }
 
         Ok(target_bytes)
+    }
+
+    pub fn record_restored_snapshot(
+        &self,
+        history_root: &Path,
+        vault_path: &str,
+        rel_path: &str,
+        restored_bytes: &[u8],
+        now_override_ms: Option<u64>,
+    ) -> Result<(), String> {
+        let _guard = self.lock_guard()?;
+        let canonical = canonicalize_clean(Path::new(vault_path))?;
+        let norm_rel = normalize_rel_posix(rel_path)?;
+        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
+        let vault_dir = history_root.join(&vault_id);
+        let mut index = load_vault_index(&vault_dir)?;
+        let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
+        let target_hash = sha256_hex(restored_bytes);
+
+        let (restored_snap, evicted) = append_snapshot_unlocked(
+            &vault_dir,
+            &mut index,
+            &norm_rel,
+            restored_bytes,
+            &target_hash,
+            SnapshotSource::Restored,
+            None,
+            now_ms,
+        )?;
+        if restored_snap.is_some() {
+            save_vault_index(&vault_dir, &index)?;
+            gc_evicted_blobs(&vault_dir, &index, &evicted);
+            refresh_registry_fingerprints(history_root, &vault_id, &index);
+        }
+        Ok(())
     }
 
     pub fn list_deleted_docs(
