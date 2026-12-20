@@ -8,19 +8,21 @@ pub(crate) struct BackupRunLock(Arc<Mutex<()>>);
 
 #[tauri::command]
 pub(crate) async fn backup_get_settings(
-    app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
 ) -> Result<backup::BackupSettings, String> {
-    tauri::async_runtime::spawn_blocking(move || config::get_backup_settings(&app))
+    let store = config_store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.get_backup_settings())
         .await
         .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
 pub(crate) async fn backup_set_settings(
-    app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     settings: backup::BackupSettings,
 ) -> Result<backup::BackupSettings, String> {
+    let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let sanitized = settings.sanitized();
@@ -35,7 +37,7 @@ pub(crate) async fn backup_set_settings(
                 }
             }
         }
-        Ok(config::set_backup_settings(&app, sanitized))
+        Ok(store.set_backup_settings(sanitized))
     })
     .await
     .map_err(|err| err.to_string())?
@@ -49,15 +51,17 @@ pub(crate) fn backup_default_excludes() -> Vec<String> {
 #[tauri::command]
 pub(crate) async fn backup_get_vault_status(
     app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     vault: String,
 ) -> Result<backup::VaultBackupStatus, String> {
+    let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let active = active_vault.verify(&vault)?;
         let default_root = config::default_backups_root(&app)?;
-        let settings = config::get_backup_settings(&app);
-        let last_record = config::get_vault_backup_record(&app, &active);
+        let settings = store.get_backup_settings();
+        let last_record = store.get_vault_backup_record(&active);
         backup::inspect_vault_backup_status(&active, &default_root, &settings, last_record)
     })
     .await
@@ -67,11 +71,13 @@ pub(crate) async fn backup_get_vault_status(
 #[tauri::command]
 pub(crate) async fn backup_run(
     app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     run_lock: tauri::State<'_, BackupRunLock>,
     vault: String,
     trigger: Option<String>,
 ) -> Result<backup::BackupRunResult, String> {
+    let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
     let lock = run_lock.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -90,8 +96,8 @@ pub(crate) async fn backup_run(
             active_vault.verify(&vault)?
         };
         let default_root = config::default_backups_root(&app)?;
-        let settings = config::get_backup_settings(&app);
-        let prev = config::get_vault_backup_record(&app, &active);
+        let settings = store.get_backup_settings();
+        let prev = store.get_vault_backup_record(&active);
         let res = backup::execute_vault_backup(
             &active,
             &default_root,
@@ -102,7 +108,7 @@ pub(crate) async fn backup_run(
         )?;
         if res.performed {
             if let Some(ref record) = res.record {
-                config::set_vault_backup_record(&app, &active, record.clone());
+                store.set_vault_backup_record(&active, record.clone());
             }
         }
         Ok(res)
@@ -114,13 +120,15 @@ pub(crate) async fn backup_run(
 #[tauri::command]
 pub(crate) async fn backup_reveal_dir(
     app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     vault: Option<String>,
 ) -> Result<(), String> {
+    let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let default_root = config::default_backups_root(&app)?;
-        let settings = config::get_backup_settings(&app);
+        let settings = store.get_backup_settings();
         let target_dir = if let Some(req_vault) = vault {
             let active = active_vault.verify(&req_vault)?;
             let canonical_vault = paths::canonicalize_clean(Path::new(&active))?;

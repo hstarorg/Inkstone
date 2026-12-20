@@ -64,9 +64,12 @@ pub fn run() {
         .manage(QuitGuardState::default())
         .setup(|app| {
             let handle = app.handle().clone();
+            let config_store = config::ConfigStore::for_app(&handle);
+            app.manage(config_store.clone());
+
             // Paint the native window with the persisted theme color and show it immediately
             // so the window appears alongside the Dock icon with zero white flash.
-            let cfg = config::load(&handle);
+            let cfg = config_store.load();
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 macos_shell::configure_macos_unified_toolbar(&window);
@@ -87,8 +90,9 @@ pub fn run() {
             if let Ok(default_h_root) = config::default_history_root(&handle) {
                 session.set_default_history_root(default_h_root);
             }
-            let prefetch_task =
-                tauri::async_runtime::spawn_blocking(move || compute_bootstrap(&handle, &session));
+            let prefetch_task = tauri::async_runtime::spawn_blocking(move || {
+                compute_bootstrap(&handle, &session, &config_store)
+            });
             if let Ok(mut slot) = app.state::<StartupPrefetch>().0.lock() {
                 *slot = Some(prefetch_task);
             }

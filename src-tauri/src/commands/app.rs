@@ -30,6 +30,7 @@ pub fn resolve_update_mode(target_os: &str, _has_appimage_env: bool) -> &'static
 #[tauri::command]
 pub(crate) async fn app_set_window_theme(
     app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     theme: String,
     follow_system: Option<bool>,
 ) -> Result<(), String> {
@@ -41,8 +42,9 @@ pub(crate) async fn app_set_window_theme(
         let (r, g, b) = config::theme_background_rgb(Some(&theme), system_dark);
         let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
     }
+    let store = config_store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        config::set_window_theme(&app, &theme, follow);
+        store.set_window_theme(&theme, follow);
     })
     .await
     .map_err(|err| err.to_string())

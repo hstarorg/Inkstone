@@ -54,9 +54,9 @@ fn spawn_vault_watcher(
     });
 }
 
-fn load_existing_recent_vaults(app: &tauri::AppHandle) -> Vec<String> {
+fn load_existing_recent_vaults(config_store: &config::ConfigStore) -> Vec<String> {
     let mut out = Vec::new();
-    for raw in config::load(app).recent_vaults {
+    for raw in config_store.load().recent_vaults {
         let Ok(canonical) = paths::canonicalize_clean(Path::new(&raw)) else {
             continue;
         };
@@ -87,18 +87,19 @@ fn empty_vault_snapshot(recent_vaults: Vec<String>, started: Instant) -> VaultSe
 fn finalize_activated_vault(
     app: &tauri::AppHandle,
     session: &WorkspaceSession,
+    config_store: &config::ConfigStore,
     info: vault::VaultInfo,
     canonical: PathBuf,
     generation: u64,
     started: Instant,
 ) -> VaultSessionSnapshot {
-    config::record_recent_vault(app, &info.path);
-    let recent_vaults = load_existing_recent_vaults(app);
+    config_store.record_recent_vault(&info.path);
+    let recent_vaults = load_existing_recent_vaults(config_store);
 
     allow_vault_assets(app, &info.path);
     spawn_vault_watcher(app.clone(), session.clone(), canonical, generation);
 
-    let cfg = config::load(app);
+    let cfg = config_store.load();
     let tree = vault::list_tree(&info.path).unwrap_or_default();
     let saved_tabs = cfg.open_tabs.get(&info.path).cloned().unwrap_or_default();
     let last_doc = cfg.last_docs.get(&info.path).cloned();
@@ -142,8 +143,8 @@ fn finalize_activated_vault(
     if resolved_active_path.is_none() && active_path.is_some() {
         open_tabs.retain(|p| Some(p.as_str()) != active_path.as_deref());
     }
-    config::set_open_tabs(app, &info.path, open_tabs.clone());
-    config::set_last_doc(app, &info.path, resolved_active_path);
+    config_store.set_open_tabs(&info.path, open_tabs.clone());
+    config_store.set_last_doc(&info.path, resolved_active_path);
 
     VaultSessionSnapshot {
         recent_vaults,
@@ -158,10 +159,11 @@ fn finalize_activated_vault(
 pub(crate) fn compute_bootstrap(
     app: &tauri::AppHandle,
     session: &WorkspaceSession,
+    config_store: &config::ConfigStore,
 ) -> VaultSessionSnapshot {
     let started = Instant::now();
-    let cfg = config::load(app);
-    let recent_vaults = load_existing_recent_vaults(app);
+    let cfg = config_store.load();
+    let recent_vaults = load_existing_recent_vaults(config_store);
 
     if cfg.active_vault_closed {
         return empty_vault_snapshot(recent_vaults, started);
@@ -169,7 +171,15 @@ pub(crate) fn compute_bootstrap(
 
     for candidate in &recent_vaults {
         if let Ok((info, canonical, generation)) = session.open_vault_fast(candidate) {
-            return finalize_activated_vault(app, session, info, canonical, generation, started);
+            return finalize_activated_vault(
+                app,
+                session,
+                config_store,
+                info,
+                canonical,
+                generation,
+                started,
+            );
         }
     }
 
@@ -179,6 +189,7 @@ pub(crate) fn compute_bootstrap(
 #[tauri::command]
 pub(crate) async fn vault_bootstrap(
     app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     prefetch: tauri::State<'_, StartupPrefetch>,
 ) -> Result<VaultSessionSnapshot, String> {
@@ -190,8 +201,9 @@ pub(crate) async fn vault_bootstrap(
         }
     }
 
+    let store = config_store.inner().clone();
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || compute_bootstrap(&app, &session))
+    tauri::async_runtime::spawn_blocking(move || compute_bootstrap(&app, &session, &store))
         .await
         .map_err(|err| err.to_string())
 }
@@ -199,16 +211,18 @@ pub(crate) async fn vault_bootstrap(
 #[tauri::command]
 pub(crate) async fn vault_open(
     app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     path: String,
 ) -> Result<VaultSessionSnapshot, String> {
+    let store = config_store.inner().clone();
     let session = session.inner().clone();
 
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
         let (info, canonical, generation) = session.open_vault_fast(&path)?;
         Ok(finalize_activated_vault(
-            &app, &session, info, canonical, generation, started,
+            &app, &session, &store, info, canonical, generation, started,
         ))
     })
     .await
@@ -218,17 +232,19 @@ pub(crate) async fn vault_open(
 #[tauri::command]
 pub(crate) async fn vault_create(
     app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     parent_dir: String,
     name: String,
 ) -> Result<VaultSessionSnapshot, String> {
+    let store = config_store.inner().clone();
     let session = session.inner().clone();
 
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
         let (info, canonical, generation) = session.create_vault_fast(&parent_dir, &name)?;
         Ok(finalize_activated_vault(
-            &app, &session, info, canonical, generation, started,
+            &app, &session, &store, info, canonical, generation, started,
         ))
     })
     .await
@@ -237,15 +253,16 @@ pub(crate) async fn vault_create(
 
 #[tauri::command]
 pub(crate) async fn vault_close(
-    app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
 ) -> Result<VaultSessionSnapshot, String> {
+    let store = config_store.inner().clone();
     let session = session.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
         session.close_vault();
-        config::set_active_vault_closed(&app, true);
-        let recent_vaults = load_existing_recent_vaults(&app);
+        store.set_active_vault_closed(true);
+        let recent_vaults = load_existing_recent_vaults(&store);
         empty_vault_snapshot(recent_vaults, started)
     })
     .await
@@ -255,9 +272,11 @@ pub(crate) async fn vault_close(
 #[tauri::command]
 pub(crate) async fn vault_remove_recent(
     app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     path: String,
 ) -> Result<RemoveRecentVaultResult, String> {
+    let store = config_store.inner().clone();
     let session = session.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
@@ -269,8 +288,8 @@ pub(crate) async fn vault_remove_recent(
                     && paths::canonicalize_clean(Path::new(&cur)).ok() == target_canonical)
         });
 
-        let _ = config::remove_recent_vault(&app, &path);
-        let recent_vaults = load_existing_recent_vaults(&app);
+        let _ = store.remove_recent_vault(&path);
+        let recent_vaults = load_existing_recent_vaults(&store);
 
         if !was_active {
             return RemoveRecentVaultResult {
@@ -282,8 +301,9 @@ pub(crate) async fn vault_remove_recent(
 
         for candidate in &recent_vaults {
             if let Ok((info, canonical, generation)) = session.open_vault_fast(candidate) {
-                let snap =
-                    finalize_activated_vault(&app, &session, info, canonical, generation, started);
+                let snap = finalize_activated_vault(
+                    &app, &session, &store, info, canonical, generation, started,
+                );
                 return RemoveRecentVaultResult {
                     session_changed: true,
                     recent_vaults: snap.recent_vaults.clone(),
@@ -293,7 +313,7 @@ pub(crate) async fn vault_remove_recent(
         }
 
         session.close_vault();
-        config::set_active_vault_closed(&app, true);
+        store.set_active_vault_closed(true);
         let snap = empty_vault_snapshot(recent_vaults.clone(), started);
         RemoveRecentVaultResult {
             session_changed: true,
@@ -308,9 +328,11 @@ pub(crate) async fn vault_remove_recent(
 #[tauri::command]
 pub(crate) async fn vault_reveal(
     app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     path: String,
 ) -> Result<(), String> {
+    let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let canonical = paths::canonicalize_clean(Path::new(&path))?;
@@ -321,7 +343,7 @@ pub(crate) async fn vault_reveal(
             .get()
             .and_then(|cur| paths::canonicalize_clean(Path::new(&cur)).ok())
             .is_some_and(|cur| cur == canonical);
-        let is_known_recent = config::load(&app).recent_vaults.iter().any(|entry| {
+        let is_known_recent = store.load().recent_vaults.iter().any(|entry| {
             entry == &path
                 || paths::canonicalize_clean(Path::new(entry))
                     .ok()
@@ -339,22 +361,26 @@ pub(crate) async fn vault_reveal(
 }
 
 #[tauri::command]
-pub(crate) async fn vault_recent(app: tauri::AppHandle) -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(move || load_existing_recent_vaults(&app))
+pub(crate) async fn vault_recent(
+    config_store: tauri::State<'_, config::ConfigStore>,
+) -> Result<Vec<String>, String> {
+    let store = config_store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || load_existing_recent_vaults(&store))
         .await
-        .unwrap_or_default()
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
 pub(crate) async fn vault_get_last_doc(
-    app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     vault: String,
 ) -> Result<Option<String>, String> {
+    let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let active = active_vault.verify(&vault).ok()?;
-        config::get_last_doc(&app, &active)
+        store.get_last_doc(&active)
     })
     .await
     .map_err(|err| err.to_string())
@@ -362,15 +388,16 @@ pub(crate) async fn vault_get_last_doc(
 
 #[tauri::command]
 pub(crate) async fn vault_set_last_doc(
-    app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     vault: String,
     path: Option<String>,
 ) -> Result<(), String> {
+    let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if let Ok(active) = active_vault.verify(&vault) {
-            config::set_last_doc(&app, &active, path);
+            store.set_last_doc(&active, path);
         }
     })
     .await
@@ -379,15 +406,16 @@ pub(crate) async fn vault_set_last_doc(
 
 #[tauri::command]
 pub(crate) async fn vault_get_open_tabs(
-    app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     vault: String,
 ) -> Result<Vec<String>, String> {
+    let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
     tauri::async_runtime::spawn_blocking(move || {
         active_vault
             .verify(&vault)
-            .map(|active| config::get_open_tabs(&app, &active))
+            .map(|active| store.get_open_tabs(&active))
             .unwrap_or_default()
     })
     .await
@@ -396,15 +424,16 @@ pub(crate) async fn vault_get_open_tabs(
 
 #[tauri::command]
 pub(crate) async fn vault_set_open_tabs(
-    app: tauri::AppHandle,
+    config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
     vault: String,
     paths: Vec<String>,
 ) -> Result<(), String> {
+    let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if let Ok(active) = active_vault.verify(&vault) {
-            config::set_open_tabs(&app, &active, paths);
+            store.set_open_tabs(&active, paths);
         }
     })
     .await
