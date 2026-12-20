@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStore } from "@/hooks/use-store";
 import { formatArchiveSize } from "@/lib/backup";
 import {
@@ -261,40 +262,33 @@ export function HistoryModal({
               </h2>
             </div>
 
-            <div
-              role="tablist"
-              aria-label={t("history.title")}
-              className="flex shrink-0 items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
+            <Tabs
+              value={state.activeTab}
+              onValueChange={(next) => {
+                if (next === "document" || next === "deleted") {
+                  void controller.setActiveTab(next);
+                }
+              }}
+              className="shrink-0 gap-0"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={state.activeTab === "document"}
-                onClick={() => void controller.setActiveTab("document")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 transition-colors",
-                  state.activeTab === "document"
-                    ? "bg-background font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+              <TabsList
+                aria-label={t("history.title")}
+                className="h-auto rounded-lg border bg-muted/50 p-0.5"
               >
-                {t("history.tabs.document")}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={state.activeTab === "deleted"}
-                onClick={() => void controller.setActiveTab("deleted")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 transition-colors",
-                  state.activeTab === "deleted"
-                    ? "bg-background font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {t("history.tabs.deleted")}
-              </button>
-            </div>
+                <TabsTrigger
+                  value="document"
+                  className="rounded-md px-2.5 py-1 text-xs"
+                >
+                  {t("history.tabs.document")}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="deleted"
+                  className="rounded-md px-2.5 py-1 text-xs"
+                >
+                  {t("history.tabs.deleted")}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
           <DialogClose
@@ -441,32 +435,33 @@ export function HistoryModal({
               <div className="flex min-w-0 flex-1 flex-col bg-popover">
                 <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b px-4">
                   <div className="flex items-center gap-3">
-                    <div className="flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => void controller.setDetailMode("diff")}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 transition-colors",
-                          state.detailMode === "diff"
-                            ? "bg-background font-medium text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
+                    <Tabs
+                      value={state.detailMode}
+                      onValueChange={(next) => {
+                        if (next === "diff" || next === "preview") {
+                          void controller.setDetailMode(next);
+                        }
+                      }}
+                      className="gap-0"
+                    >
+                      <TabsList
+                        aria-label={t("history.modes.diff")}
+                        className="h-auto rounded-lg border bg-muted/50 p-0.5"
                       >
-                        {t("history.modes.diff")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void controller.setDetailMode("preview")}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 transition-colors",
-                          state.detailMode === "preview"
-                            ? "bg-background font-medium text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {t("history.modes.preview")}
-                      </button>
-                    </div>
+                        <TabsTrigger
+                          value="diff"
+                          className="rounded-md px-2.5 py-1 text-xs"
+                        >
+                          {t("history.modes.diff")}
+                        </TabsTrigger>
+                        <TabsTrigger
+                          value="preview"
+                          className="rounded-md px-2.5 py-1 text-xs"
+                        >
+                          {t("history.modes.preview")}
+                        </TabsTrigger>
+                      </TabsList>
+                    </Tabs>
 
                     {state.detailMode === "diff" && state.selectedDiff && (
                       <div className="flex items-center gap-1.5 font-mono text-xs">

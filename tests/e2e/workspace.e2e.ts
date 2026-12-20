@@ -109,7 +109,7 @@ async function waitForVisibleTooltipText(expected: string): Promise<string> {
     async () => {
       const found = await browser.execute((needle: string) => {
         const tips = document.querySelectorAll<HTMLElement>(
-          '[data-slot="action-tooltip"][data-open]',
+          '[data-slot="tooltip-content"][data-open]',
         );
         for (const tip of tips) {
           const style = window.getComputedStyle(tip);
@@ -373,7 +373,7 @@ describe("Inkstone native desktop E2E workflows", () => {
     // 2) does NOT dim the entire note while the editor is unfocused (e.g. browsing/reading),
     // 3) spotlights only the active block once the editor gains focus and clears on blur.
     const focusSwitch = await $(
-      'button[role="switch"]*=Typewriter & focus mode',
+      '[role="switch"][aria-label="Typewriter & focus mode"]',
     );
     if ((await focusSwitch.getAttribute("aria-checked")) !== "true") {
       await focusSwitch.click();
@@ -607,7 +607,7 @@ describe("Inkstone native desktop E2E workflows", () => {
       );
       await resetWritingTab.click();
       const resetFocusSwitch = await $(
-        'button[role="switch"]*=Typewriter & focus mode',
+        '[role="switch"][aria-label="Typewriter & focus mode"]',
       );
       if ((await resetFocusSwitch.getAttribute("aria-checked")) === "true") {
         await resetFocusSwitch.click();
@@ -724,14 +724,12 @@ describe("Inkstone native desktop E2E workflows", () => {
     expect(tabTipText.trim()).toBe("architecture");
     const compactTooltipMeta = await browser.execute(() => {
       const tip = document.querySelector<HTMLElement>(
-        '[data-slot="action-tooltip"][data-open]',
+        '[data-slot="tooltip-content"][data-open]',
       );
       return tip
         ? {
             variant: tip.getAttribute("data-variant"),
-            hasArrow: Boolean(
-              tip.querySelector('[data-slot="action-tooltip-arrow"]'),
-            ),
+            hasArrow: tip.children.length >= 2,
           }
         : null;
     });

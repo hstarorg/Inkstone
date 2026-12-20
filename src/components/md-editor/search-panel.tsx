@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useEditorState, type Editor } from "@tiptap/react";
 import {
@@ -9,38 +9,9 @@ import {
   WholeWord,
   X,
 } from "lucide-react";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { searchPluginKey } from "./search";
-
-function SearchToggleButton({
-  active,
-  label,
-  onToggle,
-  children,
-}: {
-  active: boolean;
-  label: string;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      aria-pressed={active}
-      title={label}
-      onClick={onToggle}
-      className={cn(
-        "inline-flex size-5 shrink-0 items-center justify-center rounded transition-colors",
-        active
-          ? "bg-primary/15 text-primary ring-1 ring-primary/35"
-          : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
 
 export function SearchPanel({
   editor,
@@ -135,27 +106,45 @@ export function SearchPanel({
             placeholder={t("editor.searchPanel.findPlaceholder")}
             className="h-full min-w-0 flex-1 bg-transparent text-sm focus:outline-none"
           />
-          <SearchToggleButton
-            active={caseSensitive}
-            label={t("editor.searchPanel.matchCase")}
-            onToggle={() => setCaseSensitive((v) => !v)}
+          <ToggleGroup
+            multiple
+            spacing={1}
+            value={[
+              ...(caseSensitive ? ["case"] : []),
+              ...(wholeWord ? ["word"] : []),
+              ...(useRegex ? ["regex"] : []),
+            ]}
+            onValueChange={(vals) => {
+              setCaseSensitive(vals.includes("case"));
+              setWholeWord(vals.includes("word"));
+              setUseRegex(vals.includes("regex"));
+            }}
           >
-            <CaseSensitive className="size-3.5" />
-          </SearchToggleButton>
-          <SearchToggleButton
-            active={wholeWord}
-            label={t("editor.searchPanel.wholeWord")}
-            onToggle={() => setWholeWord((v) => !v)}
-          >
-            <WholeWord className="size-3.5" />
-          </SearchToggleButton>
-          <SearchToggleButton
-            active={useRegex}
-            label={t("editor.searchPanel.useRegex")}
-            onToggle={() => setUseRegex((v) => !v)}
-          >
-            <Regex className="size-3.5" />
-          </SearchToggleButton>
+            <ToggleGroupItem
+              value="case"
+              aria-label={t("editor.searchPanel.matchCase")}
+              title={t("editor.searchPanel.matchCase")}
+              className="size-5 min-w-5 rounded p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/35"
+            >
+              <CaseSensitive className="size-3.5" />
+            </ToggleGroupItem>
+            <ToggleGroupItem
+              value="word"
+              aria-label={t("editor.searchPanel.wholeWord")}
+              title={t("editor.searchPanel.wholeWord")}
+              className="size-5 min-w-5 rounded p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/35"
+            >
+              <WholeWord className="size-3.5" />
+            </ToggleGroupItem>
+            <ToggleGroupItem
+              value="regex"
+              aria-label={t("editor.searchPanel.useRegex")}
+              title={t("editor.searchPanel.useRegex")}
+              className="size-5 min-w-5 rounded p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/35"
+            >
+              <Regex className="size-3.5" />
+            </ToggleGroupItem>
+          </ToggleGroup>
         </div>
         {editable && (
           <input

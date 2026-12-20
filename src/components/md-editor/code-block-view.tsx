@@ -35,6 +35,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import {
   areCodeBlockGrammarsLoaded,
@@ -510,71 +511,68 @@ export function CodeBlockView({
 
         <div className="flex items-center gap-1">
           {isMermaid && !collapsed && selectionSnapshot.editable && (
-            <div
+            <ToggleGroup
               data-slot="mermaid-mode-bar"
-              className="mermaid-mode-bar"
-              role="group"
+              spacing={1}
               aria-label={t("editor.mermaid.modeGroupLabel")}
-            >
-              <button
-                type="button"
-                aria-label={t("editor.mermaid.preview")}
-                aria-pressed={effectiveMermaidMode === "preview"}
-                title={t("editor.mermaid.preview")}
-                disabled={trimmedCode.length === 0}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
+              value={effectiveMermaidMode ? [effectiveMermaidMode] : []}
+              onValueChange={(vals) => {
+                const next = vals[0] as MermaidEffectiveMode | undefined;
+                if (!next) return;
+                if (next === "preview") {
                   setPinnedMode(null);
                   if (!editor.isDestroyed) {
                     editor.view.dom.blur();
                   }
-                }}
+                } else {
+                  setPinnedMode(next);
+                  focusCodeInterior();
+                }
+              }}
+              className="mermaid-mode-bar"
+            >
+              <ToggleGroupItem
+                value="preview"
+                aria-label={t("editor.mermaid.preview")}
+                title={t("editor.mermaid.preview")}
+                disabled={trimmedCode.length === 0}
+                onMouseDown={(event) => event.preventDefault()}
                 className={cn(
-                  "mermaid-mode-btn",
+                  "mermaid-mode-btn h-auto min-w-0 rounded-[0.275rem] px-[0.42rem] py-[0.16rem] text-[0.68rem] hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground",
                   effectiveMermaidMode === "preview" &&
                     "mermaid-mode-btn-active",
                 )}
               >
                 <Eye className="size-3" />
                 <span>{t("editor.mermaid.preview")}</span>
-              </button>
-              <button
-                type="button"
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="split"
                 aria-label={t("editor.mermaid.split")}
-                aria-pressed={effectiveMermaidMode === "split"}
                 title={t("editor.mermaid.split")}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setPinnedMode("split");
-                  focusCodeInterior();
-                }}
                 className={cn(
-                  "mermaid-mode-btn",
+                  "mermaid-mode-btn h-auto min-w-0 rounded-[0.275rem] px-[0.42rem] py-[0.16rem] text-[0.68rem] hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground",
                   effectiveMermaidMode === "split" && "mermaid-mode-btn-active",
                 )}
               >
                 <Rows2 className="size-3" />
                 <span>{t("editor.mermaid.split")}</span>
-              </button>
-              <button
-                type="button"
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="code"
                 aria-label={t("editor.mermaid.code")}
-                aria-pressed={effectiveMermaidMode === "code"}
                 title={t("editor.mermaid.code")}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setPinnedMode("code");
-                  focusCodeInterior();
-                }}
                 className={cn(
-                  "mermaid-mode-btn",
+                  "mermaid-mode-btn h-auto min-w-0 rounded-[0.275rem] px-[0.42rem] py-[0.16rem] text-[0.68rem] hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground",
                   effectiveMermaidMode === "code" && "mermaid-mode-btn-active",
                 )}
               >
                 <Code2 className="size-3" />
                 <span>{t("editor.mermaid.code")}</span>
-              </button>
-            </div>
+              </ToggleGroupItem>
+            </ToggleGroup>
           )}
           <button
             type="button"
