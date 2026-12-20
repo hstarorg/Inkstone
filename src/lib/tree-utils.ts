@@ -17,13 +17,14 @@ export function resolveRenamedFileName(
   isFolder: boolean,
 ): string {
   if (isFolder) return newName;
+  const oldFile = oldPath.split("/").pop() ?? oldPath;
+  const dotIdx = oldFile.lastIndexOf(".");
+  const origExt = dotIdx === -1 ? "" : oldFile.slice(dotIdx);
   if (isImagePath(oldPath)) {
-    const oldFile = oldPath.split("/").pop() ?? oldPath;
-    const dotIdx = oldFile.lastIndexOf(".");
-    const origExt = dotIdx === -1 ? "" : oldFile.slice(dotIdx);
     return isImagePath(newName) ? newName : `${newName}${origExt}`;
   }
-  return isMarkdownPath(newName) ? newName : `${newName}.md`;
+  const fallbackExt = origExt && isMarkdownPath(oldFile) ? origExt : ".md";
+  return isMarkdownPath(newName) ? newName : `${newName}${fallbackExt}`;
 }
 
 export function folderDisplayName(path: string): string {

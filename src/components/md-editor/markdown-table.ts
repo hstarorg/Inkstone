@@ -473,6 +473,12 @@ class MarkdownTableView implements NodeView {
   }
 }
 
+const lockedSpanAttribute = {
+  default: 1,
+  parseHTML: () => 1,
+  renderHTML: () => ({}),
+};
+
 // Lock table cells to `inline*` so users cannot create multi-paragraph or
 // nested-block cells that cannot be serialized to valid GFM tables.
 export const MarkdownTableCell = TableCell.extend({
@@ -481,6 +487,8 @@ export const MarkdownTableCell = TableCell.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
+      colspan: lockedSpanAttribute,
+      rowspan: lockedSpanAttribute,
       align: alignAttribute,
     };
   },
@@ -501,6 +509,8 @@ export const MarkdownTableHeader = TableHeader.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
+      colspan: lockedSpanAttribute,
+      rowspan: lockedSpanAttribute,
       align: alignAttribute,
     };
   },

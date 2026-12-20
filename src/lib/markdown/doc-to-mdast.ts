@@ -83,6 +83,7 @@ function wrapWithBoundarySpaces(
 function serializeLeafInline(
   node: JSONContent,
   inTableCell = false,
+  followedByDigit = false,
 ): PhrasingContent[] {
   if (node.type === "text") {
     const text = node.text ?? "";
@@ -110,13 +111,19 @@ function serializeLeafInline(
       .trim();
     if (!value) return [];
     if (inTableCell) {
-      value = value.replace(/(^|[^\\])\|/g, "$1\\|");
+      value = value.replace(/(?<!\\)\|/g, "\\|");
+    }
+    if (followedByDigit && !value.includes("$")) {
+      return [{ type: "html", value: `$$${value}$$` }];
     }
     return [{ type: "inlineMath", value }];
   }
   if (node.type === "rawInline") {
-    const value = String(node.attrs?.markdown ?? "");
+    let value = String(node.attrs?.markdown ?? "");
     if (!value) return [];
+    if (inTableCell) {
+      value = value.replace(/(?<!\\)\|/g, "\\|");
+    }
     const html: Html = { type: "html", value };
     return [html];
   }
@@ -132,11 +139,17 @@ function serializeInlineNodes(
   interface AnnotatedNode {
     node: JSONContent;
     marks: MarkSpec[];
+    followedByDigit: boolean;
   }
 
-  const items: AnnotatedNode[] = nodes.map((node) => ({
+  const items: AnnotatedNode[] = nodes.map((node, idx) => ({
     node,
     marks: sortMarks(node.marks),
+    followedByDigit:
+      !node.marks?.length &&
+      !nodes[idx + 1]?.marks?.length &&
+      nodes[idx + 1]?.type === "text" &&
+      /^[0-9]/.test(nodes[idx + 1]?.text ?? ""),
   }));
 
   const build = (slice: AnnotatedNode[], depth: number): PhrasingContent[] => {
@@ -148,7 +161,13 @@ function serializeInlineNodes(
       const activeMark = current.marks[depth];
 
       if (!activeMark) {
-        out.push(...serializeLeafInline(current.node, inTableCell));
+        out.push(
+          ...serializeLeafInline(
+            current.node,
+            inTableCell,
+            current.followedByDigit,
+          ),
+        );
         i += 1;
         continue;
       }

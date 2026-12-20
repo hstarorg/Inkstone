@@ -21,7 +21,8 @@ function detectLineEnding(text: string): LineEnding {
   return text.includes("\r\n") ? "\r\n" : "\n";
 }
 
-export function splitFrontmatter(raw: string): FrontmatterSplit {
+export function splitFrontmatter(input: string): FrontmatterSplit {
+  const raw = input.startsWith("\uFEFF") ? input.slice(1) : input;
   const lineEnding = detectLineEnding(raw);
 
   const emptyMatch = EMPTY_FRONTMATTER_REGEX.exec(raw);

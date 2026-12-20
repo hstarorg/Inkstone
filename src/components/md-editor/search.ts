@@ -147,7 +147,7 @@ export function computeSearchMatches(
       const matchedText = execMatch[0];
       const start = execMatch.index;
       if (matchedText.length === 0) {
-        const charLen = (combined.codePointAt(start) ?? 0 > 0xffff) ? 2 : 1;
+        const charLen = (combined.codePointAt(start) ?? 0) > 0xffff ? 2 : 1;
         regex.lastIndex = start + charLen;
         continue;
       }

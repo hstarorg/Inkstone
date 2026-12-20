@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { EditorState, Transaction } from "@codemirror/state";
+import { EditorState } from "@codemirror/state";
 import { EditorView, placeholder } from "@codemirror/view";
 import type {
   PasteNativeClipboardImages,
@@ -20,7 +20,6 @@ import {
 import {
   createSourceEditorFreshState,
   editableCompartment,
-  externalSync,
   i18nCompartment,
   normalizeLf,
   openCodeMirrorSearchWithSelection,
@@ -192,7 +191,10 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
 
       const cached = cache?.getSourceSnapshot(initialKey);
       const canReuseCachedState = Boolean(
-        cached && cached.ownerInstanceId === instanceId,
+        cached &&
+        cached.ownerInstanceId === instanceId &&
+        normalizeLf(initialValue) ===
+          cached.state.doc.sliceString(0, undefined, "\n"),
       );
       const crossViewRatio =
         cache?.consumePendingCrossViewRatio(initialKey, "source") ?? null;
@@ -212,20 +214,6 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       lastDocKeyRef.current = initialKey;
 
       if (canReuseCachedState) {
-        const currentLf = view.state.doc.sliceString(0, undefined, "\n");
-        if (normalizeLf(initialValue) !== currentLf) {
-          view.dispatch({
-            changes: {
-              from: 0,
-              to: view.state.doc.length,
-              insert: initialValue,
-            },
-            annotations: [
-              externalSync.of(true),
-              Transaction.addToHistory.of(false),
-            ],
-          });
-        }
         view.dispatch({
           effects: [
             editableCompartment.reconfigure([
@@ -366,23 +354,15 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
 
       const cached = cache?.getSourceSnapshot(docKey);
       const canReuseCachedState = Boolean(
-        cached && cached.ownerInstanceId === instanceId,
+        cached &&
+        cached.ownerInstanceId === instanceId &&
+        normalizeLf(value) === cached.state.doc.sliceString(0, undefined, "\n"),
       );
       const crossViewRatio =
         cache?.consumePendingCrossViewRatio(docKey, "source") ?? null;
 
       if (canReuseCachedState && cached) {
         view.setState(cached.state);
-        const currentLf = view.state.doc.sliceString(0, undefined, "\n");
-        if (normalizeLf(value) !== currentLf) {
-          view.dispatch({
-            changes: { from: 0, to: view.state.doc.length, insert: value },
-            annotations: [
-              externalSync.of(true),
-              Transaction.addToHistory.of(false),
-            ],
-          });
-        }
         view.dispatch({
           effects: [
             editableCompartment.reconfigure([
@@ -426,19 +406,26 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [docKey]);
 
-    // Sync external document reloads or formatting transforms without marking the tab dirty.
+    // Rebuild fresh EditorState on external reloads or snapshot restores so stale undo history cannot corrupt the reloaded text.
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
       const currentLf = view.state.doc.sliceString(0, undefined, "\n");
       if (normalizeLf(value) === currentLf) return;
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: value },
-        annotations: [
-          externalSync.of(true),
-          Transaction.addToHistory.of(false),
-        ],
-      });
+      const placeholderText = t("sourceEditor.placeholder");
+      const phrasesMap = t("sourceEditor.phrases", {
+        returnObjects: true,
+      }) as Record<string, string>;
+      view.setState(
+        buildFreshState(
+          value,
+          editableRef.current,
+          placeholderText,
+          phrasesMap,
+        ),
+      );
+      syncActiveHeadingFromView(view);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [value]);
 
     // Re-measure custom cursor, selection rects, and gutter alignment after CSS typography changes.

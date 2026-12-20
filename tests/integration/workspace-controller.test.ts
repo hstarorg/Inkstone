@@ -1430,4 +1430,38 @@ describe("Platform window close and application quit lifecycle", () => {
 
     ws.dispose();
   });
+
+  it("fails closed when window close confirmation throws and blocks manual snapshot flush on conflicted tabs", async () => {
+    const destroySpy = vi.fn(async () => {});
+    await expect(
+      handleWindowCloseRequest({
+        isMac: false,
+        flushAllPendingSaves: async () => {},
+        hasUnsavedOrConflictTabs: () => true,
+        confirmCanCloseWindow: async () => {
+          throw new Error("dialog crashed");
+        },
+        hideWindow: async () => {},
+        showAndFocusWindow: async () => {},
+        destroyWindow: destroySpy,
+        confirmAppExit: async () => {},
+        cancelAppExit: async () => {},
+      }),
+    ).rejects.toThrow("dialog crashed");
+    expect(destroySpy).not.toHaveBeenCalled();
+
+    const fake = createFakeVault({ "/vault": { "note.md": "# Base\n" } });
+    const ws = new WorkspaceController({ vault: fake.gateway });
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+
+    ws.handleSourceChange("# Local draft\n");
+    fake.externalWrite("/vault", "note.md", "# External edit\n");
+    await ws.flushActiveTabSave();
+    expect(ws.getActiveDoc()?.conflict).toBe(true);
+    await expect(ws.flushActiveForManualSnapshot()).rejects.toThrow(
+      /CONFLICT:/,
+    );
+    ws.dispose();
+  });
 });

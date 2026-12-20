@@ -219,12 +219,9 @@ export class WorkspaceTreeCollaborator {
       .tabOrder.filter(
         (p) => p === path || (isFolder && p.startsWith(`${path}/`)),
       );
-    for (const p of affected) {
-      this.#host.saves.cancel(p);
-    }
-
     this.#host.setState({ deletingEntry: true, error: null });
     try {
+      await Promise.all(affected.map((p) => this.#host.saves.cancelAndWait(p)));
       await this.#host.vault.deleteEntry(vault, path);
       this.#host.setState({ pendingDelete: null });
       await this.#host.refreshTree(vault);

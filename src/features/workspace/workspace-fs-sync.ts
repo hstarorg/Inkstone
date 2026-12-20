@@ -7,6 +7,7 @@ import type { FsChangedEvent, TreeNode } from "@/lib/vault";
 
 export interface WorkspaceFsSyncHost {
   vault: VaultGateway;
+  cancelPendingSave: (path: string) => void;
   isDisposed: () => boolean;
   getState: () => WorkspaceState;
   setState: (patch: Partial<WorkspaceState>) => void;
@@ -58,6 +59,7 @@ export function reconcileExternalFsChange(
             },
           });
         } else {
+          host.cancelPendingSave(changedPath);
           host.setState({
             tabs: {
               ...host.getState().tabs,

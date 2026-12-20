@@ -436,8 +436,12 @@ export class HistoryController extends ExternalStore<HistoryState> {
       await this.reloadSnapshots(created.id);
       return created;
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       this.setState({
-        error: err instanceof Error ? err.message : String(err),
+        error: message,
+        errorKey: message.startsWith("CONFLICT:")
+          ? "conflictBeforeRestore"
+          : null,
       });
       return null;
     } finally {

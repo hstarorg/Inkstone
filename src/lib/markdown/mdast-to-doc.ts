@@ -503,7 +503,8 @@ function convertPhrasingList(
 export function parseMarkdownBodyWithBlocks(
   body: string,
 ): ParsedBodyWithBlocks {
-  const normalized = body.replace(/\r\n/g, "\n");
+  const withoutBom = body.startsWith("\uFEFF") ? body.slice(1) : body;
+  const normalized = withoutBom.replace(/\r\n/g, "\n");
   if (!normalized.trim()) {
     return {
       doc: { type: "doc", content: [{ type: "paragraph" }] },

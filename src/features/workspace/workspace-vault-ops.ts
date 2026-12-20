@@ -24,6 +24,7 @@ export interface WorkspaceVaultOpsHost {
   isDisposed: () => boolean;
   getState: () => WorkspaceState;
   setState: (patch: Partial<WorkspaceState>) => void;
+  syncSourceTabBeforeLeaving: (path: string | null) => void;
   flushAllPendingSaves: () => Promise<void>;
   bumpOpenDocGen: () => void;
   setVaultHydrating: (hydrating: boolean) => void;
@@ -72,6 +73,10 @@ export class WorkspaceVaultCollaborator {
       );
       if (this.#host.isDisposed() || gen !== this.#openVaultGen) return false;
       if (!confirmed) {
+        const prevActive = this.#host.getState().activeTabPath;
+        if (prevActive && prevActive !== unsaved[0].path) {
+          this.#host.syncSourceTabBeforeLeaving(prevActive);
+        }
         this.#host.setState({ activeTabPath: unsaved[0].path });
         return false;
       }

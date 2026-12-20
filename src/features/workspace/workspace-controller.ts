@@ -211,6 +211,8 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       isDisposed: () => this.#disposed,
       getState: () => this.getState(),
       setState: (patch) => this.setState(patch),
+      syncSourceTabBeforeLeaving: (path) =>
+        this.#syncSourceTabBeforeLeaving(path),
       flushAllPendingSaves: () => this.flushAllPendingSaves(),
       bumpOpenDocGen: () => this.#tabOps.bumpOpenDocGen(),
       setVaultHydrating: (hydrating) => {
@@ -360,6 +362,13 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   }> => {
     await this.flushActiveTabSave();
     const active = this.getActiveDoc();
+    if (active && (active.conflict || active.dirty)) {
+      throw new Error(
+        active.conflict
+          ? "CONFLICT: resolve external changes before saving a snapshot"
+          : "failed to save current changes before creating snapshot",
+      );
+    }
     return {
       content: active?.rawMarkdown ?? "",
       contentHash: active?.contentHash ?? null,
@@ -370,6 +379,8 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     const vaultPath = this.getState().vaultInfo?.path;
     if (!vaultPath) return;
 
+    this.#tabOps.bumpOpenDocGen();
+    this.#saves.bumpSeq(payload.path);
     this.#saves.cancel(payload.path);
     await this.refreshTree(vaultPath);
 
@@ -398,11 +409,16 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         this.#syncSourceTabBeforeLeaving(currentActive);
         await this.flushTabSave(currentActive);
       }
+      const activePath = this.getState().activeTabPath;
+      const activeState = activePath ? this.getState().tabs[activePath] : null;
       const { nextOrder, evictedPath } = resolveTabOrderOnOpen(
         this.getState().tabOrder,
-        this.getState().activeTabPath,
+        activePath,
         payload.path,
-        { newTab: false, preserveActive: false },
+        {
+          newTab: false,
+          preserveActive: Boolean(activeState?.conflict || activeState?.dirty),
+        },
       );
       const nextTabs = {
         ...this.getState().tabs,
@@ -436,6 +452,10 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
 
     const confirmed = await this.#confirm(formatUnsavedQuitMessage(unsaved));
     if (!confirmed) {
+      const prevActive = this.getState().activeTabPath;
+      if (prevActive && prevActive !== unsaved[0].path) {
+        this.#syncSourceTabBeforeLeaving(prevActive);
+      }
       this.setState({ activeTabPath: unsaved[0].path });
       return false;
     }
@@ -546,10 +566,16 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     const current = path ? this.getState().tabs[path] : null;
     if (!vault || !current) return;
 
+    this.#saves.bumpSeq(current.path);
     this.#saves.cancel(current.path);
     try {
       const diskDoc = await this.#vault.readDoc(vault, current.path);
-      if (this.getState().vaultInfo?.path !== vault) return;
+      if (
+        this.getState().vaultInfo?.path !== vault ||
+        !this.getState().tabOrder.includes(current.path)
+      ) {
+        return;
+      }
       const reloaded = buildTabState(
         diskDoc.path,
         diskDoc.content,
@@ -587,6 +613,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   handleFsChanged = (event: FsChangedEvent): void => {
     reconcileExternalFsChange(event, {
       vault: this.#vault,
+      cancelPendingSave: (path) => this.#saves.cancel(path),
       isDisposed: () => this.#disposed,
       getState: () => this.getState(),
       setState: (patch) => this.setState(patch),

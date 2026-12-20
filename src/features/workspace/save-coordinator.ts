@@ -110,6 +110,15 @@ export class DocumentSaveCoordinator {
     this.#pendingSaves.clear();
   }
 
+  async cancelAndWait(path: string): Promise<void> {
+    this.bumpSeq(path);
+    this.cancel(path);
+    const inflight = this.#inFlightSaves.get(path);
+    if (inflight) {
+      await inflight.catch(() => {});
+    }
+  }
+
   schedule(input: SaveScheduleInput): void {
     this.cancel(input.path);
     const timer = setTimeout(() => {
@@ -208,6 +217,7 @@ export class DocumentSaveCoordinator {
         });
       } catch (writeError) {
         if (this.#host.getCurrentVaultPath() !== vault) return;
+        if (this.getSeq(savePayload.path) !== savePayload.seq) return;
         const message = String(writeError);
         if (message.includes("CONFLICT:")) {
           this.#host.updateTab(savePayload.path, (current) => ({

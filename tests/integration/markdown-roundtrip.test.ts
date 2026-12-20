@@ -861,4 +861,34 @@ describe("Markdown converter & frontmatter edge-case workflows", () => {
       raw.replace("Edit this trailing line.", "Updated trailing line."),
     );
   });
+
+  it("preserves idempotency for $$x$$2 digit adjacency, consecutive table-cell pipes, and BOM-prefixed inputs", () => {
+    for (const sample of [
+      "$$x$$2\n",
+      "| Norm | Ref |\n| --- | --- |\n| $\\|\\|x\\|\\| = 1$ | [a \\| b][r] |\n\n[r]: https://example.com\n",
+    ]) {
+      const md1 = roundTrip(sample);
+      const md2 = roundTrip(md1);
+      expect(md2).toBe(md1);
+    }
+
+    const bomRaw =
+      "\uFEFF---\ntitle: BOM Test\n---\n\n# Heading\n\nFirst paragraph.\n\nUntouched __second__.\n";
+    const parsed = parseMarkdownDocument(bomRaw);
+    expect(parsed.frontmatterData).toEqual({ title: "BOM Test" });
+    const edited = structuredClone(parsed.doc);
+    edited.content![1] = {
+      type: "paragraph",
+      content: [{ type: "text", text: "Edited first." }],
+    };
+    const out = serializeMarkdownDocument({
+      doc: edited,
+      rawFrontmatter: parsed.rawFrontmatter,
+      lineEnding: parsed.lineEnding,
+      blockMap: parsed.blockMap,
+    });
+    expect(out).toContain(
+      "# Heading\n\nEdited first.\n\nUntouched __second__.",
+    );
+  });
 });

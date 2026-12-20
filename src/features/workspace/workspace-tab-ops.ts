@@ -55,6 +55,7 @@ export class WorkspaceTabCollaborator {
 
   openNewBlankTab = async (): Promise<void> => {
     if (!this.#host.getState().vaultInfo) return;
+    this.#openDocGen += 1;
     this.#host.setState({ pendingOpenPath: null });
     const currentActive = this.#host.getState().activeTabPath;
     if (currentActive && !isDraftTabId(currentActive)) {
@@ -96,6 +97,7 @@ export class WorkspaceTabCollaborator {
       this.#host.getState().tabs[relPath] &&
       this.#host.getState().tabOrder.includes(relPath)
     ) {
+      this.#openDocGen += 1;
       const nextHighlight = makeHighlight(relPath);
       if (currentActive === relPath) {
         this.#host.setState({
@@ -211,6 +213,7 @@ export class WorkspaceTabCollaborator {
   activateTab = async (path: string): Promise<void> => {
     const vault = this.#host.getState().vaultInfo?.path;
     const currentActive = this.#host.getState().activeTabPath;
+    this.#openDocGen += 1;
     this.#host.setState({ pendingOpenPath: null });
 
     if (isDraftTabId(path)) {
@@ -259,6 +262,10 @@ export class WorkspaceTabCollaborator {
             });
         const confirmed = await this.#host.confirm(message);
         if (!confirmed) {
+          const prevActive = this.#host.getState().activeTabPath;
+          if (prevActive && prevActive !== path && !isDraftTabId(prevActive)) {
+            this.#host.syncSourceTabBeforeLeaving(prevActive);
+          }
           this.#host.setState({ activeTabPath: path });
           return;
         }
