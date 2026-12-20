@@ -1,8 +1,13 @@
-import { Extension, type JSONContent } from "@tiptap/core";
+import { Extension, isTextSelection, type JSONContent } from "@tiptap/core";
 import type { Slice } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { parseMarkdownBody, serializeMarkdownBody } from "@/lib/markdown";
+import { parseStandalonePasteUrl } from "./smart-input";
+import {
+  parseHtmlTableToInlineTable,
+  parseTsvToInlineTable,
+} from "./table-paste";
 
 const MARKDOWN_PATTERNS = [
   /^#{1,6}[ \t]/m,
@@ -14,9 +19,17 @@ const MARKDOWN_PATTERNS = [
   /\[[^[\]\n]+\]\([^()\n]+\)/,
   /^[ \t]*[-*_]{3,}[ \t]*$/m,
   /^\|[^\n]*\|/m,
+  /^\$\$[\s\S]*\$\$$/m,
+  /(?:^|[^$\\])\$[^\s$](?:[^$\n]*[^\s$])?\$(?![0-9])/,
 ];
 
-const INLINE_TYPES = new Set(["text", "image", "rawInline", "hardBreak"]);
+const INLINE_TYPES = new Set([
+  "text",
+  "image",
+  "rawInline",
+  "mathInline",
+  "hardBreak",
+]);
 
 function looksLikeMarkdown(text: string): boolean {
   return MARKDOWN_PATTERNS.some((pattern) => pattern.test(text));
@@ -157,8 +170,19 @@ export function flattenBlocksToInline(blocks: JSONContent[]): JSONContent[] {
         case "text":
         case "image":
         case "rawInline":
+        case "mathInline":
           out.push(node);
           break;
+        case "mathBlock": {
+          const latex = String(node.attrs?.latex ?? "")
+            .replace(/\r?\n/g, " ")
+            .trim();
+          if (latex) {
+            pushSpace();
+            out.push({ type: "mathInline", attrs: { latex } });
+          }
+          break;
+        }
         case "hardBreak":
           pushSpace();
           break;
@@ -228,23 +252,78 @@ export const MarkdownClipboard = Extension.create({
             if (!editor.isEditable) return false;
             const clipboard = event.clipboardData;
             if (!clipboard) return false;
-            if (clipboard.getData("text/html")) return false;
             if (editor.isActive("codeBlock")) return false;
 
             const text = clipboard.getData("text/plain");
-            if (!text || !looksLikeMarkdown(text)) return false;
+            const standaloneUrl = text ? parseStandalonePasteUrl(text) : null;
+            if (standaloneUrl) {
+              const { selection, doc } = editor.state;
+              if (isTextSelection(selection) && !selection.empty) {
+                const selectedText = doc.textBetween(
+                  selection.from,
+                  selection.to,
+                  "\n",
+                  "\uFFFC",
+                );
+                if (
+                  selectedText.trim().length > 0 &&
+                  !selectedText.includes("\n") &&
+                  !selectedText.includes("\uFFFC")
+                ) {
+                  event.preventDefault();
+                  editor.chain().focus().setLink({ href: standaloneUrl }).run();
+                  return true;
+                }
+              }
+            }
+
+            const inTableCell =
+              editor.isActive("tableCell") || editor.isActive("tableHeader");
+            const html = clipboard.getData("text/html");
+
+            if (!inTableCell) {
+              const pastedTable =
+                (html ? parseHtmlTableToInlineTable(html) : null) ??
+                (text
+                  ? parseTsvToInlineTable(text, flattenBlocksToInline)
+                  : null);
+              if (pastedTable) {
+                event.preventDefault();
+                editor.commands.insertContent(pastedTable);
+                return true;
+              }
+            }
+
+            if (html) return false;
+            if (!text) return false;
+
+            if (inTableCell && (text.includes("\n") || text.includes("\t"))) {
+              const flattened = text
+                .replace(/[\r\n\t]+/g, " ")
+                .replace(/ {2,}/g, " ")
+                .trim();
+              if (!looksLikeMarkdown(flattened)) {
+                if (!flattened) return true;
+                event.preventDefault();
+                editor.commands.insertContent({
+                  type: "text",
+                  text: flattened,
+                });
+                return true;
+              }
+            }
+
+            if (!looksLikeMarkdown(text)) return false;
 
             try {
               const doc = parseMarkdownBody(text);
               const content = doc.content;
               if (!content || content.length === 0) return false;
 
-              if (
-                editor.isActive("tableCell") ||
-                editor.isActive("tableHeader")
-              ) {
+              if (inTableCell) {
                 const inline = flattenBlocksToInline(content);
                 if (inline.length === 0) return false;
+                event.preventDefault();
                 editor.commands.insertContent(inline);
                 return true;
               }

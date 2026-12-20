@@ -52,7 +52,7 @@ export interface FsChangedEvent {
   structural: boolean;
 }
 
-export interface BootstrapPayload {
+export interface VaultSessionSnapshot {
   recentVaults: string[];
   vault: VaultInfo | null;
   tree: TreeNode[];
@@ -61,10 +61,53 @@ export interface BootstrapPayload {
   rustElapsedMs: number;
 }
 
+export type BootstrapPayload = VaultSessionSnapshot;
+
+export interface RemoveRecentVaultResult {
+  sessionChanged: boolean;
+  recentVaults: string[];
+  snapshot: VaultSessionSnapshot | null;
+}
+
+export function normalizeDialogDirectoryPath(selected: unknown): string | null {
+  const raw = Array.isArray(selected) ? selected[0] : selected;
+  const value =
+    typeof raw === "string"
+      ? raw
+      : raw &&
+          typeof raw === "object" &&
+          "path" in raw &&
+          typeof (raw as { path: unknown }).path === "string"
+        ? (raw as { path: string }).path
+        : null;
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("file://")) {
+    try {
+      const url = new URL(trimmed);
+      let pathname = decodeURIComponent(url.pathname);
+      if (/^\/[A-Za-z]:\//.test(pathname)) {
+        pathname = pathname.slice(1);
+      }
+      return pathname || null;
+    } catch {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
 export const vaultApi = {
-  bootstrap: () => invoke<BootstrapPayload>("vault_bootstrap"),
-  open: (path: string) => invoke<VaultInfo>("vault_open", { path }),
+  bootstrap: () => invoke<VaultSessionSnapshot>("vault_bootstrap"),
+  open: (path: string) => invoke<VaultSessionSnapshot>("vault_open", { path }),
+  create: (parentDir: string, name: string) =>
+    invoke<VaultSessionSnapshot>("vault_create", { parentDir, name }),
+  close: () => invoke<VaultSessionSnapshot>("vault_close"),
   recent: () => invoke<string[]>("vault_recent"),
+  removeRecent: (path: string) =>
+    invoke<RemoveRecentVaultResult>("vault_remove_recent", { path }),
+  revealVault: (path: string) => invoke<void>("vault_reveal", { path }),
   getLastDoc: (vault: string) =>
     invoke<string | null>("vault_get_last_doc", { vault }),
   setLastDoc: (vault: string, path: string | null) =>
@@ -106,6 +149,8 @@ export const vaultApi = {
     invoke<string>("asset_save", { vault, docPath, data, ext }),
   pasteClipboardAssets: (vault: string, docPath: string) =>
     invoke<string[]>("asset_paste_clipboard", { vault, docPath }),
+  importAssetFiles: (vault: string, docPath: string, filePaths: string[]) =>
+    invoke<string[]>("asset_import_files", { vault, docPath, filePaths }),
   searchDocs: (query: string, limit = 30) =>
     invoke<SearchHit[]>("search_docs", { query, limit }),
   setWindowTheme: (theme: string, followSystem = false) =>

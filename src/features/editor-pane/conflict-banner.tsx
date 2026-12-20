@@ -16,13 +16,15 @@ export function WorkspaceErrorBanner() {
   return (
     <div className="print-hide flex items-center justify-between gap-3 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive">
       <span className="min-w-0 flex-1 break-words">{error}</span>
-      <button
+      <Button
         type="button"
+        variant="link"
+        size="xs"
         onClick={() => workspace.setError(null)}
-        className="shrink-0 font-medium underline"
+        className="h-auto shrink-0 px-0 text-xs font-medium text-destructive underline"
       >
         {t("common.dismiss")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -61,13 +63,15 @@ export function MissingLinkBanner({
         >
           {t("app.createLinkedNote")}
         </Button>
-        <button
+        <Button
           type="button"
+          variant="link"
+          size="xs"
           onClick={() => workspace.clearMissingLinkTarget()}
-          className="shrink-0 text-muted-foreground underline hover:text-foreground"
+          className="h-auto shrink-0 px-0 text-xs font-normal text-muted-foreground underline hover:text-foreground"
         >
           {t("common.dismiss")}
-        </button>
+        </Button>
       </div>
     </div>
   );

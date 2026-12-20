@@ -59,12 +59,16 @@ import {
   formatSourceImageMarkdown,
 } from "@/components/source-code-decorations";
 import {
+  buildSourceSelectionWrapSpec,
+  buildSourceUrlPasteLinkSpec,
   extractCodeMirrorSingleLineSelectionSeed,
   extractSourceHeadingLocations,
+  insertSourceLinkCommand,
   resolveActiveSourceHeadingIndex,
   toggleSourceBoldCommand,
   toggleSourceInlineCodeCommand,
   toggleSourceItalicCommand,
+  toggleSourceStrikeCommand,
   type SourceHeadingLocation,
 } from "@/components/source-editor-commands";
 import {
@@ -582,6 +586,14 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
               key: "Mod-e",
               run: toggleSourceInlineCodeCommand,
             },
+            {
+              key: "Mod-Shift-x",
+              run: toggleSourceStrikeCommand,
+            },
+            {
+              key: "Mod-Shift-k",
+              run: insertSourceLinkCommand,
+            },
             indentWithTab,
             ...searchKeymap,
             ...defaultKeymap,
@@ -589,8 +601,37 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
           ]),
           inkstoneSourceTheme,
           EditorView.domEventHandlers({
+            keydown(event, view) {
+              if (
+                !editableRef.current ||
+                event.isComposing ||
+                event.keyCode === 229 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey
+              ) {
+                return false;
+              }
+              const spec = buildSourceSelectionWrapSpec(view.state, event.key);
+              if (spec) {
+                event.preventDefault();
+                view.dispatch(spec);
+                return true;
+              }
+              return false;
+            },
             paste(event, view) {
               if (!editableRef.current) return false;
+              const plain = event.clipboardData?.getData("text/plain") ?? "";
+              if (plain) {
+                const linkSpec = buildSourceUrlPasteLinkSpec(view.state, plain);
+                if (linkSpec) {
+                  event.preventDefault();
+                  view.dispatch(linkSpec);
+                  return true;
+                }
+              }
+
               const clipboardImages = extractImageFilesFromDataTransfer(
                 event.clipboardData,
               );

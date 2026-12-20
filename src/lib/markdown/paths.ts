@@ -17,6 +17,7 @@ export interface ReadingStats {
 function collectPlainText(node?: JSONContent): string {
   if (!node) return "";
   if (node.type === "text") return node.text ?? "";
+  if (node.type === "mathInline") return String(node.attrs?.latex ?? "");
   if (node.type === "hardBreak") return " ";
   return (node.content ?? []).map(collectPlainText).join("");
 }
@@ -122,8 +123,7 @@ export function computeReadingStats(markdown: string): ReadingStats {
   return { words, characters, readingMinutes };
 }
 
-export function resolveVaultImagePath(
-  vaultPath: string,
+export function resolveVaultRelativeImagePath(
   docRelPath: string,
   imageSrc: string,
 ): string | null {
@@ -164,9 +164,21 @@ export function resolveVaultImagePath(
     }
   }
 
+  if (resolvedSegments.length === 0) return null;
+  return resolvedSegments.join("/");
+}
+
+export function resolveVaultImagePath(
+  vaultPath: string,
+  docRelPath: string,
+  imageSrc: string,
+): string | null {
+  const relPosix = resolveVaultRelativeImagePath(docRelPath, imageSrc);
+  if (!relPosix) return null;
+
   const cleanVault = vaultPath.replace(/[\\/]+$/, "");
   const sep = cleanVault.includes("\\") ? "\\" : "/";
-  return [cleanVault, ...resolvedSegments].join(sep);
+  return [cleanVault, ...relPosix.split("/")].join(sep);
 }
 
 export interface ResolvedMarkdownLink {

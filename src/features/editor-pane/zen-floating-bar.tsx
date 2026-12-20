@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { Focus, Lock, LockOpen, Minimize2 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
 import {
   useSettingsController,
   useSettingsSelector,
@@ -51,12 +53,14 @@ export function ZenFloatingBar({
             noteLocked ? t("app.unlockNoteTooltip") : t("app.lockNoteTooltip")
           }
         >
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             aria-pressed={noteLocked}
             onClick={workspace.toggleNoteLocked}
             className={cn(
-              "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+              "h-6 gap-1 rounded px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground",
               noteLocked && "bg-accent text-accent-foreground",
             )}
           >
@@ -71,14 +75,19 @@ export function ZenFloatingBar({
                 <span>{t("app.unlocked")}</span>
               </>
             )}
-          </button>
+          </Button>
         </ActionTooltip>
         {viewMode === "edit" && !noteLocked && (
           <>
-            <div className="h-3.5 w-px bg-border" />
+            <Separator
+              orientation="vertical"
+              className="h-3.5 data-vertical:h-3.5 data-vertical:self-center"
+            />
             <ActionTooltip label={t("app.focusTooltip")}>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="xs"
                 aria-pressed={typewriterFocus}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
@@ -91,30 +100,35 @@ export function ZenFloatingBar({
                   }
                 }}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                  "h-6 gap-1 rounded px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground",
                   typewriterFocus && "bg-accent text-accent-foreground",
                 )}
               >
                 <Focus className="size-3" />
                 <span>{t("app.focus")}</span>
-              </button>
+              </Button>
             </ActionTooltip>
           </>
         )}
-        <div className="h-3.5 w-px bg-border" />
+        <Separator
+          orientation="vertical"
+          className="h-3.5 data-vertical:h-3.5 data-vertical:self-center"
+        />
         <ActionTooltip
           label={t("app.exitExpandedTooltip")}
           shortcut="Esc"
           align="end"
         >
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             onClick={layout.toggleZenMode}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="h-6 gap-1 rounded px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground"
           >
             <Minimize2 className="size-3" />
             <span>{t("app.exit")}</span>
-          </button>
+          </Button>
         </ActionTooltip>
       </div>
     </>

@@ -117,7 +117,10 @@ export function EditorPane({
   const {
     uploadImage,
     pasteNativeClipboardImages,
+    pickImages,
     resolveAssetSrc,
+    canRevealImage,
+    handleRevealImage,
     handleOpenRelativeLink,
   } = useEditorBridge({
     workspace,
@@ -205,7 +208,10 @@ export function EditorPane({
                 onActiveHeadingChange={workspace.setActiveHeadingIdx}
                 uploadImage={uploadImage}
                 pasteNativeClipboardImages={pasteNativeClipboardImages}
+                pickImages={pickImages}
                 resolveAssetSrc={resolveAssetSrc}
+                canRevealImage={canRevealImage}
+                onRevealImage={handleRevealImage}
                 onOpenLink={handleOpenRelativeLink}
                 sessionCache={sessionCache}
                 topSlot={

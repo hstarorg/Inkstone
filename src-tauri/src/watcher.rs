@@ -52,6 +52,15 @@ impl Default for VaultWatcher {
 }
 
 impl VaultWatcher {
+    pub fn stop(&self) {
+        if let Ok(mut slot) = self.debouncer.lock() {
+            *slot = None;
+        }
+        if let Ok(mut map) = self.self_writes.lock() {
+            map.clear();
+        }
+    }
+
     pub fn expect_self_write(&self, abs_path: &Path, expected_hash: Option<String>) {
         self.insert_self_write(abs_path, expected_hash, false);
     }

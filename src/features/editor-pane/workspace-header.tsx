@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TabBar, type TabBarItem } from "@/features/editor-pane/tab-bar";
 import {
   useLayoutController,
@@ -196,46 +197,39 @@ export function WorkspaceHeader({
 
       <div className="relative z-20 flex shrink-0 items-center gap-1.5">
         {hasActiveDoc && (
-          <div
-            role="tablist"
-            aria-label={t("app.viewMode")}
-            className="flex items-center rounded-lg border border-[var(--tabbar-border)] bg-background/40 p-0.5 text-xs dark:bg-white/[0.04]"
+          <Tabs
+            value={viewMode}
+            onValueChange={(next) => {
+              if (next === "edit" || next === "source") {
+                workspace.switchViewMode(next);
+              }
+            }}
+            className="gap-0"
           >
-            <ActionTooltip label={t("app.editViewTooltip")}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === "edit"}
-                onClick={() => workspace.switchViewMode("edit")}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
-                  viewMode === "edit"
-                    ? "bg-background font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:bg-background/60 hover:text-foreground dark:hover:bg-white/[0.06]",
-                )}
-              >
-                <Pencil className="size-3.5" />
-                <span>{t("app.edit")}</span>
-              </button>
-            </ActionTooltip>
-            <ActionTooltip label={t("app.sourceViewTooltip")}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === "source"}
-                onClick={() => workspace.switchViewMode("source")}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
-                  viewMode === "source"
-                    ? "bg-background font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:bg-background/60 hover:text-foreground dark:hover:bg-white/[0.06]",
-                )}
-              >
-                <Code2 className="size-3.5" />
-                <span>{t("app.source")}</span>
-              </button>
-            </ActionTooltip>
-          </div>
+            <TabsList
+              aria-label={t("app.viewMode")}
+              className="h-7 rounded-lg border border-[var(--tabbar-border)] bg-background/40 p-0.5 text-xs group-data-horizontal/tabs:h-7 dark:bg-white/[0.04]"
+            >
+              <ActionTooltip label={t("app.editViewTooltip")}>
+                <TabsTrigger
+                  value="edit"
+                  className="h-full gap-1 rounded-md border-0 px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-background/60 hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:hover:bg-white/[0.06] dark:data-active:border-transparent dark:data-active:bg-background"
+                >
+                  <Pencil className="size-3.5" />
+                  <span>{t("app.edit")}</span>
+                </TabsTrigger>
+              </ActionTooltip>
+              <ActionTooltip label={t("app.sourceViewTooltip")}>
+                <TabsTrigger
+                  value="source"
+                  className="h-full gap-1 rounded-md border-0 px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-background/60 hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:hover:bg-white/[0.06] dark:data-active:border-transparent dark:data-active:bg-background"
+                >
+                  <Code2 className="size-3.5" />
+                  <span>{t("app.source")}</span>
+                </TabsTrigger>
+              </ActionTooltip>
+            </TabsList>
+          </Tabs>
         )}
 
         <ActionTooltip

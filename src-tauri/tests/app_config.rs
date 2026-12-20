@@ -55,6 +55,48 @@ fn persists_recent_vaults_last_doc_and_open_tabs_outside_vaults() {
 }
 
 #[test]
+fn removes_recent_vault_non_destructively_and_tracks_closed_vault_state() {
+    let config_dir = tempfile::tempdir().unwrap();
+    let config_path = config_dir.path().join("inkstone/config.json");
+
+    let vault_1 = tempfile::tempdir().unwrap();
+    let vault_2 = tempfile::tempdir().unwrap();
+    let note_in_v1 = vault_1.path().join("keep-me.md");
+    fs::write(&note_in_v1, "# Untouched\n").unwrap();
+
+    let v1 = inkstone_lib::paths::canonicalize_clean(vault_1.path())
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let v2 = inkstone_lib::paths::canonicalize_clean(vault_2.path())
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+
+    let store = ConfigStore::new(config_path.clone());
+    store.record_recent_vault(&v1);
+    store.record_recent_vault(&v2);
+    store.set_last_doc(&v1, Some("keep-me.md".to_string()));
+    store.set_open_tabs(&v1, vec!["keep-me.md".to_string()]);
+
+    let remaining = store.remove_recent_vault(&v1);
+    assert_eq!(remaining, vec![v2.clone()]);
+    assert_eq!(store.get_last_doc(&v1), None);
+    assert!(store.get_open_tabs(&v1).is_empty());
+    assert_eq!(fs::read_to_string(&note_in_v1).unwrap(), "# Untouched\n");
+
+    store.set_active_vault_closed(true);
+    let reloaded = ConfigStore::new(config_path);
+    assert!(reloaded.load().active_vault_closed);
+    assert_eq!(reloaded.recent_existing_vaults(), vec![v2.clone()]);
+
+    reloaded.record_recent_vault(&v2);
+    assert!(!reloaded.load().active_vault_closed);
+}
+
+#[test]
 fn caps_recent_vaults_at_ten_and_never_overwrites_corrupted_config_file() {
     let config_dir = tempfile::tempdir().unwrap();
     let config_path = config_dir.path().join("config.json");

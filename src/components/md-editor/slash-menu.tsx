@@ -9,14 +9,17 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Image as ImageIcon,
   Info,
   List,
   ListOrdered,
   ListTodo,
   Minus,
   Pilcrow,
+  Sigma,
   Table,
   TextQuote,
+  Workflow,
 } from "lucide-react";
 import { i18n } from "@/i18n";
 import {
@@ -89,6 +92,16 @@ const COMMANDS: SlashCommandItem[] = [
         .run(),
   },
   {
+    key: "image",
+    keywords:
+      "image img picture photo figure media insert upload 图片 插图 配图 选图 tupian tp chatu",
+    icon: ImageIcon,
+    run: (editor, range) => {
+      editor.chain().focus().deleteRange(range).run();
+      editor.commands.pickAndInsertImages();
+    },
+  },
+  {
     key: "quote",
     keywords: "quote blockquote citation 引用 yinyong",
     icon: TextQuote,
@@ -101,6 +114,41 @@ const COMMANDS: SlashCommandItem[] = [
     icon: Code,
     run: (editor, range) =>
       editor.chain().focus().deleteRange(range).toggleCodeBlock().run(),
+  },
+  {
+    key: "mermaid",
+    keywords:
+      "mermaid mmd diagram flowchart sequence graph architecture 流程图 时序图 架构图 图表 liuchengtu shixutu jiagoutu tubiao lct",
+    icon: Workflow,
+    run: (editor, range) => {
+      const starter = "flowchart LR\n  A[Start] --> B[End]";
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({
+          type: "codeBlock",
+          attrs: { language: "mermaid" },
+          content: [{ type: "text", text: starter }],
+        })
+        .run();
+    },
+  },
+  {
+    key: "mathBlock",
+    keywords:
+      "math equation formula latex katex sigma calculus 公式 数学 数学公式 块级公式 gongshi shuxue gs",
+    icon: Sigma,
+    run: (editor, range) =>
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({
+          type: "mathBlock",
+          attrs: { latex: "" },
+        })
+        .run(),
   },
   {
     key: "callout",
@@ -125,7 +173,7 @@ const COMMANDS: SlashCommandItem[] = [
   },
 ];
 
-function filterCommands(query: string): SlashCommandItem[] {
+export function filterSlashCommands(query: string): SlashCommandItem[] {
   const q = query.toLowerCase().trim();
   if (!q) return COMMANDS;
   return COMMANDS.filter((item) => {
@@ -196,7 +244,7 @@ export const SlashCommand = Extension.create<
           !editor.isActive("tableCell") &&
           !editor.isActive("tableHeader"),
         command: ({ editor, range, props }) => props.run(editor, range),
-        items: ({ query }) => filterCommands(query),
+        items: ({ query }) => filterSlashCommands(query),
         render: () => {
           let component: ReactRenderer<SlashListRef, SlashListProps> | null =
             null;

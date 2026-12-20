@@ -3,6 +3,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { IS_TAURI } from "@/lib/platform";
 import { ExternalStore } from "@/lib/store";
 import type { InstallSafetyGate } from "@/lib/updater";
+import { normalizeDialogDirectoryPath } from "@/lib/vault";
 
 export type BackupInterval = "off" | "hourly" | "every_6_hours" | "daily";
 
@@ -121,7 +122,7 @@ export const defaultBackupDeps: BackupDeps = {
     invoke<void>("backup_reveal_dir", { vault: vault ?? null }),
   pickFolderDialog: async () => {
     const selected = await openDialog({ directory: true });
-    return typeof selected === "string" ? selected : null;
+    return normalizeDialogDirectoryPath(selected);
   },
 };
 

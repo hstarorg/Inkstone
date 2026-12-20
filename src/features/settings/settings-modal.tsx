@@ -20,8 +20,13 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { SettingsSectionId } from "@/features/settings/settings-controller";
-import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
 import { changeLanguage, locales, type Language } from "@/i18n";
 import {
   areDefaultExcludePatterns,
@@ -77,26 +82,6 @@ const SETTINGS_SECTIONS: readonly {
   { id: "updates", labelKey: "settings.updates.section", icon: DownloadCloud },
 ];
 
-function SwitchThumb({ checked }: { checked: boolean }) {
-  return (
-    <span
-      className={cn(
-        "flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition-colors",
-        checked
-          ? "border-primary bg-primary"
-          : "border-border bg-muted-foreground/25",
-      )}
-    >
-      <span
-        className={cn(
-          "size-3.5 rounded-full bg-background shadow-xs transition-transform",
-          checked && "translate-x-4",
-        )}
-      />
-    </span>
-  );
-}
-
 function ToggleRow({
   label,
   description,
@@ -109,13 +94,7 @@ function ToggleRow({
   onChange: (next: boolean) => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-6 px-4 py-3.5 text-left transition-colors hover:bg-accent/40"
-    >
+    <label className="flex w-full cursor-pointer items-center justify-between gap-6 px-4 py-3.5 text-left transition-colors select-none hover:bg-accent/40">
       <span className="min-w-0 flex-1 space-y-0.5">
         <span className="block text-sm font-medium text-foreground">
           {label}
@@ -124,8 +103,13 @@ function ToggleRow({
           {description}
         </span>
       </span>
-      <SwitchThumb checked={checked} />
-    </button>
+      <Switch
+        aria-label={label}
+        checked={checked}
+        onCheckedChange={onChange}
+        className="data-unchecked:bg-muted-foreground/25 dark:data-unchecked:bg-white/20 **:data-[slot=switch-thumb]:shadow-xs"
+      />
+    </label>
   );
 }
 
@@ -143,23 +127,28 @@ function SegmentedRow<T extends string>({
   return (
     <div className="flex items-center justify-between gap-4 px-4 py-3">
       <span className="text-sm font-medium text-foreground">{label}</span>
-      <div className="flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs">
+      <ToggleGroup
+        aria-label={label}
+        spacing={0.5}
+        value={[value]}
+        onValueChange={(vals) => {
+          const next = vals[0] as T | undefined;
+          if (next && next !== value) {
+            onChange(next);
+          }
+        }}
+        className="gap-0.5 rounded-lg border bg-muted/50 p-0.5"
+      >
         {options.map((opt) => (
-          <button
+          <ToggleGroupItem
             key={opt.value}
-            type="button"
-            onClick={() => onChange(opt.value)}
-            className={cn(
-              "rounded-md px-3 py-1.5 transition-colors",
-              value === opt.value
-                ? "bg-background font-medium text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
+            value={opt.value}
+            className="h-7 min-w-0 rounded-md px-3 py-1 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-xs data-[state=on]:bg-background data-pressed:bg-background data-pressed:font-medium data-pressed:text-foreground data-pressed:shadow-xs"
           >
             {opt.label}
-          </button>
+          </ToggleGroupItem>
         ))}
-      </div>
+      </ToggleGroup>
     </div>
   );
 }
@@ -479,7 +468,7 @@ function BackupSectionPanel({
           </Button>
         </div>
 
-        <textarea
+        <Textarea
           value={excludeDraft ?? committedText}
           aria-label={t("settings.backup.excludesAriaLabel")}
           spellCheck={false}
@@ -500,7 +489,7 @@ function BackupSectionPanel({
             commitExcludes(event.target.value);
             setExcludeDraft(null);
           }}
-          className="w-full resize-y rounded-lg border bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="field-sizing-fixed resize-y bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed md:text-xs dark:bg-background/70"
         />
       </div>
 
@@ -599,19 +588,6 @@ export function SettingsModal({
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const backdropDismiss = useBackdropDismiss(onClose);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   const isDefault =
     JSON.stringify(preferences) === JSON.stringify(DEFAULT_PREFERENCES);
@@ -641,131 +617,108 @@ export function SettingsModal({
     SETTINGS_SECTIONS[0];
 
   return (
-    <div
-      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6"
-      onPointerDown={backdropDismiss.onPointerDown}
-      onClick={backdropDismiss.onClick}
+    <Dialog
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          onClose();
+        }
+      }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
+      <DialogContent
+        showCloseButton={false}
         aria-label={t("settings.title")}
-        className="flex h-[min(560px,84vh)] w-full max-w-[760px] overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl"
+        className="print-hide flex h-[min(560px,84vh)] w-full max-w-[760px] gap-0 overflow-hidden rounded-2xl border p-0 shadow-2xl sm:max-w-[760px]"
       >
-        <aside className="flex w-52 shrink-0 flex-col justify-between border-r bg-sidebar/65 p-3 select-none">
-          <div className="space-y-3">
-            <div className="px-2.5 pt-1.5 pb-0.5">
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                {t("settings.title")}
-              </h2>
+        <Tabs
+          orientation="vertical"
+          value={activeSection}
+          onValueChange={(next) => {
+            if (next) {
+              onSelectSection(next as SettingsSectionId);
+            }
+          }}
+          className="flex min-h-0 min-w-0 flex-1 flex-row gap-0"
+        >
+          <aside className="flex w-52 shrink-0 flex-col justify-between border-r bg-sidebar/65 p-3 select-none">
+            <div className="space-y-3">
+              <div className="px-2.5 pt-1.5 pb-0.5">
+                <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                  {t("settings.title")}
+                </h2>
+              </div>
+
+              <TabsList
+                aria-orientation="vertical"
+                aria-label={t("settings.title")}
+                className="flex w-full flex-col items-stretch gap-0.5 bg-transparent p-0"
+              >
+                {SETTINGS_SECTIONS.map((section) => {
+                  const Icon = section.icon;
+                  const selected = activeSection === section.id;
+                  return (
+                    <TabsTrigger
+                      key={section.id}
+                      value={section.id}
+                      className="h-auto w-full flex-none justify-start gap-2.5 rounded-lg border-0 px-2.5 py-2.5 text-left text-[13px] font-normal text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80 data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground group-data-[variant=default]/tabs-list:data-active:shadow-2xs dark:text-sidebar-foreground/75 dark:hover:text-sidebar-accent-foreground dark:data-active:border-transparent dark:data-active:bg-sidebar-accent dark:data-active:text-sidebar-accent-foreground"
+                    >
+                      <Icon
+                        className={cn(
+                          "size-4 shrink-0",
+                          selected ? "text-primary" : "text-muted-foreground",
+                        )}
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {t(section.labelKey)}
+                      </span>
+                      {section.id === "updates" && hasUpdateBadge && (
+                        <span className="size-2 shrink-0 rounded-full bg-primary" />
+                      )}
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
             </div>
 
-            <nav
-              role="tablist"
-              aria-orientation="vertical"
-              aria-label={t("settings.title")}
-              className="flex flex-col gap-0.5"
-            >
-              {SETTINGS_SECTIONS.map((section, index) => {
-                const Icon = section.icon;
-                const selected = activeSection === section.id;
-                return (
-                  <button
-                    key={section.id}
-                    ref={(el) => {
-                      tabRefs.current[index] = el;
-                    }}
-                    type="button"
-                    role="tab"
-                    tabIndex={selected ? 0 : -1}
-                    aria-selected={selected}
-                    onPointerDown={(event) => {
-                      if (event.button === 0) {
-                        onSelectSection(section.id);
-                      }
-                    }}
-                    onClick={() => onSelectSection(section.id)}
-                    onKeyDown={(event) => {
-                      if (
-                        event.key === "ArrowDown" ||
-                        event.key === "ArrowRight"
-                      ) {
-                        event.preventDefault();
-                        const next = (index + 1) % SETTINGS_SECTIONS.length;
-                        tabRefs.current[next]?.focus();
-                        onSelectSection(SETTINGS_SECTIONS[next].id);
-                      } else if (
-                        event.key === "ArrowUp" ||
-                        event.key === "ArrowLeft"
-                      ) {
-                        event.preventDefault();
-                        const prev =
-                          (index - 1 + SETTINGS_SECTIONS.length) %
-                          SETTINGS_SECTIONS.length;
-                        tabRefs.current[prev]?.focus();
-                        onSelectSection(SETTINGS_SECTIONS[prev].id);
-                      }
-                    }}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
-                      selected
-                        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground shadow-2xs"
-                        : "text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80",
-                    )}
-                  >
-                    <Icon
-                      className={cn(
-                        "pointer-events-none size-4 shrink-0",
-                        selected ? "text-primary" : "text-muted-foreground",
-                      )}
-                    />
-                    <span className="pointer-events-none min-w-0 flex-1 truncate">
-                      {t(section.labelKey)}
-                    </span>
-                    {section.id === "updates" && hasUpdateBadge && (
-                      <span className="pointer-events-none size-2 shrink-0 rounded-full bg-primary" />
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
+            <div className="space-y-2 border-t pt-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={isDefault}
+                onClick={onReset}
+                className="w-full justify-start gap-2 rounded-lg px-2.5 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+              >
+                <RotateCcw className="size-3.5 shrink-0" />
+                <span className="truncate">{t("settings.resetDefaults")}</span>
+              </Button>
+              <p className="px-2.5 text-[11px] text-muted-foreground/80">
+                {t("settings.savedAutomatically")}
+              </p>
+            </div>
+          </aside>
 
-          <div className="space-y-2 border-t pt-3">
-            <button
-              type="button"
-              disabled={isDefault}
-              onClick={onReset}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-40"
-            >
-              <RotateCcw className="size-3.5 shrink-0" />
-              <span className="truncate">{t("settings.resetDefaults")}</span>
-            </button>
-            <p className="px-2.5 text-[11px] text-muted-foreground/80">
-              {t("settings.savedAutomatically")}
-            </p>
-          </div>
-        </aside>
+          <div className="flex min-w-0 flex-1 flex-col bg-popover">
+            <div className="flex h-14 shrink-0 items-center justify-between border-b px-6">
+              <h3 className="text-[15px] font-semibold tracking-tight text-foreground">
+                {t(activeSectionMeta.labelKey)}
+              </h3>
+              <DialogClose
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-muted-foreground hover:text-foreground"
+                    aria-label={t("settings.closeAriaLabel")}
+                  />
+                }
+              >
+                <X className="size-4" />
+              </DialogClose>
+            </div>
 
-        <div className="flex min-w-0 flex-1 flex-col bg-popover">
-          <div className="flex h-14 shrink-0 items-center justify-between border-b px-6">
-            <h3 className="text-[15px] font-semibold tracking-tight text-foreground">
-              {t(activeSectionMeta.labelKey)}
-            </h3>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 text-muted-foreground hover:text-foreground"
-              aria-label={t("settings.closeAriaLabel")}
-              onClick={onClose}
-            >
-              <X className="size-4" />
-            </Button>
-          </div>
-
-          <div className="flex-1 overflow-y-auto px-6 py-5">
-            {activeSection === "general" && (
-              <div className="space-y-5">
+            <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
+              <TabsContent value="general" className="space-y-5">
                 <div className="overflow-hidden rounded-xl border bg-card/40">
                   <SegmentedRow
                     label={t("settings.general.language")}
@@ -780,18 +733,16 @@ export function SettingsModal({
                     <span className="text-sm font-medium text-foreground">
                       {t("theme.heading")}
                     </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={themePreference.followSystem}
-                      onClick={() =>
-                        onToggleFollowSystem(!themePreference.followSystem)
-                      }
-                      className="inline-flex items-center gap-2.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
-                    >
+                    <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors select-none hover:bg-accent/50 hover:text-foreground">
                       <span>{t("theme.followSystem")}</span>
-                      <SwitchThumb checked={themePreference.followSystem} />
-                    </button>
+                      <Switch
+                        size="sm"
+                        aria-label={t("theme.followSystem")}
+                        checked={themePreference.followSystem}
+                        onCheckedChange={onToggleFollowSystem}
+                        className="data-unchecked:bg-muted-foreground/25 dark:data-unchecked:bg-white/20 **:data-[slot=switch-thumb]:shadow-xs"
+                      />
+                    </label>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -807,165 +758,173 @@ export function SettingsModal({
                     ))}
                   </div>
                 </div>
-              </div>
-            )}
+              </TabsContent>
 
-            {activeSection === "typography" && (
-              <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
-                <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-                  <span className="text-sm font-medium text-foreground">
-                    {t("settings.typography.fontSize")}
-                  </span>
-                  <div className="flex items-center gap-2.5">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      className="size-7"
-                      disabled={preferences.fontSize <= MIN_FONT_SIZE}
-                      onClick={() =>
-                        onUpdate({
-                          fontSize: stepFontSize(preferences.fontSize, -1),
-                        })
-                      }
-                    >
-                      <Minus className="size-3.5" />
-                    </Button>
-                    <input
-                      type="range"
-                      min={MIN_FONT_SIZE}
-                      max={MAX_FONT_SIZE}
-                      step={1}
-                      value={preferences.fontSize}
-                      onChange={(event) =>
-                        onUpdate({ fontSize: Number(event.target.value) })
-                      }
-                      aria-label={t("settings.typography.fontSize")}
-                      className="w-36 accent-primary"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      className="size-7"
-                      disabled={preferences.fontSize >= MAX_FONT_SIZE}
-                      onClick={() =>
-                        onUpdate({
-                          fontSize: stepFontSize(preferences.fontSize, 1),
-                        })
-                      }
-                    >
-                      <Plus className="size-3.5" />
-                    </Button>
-                    <span className="w-11 text-right font-mono text-sm font-medium text-foreground">
-                      {preferences.fontSize}px
+              <TabsContent value="typography">
+                <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <span className="text-sm font-medium text-foreground">
+                      {t("settings.typography.fontSize")}
                     </span>
+                    <div className="flex items-center gap-2.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="size-7"
+                        disabled={preferences.fontSize <= MIN_FONT_SIZE}
+                        onClick={() =>
+                          onUpdate({
+                            fontSize: stepFontSize(preferences.fontSize, -1),
+                          })
+                        }
+                      >
+                        <Minus className="size-3.5" />
+                      </Button>
+                      <Slider
+                        min={MIN_FONT_SIZE}
+                        max={MAX_FONT_SIZE}
+                        step={1}
+                        value={[preferences.fontSize]}
+                        onValueChange={(val) => {
+                          const next = Array.isArray(val) ? val[0] : val;
+                          if (typeof next === "number") {
+                            onUpdate({ fontSize: next });
+                          }
+                        }}
+                        aria-label={t("settings.typography.fontSize")}
+                        className="w-36 shrink-0 data-horizontal:w-36 **:data-[slot=slider-track]:bg-foreground/15 **:data-[slot=slider-track]:data-horizontal:h-1.5 **:data-[slot=slider-thumb]:size-3.5 **:data-[slot=slider-thumb]:shadow-xs"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="size-7"
+                        disabled={preferences.fontSize >= MAX_FONT_SIZE}
+                        onClick={() =>
+                          onUpdate({
+                            fontSize: stepFontSize(preferences.fontSize, 1),
+                          })
+                        }
+                      >
+                        <Plus className="size-3.5" />
+                      </Button>
+                      <span className="w-11 text-right font-mono text-sm font-medium text-foreground">
+                        {preferences.fontSize}px
+                      </span>
+                    </div>
                   </div>
+
+                  <SegmentedRow
+                    label={t("settings.typography.lineSpacing")}
+                    value={preferences.lineHeight}
+                    options={lineHeightOptions}
+                    onChange={(lineHeight) => onUpdate({ lineHeight })}
+                  />
+
+                  <SegmentedRow
+                    label={t("settings.typography.pageWidth")}
+                    value={preferences.pageWidth}
+                    options={pageWidthOptions}
+                    onChange={(pageWidth) => onUpdate({ pageWidth })}
+                  />
                 </div>
+              </TabsContent>
 
-                <SegmentedRow
-                  label={t("settings.typography.lineSpacing")}
-                  value={preferences.lineHeight}
-                  options={lineHeightOptions}
-                  onChange={(lineHeight) => onUpdate({ lineHeight })}
-                />
+              <TabsContent value="writing">
+                <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
+                  <ToggleRow
+                    label={t("settings.writing.smartTypography")}
+                    description={t("settings.writing.smartTypographyDesc")}
+                    checked={preferences.smartTypography}
+                    onChange={(smartTypography) =>
+                      onUpdate({ smartTypography })
+                    }
+                  />
+                  <ToggleRow
+                    label={t("settings.writing.autoCjkSpacing")}
+                    description={t("settings.writing.autoCjkSpacingDesc")}
+                    checked={preferences.autoCjkSpacing}
+                    onChange={(autoCjkSpacing) => onUpdate({ autoCjkSpacing })}
+                  />
+                  <ToggleRow
+                    label={t("settings.writing.slashMenu")}
+                    description={t("settings.writing.slashMenuDesc")}
+                    checked={preferences.enableSlashMenu}
+                    onChange={(enableSlashMenu) =>
+                      onUpdate({ enableSlashMenu })
+                    }
+                  />
+                  <ToggleRow
+                    label={t("settings.writing.typewriterFocus")}
+                    description={t("settings.writing.typewriterFocusDesc")}
+                    checked={preferences.typewriterFocus}
+                    onChange={(typewriterFocus) =>
+                      onUpdate({ typewriterFocus })
+                    }
+                  />
+                  <ToggleRow
+                    label={t("settings.writing.showStats")}
+                    description={t("settings.writing.showStatsDesc")}
+                    checked={preferences.showStats}
+                    onChange={(showStats) => onUpdate({ showStats })}
+                  />
+                </div>
+              </TabsContent>
 
-                <SegmentedRow
-                  label={t("settings.typography.pageWidth")}
-                  value={preferences.pageWidth}
-                  options={pageWidthOptions}
-                  onChange={(pageWidth) => onUpdate({ pageWidth })}
-                />
-              </div>
-            )}
+              <TabsContent value="codeAndMarkdown">
+                <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
+                  <ToggleRow
+                    label={t("settings.codeAndMarkdown.codeLineNumbers")}
+                    description={t(
+                      "settings.codeAndMarkdown.codeLineNumbersDesc",
+                    )}
+                    checked={preferences.showCodeLineNumbers}
+                    onChange={(showCodeLineNumbers) =>
+                      onUpdate({ showCodeLineNumbers })
+                    }
+                  />
+                  <ToggleRow
+                    label={t("settings.codeAndMarkdown.collapsibleCodeBlocks")}
+                    description={t(
+                      "settings.codeAndMarkdown.collapsibleCodeBlocksDesc",
+                    )}
+                    checked={preferences.collapsibleCodeBlocks}
+                    onChange={(collapsibleCodeBlocks) =>
+                      onUpdate({ collapsibleCodeBlocks })
+                    }
+                  />
+                  <ToggleRow
+                    label={t(
+                      "settings.codeAndMarkdown.preserveUntouchedBlocks",
+                    )}
+                    description={t(
+                      "settings.codeAndMarkdown.preserveUntouchedBlocksDesc",
+                    )}
+                    checked={preferences.preserveUntouchedBlocks}
+                    onChange={(preserveUntouchedBlocks) =>
+                      onUpdate({ preserveUntouchedBlocks })
+                    }
+                  />
+                </div>
+              </TabsContent>
 
-            {activeSection === "writing" && (
-              <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
-                <ToggleRow
-                  label={t("settings.writing.smartTypography")}
-                  description={t("settings.writing.smartTypographyDesc")}
-                  checked={preferences.smartTypography}
-                  onChange={(smartTypography) => onUpdate({ smartTypography })}
+              <TabsContent value="backup">
+                <BackupSectionPanel
+                  backup={backup}
+                  historyStats={historyStats}
+                  clearingHistory={clearingHistory}
+                  onRunManualBackup={onRunManualBackup}
+                  onUpdateBackupSettings={onUpdateBackupSettings}
+                  onPickBackupDirectory={onPickBackupDirectory}
+                  onResetBackupDirectory={onResetBackupDirectory}
+                  onResetBackupExcludes={onResetBackupExcludes}
+                  onRevealBackupDirectory={onRevealBackupDirectory}
+                  onClearVaultHistory={onClearVaultHistory}
                 />
-                <ToggleRow
-                  label={t("settings.writing.autoCjkSpacing")}
-                  description={t("settings.writing.autoCjkSpacingDesc")}
-                  checked={preferences.autoCjkSpacing}
-                  onChange={(autoCjkSpacing) => onUpdate({ autoCjkSpacing })}
-                />
-                <ToggleRow
-                  label={t("settings.writing.slashMenu")}
-                  description={t("settings.writing.slashMenuDesc")}
-                  checked={preferences.enableSlashMenu}
-                  onChange={(enableSlashMenu) => onUpdate({ enableSlashMenu })}
-                />
-                <ToggleRow
-                  label={t("settings.writing.typewriterFocus")}
-                  description={t("settings.writing.typewriterFocusDesc")}
-                  checked={preferences.typewriterFocus}
-                  onChange={(typewriterFocus) => onUpdate({ typewriterFocus })}
-                />
-                <ToggleRow
-                  label={t("settings.writing.showStats")}
-                  description={t("settings.writing.showStatsDesc")}
-                  checked={preferences.showStats}
-                  onChange={(showStats) => onUpdate({ showStats })}
-                />
-              </div>
-            )}
+              </TabsContent>
 
-            {activeSection === "codeAndMarkdown" && (
-              <div className="divide-y overflow-hidden rounded-xl border bg-card/40">
-                <ToggleRow
-                  label={t("settings.codeAndMarkdown.codeLineNumbers")}
-                  description={t(
-                    "settings.codeAndMarkdown.codeLineNumbersDesc",
-                  )}
-                  checked={preferences.showCodeLineNumbers}
-                  onChange={(showCodeLineNumbers) =>
-                    onUpdate({ showCodeLineNumbers })
-                  }
-                />
-                <ToggleRow
-                  label={t("settings.codeAndMarkdown.collapsibleCodeBlocks")}
-                  description={t(
-                    "settings.codeAndMarkdown.collapsibleCodeBlocksDesc",
-                  )}
-                  checked={preferences.collapsibleCodeBlocks}
-                  onChange={(collapsibleCodeBlocks) =>
-                    onUpdate({ collapsibleCodeBlocks })
-                  }
-                />
-                <ToggleRow
-                  label={t("settings.codeAndMarkdown.preserveUntouchedBlocks")}
-                  description={t(
-                    "settings.codeAndMarkdown.preserveUntouchedBlocksDesc",
-                  )}
-                  checked={preferences.preserveUntouchedBlocks}
-                  onChange={(preserveUntouchedBlocks) =>
-                    onUpdate({ preserveUntouchedBlocks })
-                  }
-                />
-              </div>
-            )}
-
-            {activeSection === "backup" && (
-              <BackupSectionPanel
-                backup={backup}
-                historyStats={historyStats}
-                clearingHistory={clearingHistory}
-                onRunManualBackup={onRunManualBackup}
-                onUpdateBackupSettings={onUpdateBackupSettings}
-                onPickBackupDirectory={onPickBackupDirectory}
-                onResetBackupDirectory={onResetBackupDirectory}
-                onResetBackupExcludes={onResetBackupExcludes}
-                onRevealBackupDirectory={onRevealBackupDirectory}
-                onClearVaultHistory={onClearVaultHistory}
-              />
-            )}
-
-            {activeSection === "updates" && (
-              <div className="space-y-3">
+              <TabsContent value="updates" className="space-y-3">
                 <div className="flex items-center justify-between gap-4 rounded-xl border bg-card/40 px-4 py-4">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <span className="block text-sm font-medium text-foreground">
@@ -1065,11 +1024,11 @@ export function SettingsModal({
                     {updaterErrorText}
                   </p>
                 )}
-              </div>
-            )}
+              </TabsContent>
+            </div>
           </div>
-        </div>
-      </div>
-    </div>
+        </Tabs>
+      </DialogContent>
+    </Dialog>
   );
 }

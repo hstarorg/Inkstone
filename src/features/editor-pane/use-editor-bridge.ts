@@ -1,15 +1,32 @@
 import { useCallback, type RefObject } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { MdEditorHandle } from "@/components/md-editor";
 import type { WorkspaceController } from "@/features/workspace/workspace-controller";
+import { i18n } from "@/i18n";
 import { inferImageExtension } from "@/lib/clipboard-images";
 import {
   extractOutline,
   findOutlineHeadingByAnchor,
   resolveVaultImagePath,
   resolveVaultMarkdownLink,
+  resolveVaultRelativeImagePath,
 } from "@/lib/markdown";
 import { isDraftTabId } from "@/lib/tabs";
+
+const IMAGE_DIALOG_EXTENSIONS = [
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "svg",
+  "avif",
+  "bmp",
+  "ico",
+  "tif",
+  "tiff",
+];
 
 function toBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -45,6 +62,25 @@ export function useEditorBridge({
     [workspace],
   );
 
+  const pickImages = useCallback(async (): Promise<string[]> => {
+    const docPath = workspace.getState().activeTabPath;
+    if (!docPath || isDraftTabId(docPath)) return [];
+    const selected = await openDialog({
+      multiple: true,
+      directory: false,
+      filters: [
+        {
+          name: i18n.t("editor.image.dialogFilterName"),
+          extensions: IMAGE_DIALOG_EXTENSIONS,
+        },
+      ],
+    });
+    if (!selected) return [];
+    const paths = Array.isArray(selected) ? selected : [selected];
+    if (paths.length === 0) return [];
+    return workspace.importImageAssets(paths, docPath);
+  }, [workspace]);
+
   const resolveAssetSrc = useCallback(
     (src: string) => {
       if (!vaultPath || !activeDocPath) return src;
@@ -52,6 +88,25 @@ export function useEditorBridge({
       return absPath ? convertFileSrc(absPath) : src;
     },
     [activeDocPath, vaultPath],
+  );
+
+  const canRevealImage = useCallback(
+    (src: string): boolean => {
+      if (!vaultPath || !activeDocPath) return false;
+      return resolveVaultRelativeImagePath(activeDocPath, src) !== null;
+    },
+    [activeDocPath, vaultPath],
+  );
+
+  const handleRevealImage = useCallback(
+    (src: string) => {
+      if (!vaultPath || !activeDocPath) return;
+      const relPath = resolveVaultRelativeImagePath(activeDocPath, src);
+      if (relPath) {
+        workspace.revealEntry(relPath);
+      }
+    },
+    [activeDocPath, vaultPath, workspace],
   );
 
   const scrollToHeadingAnchor = useCallback(
@@ -98,7 +153,10 @@ export function useEditorBridge({
   return {
     uploadImage,
     pasteNativeClipboardImages,
+    pickImages,
     resolveAssetSrc,
+    canRevealImage,
+    handleRevealImage,
     handleOpenRelativeLink,
   };
 }

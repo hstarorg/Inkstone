@@ -81,12 +81,34 @@
     "confirmSwitchVaultSaveFailedMany": "当前有 {{count}} 篇打开的笔记无法保存到磁盘。切换文件夹并放弃未保存的更改吗？"
   },
   "vault": {
-    "switchFolder": "切换文件夹",
-    "recentFolders": "最近打开的文件夹",
-    "openAnotherFolder": "打开其他文件夹…",
+    "switchFolder": "切换知识库",
+    "manageVaults": "管理知识库…",
+    "managerTitle": "管理知识库",
+    "closeManager": "关闭知识库管理器",
+    "versionLabel": "版本 {{version}}",
+    "emptyList": "新建或打开的知识库将显示在这里。",
+    "moreActions": "“{{name}}”的更多操作",
+    "removeFromList": "从列表中移除",
     "revealInFinder": "在访达中显示文件夹",
     "revealInExplorer": "在资源管理器中显示文件夹",
-    "revealInFileManager": "在文件管理器中显示文件夹"
+    "revealInFileManager": "在文件管理器中显示文件夹",
+    "createHeading": "新建知识库",
+    "createDescription": "在指定目录下创建一个新的 Inkstone 知识库文件夹。",
+    "createAction": "创建",
+    "creatingAction": "正在创建…",
+    "openHeading": "打开文件夹作为知识库",
+    "openDescription": "选择一个已有的 Markdown 文件夹直接打开。",
+    "openAction": "打开",
+    "backToActions": "返回",
+    "vaultNameLabel": "知识库名称",
+    "vaultNameDescription": "为新的知识库文件夹取一个名称。",
+    "vaultNamePlaceholder": "知识库名称",
+    "vaultNameRequired": "请输入新知识库的名称。",
+    "locationLabel": "存放位置",
+    "locationDescription": "选择存放新知识库的父级目录。",
+    "locationRequired": "请选择存放新知识库的父级目录。",
+    "browseAction": "浏览",
+    "willCreateAt": "新知识库将创建于 {{path}}"
   },
   "fileTree": {
     "folderNamePlaceholder": "文件夹名称…",
@@ -329,6 +351,7 @@
       "h3": "三级标题",
       "bulletList": "无序列表",
       "orderedList": "有序列表",
+      "taskList": "任务列表",
       "blockquote": "引用",
       "bold": "加粗",
       "italic": "斜体",
@@ -357,8 +380,11 @@
       "orderedList": "有序列表",
       "taskList": "任务列表",
       "table": "表格",
+      "image": "图片",
       "quote": "引用",
       "codeBlock": "代码块",
+      "mermaid": "Mermaid 图表",
+      "mathBlock": "数学公式块 (LaTeX)",
       "callout": "提示块",
       "divider": "分割线"
     },
@@ -401,6 +427,39 @@
       "htmlComment": "HTML 注释（原样保留）",
       "rawMarkdown": "原始 Markdown / HTML",
       "editRaw": "编辑源码"
+    },
+    "table": {
+      "addRow": "添加行",
+      "addColumn": "添加列"
+    },
+    "image": {
+      "dialogFilterName": "图片文件",
+      "brokenLabel": "图片无法加载",
+      "altLabel": "描述",
+      "altPlaceholder": "替代文本（Alt 描述）…",
+      "applyAlt": "保存替代文本",
+      "preview": "放大预览",
+      "remove": "移除图片"
+    },
+    "mermaid": {
+      "modeGroupLabel": "Mermaid 视图模式",
+      "preview": "预览",
+      "split": "分栏",
+      "code": "源码",
+      "rendering": "正在渲染图表…",
+      "emptyHint": "在上方编写 Mermaid 语法以实时渲染图表…",
+      "syntaxError": "Mermaid 语法错误",
+      "clickToEditHint": "点击图表编辑 Mermaid 源码"
+    },
+    "math": {
+      "blockLabel": "LaTeX 数学公式",
+      "blockPlaceholder": "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
+      "inlinePlaceholder": "E = mc^2",
+      "applyInline": "应用公式",
+      "remove": "移除公式",
+      "emptyHint": "在上方输入 LaTeX 语法以实时预览公式…",
+      "syntaxError": "LaTeX 语法错误",
+      "clickToEditHint": "点击公式编辑 LaTeX 源码"
     }
   },
   "history": {

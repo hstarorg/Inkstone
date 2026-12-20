@@ -10,8 +10,16 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
+import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStore } from "@/hooks/use-store";
 import { formatArchiveSize } from "@/lib/backup";
 import {
@@ -147,7 +155,6 @@ export function HistoryModal({
   const snapshotLabelInputRef = useRef<HTMLInputElement>(null);
   const timelineRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const deletedRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const backdropDismiss = useBackdropDismiss(onClose);
   const liveDocRef = useRef({ currentContent, currentContentHash });
 
   useEffect(() => {
@@ -171,14 +178,9 @@ export function HistoryModal({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-        return;
-      }
       if (
         (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-        document.activeElement !== snapshotLabelInputRef.current
+        !(document.activeElement instanceof HTMLInputElement)
       ) {
         event.preventDefault();
         void controller.stepSelection(event.key === "ArrowDown" ? 1 : -1);
@@ -186,7 +188,7 @@ export function HistoryModal({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [controller, onClose]);
+  }, [controller]);
 
   useEffect(() => {
     if (state.activeTab === "document" && state.selectedSnapshotId) {
@@ -242,16 +244,18 @@ export function HistoryModal({
     : state.error;
 
   return (
-    <div
-      className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6"
-      onPointerDown={backdropDismiss.onPointerDown}
-      onClick={backdropDismiss.onClick}
+    <Dialog
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          onClose();
+        }
+      }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
+      <DialogContent
+        showCloseButton={false}
         aria-label={t("history.title")}
-        className="flex h-[min(640px,86vh)] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl"
+        className="print-hide flex h-[min(640px,86vh)] w-full max-w-[920px] flex-col gap-0 overflow-hidden rounded-2xl border p-0 shadow-2xl sm:max-w-[920px]"
       >
         <div className="flex h-13 shrink-0 items-center justify-between gap-4 border-b px-5">
           <div className="flex min-w-0 items-center gap-3">
@@ -265,51 +269,47 @@ export function HistoryModal({
               </h2>
             </div>
 
-            <div
-              role="tablist"
-              aria-label={t("history.title")}
-              className="flex shrink-0 items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
+            <Tabs
+              value={state.activeTab}
+              onValueChange={(next) => {
+                if (next === "document" || next === "deleted") {
+                  void controller.setActiveTab(next);
+                }
+              }}
+              className="shrink-0 gap-0"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={state.activeTab === "document"}
-                onClick={() => void controller.setActiveTab("document")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 transition-colors",
-                  state.activeTab === "document"
-                    ? "bg-background font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+              <TabsList
+                aria-label={t("history.title")}
+                className="h-auto rounded-lg border bg-muted/50 p-0.5 group-data-horizontal/tabs:h-auto"
               >
-                {t("history.tabs.document")}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={state.activeTab === "deleted"}
-                onClick={() => void controller.setActiveTab("deleted")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 transition-colors",
-                  state.activeTab === "deleted"
-                    ? "bg-background font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {t("history.tabs.deleted")}
-              </button>
-            </div>
+                <TabsTrigger
+                  value="document"
+                  className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
+                >
+                  {t("history.tabs.document")}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="deleted"
+                  className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
+                >
+                  {t("history.tabs.deleted")}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
-            aria-label={t("history.closeAriaLabel")}
-            onClick={onClose}
+          <DialogClose
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+                aria-label={t("history.closeAriaLabel")}
+              />
+            }
           >
             <X className="size-4" />
-          </Button>
+          </DialogClose>
         </div>
 
         {errorText && (
@@ -333,10 +333,10 @@ export function HistoryModal({
               </Button>
             </div>
           ) : (
-            <div className="flex min-h-0 flex-1">
+            <div className="flex min-h-0 min-w-0 flex-1">
               <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar/55">
                 <div className="space-y-1.5 border-b p-2.5">
-                  <input
+                  <Input
                     ref={snapshotLabelInputRef}
                     type="text"
                     value={snapshotLabel}
@@ -352,7 +352,7 @@ export function HistoryModal({
                     }}
                     placeholder={t("history.snapshotLabelPlaceholder")}
                     aria-label={t("history.snapshotLabelPlaceholder")}
-                    className="h-7 w-full rounded-lg border bg-background/80 px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/75 focus:border-ring/70"
+                    className="h-7 bg-background/80 px-2.5 text-xs md:text-xs dark:bg-background/80"
                   />
                   <Button
                     type="button"
@@ -411,14 +411,15 @@ export function HistoryModal({
                             )}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span
+                              <Badge
+                                variant="outline"
                                 className={cn(
-                                  "inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                                  "h-auto rounded px-1.5 py-0.5 text-[10px]",
                                   sourceBadgeClass(snap.source),
                                 )}
                               >
                                 {t(`history.sources.${snap.source}`)}
-                              </span>
+                              </Badge>
                               <span className="font-mono text-[10px] text-muted-foreground">
                                 {formatArchiveSize(snap.byteSize)}
                               </span>
@@ -442,32 +443,33 @@ export function HistoryModal({
               <div className="flex min-w-0 flex-1 flex-col bg-popover">
                 <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b px-4">
                   <div className="flex items-center gap-3">
-                    <div className="flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => void controller.setDetailMode("diff")}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 transition-colors",
-                          state.detailMode === "diff"
-                            ? "bg-background font-medium text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
+                    <Tabs
+                      value={state.detailMode}
+                      onValueChange={(next) => {
+                        if (next === "diff" || next === "preview") {
+                          void controller.setDetailMode(next);
+                        }
+                      }}
+                      className="gap-0"
+                    >
+                      <TabsList
+                        aria-label={t("history.modes.diff")}
+                        className="h-auto rounded-lg border bg-muted/50 p-0.5 group-data-horizontal/tabs:h-auto"
                       >
-                        {t("history.modes.diff")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void controller.setDetailMode("preview")}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 transition-colors",
-                          state.detailMode === "preview"
-                            ? "bg-background font-medium text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {t("history.modes.preview")}
-                      </button>
-                    </div>
+                        <TabsTrigger
+                          value="diff"
+                          className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
+                        >
+                          {t("history.modes.diff")}
+                        </TabsTrigger>
+                        <TabsTrigger
+                          value="preview"
+                          className="h-auto rounded-md border-0 px-2.5 py-1 text-xs font-normal text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:data-active:border-transparent dark:data-active:bg-background"
+                        >
+                          {t("history.modes.preview")}
+                        </TabsTrigger>
+                      </TabsList>
+                    </Tabs>
 
                     {state.detailMode === "diff" && state.selectedDiff && (
                       <div className="flex items-center gap-1.5 font-mono text-xs">
@@ -547,21 +549,23 @@ export function HistoryModal({
             </div>
           )
         ) : (
-          <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1">
             <aside className="flex w-72 shrink-0 flex-col border-r bg-sidebar/55">
               <div className="border-b p-2.5">
-                <div className="flex items-center gap-2 rounded-lg border bg-background/75 px-2.5 py-1.5">
-                  <Search className="size-3.5 shrink-0 text-muted-foreground" />
-                  <input
+                <InputGroup className="h-8 bg-background/75 dark:bg-background/75">
+                  <InputGroupAddon>
+                    <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                  </InputGroupAddon>
+                  <InputGroupInput
                     type="text"
                     value={state.deletedQuery}
                     onChange={(event) =>
                       void controller.setDeletedQuery(event.target.value)
                     }
                     placeholder={t("history.deleted.searchPlaceholder")}
-                    className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                    className="text-xs md:text-xs"
                   />
-                </div>
+                </InputGroup>
               </div>
 
               <div className="flex-1 overflow-y-auto p-2">
@@ -691,7 +695,7 @@ export function HistoryModal({
             </div>
           </div>
         )}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

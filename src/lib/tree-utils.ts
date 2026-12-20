@@ -30,6 +30,48 @@ export function folderDisplayName(path: string): string {
   return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
 }
 
+export function trimTrailingPathSeparators(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^[A-Za-z]:[\\/]+$/.test(trimmed)) {
+    return `${trimmed.slice(0, 2)}\\`;
+  }
+  if (/^\/+$/.test(trimmed)) {
+    return "/";
+  }
+  return trimmed.replace(/[\\/]+$/, "");
+}
+
+export function isSameVaultPath(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return trimTrailingPathSeparators(a) === trimTrailingPathSeparators(b);
+}
+
+export function parentDirectoryOfVaultPath(
+  vaultPath: string | null | undefined,
+): string | null {
+  if (!vaultPath) return null;
+  const cleaned = trimTrailingPathSeparators(vaultPath);
+  if (!cleaned || cleaned === "/" || /^[A-Za-z]:\\?$/.test(cleaned)) {
+    return null;
+  }
+  const lastSlash = Math.max(
+    cleaned.lastIndexOf("/"),
+    cleaned.lastIndexOf("\\"),
+  );
+  if (lastSlash < 0) return null;
+  if (lastSlash === 0) return "/";
+  const parent = cleaned.slice(0, lastSlash);
+  if (/^[A-Za-z]:$/.test(parent)) {
+    const sep = cleaned[lastSlash] ?? "\\";
+    return `${parent}${sep}`;
+  }
+  return parent;
+}
+
 export function noteDisplayName(relPath: string): string {
   const file = relPath.split("/").pop() ?? relPath;
   return file.replace(MARKDOWN_FILE_RE, "");

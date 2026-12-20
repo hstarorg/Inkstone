@@ -83,14 +83,16 @@ export function UpdateBanner({
         </div>
 
         {!isBusy && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label={t("updater.dismissAriaLabel")}
             onClick={onDismiss}
-            className="-mt-0.5 -mr-0.5 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="-mt-0.5 -mr-0.5 shrink-0 text-muted-foreground hover:text-foreground"
           >
             <X className="size-3.5" />
-          </button>
+          </Button>
         )}
       </div>
 

@@ -5,17 +5,30 @@ import { dispatchWorkspaceMenuAction } from "@/features/workspace/use-workspace-
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import type { VaultGateway } from "@/features/workspace/workspace-types";
 import {
+  attachTitlebarWindowGestures,
   handleAppQuitRequest,
   handleWindowCloseRequest,
+  isTitlebarDragRegionTarget,
+  TITLEBAR_DRAG_THRESHOLD_PX,
+  type DragRegionElementLike,
+  type TitlebarGestureHost,
+  type TitlebarMouseEventLike,
   type WindowLifecycleDeps,
 } from "@/hooks/use-platform-window";
 import { parseMarkdownDocument } from "@/lib/markdown";
-import type {
-  BootstrapPayload,
-  DocPayload,
-  FsChangedEvent,
-  TreeNode,
-  WriteResult,
+import {
+  findFirstFile,
+  isSameVaultPath,
+  parentDirectoryOfVaultPath,
+  treeContainsFile,
+} from "@/lib/tree-utils";
+import {
+  normalizeDialogDirectoryPath,
+  type DocPayload,
+  type FsChangedEvent,
+  type TreeNode,
+  type VaultSessionSnapshot,
+  type WriteResult,
 } from "@/lib/vault";
 
 function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
@@ -106,48 +119,138 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
     };
   };
 
-  let bootstrapVaultPath: string | null = recentVaults[0] ?? null;
+  let activeVaultPath: string | null = recentVaults[0] ?? null;
 
-  const gateway: VaultGateway = {
-    bootstrap: async (): Promise<BootstrapPayload> => {
-      if (!bootstrapVaultPath) {
-        return {
-          recentVaults: [...recentVaults],
-          vault: null,
-          tree: [],
-          openTabs: [],
-          activeDoc: null,
-          rustElapsedMs: 4,
-        };
-      }
-      const tree = buildTree(bootstrapVaultPath);
-      const firstInVault = Array.from(
-        vaults.get(bootstrapVaultPath)?.keys() ?? [],
-      ).sort()[0];
-      const openTabs =
-        openTabsByVault.get(bootstrapVaultPath) ??
-        (firstInVault ? [firstInVault] : []);
-      const lastDoc =
-        lastDocByVault.get(bootstrapVaultPath) ?? openTabs[0] ?? null;
-      const activeDoc = lastDoc
-        ? readDocSync(bootstrapVaultPath, lastDoc)
-        : null;
+  const buildSnapshot = (vaultPath: string | null): VaultSessionSnapshot => {
+    if (!vaultPath) {
       return {
         recentVaults: [...recentVaults],
-        vault: {
-          path: bootstrapVaultPath,
-          name: bootstrapVaultPath.split("/").pop() ?? bootstrapVaultPath,
-        },
-        tree,
-        openTabs,
-        activeDoc,
+        vault: null,
+        tree: [],
+        openTabs: [],
+        activeDoc: null,
         rustElapsedMs: 4,
       };
-    },
-    open: async (path: string) => {
+    }
+    const tree = buildTree(vaultPath);
+    const savedTabs = openTabsByVault.get(vaultPath) ?? [];
+    const savedLast = lastDocByVault.get(vaultPath) ?? null;
+
+    const openTabs: string[] = [];
+    for (const tabPath of savedTabs) {
+      if (treeContainsFile(tree, tabPath) && !openTabs.includes(tabPath)) {
+        openTabs.push(tabPath);
+      }
+    }
+    if (
+      savedLast &&
+      treeContainsFile(tree, savedLast) &&
+      !openTabs.includes(savedLast)
+    ) {
+      openTabs.push(savedLast);
+    }
+
+    let activePath: string | null =
+      savedLast && openTabs.includes(savedLast)
+        ? savedLast
+        : (openTabs[0] ?? null);
+    if (!activePath) {
+      const first =
+        Array.from(vaults.get(vaultPath)?.keys() ?? [])
+          .filter((k) => !k.endsWith("/.keep") && /\.(md|markdown)$/i.test(k))
+          .sort()[0] ?? findFirstFile(tree);
+      if (first) {
+        openTabs.push(first);
+        activePath = first;
+      }
+    }
+
+    let activeDoc: DocPayload | null = null;
+    if (activePath) {
+      try {
+        activeDoc = readDocSync(vaultPath, activePath);
+      } catch {
+        const badIdx = openTabs.indexOf(activePath);
+        if (badIdx !== -1) openTabs.splice(badIdx, 1);
+      }
+    }
+
+    openTabsByVault.set(vaultPath, [...openTabs]);
+    lastDocByVault.set(vaultPath, activeDoc?.path ?? null);
+
+    return {
+      recentVaults: [...recentVaults],
+      vault: {
+        path: vaultPath,
+        name: vaultPath.split("/").pop() ?? vaultPath,
+      },
+      tree,
+      openTabs,
+      activeDoc,
+      rustElapsedMs: 4,
+    };
+  };
+
+  const gateway: VaultGateway = {
+    bootstrap: async (): Promise<VaultSessionSnapshot> =>
+      buildSnapshot(activeVaultPath),
+    open: async (path: string): Promise<VaultSessionSnapshot> => {
       if (!vaults.has(path)) throw new Error(`Missing vault ${path}`);
-      return { path, name: path.split("/").pop() ?? path };
+      const existingIdx = recentVaults.findIndex((p) =>
+        isSameVaultPath(p, path),
+      );
+      if (existingIdx !== -1) recentVaults.splice(existingIdx, 1);
+      recentVaults.unshift(path);
+      activeVaultPath = path;
+      return buildSnapshot(path);
     },
+    create: async (
+      parentDir: string,
+      name: string,
+    ): Promise<VaultSessionSnapshot> => {
+      const trimmed = name.trim();
+      if (!trimmed || /[\\/:*?"<>|]/.test(trimmed) || trimmed.startsWith(".")) {
+        throw new Error(`Invalid vault name: ${name}`);
+      }
+      const fullPath = `${parentDir.replace(/\/+$/, "")}/${trimmed}`;
+      if (vaults.has(fullPath)) {
+        throw new Error(`folder already exists: ${trimmed}`);
+      }
+      vaults.set(fullPath, new Map());
+      recentVaults.unshift(fullPath);
+      activeVaultPath = fullPath;
+      return buildSnapshot(fullPath);
+    },
+    close: async (): Promise<VaultSessionSnapshot> => {
+      activeVaultPath = null;
+      return buildSnapshot(null);
+    },
+    removeRecent: async (path: string) => {
+      const wasActive = isSameVaultPath(activeVaultPath, path);
+      for (let i = recentVaults.length - 1; i >= 0; i -= 1) {
+        if (isSameVaultPath(recentVaults[i], path)) {
+          const removedKey = recentVaults[i];
+          recentVaults.splice(i, 1);
+          openTabsByVault.delete(removedKey);
+          lastDocByVault.delete(removedKey);
+        }
+      }
+      if (!wasActive) {
+        return {
+          sessionChanged: false,
+          recentVaults: [...recentVaults],
+          snapshot: null,
+        };
+      }
+      activeVaultPath = recentVaults[0] ?? null;
+      const snapshot = buildSnapshot(activeVaultPath);
+      return {
+        sessionChanged: true,
+        recentVaults: [...snapshot.recentVaults],
+        snapshot,
+      };
+    },
+    revealVault: async () => {},
     recent: async () => [...recentVaults],
     getLastDoc: async (vault) => lastDocByVault.get(vault) ?? null,
     setLastDoc: async (vault, path) => {
@@ -237,7 +340,7 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
   return {
     gateway,
     setBootstrapVault: (v: string | null) => {
-      bootstrapVaultPath = v;
+      activeVaultPath = v;
     },
     setOpenTabsSeed: (
       vault: string,
@@ -640,6 +743,231 @@ describe("Platform window close and application quit lifecycle", () => {
     expect(approved.cancelAppExit).not.toHaveBeenCalled();
   });
 
+  it("matches titlebar drag regions while excluding tabs and controls, delays dragging until threshold, and toggles maximize on double-click", () => {
+    const el = (
+      tagName: string,
+      attrs: Record<string, string> = {},
+    ): DragRegionElementLike => ({
+      tagName,
+      getAttribute: (name) => (name in attrs ? attrs[name]! : null),
+      hasAttribute: (name) => name in attrs,
+    });
+
+    const deepHeader = el("HEADER", { "data-tauri-drag-region": "deep" });
+    const leftFlex = el("DIV");
+    const tabBarWrapper = el("DIV");
+    const tabList = el("DIV", { role: "tablist" });
+    const tabItem = el("DIV", {
+      role: "tab",
+      "data-tauri-drag-region": "false",
+      tabindex: "0",
+    });
+    const tabTitle = el("SPAN");
+    const newTabButton = el("BUTTON", { type: "button" });
+    const iconSvg = el("svg");
+    const bareOverlayStrip = el("DIV", { "data-tauri-drag-region": "" });
+    const bareStripChild = el("SPAN");
+
+    expect(isTitlebarDragRegionTarget([leftFlex, deepHeader])).toBe(true);
+    expect(
+      isTitlebarDragRegionTarget([
+        tabList,
+        tabBarWrapper,
+        leftFlex,
+        deepHeader,
+      ]),
+    ).toBe(true);
+    expect(isTitlebarDragRegionTarget([bareOverlayStrip])).toBe(true);
+    expect(isTitlebarDragRegionTarget([bareStripChild, bareOverlayStrip])).toBe(
+      false,
+    );
+    expect(
+      isTitlebarDragRegionTarget([
+        tabTitle,
+        tabItem,
+        tabList,
+        tabBarWrapper,
+        leftFlex,
+        deepHeader,
+      ]),
+    ).toBe(false);
+    expect(
+      isTitlebarDragRegionTarget([iconSvg, newTabButton, leftFlex, deepHeader]),
+    ).toBe(false);
+
+    const docListeners = {
+      mousedown: new Set<(e: TitlebarMouseEventLike) => void>(),
+      mouseup: new Set<(e: TitlebarMouseEventLike) => void>(),
+      dblclick: new Set<(e: TitlebarMouseEventLike) => void>(),
+    };
+    const winListeners = {
+      mousemove: new Set<(e: TitlebarMouseEventLike) => void>(),
+      mouseup: new Set<(e: TitlebarMouseEventLike) => void>(),
+      blur: new Set<() => void>(),
+    };
+
+    const host: TitlebarGestureHost = {
+      onDocMouse: (type, listener) => {
+        docListeners[type].add(listener);
+        return () => docListeners[type].delete(listener);
+      },
+      onWinMouse: (type, listener) => {
+        winListeners[type].add(listener);
+        return () => winListeners[type].delete(listener);
+      },
+      onWinBlur: (listener) => {
+        winListeners.blur.add(listener);
+        return () => winListeners.blur.delete(listener);
+      },
+    };
+
+    const startDragging = vi.fn();
+    const toggleMaximize = vi.fn();
+    const detach = attachTitlebarWindowGestures(host, {
+      startDragging,
+      toggleMaximize,
+    });
+
+    const fireEvent = (
+      targets: Set<(e: TitlebarMouseEventLike) => void>,
+      init: {
+        path: readonly unknown[];
+        clientX: number;
+        clientY: number;
+        detail?: number;
+        button?: number;
+        buttons?: number;
+      },
+    ) => {
+      let prevented = false;
+      let stopped = false;
+      const event: TitlebarMouseEventLike = {
+        button: init.button ?? 0,
+        buttons: init.buttons ?? 1,
+        detail: init.detail ?? 1,
+        clientX: init.clientX,
+        clientY: init.clientY,
+        composedPath: () => init.path,
+        preventDefault: () => {
+          prevented = true;
+        },
+        stopPropagation: () => {
+          stopped = true;
+        },
+      };
+      for (const listener of [...targets]) {
+        listener(event);
+      }
+      return { prevented, stopped };
+    };
+
+    const blankHeaderPath = [leftFlex, deepHeader];
+
+    // Double-click with slight trackpad jitter (< threshold) toggles maximize without starting a window drag.
+    const down1 = fireEvent(docListeners.mousedown, {
+      path: blankHeaderPath,
+      clientX: 420,
+      clientY: 18,
+      detail: 1,
+    });
+    expect(down1.prevented).toBe(true);
+    expect(down1.stopped).toBe(true);
+
+    fireEvent(winListeners.mousemove, {
+      path: blankHeaderPath,
+      clientX: 421,
+      clientY: 19,
+      buttons: 1,
+    });
+    expect(startDragging).not.toHaveBeenCalled();
+
+    const up1 = fireEvent(docListeners.mouseup, {
+      path: blankHeaderPath,
+      clientX: 421,
+      clientY: 19,
+      detail: 1,
+      buttons: 0,
+    });
+    expect(up1.stopped).toBe(true);
+
+    fireEvent(docListeners.mousedown, {
+      path: blankHeaderPath,
+      clientX: 421,
+      clientY: 19,
+      detail: 2,
+    });
+    fireEvent(docListeners.mouseup, {
+      path: blankHeaderPath,
+      clientX: 422,
+      clientY: 19,
+      detail: 2,
+      buttons: 0,
+    });
+    const dbl = fireEvent(docListeners.dblclick, {
+      path: blankHeaderPath,
+      clientX: 422,
+      clientY: 19,
+      detail: 2,
+      buttons: 0,
+    });
+    expect(dbl.prevented).toBe(true);
+    expect(dbl.stopped).toBe(true);
+    expect(startDragging).not.toHaveBeenCalled();
+    expect(toggleMaximize).toHaveBeenCalledTimes(1);
+
+    // Dragging beyond TITLEBAR_DRAG_THRESHOLD_PX initiates native window dragging exactly once.
+    fireEvent(docListeners.mousedown, {
+      path: blankHeaderPath,
+      clientX: 300,
+      clientY: 20,
+      detail: 1,
+    });
+    fireEvent(winListeners.mousemove, {
+      path: blankHeaderPath,
+      clientX: 300 + TITLEBAR_DRAG_THRESHOLD_PX - 1,
+      clientY: 20,
+      buttons: 1,
+    });
+    expect(startDragging).not.toHaveBeenCalled();
+
+    fireEvent(winListeners.mousemove, {
+      path: blankHeaderPath,
+      clientX: 300 + TITLEBAR_DRAG_THRESHOLD_PX,
+      clientY: 20,
+      buttons: 1,
+    });
+    fireEvent(winListeners.mousemove, {
+      path: blankHeaderPath,
+      clientX: 340,
+      clientY: 25,
+      buttons: 1,
+    });
+    expect(startDragging).toHaveBeenCalledTimes(1);
+
+    // Interactive tab items and toolbar buttons are never intercepted.
+    const tabPath = [tabTitle, tabItem, tabList, tabBarWrapper, deepHeader];
+    const tabDown = fireEvent(docListeners.mousedown, {
+      path: tabPath,
+      clientX: 180,
+      clientY: 18,
+      detail: 1,
+    });
+    const tabDbl = fireEvent(docListeners.dblclick, {
+      path: tabPath,
+      clientX: 180,
+      clientY: 18,
+      detail: 2,
+      buttons: 0,
+    });
+    expect(tabDown.prevented).toBe(false);
+    expect(tabDown.stopped).toBe(false);
+    expect(tabDbl.prevented).toBe(false);
+    expect(tabDbl.stopped).toBe(false);
+    expect(toggleMaximize).toHaveBeenCalledTimes(1);
+
+    detach();
+  });
+
   it("routes native macOS menu actions and makes Cmd+W close the active tab before hiding the window when empty", async () => {
     const fake = createFakeVault({
       "/vaults/main": {
@@ -904,6 +1232,201 @@ describe("Platform window close and application quit lifecycle", () => {
       assetsNodeAfterDelete?.kind === "folder" &&
         assetsNodeAfterDelete.children.map((c) => c.path),
     ).toEqual(["assets/new-pasted.png"]);
+
+    ws.dispose();
+  });
+
+  it("manages vaults non-destructively: creates new vaults, removes inactive or active vaults safely with dirty-save and conflict guards, and dispatches Manage Vaults menu action", async () => {
+    const fake = createFakeVault({
+      "/vaults/personal": {
+        "inbox.md": "# Personal Inbox\n",
+      },
+      "/vaults/work": {
+        "roadmap.md": "# Work Roadmap\n",
+      },
+    });
+    const beforeSwitchVaults: string[] = [];
+    let allowDiscardConflict = false;
+
+    const layout = new LayoutController();
+    const settings = new SettingsController({ startupCheckDelayMs: null });
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      confirm: async () => allowDiscardConflict,
+      pickFolderDialog: async () => "/Users/jay/Documents",
+      onBeforeSwitchVault: async (prev) => {
+        beforeSwitchVaults.push(prev);
+      },
+    });
+
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/personal");
+    expect(ws.getState().recentVaults).toEqual([
+      "/vaults/personal",
+      "/vaults/work",
+    ]);
+
+    // Native menu action `manage_vaults` opens the Vault Manager modal.
+    expect(layout.getState().vaultManagerOpen).toBe(false);
+    await dispatchWorkspaceMenuAction("manage_vaults", {
+      workspace: ws,
+      layout,
+      settings,
+      isMac: true,
+      hideMainWindow: async () => {},
+      openFindInNote: () => {},
+    });
+    expect(layout.getState().vaultManagerOpen).toBe(true);
+
+    // Removing an inactive vault removes it from recentVaults without disturbing the active vault or disk files.
+    const removedInactive = await ws.removeRecentVault("/vaults/work");
+    expect(removedInactive).toBe(true);
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/personal");
+    expect(ws.getState().recentVaults).toEqual(["/vaults/personal"]);
+    expect(fake.readDiskRaw("/vaults/work", "roadmap.md")).toBe(
+      "# Work Roadmap\n",
+    );
+
+    // Create a brand new vault under a picked directory; pending dirty edits in the current vault are flushed first.
+    ws.handleSourceChange("# Personal Inbox\n\nSaved before vault creation.\n");
+    const pickedParent = await ws.pickDirectory();
+    expect(pickedParent).toBe("/Users/jay/Documents");
+
+    const createdOk = await ws.createVault(pickedParent!, "Research");
+    expect(createdOk).toBe(true);
+    expect(fake.readDiskRaw("/vaults/personal", "inbox.md")).toBe(
+      "# Personal Inbox\n\nSaved before vault creation.\n",
+    );
+    expect(beforeSwitchVaults).toEqual(["/vaults/personal"]);
+    expect(ws.getState().vaultInfo).toEqual({
+      path: "/Users/jay/Documents/Research",
+      name: "Research",
+    });
+    expect(ws.getState().tree).toEqual([]);
+    expect(ws.getState().tabOrder).toEqual([]);
+    expect(ws.getState().recentVaults).toEqual([
+      "/Users/jay/Documents/Research",
+      "/vaults/personal",
+    ]);
+
+    // Switch back to `/vaults/personal`, trigger an external conflict, and verify removing the active vault respects conflict cancellation.
+    await ws.openVault("/vaults/personal");
+    ws.handleSourceChange("# Personal Inbox\n\nLocal conflicting edit\n");
+    fake.externalWrite(
+      "/vaults/personal",
+      "inbox.md",
+      "# Personal Inbox\n\nExternal AI edit\n",
+    );
+    await vi.waitFor(() => expect(ws.getActiveDoc()?.conflict).toBe(true));
+
+    allowDiscardConflict = false;
+    const cancelledRemove = await ws.removeRecentVault("/vaults/personal");
+    expect(cancelledRemove).toBe(false);
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/personal");
+    expect(ws.getState().recentVaults).toContain("/vaults/personal");
+
+    // Once user confirms discarding the conflicted edit, removing the active vault automatically switches to the next known vault without deleting disk files.
+    allowDiscardConflict = true;
+    const confirmedRemove = await ws.removeRecentVault("/vaults/personal/");
+    expect(confirmedRemove).toBe(true);
+    expect(ws.getState().vaultInfo).toEqual({
+      path: "/Users/jay/Documents/Research",
+      name: "Research",
+    });
+    expect(ws.getState().tabOrder).toEqual([]);
+    expect(ws.getState().recentVaults).toEqual([
+      "/Users/jay/Documents/Research",
+    ]);
+    expect(fake.readDiskRaw("/vaults/personal", "inbox.md")).toBe(
+      "# Personal Inbox\n\nExternal AI edit\n",
+    );
+
+    // Removing the final remaining active vault closes the workspace cleanly to the empty Vault Manager state.
+    const removedLastActive = await ws.removeRecentVault(
+      "/Users/jay/Documents/Research",
+    );
+    expect(removedLastActive).toBe(true);
+    expect(ws.getState().vaultInfo).toBeNull();
+    expect(ws.getState().recentVaults).toEqual([]);
+    expect(ws.getState().tabOrder).toEqual([]);
+
+    expect(normalizeDialogDirectoryPath("/Users/jay/Vault")).toBe(
+      "/Users/jay/Vault",
+    );
+    expect(normalizeDialogDirectoryPath(["/Users/jay/ArrayVault"])).toBe(
+      "/Users/jay/ArrayVault",
+    );
+    expect(
+      normalizeDialogDirectoryPath("file:///Users/jay/My%20Vault%20%E7%A0%9A"),
+    ).toBe("/Users/jay/My Vault 砚");
+    expect(normalizeDialogDirectoryPath("file:///C:/Users/jay/Notes")).toBe(
+      "C:/Users/jay/Notes",
+    );
+    expect(normalizeDialogDirectoryPath(null)).toBeNull();
+
+    expect(isSameVaultPath("/vaults/personal/", "/vaults/personal")).toBe(true);
+    expect(parentDirectoryOfVaultPath("/Users/jay/Documents/Research")).toBe(
+      "/Users/jay/Documents",
+    );
+    expect(parentDirectoryOfVaultPath("C:\\Users\\jay\\Notes\\")).toBe(
+      "C:\\Users\\jay",
+    );
+
+    ws.dispose();
+    layout.dispose();
+    settings.dispose();
+  });
+
+  it("switches vaults atomically without blocking on slow background exit-backup archives", async () => {
+    const fake = createFakeVault({
+      "/vaults/large": {
+        "a.md": "# Large Vault Note\n",
+      },
+      "/vaults/fast": {
+        "b.md": "# Fast Target Note\n",
+      },
+    });
+
+    let releaseSlowBackup!: () => void;
+    const slowBackupPromise = new Promise<void>((resolve) => {
+      releaseSlowBackup = resolve;
+    });
+    const backupStartedFor: string[] = [];
+    let backupCompleted = false;
+
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      onBeforeSwitchVault: async (prevPath) => {
+        backupStartedFor.push(prevPath);
+        await slowBackupPromise;
+        backupCompleted = true;
+      },
+    });
+
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/large");
+
+    // Dirty edits are flushed before switching, while the slow ZIP archive runs asynchronously in the background.
+    ws.handleSourceChange(
+      "# Large Vault Note\n\nFlushed before instant switch.\n",
+    );
+    const switched = await ws.openVault("/vaults/fast");
+    expect(switched).toBe(true);
+    expect(ws.getState().vaultInfo?.path).toBe("/vaults/fast");
+    expect(ws.getState().activeTabPath).toBe("b.md");
+    expect(ws.getActiveDoc()?.rawMarkdown).toBe("# Fast Target Note\n");
+    expect(fake.readDiskRaw("/vaults/large", "a.md")).toBe(
+      "# Large Vault Note\n\nFlushed before instant switch.\n",
+    );
+    expect(backupStartedFor).toEqual(["/vaults/large"]);
+    expect(backupCompleted).toBe(false);
+
+    releaseSlowBackup();
+    await slowBackupPromise;
+    await Promise.resolve();
+    expect(backupCompleted).toBe(true);
 
     ws.dispose();
   });

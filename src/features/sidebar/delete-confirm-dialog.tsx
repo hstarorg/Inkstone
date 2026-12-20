@@ -1,9 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import type { DeleteEntryTarget } from "@/features/workspace/workspace-types";
-import { useBackdropDismiss } from "@/hooks/use-backdrop-dismiss";
 
 export type DeleteTarget = DeleteEntryTarget;
 
@@ -22,7 +31,6 @@ export function DeleteConfirmDialog({
   const [typedName, setTypedName] = useState("");
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
-  const backdropDismiss = useBackdropDismiss(onCancel, !deleting);
 
   const isNonEmptyFolder =
     target.isFolder &&
@@ -31,26 +39,6 @@ export function DeleteConfirmDialog({
       target.nestedFolderCount > 0);
   const nameMatches = typedName.trim() === target.displayName;
   const canConfirm = !deleting && (!isNonEmptyFolder || nameMatches);
-
-  useEffect(() => {
-    if (isNonEmptyFolder) {
-      nameInputRef.current?.focus();
-    } else {
-      // Focus the safe Cancel action by default so an accidental Enter never deletes a note.
-      cancelButtonRef.current?.focus();
-    }
-  }, [isNonEmptyFolder]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !deleting) {
-        event.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [deleting, onCancel]);
 
   const notesLabel =
     target.nestedNoteCount === 0
@@ -88,17 +76,17 @@ export function DeleteConfirmDialog({
         : (summaryParts[0] ?? "");
 
   return (
-    <div
-      className="print-hide fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4"
-      onPointerDown={backdropDismiss.onPointerDown}
-      onClick={backdropDismiss.onClick}
+    <AlertDialog
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !deleting) {
+          onCancel();
+        }
+      }}
     >
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="delete-confirm-title"
-        aria-describedby="delete-confirm-desc"
-        className="w-full max-w-md overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
+      <AlertDialogContent
+        initialFocus={isNonEmptyFolder ? nameInputRef : cancelButtonRef}
+        className="print-hide max-w-md gap-0 overflow-hidden rounded-xl border p-0 shadow-2xl data-[size=default]:max-w-md data-[size=default]:sm:max-w-md"
       >
         <div className="space-y-3 px-5 pt-5 pb-4">
           <div className="flex items-start gap-3">
@@ -106,26 +94,20 @@ export function DeleteConfirmDialog({
               <Trash2 className="size-4" />
             </div>
             <div className="min-w-0 flex-1 space-y-1">
-              <h2
-                id="delete-confirm-title"
-                className="text-sm font-semibold text-foreground"
-              >
+              <AlertDialogTitle className="text-sm font-semibold text-foreground">
                 {target.isFolder
                   ? t("dialogs.delete.titleFolder")
                   : target.isImage
                     ? t("dialogs.delete.titleImage")
                     : t("dialogs.delete.titleNote")}
-              </h2>
-              <p
-                id="delete-confirm-desc"
-                className="text-xs leading-relaxed text-muted-foreground"
-              >
+              </AlertDialogTitle>
+              <AlertDialogDescription className="text-xs leading-relaxed text-muted-foreground">
                 {target.isFolder
                   ? t("dialogs.delete.descriptionFolder")
                   : target.isImage
                     ? t("dialogs.delete.descriptionImage")
                     : t("dialogs.delete.descriptionNote")}
-              </p>
+              </AlertDialogDescription>
             </div>
           </div>
 
@@ -156,17 +138,17 @@ export function DeleteConfirmDialog({
 
           {isNonEmptyFolder && (
             <div className="space-y-1.5 pt-1">
-              <label
+              <Label
                 htmlFor="delete-confirm-folder-input"
-                className="block text-xs text-muted-foreground"
+                className="inline-block text-xs leading-normal font-normal text-muted-foreground"
               >
                 {t("dialogs.delete.typeToConfirmBefore")}{" "}
                 <span className="font-mono font-medium text-foreground">
                   {target.displayName}
                 </span>{" "}
                 {t("dialogs.delete.typeToConfirmAfter")}
-              </label>
-              <input
+              </Label>
+              <Input
                 id="delete-confirm-folder-input"
                 ref={nameInputRef}
                 type="text"
@@ -186,24 +168,21 @@ export function DeleteConfirmDialog({
                     onConfirm();
                   }
                 }}
-                className="w-full rounded-lg border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus:ring-2 focus:ring-ring/40 focus:outline-none"
+                className="h-8 bg-background font-mono text-xs md:text-xs dark:bg-background"
               />
             </div>
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t bg-muted/20 px-5 py-3">
-          <Button
+        <AlertDialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 border-t bg-muted/20 px-5 py-3">
+          <AlertDialogCancel
             ref={cancelButtonRef}
-            type="button"
-            variant="outline"
             size="sm"
             disabled={deleting}
-            onClick={onCancel}
           >
             {t("common.cancel")}
-          </Button>
-          <Button
+          </AlertDialogCancel>
+          <AlertDialogAction
             type="button"
             variant="destructive"
             size="sm"
@@ -211,9 +190,9 @@ export function DeleteConfirmDialog({
             onClick={onConfirm}
           >
             {deleting ? t("common.moving") : t("common.moveToTrash")}
-          </Button>
-        </div>
-      </div>
-    </div>
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

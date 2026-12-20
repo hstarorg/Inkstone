@@ -18,6 +18,13 @@ export default defineConfig(async () => ({
         manualChunks(id) {
           if (id.includes("node_modules")) {
             if (
+              id.includes("@mermaid-js") ||
+              id.includes("/mermaid/") ||
+              id.includes("/katex/")
+            ) {
+              return undefined;
+            }
+            if (
               (id.includes("highlight.js") && id.includes("/languages/")) ||
               id.includes("lowlight/lib/common") ||
               id.includes("lowlight/lib/all")

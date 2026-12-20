@@ -73,6 +73,31 @@ fn enforces_active_vault_boundary_and_cross_platform_path_security() {
     assert!(session
         .create_doc(path_b, "injected.md", Some("hijack"))
         .is_err());
+    assert!(session
+        .active_vault
+        .verify_active_or_previous(path_b)
+        .is_err());
+
+    // After switching to `vault_b`, normal vault operations reject `vault_a`, while
+    // `verify_active_or_previous` authorizes only `vault_b` and the just-left `vault_a`.
+    let vault_c = tempfile::tempdir().unwrap();
+    let path_c = vault_c.path().to_str().unwrap();
+    let info_b = session.open_vault(path_b).unwrap();
+    assert!(session.active_vault.verify(&info_a.path).is_err());
+    assert!(session.active_vault.verify(&info_b.path).is_ok());
+    assert_eq!(
+        session
+            .active_vault
+            .verify_active_or_previous(&info_a.path)
+            .unwrap(),
+        info_a.path
+    );
+    assert!(session
+        .active_vault
+        .verify_active_or_previous(path_c)
+        .is_err());
+
+    let info_a = session.open_vault(path_a).unwrap();
 
     // Path traversal, hidden dotfiles, Windows reserved names, trailing dots/spaces,
     // invalid filename characters, and non-Markdown reads/writes must all be rejected.
@@ -190,11 +215,24 @@ fn transcodes_tiff_to_cross_platform_png_and_imports_copied_image_files() {
     fs::write(&ext_tiff, &tiff_bytes).unwrap();
     fs::write(&ext_txt, "not an image").unwrap();
 
-    let imported =
-        assets::save_assets_from_paths(vault, "notes/daily.md", &[ext_txt, ext_png, ext_tiff])
-            .unwrap();
+    let imported = session
+        .import_asset_files(
+            vault,
+            "notes/daily.md",
+            &[ext_txt, ext_png.clone(), ext_tiff],
+        )
+        .unwrap();
     assert_eq!(imported.len(), 2);
-    assert!(imported[0].0.ends_with(".png"));
-    assert!(imported[1].0.ends_with(".png"));
-    assert!(imported[0].1.is_file());
+    assert!(imported[0].starts_with("../assets/"));
+    assert!(imported[0].ends_with(".png"));
+    assert!(imported[1].ends_with(".png"));
+
+    let other_vault = tempfile::tempdir().unwrap();
+    assert!(session
+        .import_asset_files(
+            other_vault.path().to_str().unwrap(),
+            "notes/daily.md",
+            &[ext_png],
+        )
+        .is_err());
 }

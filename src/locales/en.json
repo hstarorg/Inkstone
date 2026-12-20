@@ -81,12 +81,34 @@
     "confirmSwitchVaultSaveFailedMany": "You have {{count}} open notes that could not be saved to disk. Switch folder and discard unsaved edits?"
   },
   "vault": {
-    "switchFolder": "Switch folder",
-    "recentFolders": "Recent folders",
-    "openAnotherFolder": "Open another folder…",
+    "switchFolder": "Switch vault",
+    "manageVaults": "Manage vaults…",
+    "managerTitle": "Manage vaults",
+    "closeManager": "Close vault manager",
+    "versionLabel": "Version {{version}}",
+    "emptyList": "Vaults you create or open will appear here.",
+    "moreActions": "More options for {{name}}",
+    "removeFromList": "Remove from list",
     "revealInFinder": "Reveal folder in Finder",
     "revealInExplorer": "Show folder in Explorer",
-    "revealInFileManager": "Show folder in file manager"
+    "revealInFileManager": "Show folder in file manager",
+    "createHeading": "Create new vault",
+    "createDescription": "Create a new Inkstone vault under a folder.",
+    "createAction": "Create",
+    "creatingAction": "Creating…",
+    "openHeading": "Open folder as vault",
+    "openDescription": "Choose an existing folder of Markdown files.",
+    "openAction": "Open",
+    "backToActions": "Back",
+    "vaultNameLabel": "Vault name",
+    "vaultNameDescription": "Pick a name for your new vault.",
+    "vaultNamePlaceholder": "Vault name",
+    "vaultNameRequired": "Please enter a name for your new vault.",
+    "locationLabel": "Location",
+    "locationDescription": "Pick a place to put your new vault.",
+    "locationRequired": "Please choose a parent folder for your new vault.",
+    "browseAction": "Browse",
+    "willCreateAt": "Your new vault will be placed in {{path}}"
   },
   "fileTree": {
     "folderNamePlaceholder": "Folder name…",
@@ -329,6 +351,7 @@
       "h3": "Heading 3",
       "bulletList": "Bullet list",
       "orderedList": "Ordered list",
+      "taskList": "Task list",
       "blockquote": "Blockquote",
       "bold": "Bold",
       "italic": "Italic",
@@ -357,8 +380,11 @@
       "orderedList": "Ordered list",
       "taskList": "Task list",
       "table": "Table",
+      "image": "Image",
       "quote": "Quote",
       "codeBlock": "Code block",
+      "mermaid": "Mermaid diagram",
+      "mathBlock": "Math block (LaTeX)",
       "callout": "Alert / Callout",
       "divider": "Divider"
     },
@@ -377,7 +403,7 @@
     },
     "callout": {
       "ariaLabel": "Alert: {{label}}",
-      "cycleTitle": "{{label}} — click to cycle alert type",
+      "cycleTitle": "{{label}} — click to change alert type",
       "variants": {
         "note": "Note",
         "tip": "Tip",
@@ -401,6 +427,39 @@
       "htmlComment": "HTML comment (preserved)",
       "rawMarkdown": "Raw Markdown / HTML",
       "editRaw": "Edit raw"
+    },
+    "table": {
+      "addRow": "Add row",
+      "addColumn": "Add column"
+    },
+    "image": {
+      "dialogFilterName": "Images",
+      "brokenLabel": "Image not found",
+      "altLabel": "Alt",
+      "altPlaceholder": "Alt text (description)…",
+      "applyAlt": "Save alt text",
+      "preview": "Preview image",
+      "remove": "Remove image"
+    },
+    "mermaid": {
+      "modeGroupLabel": "Mermaid view mode",
+      "preview": "Preview",
+      "split": "Split",
+      "code": "Code",
+      "rendering": "Rendering diagram…",
+      "emptyHint": "Write Mermaid syntax above to render a live diagram…",
+      "syntaxError": "Mermaid syntax error",
+      "clickToEditHint": "Click diagram to edit Mermaid source"
+    },
+    "math": {
+      "blockLabel": "LaTeX Math",
+      "blockPlaceholder": "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
+      "inlinePlaceholder": "E = mc^2",
+      "applyInline": "Apply formula",
+      "remove": "Remove formula",
+      "emptyHint": "Write LaTeX above to preview the equation…",
+      "syntaxError": "LaTeX syntax error",
+      "clickToEditHint": "Click equation to edit LaTeX"
     }
   },
   "history": {

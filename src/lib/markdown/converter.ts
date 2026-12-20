@@ -26,44 +26,54 @@ import {
   isCalloutVariant,
   type CalloutVariant,
 } from "@/components/md-editor/callout-variants";
+import { remarkPandocMath } from "./remark-pandoc-math";
 
 type MarkSpec = NonNullable<JSONContent["marks"]>[number];
 
 const ALERT_HEADER_RE =
   /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*\n|$)/i;
 
-const parser = unified().use(remarkParse).use(remarkGfm);
-const serializer = unified().use(remarkGfm).use(remarkStringify, {
-  bullet: "-",
-  emphasis: "*",
-  strong: "*",
-  rule: "-",
-  fence: "`",
-  fences: true,
-  listItemIndent: "one",
-  tightDefinitions: true,
-});
-const altBulletSerializer = unified().use(remarkGfm).use(remarkStringify, {
-  bullet: "*",
-  emphasis: "*",
-  strong: "*",
-  rule: "-",
-  fence: "`",
-  fences: true,
-  listItemIndent: "one",
-  tightDefinitions: true,
-});
-const altOrderedSerializer = unified().use(remarkGfm).use(remarkStringify, {
-  bullet: "-",
-  bulletOrdered: ")",
-  emphasis: "*",
-  strong: "*",
-  rule: "-",
-  fence: "`",
-  fences: true,
-  listItemIndent: "one",
-  tightDefinitions: true,
-});
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkPandocMath);
+const serializer = unified()
+  .use(remarkGfm)
+  .use(remarkPandocMath)
+  .use(remarkStringify, {
+    bullet: "-",
+    emphasis: "*",
+    strong: "*",
+    rule: "-",
+    fence: "`",
+    fences: true,
+    listItemIndent: "one",
+    tightDefinitions: true,
+  });
+const altBulletSerializer = unified()
+  .use(remarkGfm)
+  .use(remarkPandocMath)
+  .use(remarkStringify, {
+    bullet: "*",
+    emphasis: "*",
+    strong: "*",
+    rule: "-",
+    fence: "`",
+    fences: true,
+    listItemIndent: "one",
+    tightDefinitions: true,
+  });
+const altOrderedSerializer = unified()
+  .use(remarkGfm)
+  .use(remarkPandocMath)
+  .use(remarkStringify, {
+    bullet: "-",
+    bulletOrdered: ")",
+    emphasis: "*",
+    strong: "*",
+    rule: "-",
+    fence: "`",
+    fences: true,
+    listItemIndent: "one",
+    tightDefinitions: true,
+  });
 
 function stripTrailingNewlines(value: string): string {
   let end = value.length;
@@ -86,7 +96,10 @@ function stringifyMdastInline(node: PhrasingContent): string {
   return stripTrailingNewlines(serializer.stringify(root));
 }
 
-function parseAlertFromBlockquote(node: Blockquote): JSONContent | null {
+function parseAlertFromBlockquote(
+  node: Blockquote,
+  sourceText?: string,
+): JSONContent | null {
   const first = node.children[0];
   if (!first || first.type !== "paragraph" || first.children.length === 0) {
     return null;
@@ -121,7 +134,7 @@ function parseAlertFromBlockquote(node: Blockquote): JSONContent | null {
   }
 
   for (const child of node.children.slice(1)) {
-    blocks.push(...convertBlockNode(child));
+    blocks.push(...convertBlockNode(child, sourceText));
   }
 
   if (blocks.length === 0) {
@@ -135,10 +148,13 @@ function parseAlertFromBlockquote(node: Blockquote): JSONContent | null {
   };
 }
 
-function convertListItemChildren(item: ListItem): JSONContent[] {
+function convertListItemChildren(
+  item: ListItem,
+  sourceText?: string,
+): JSONContent[] {
   const blocks: JSONContent[] = [];
   for (const child of item.children) {
-    blocks.push(...convertBlockNode(child));
+    blocks.push(...convertBlockNode(child, sourceText));
   }
   if (blocks.length === 0) {
     return [{ type: "paragraph" }];
@@ -180,9 +196,30 @@ function convertTable(node: Table): JSONContent {
 
 function convertBlockNode(
   node: RootContent | BlockContent | DefinitionContent,
+  sourceText?: string,
 ): JSONContent[] {
   switch (node.type) {
     case "paragraph": {
+      if (
+        sourceText &&
+        node.children.length === 1 &&
+        node.children[0].type === "inlineMath"
+      ) {
+        const start = node.position?.start?.offset;
+        const end = node.position?.end?.offset;
+        if (typeof start === "number" && typeof end === "number") {
+          const rawSlice = sourceText.slice(start, end).trim();
+          const mathVal = node.children[0].value;
+          if (
+            rawSlice.startsWith("$$") &&
+            rawSlice.endsWith("$$") &&
+            rawSlice.length >= 5 &&
+            !mathVal.includes("$")
+          ) {
+            return [{ type: "mathBlock", attrs: { latex: mathVal.trim() } }];
+          }
+        }
+      }
       const content = convertPhrasingList(node.children, []);
       return [
         content.length > 0
@@ -204,10 +241,12 @@ function convertBlockNode(
     }
 
     case "blockquote": {
-      const alert = parseAlertFromBlockquote(node);
+      const alert = parseAlertFromBlockquote(node, sourceText);
       if (alert) return [alert];
 
-      const content = node.children.flatMap((child) => convertBlockNode(child));
+      const content = node.children.flatMap((child) =>
+        convertBlockNode(child, sourceText),
+      );
       return [
         {
           type: "blockquote",
@@ -240,7 +279,7 @@ function convertBlockNode(
             attrs: { start: node.start ?? 1 },
             content: node.children.map((item) => ({
               type: "listItem",
-              content: convertListItemChildren(item),
+              content: convertListItemChildren(item, sourceText),
             })),
           },
         ];
@@ -253,7 +292,7 @@ function convertBlockNode(
             content: node.children.map((item) => ({
               type: "taskItem",
               attrs: { checked: Boolean(item.checked) },
-              content: convertListItemChildren(item),
+              content: convertListItemChildren(item, sourceText),
             })),
           },
         ];
@@ -265,7 +304,7 @@ function convertBlockNode(
             type: "bulletList",
             content: node.children.map((item) => ({
               type: "listItem",
-              content: convertListItemChildren(item),
+              content: convertListItemChildren(item, sourceText),
             })),
           },
         ];
@@ -285,7 +324,7 @@ function convertBlockNode(
             content: currentItems.map((item) => ({
               type: "taskItem",
               attrs: { checked: Boolean(item.checked) },
-              content: convertListItemChildren(item),
+              content: convertListItemChildren(item, sourceText),
             })),
           });
         } else {
@@ -293,7 +332,7 @@ function convertBlockNode(
             type: "bulletList",
             content: currentItems.map((item) => ({
               type: "listItem",
-              content: convertListItemChildren(item),
+              content: convertListItemChildren(item, sourceText),
             })),
           });
         }
@@ -324,6 +363,16 @@ function convertBlockNode(
         codeNode.content = [{ type: "text", text: node.value }];
       }
       return [codeNode];
+    }
+
+    case "math": {
+      const mathAttrs: Record<string, unknown> = {
+        latex: node.value,
+      };
+      if (node.meta) {
+        mathAttrs.meta = node.meta;
+      }
+      return [{ type: "mathBlock", attrs: mathAttrs }];
     }
 
     case "thematicBreak":
@@ -404,6 +453,20 @@ function convertPhrasingList(
           });
         }
         break;
+
+      case "inlineMath": {
+        if (node.value.length > 0) {
+          const mathNode: JSONContent = {
+            type: "mathInline",
+            attrs: { latex: node.value },
+          };
+          if (marks.length > 0) {
+            mathNode.marks = [...marks];
+          }
+          out.push(mathNode);
+        }
+        break;
+      }
 
       case "link": {
         if (node.children.length === 0) {
@@ -531,7 +594,7 @@ export function parseMarkdownBodyWithBlocks(
   let prevEnd = 0;
 
   for (const child of root.children) {
-    const convertedList = convertBlockNode(child);
+    const convertedList = convertBlockNode(child, normalized);
     if (convertedList.length === 0) continue;
 
     const start = child.position?.start?.offset;
@@ -703,6 +766,16 @@ function serializeLeafInline(
       title: node.attrs?.title ? String(node.attrs.title) : null,
     };
     return [img];
+  }
+  if (node.type === "mathInline") {
+    let value = String(node.attrs?.latex ?? "")
+      .replace(/\r?\n/g, " ")
+      .trim();
+    if (!value) return [];
+    if (inTableCell) {
+      value = value.replace(/(^|[^\\])\|/g, "$1\\|");
+    }
+    return [{ type: "inlineMath", value }];
   }
   if (node.type === "rawInline") {
     const value = String(node.attrs?.markdown ?? "");
@@ -997,6 +1070,20 @@ function serializeBlockNode(node: JSONContent): RootContent | null {
 
     case "table":
       return serializeTable(node);
+
+    case "mathBlock": {
+      const value = String(node.attrs?.latex ?? "").replace(/\r\n/g, "\n");
+      const meta =
+        typeof node.attrs?.meta === "string" &&
+        node.attrs.meta.trim().length > 0
+          ? node.attrs.meta.trim()
+          : null;
+      return {
+        type: "math",
+        ...(meta ? { meta } : {}),
+        value,
+      };
+    }
 
     case "rawBlock": {
       const value = String(node.attrs?.markdown ?? "");

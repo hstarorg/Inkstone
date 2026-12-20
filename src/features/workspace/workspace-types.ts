@@ -5,11 +5,12 @@ import {
   type LineEnding,
 } from "@/lib/markdown";
 import type {
-  BootstrapPayload,
   DocPayload,
   FsChangedEvent,
+  RemoveRecentVaultResult,
   TreeNode,
   VaultInfo,
+  VaultSessionSnapshot,
   WriteResult,
 } from "@/lib/vault";
 
@@ -82,9 +83,13 @@ export interface WorkspaceState {
 }
 
 export interface VaultGateway {
-  bootstrap(): Promise<BootstrapPayload>;
-  open(path: string): Promise<VaultInfo>;
+  bootstrap(): Promise<VaultSessionSnapshot>;
+  open(path: string): Promise<VaultSessionSnapshot>;
+  create?(parentDir: string, name: string): Promise<VaultSessionSnapshot>;
+  close?(): Promise<VaultSessionSnapshot>;
   recent(): Promise<string[]>;
+  removeRecent?(path: string): Promise<RemoveRecentVaultResult>;
+  revealVault?(path: string): Promise<void>;
   getLastDoc(vault: string): Promise<string | null>;
   setLastDoc(vault: string, path: string | null): Promise<void>;
   getOpenTabs(vault: string): Promise<string[]>;
@@ -113,6 +118,11 @@ export interface VaultGateway {
     ext: string,
   ): Promise<string>;
   pasteClipboardAssets?(vault: string, docPath: string): Promise<string[]>;
+  importAssetFiles?(
+    vault: string,
+    docPath: string,
+    filePaths: string[],
+  ): Promise<string[]>;
   onFsChanged(handler: (event: FsChangedEvent) => void): Promise<() => void>;
 }
 

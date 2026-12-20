@@ -8,11 +8,13 @@ import { history as pmHistory, undo as pmUndo } from "@tiptap/pm/history";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import {
   EditorState,
+  NodeSelection,
   Plugin,
   PluginKey,
   TextSelection,
 } from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
+import { updateSelectedImageAltCommand } from "@/components/md-editor/asset-image";
 import { computeInsertedSpaceOffsets } from "@/components/md-editor/cjk-spacing-extension";
 import {
   indentCodeBlockCommand,
@@ -34,9 +36,30 @@ import {
 } from "@/components/md-editor/markdown-code";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
 import {
+  appendTableColumnAtCommand,
+  appendTableRowAtCommand,
   getActiveTableColumnAlign,
   setTableColumnAlignCommand,
 } from "@/components/md-editor/markdown-table";
+import {
+  parseHtmlTableToInlineTable,
+  parseTsvToInlineTable,
+} from "@/components/md-editor/table-paste";
+import {
+  getCachedKatexHtml,
+  renderKatexHtml,
+} from "@/components/md-editor/katex-renderer";
+import {
+  BLOCK_MATH_INPUT_REGEX,
+  INLINE_MATH_INPUT_REGEX,
+  updateSelectedMathInlineCommand,
+} from "@/components/md-editor/math";
+import {
+  getCachedMermaidDiagram,
+  isMermaidLanguage,
+  renderMermaidDiagram,
+  sanitizeMermaidSvg,
+} from "@/components/md-editor/mermaid-renderer";
 import { HTML_COMMENT_RE } from "@/components/md-editor/raw-block-view";
 import {
   computeMatchReplacement,
@@ -44,17 +67,27 @@ import {
   DEFAULT_SEARCH_OPTIONS,
   extractSingleLineSelectionSearchSeed,
 } from "@/components/md-editor/search";
+import { filterSlashCommands } from "@/components/md-editor/slash-menu";
+import {
+  parseStandalonePasteUrl,
+  PUNCTUATION_WRAP_PAIRS,
+  wrapProseMirrorSelectionWithPair,
+} from "@/components/md-editor/smart-input";
 import {
   buildSourceCodeDecorations,
   formatSourceImageMarkdown,
 } from "@/components/source-code-decorations";
 import {
+  buildSourceSelectionWrapSpec,
+  buildSourceUrlPasteLinkSpec,
   extractCodeMirrorSingleLineSelectionSeed,
   extractSourceHeadingLocations,
+  insertSourceLinkCommand,
   resolveActiveSourceHeadingIndex,
   toggleSourceBoldCommand,
   toggleSourceInlineCodeCommand,
   toggleSourceItalicCommand,
+  toggleSourceStrikeCommand,
 } from "@/components/source-editor-commands";
 import {
   computeScrollRatio,
@@ -71,6 +104,8 @@ import {
   extractOutline,
   parseMarkdownBody,
   parseMarkdownDocument,
+  resolveVaultImagePath,
+  resolveVaultRelativeImagePath,
   serializeMarkdownDocument,
 } from "@/lib/markdown";
 
@@ -1030,13 +1065,13 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       "typescript",
       "yaml",
     ];
-    const options = buildCodeLanguageOptions(registered, "plain", "mermaid");
+    const options = buildCodeLanguageOptions(registered, "plain", "solidity");
 
-    // Plain option comes first, followed by preserved custom fence language ("mermaid"), without duplicate "plaintext".
+    // Plain option comes first, followed by preserved custom fence language ("solidity"), without duplicate "plaintext".
     expect(options[0]).toMatchObject({ value: null, label: "plain" });
     expect(options[1]).toMatchObject({
-      value: "mermaid",
-      label: "mermaid",
+      value: "solidity",
+      label: "solidity",
       isCustom: true,
     });
     expect(options.some((opt) => opt.value === "plaintext")).toBe(false);
@@ -1250,5 +1285,574 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     });
     expect(cm.doc.toString()).toBe("Run ``");
     expect(cm.selection.main.head).toBe(5);
+  });
+
+  it("wraps selections with paired ASCII/CJK punctuation in ProseMirror & CodeMirror and turns standalone pasted URLs into Markdown links", () => {
+    // 1. Standalone URL validator accepts http/https/mailto and rejects prose, multi-token strings, or relative paths.
+    expect(
+      parseStandalonePasteUrl("  https://github.com/hstarorg/Inkstone  "),
+    ).toBe("https://github.com/hstarorg/Inkstone");
+    expect(parseStandalonePasteUrl("mailto:team@example.com")).toBe(
+      "mailto:team@example.com",
+    );
+    expect(
+      parseStandalonePasteUrl("https://a.com and https://b.com"),
+    ).toBeNull();
+    expect(parseStandalonePasteUrl("./relative/note.md")).toBeNull();
+
+    // 2. ProseMirror single-textblock pair wrapping preserves inner selection and marks, and refuses cross-block selections.
+    const parsed = parseMarkdownDocument(
+      "Read **Inkstone** docs.\n\nNext line.\n",
+    );
+    let pmState = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+    });
+
+    // Select "**Inkstone**" (positions 6..14 inside first paragraph).
+    let targetFrom = -1;
+    pmState.doc.descendants((node, pos) => {
+      if (targetFrom < 0 && node.isText && node.text === "Inkstone") {
+        targetFrom = pos;
+        return false;
+      }
+    });
+    expect(targetFrom).toBeGreaterThan(0);
+    pmState = pmState.apply(
+      pmState.tr.setSelection(
+        TextSelection.create(pmState.doc, targetFrom, targetFrom + 8),
+      ),
+    );
+
+    // Wrap with `(` -> `(**Inkstone**)` and keep `Inkstone` selected so nested wrapping (`《`) chains seamlessly!
+    expect(
+      wrapProseMirrorSelectionWithPair(
+        pmState,
+        PUNCTUATION_WRAP_PAIRS["("],
+        (tr) => {
+          pmState = pmState.apply(tr);
+        },
+      ),
+    ).toBe(true);
+    expect(
+      pmState.doc.textBetween(
+        pmState.selection.from,
+        pmState.selection.to,
+        "\n",
+      ),
+    ).toBe("Inkstone");
+
+    expect(
+      wrapProseMirrorSelectionWithPair(
+        pmState,
+        PUNCTUATION_WRAP_PAIRS["《"],
+        (tr) => {
+          pmState = pmState.apply(tr);
+        },
+      ),
+    ).toBe(true);
+
+    const serializedWrapped = serializeMarkdownDocument({
+      doc: pmState.doc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(serializedWrapped).toContain("(《**Inkstone**》)");
+
+    // Cross-paragraph selection must not be wrapped by inline punctuation.
+    const crossState = pmState.apply(
+      pmState.tr.setSelection(
+        TextSelection.create(pmState.doc, 2, pmState.doc.content.size - 2),
+      ),
+    );
+    expect(
+      wrapProseMirrorSelectionWithPair(crossState, PUNCTUATION_WRAP_PAIRS["("]),
+    ).toBe(false);
+
+    // 3. CodeMirror Source mode pair wrapping, URL-paste-to-link, strike toggle, and Mod+Shift+K link skeleton.
+    let cm = CmEditorState.create({
+      doc: "Visit Inkstone today",
+      selection: CmEditorSelection.range(6, 14), // "Inkstone"
+    });
+    const wrapSpec = buildSourceSelectionWrapSpec(cm, "「");
+    expect(wrapSpec).not.toBeNull();
+    cm = cm.update(wrapSpec!).state;
+    expect(cm.doc.toString()).toBe("Visit 「Inkstone」 today");
+    expect(cm.sliceDoc(cm.selection.main.from, cm.selection.main.to)).toBe(
+      "Inkstone",
+    );
+
+    const pasteLinkSpec = buildSourceUrlPasteLinkSpec(
+      cm,
+      "https://inkstone.app",
+    );
+    expect(pasteLinkSpec).not.toBeNull();
+    cm = cm.update(pasteLinkSpec!).state;
+    expect(cm.doc.toString()).toBe(
+      "Visit 「[Inkstone](https://inkstone.app)」 today",
+    );
+
+    // Pasting a URL when another URL is selected replaces normally (returns null spec so default paste runs).
+    const urlSelectedCm = CmEditorState.create({
+      doc: "https://old.example.com",
+      selection: CmEditorSelection.range(0, 23),
+    });
+    expect(
+      buildSourceUrlPasteLinkSpec(urlSelectedCm, "https://new.example.com"),
+    ).toBeNull();
+
+    // Mod+Shift+X toggles ~~strike~~ and Mod+Shift+K wraps selection in `[text]()` placing cursor inside `()`.
+    let strikeCm = CmEditorState.create({
+      doc: "done item",
+      selection: CmEditorSelection.range(0, 4),
+    });
+    toggleSourceStrikeCommand({
+      state: strikeCm,
+      dispatch: (tr) => {
+        strikeCm = tr.state;
+      },
+    });
+    expect(strikeCm.doc.toString()).toBe("~~done~~ item");
+    insertSourceLinkCommand({
+      state: strikeCm,
+      dispatch: (tr) => {
+        strikeCm = tr.state;
+      },
+    });
+    expect(strikeCm.doc.toString()).toBe("~~[done]()~~ item");
+  });
+
+  it("parses pasted HTML tables and TSV grids into strict inline* GFM tables with round-trip idempotency and preserves alignment on quick-add", () => {
+    // 1. HTML table paste (nested <p>, <br>, inline marks, text-align styles, colspan padding, missing <th> header).
+    const spreadsheetHtml = `
+      <meta charset="utf-8">
+      <table>
+        <colgroup><col width="120"><col width="90"><col width="140"></colgroup>
+        <tbody>
+          <tr>
+            <td><p><strong>Feature</strong></p></td>
+            <td style="text-align: center"><div>Status</div></td>
+            <td align="right"><p>Notes</p></td>
+          </tr>
+          <tr>
+            <td><p>Table</p><p>Paste</p></td>
+            <td style="text-align: center"><span style="font-weight: 700">Ready</span><br><em>v2</em></td>
+            <td><code>inline*</code> &amp; <a href="https://inkstone.app">Docs</a></td>
+          </tr>
+          <tr>
+            <td colspan="2">Merged summary</td>
+            <td><s>legacy</s></td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+
+    const htmlTableJson = parseHtmlTableToInlineTable(spreadsheetHtml);
+    expect(htmlTableJson).not.toBeNull();
+
+    const htmlDocJson = { type: "doc", content: [htmlTableJson!] };
+    const pmHtmlDoc = ProseMirrorNode.fromJSON(schema, htmlDocJson);
+    // `.check()` strictly enforces `inline*` on every `tableHeader` and `tableCell`.
+    expect(() => pmHtmlDoc.check()).not.toThrow();
+
+    const mdFromHtml = serializeMarkdownDocument({
+      doc: pmHtmlDoc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    const normalizeTableSpacing = (md: string) =>
+      md
+        .split("\n")
+        .map((line) => line.replace(/ +/g, " ").trim())
+        .join("\n");
+
+    const normalizedHtmlMd = normalizeTableSpacing(mdFromHtml);
+    expect(normalizedHtmlMd).toContain("| **Feature** | Status | Notes |");
+    expect(mdFromHtml).toMatch(/\|\s*-+\s*\|\s*:-+:\s*\|\s*-+:\s*\|/);
+    expect(normalizedHtmlMd).toContain(
+      "| Table Paste | **Ready** *v2* | `inline*` & [Docs](https://inkstone.app) |",
+    );
+    expect(normalizedHtmlMd).toContain("| Merged summary | | ~~legacy~~ |");
+
+    // Golden round-trip idempotency (`md1 === md2`).
+    const reparsedHtmlMd = parseMarkdownDocument(mdFromHtml);
+    const mdFromHtml2 = serializeMarkdownDocument({
+      doc: reparsedHtmlMd.doc,
+      rawFrontmatter: reparsedHtmlMd.rawFrontmatter,
+      lineEnding: reparsedHtmlMd.lineEnding,
+    });
+    expect(mdFromHtml2).toBe(mdFromHtml);
+
+    // Non-standalone HTML (prose + table) returns null so ProseMirror handles mixed HTML normally.
+    expect(
+      parseHtmlTableToInlineTable(
+        "<p>Intro paragraph</p><table><tr><td>A</td><td>B</td></tr></table>",
+      ),
+    ).toBeNull();
+
+    // 2. Excel / Numbers TSV paste (with quoted multiline cell, inline Markdown, uneven row lengths).
+    const tsvPayload = [
+      "Module\tLatency\tCommand",
+      '"Rust\nWatcher"\t12ms\t`cargo test`',
+      "Search\t4ms",
+      "",
+    ].join("\r\n");
+
+    const tsvTableJson = parseTsvToInlineTable(
+      tsvPayload,
+      flattenBlocksToInline,
+    );
+    expect(tsvTableJson).not.toBeNull();
+    const pmTsvDoc = ProseMirrorNode.fromJSON(schema, {
+      type: "doc",
+      content: [tsvTableJson!],
+    });
+    expect(() => pmTsvDoc.check()).not.toThrow();
+
+    const mdFromTsv = serializeMarkdownDocument({
+      doc: pmTsvDoc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    const normalizedTsvMd = normalizeTableSpacing(mdFromTsv);
+    expect(normalizedTsvMd).toContain("| Module | Latency | Command |");
+    expect(normalizedTsvMd).toContain("| Rust Watcher | 12ms | `cargo test` |");
+    expect(normalizedTsvMd).toContain("| Search | 4ms | |");
+
+    const reparsedTsvMd = parseMarkdownDocument(mdFromTsv);
+    expect(
+      serializeMarkdownDocument({
+        doc: reparsedTsvMd.doc,
+        rawFrontmatter: null,
+        lineEnding: "\n",
+      }),
+    ).toBe(mdFromTsv);
+
+    // Tab-indented code snippets must NOT be mistaken for TSV tables.
+    expect(
+      parseTsvToInlineTable(
+        "\tconst a = 1;\n\tconst b = 2;\n",
+        flattenBlocksToInline,
+      ),
+    ).toBeNull();
+
+    // 3. Quick-add row/column commands preserve header column alignment and place cursor inside the new cell.
+    let tableState = EditorState.create({
+      schema,
+      doc: pmHtmlDoc,
+    });
+    expect(
+      appendTableRowAtCommand(tableState, 0, (tr) => {
+        tableState = tableState.apply(tr);
+      }),
+    ).toBe(true);
+
+    const afterRowTable = tableState.doc.firstChild!;
+    expect(afterRowTable.childCount).toBe(4);
+    const appendedRow = afterRowTable.child(3);
+    expect(appendedRow.child(0).attrs.align).toBeNull();
+    expect(appendedRow.child(1).attrs.align).toBe("center");
+    expect(appendedRow.child(2).attrs.align).toBe("right");
+
+    expect(
+      appendTableColumnAtCommand(tableState, 0, (tr) => {
+        tableState = tableState.apply(tr);
+      }),
+    ).toBe(true);
+    const afterColTable = tableState.doc.firstChild!;
+    expect(afterColTable.child(0).childCount).toBe(4);
+    expect(afterColTable.child(0).child(3).type.name).toBe("tableHeader");
+    expect(afterColTable.child(3).child(3).type.name).toBe("tableCell");
+  });
+
+  it("filters /image slash commands across English/CJK/Pinyin, resolves relative vault image paths safely, and updates selected image alt text with round-trip idempotency", () => {
+    // 1. Slash menu `/image` matches English, shorthand, Chinese, and Pinyin queries.
+    for (const query of ["image", "img", "tp", "tupian", "图片", "插图"]) {
+      const hits = filterSlashCommands(query);
+      expect(hits.some((item) => item.key === "image")).toBe(true);
+    }
+
+    // 2. Vault-relative & absolute image path resolution blocks external URLs and vault-escape traversal.
+    expect(
+      resolveVaultRelativeImagePath(
+        "projects/specs/design.md",
+        "../../assets/9f86d081884c7d65.png#gh-dark-mode-only",
+      ),
+    ).toBe("assets/9f86d081884c7d65.png");
+    expect(
+      resolveVaultImagePath(
+        "/Users/demo/Vault",
+        "projects/specs/design.md",
+        "./diagram%20v2.webp?raw=1",
+      ),
+    ).toBe("/Users/demo/Vault/projects/specs/diagram v2.webp");
+    expect(
+      resolveVaultRelativeImagePath(
+        "README.md",
+        "https://example.com/banner.png",
+      ),
+    ).toBeNull();
+    expect(
+      resolveVaultRelativeImagePath(
+        "projects/design.md",
+        "../../outside/secret.png",
+      ),
+    ).toBeNull();
+
+    // 3. Updating `alt` on a selected `image` node preserves `src`/`title`, maintains `NodeSelection`,
+    // refuses no-op dirty transactions, and passes golden round-trip `md1 === md2`.
+    const initialParsed = parseMarkdownDocument(
+      'Intro paragraph\n\n![](../assets/9f86d081884c7d65.png "Diagram Title")\n',
+    );
+    const pmDoc = ProseMirrorNode.fromJSON(schema, initialParsed.doc);
+    let imagePos = -1;
+    pmDoc.descendants((node, pos) => {
+      if (node.type.name === "image") {
+        imagePos = pos;
+        return false;
+      }
+    });
+    expect(imagePos).toBeGreaterThan(0);
+
+    let state = EditorState.create({
+      schema,
+      doc: pmDoc,
+      selection: NodeSelection.create(pmDoc, imagePos),
+    });
+
+    // Unchanged alt (`""`) returns true without dispatching a dirty transaction.
+    let dispatchedCount = 0;
+    expect(
+      updateSelectedImageAltCommand(state, "", (tr) => {
+        dispatchedCount += 1;
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(dispatchedCount).toBe(0);
+
+    // Updating alt sanitizes newlines, updates node attrs, and keeps `NodeSelection` on the image.
+    expect(
+      updateSelectedImageAltCommand(state, "System\nArchitecture", (tr) => {
+        dispatchedCount += 1;
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(dispatchedCount).toBe(1);
+    expect(state.selection).toBeInstanceOf(NodeSelection);
+    expect((state.selection as NodeSelection).node.attrs).toMatchObject({
+      src: "../assets/9f86d081884c7d65.png",
+      alt: "System Architecture",
+      title: "Diagram Title",
+    });
+
+    const md1 = serializeMarkdownDocument({
+      doc: state.doc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(md1).toContain(
+      '![System Architecture](../assets/9f86d081884c7d65.png "Diagram Title")',
+    );
+    const reparsed = parseMarkdownDocument(md1);
+    const md2 = serializeMarkdownDocument({
+      doc: reparsed.doc,
+      rawFrontmatter: reparsed.rawFrontmatter,
+      lineEnding: reparsed.lineEnding,
+    });
+    expect(md2).toBe(md1);
+  });
+
+  it("renders Mermaid diagrams across light/dark themes, caches SVG output, sanitizes dangerous SVG payloads, and preserves ```mermaid fences verbatim", async () => {
+    // 1. Language detection, language combobox aliases, and Slash menu `/mermaid` queries.
+    expect(isMermaidLanguage("mermaid")).toBe(true);
+    expect(isMermaidLanguage(" MERMAID ")).toBe(true);
+    expect(isMermaidLanguage("mmd")).toBe(true);
+    expect(isMermaidLanguage("typescript")).toBe(false);
+    expect(isMermaidLanguage(null)).toBe(false);
+
+    const langOptions = buildCodeLanguageOptions(
+      ["rust", "python"],
+      "plain",
+      "",
+    );
+    expect(filterCodeLanguageOptions(langOptions, "mmd")[0]?.value).toBe(
+      "mermaid",
+    );
+    expect(filterCodeLanguageOptions(langOptions, "flowchart")[0]?.value).toBe(
+      "mermaid",
+    );
+
+    for (const q of ["mermaid", "mmd", "lct", "流程图", "架构图"]) {
+      expect(
+        filterSlashCommands(q).some((item) => item.key === "mermaid"),
+      ).toBe(true);
+    }
+
+    // 2. Async Mermaid v13 rendering in light & dark modes + synchronous cache lookup + structured syntax error handling.
+    const diagramSource = "flowchart LR\n  A[Inkstone UI] --> B[Rust Core]";
+    const lightRes = await renderMermaidDiagram(diagramSource, { dark: false });
+    expect(lightRes.ok).toBe(true);
+    if (lightRes.ok) {
+      expect(lightRes.svg).toContain("<svg");
+      expect(lightRes.svg).toContain("Inkstone UI");
+    }
+    expect(getCachedMermaidDiagram(diagramSource, false)?.svg).toContain(
+      "<svg",
+    );
+
+    const darkRes = await renderMermaidDiagram(diagramSource, { dark: true });
+    expect(darkRes.ok).toBe(true);
+    if (darkRes.ok) {
+      expect(darkRes.svg).toContain("<svg");
+    }
+    expect(getCachedMermaidDiagram(diagramSource, true)?.svg).toContain("<svg");
+
+    const badRes = await renderMermaidDiagram("flowchart LR\n  A -->", {
+      dark: false,
+    });
+    expect(badRes.ok).toBe(false);
+    if (!badRes.ok) {
+      expect(badRes.error.length).toBeGreaterThan(0);
+    }
+
+    // 3. Defense-in-depth SVG sanitizer strips script elements, inline event handlers, and javascript: hrefs.
+    const dirtySvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><a href="javascript:evil()"><text>Safe</text></a></svg>';
+    const cleanSvg = sanitizeMermaidSvg(dirtySvg);
+    expect(cleanSvg).toContain("<text>Safe</text>");
+    expect(cleanSvg).not.toContain("<script");
+    expect(cleanSvg).not.toContain("onload");
+    expect(cleanSvg).not.toContain("javascript:");
+
+    // 4. Golden round-trip idempotency (`md1 === md2`) for ```mermaid fenced code blocks.
+    const rawMd =
+      "# Architecture\n\n```mermaid\nflowchart TD\n  UI --> Tauri\n  Tauri --> Disk\n```\n";
+    const parsed1 = parseMarkdownDocument(rawMd);
+    const md1 = serializeMarkdownDocument({
+      doc: parsed1.doc,
+      rawFrontmatter: parsed1.rawFrontmatter,
+      lineEnding: parsed1.lineEnding,
+    });
+    const parsed2 = parseMarkdownDocument(md1);
+    const md2 = serializeMarkdownDocument({
+      doc: parsed2.doc,
+      rawFrontmatter: parsed2.rawFrontmatter,
+      lineEnding: parsed2.lineEnding,
+    });
+    expect(md1).toBe(rawMd);
+    expect(md2).toBe(md1);
+  });
+
+  it("renders inline & display KaTeX math with trust:false safety, caches HTML, filters /math slash queries, and updates inline math selection cleanly", async () => {
+    // 1. Slash menu `/math` matches English, LaTeX, Chinese, and Pinyin queries.
+    for (const q of [
+      "math",
+      "latex",
+      "katex",
+      "gs",
+      "gongshi",
+      "公式",
+      "数学",
+    ]) {
+      expect(
+        filterSlashCommands(q).some((item) => item.key === "mathBlock"),
+      ).toBe(true);
+    }
+
+    // 2. Input-rule regexes match valid `$...$` / `$$ ` and reject space-padded `$ 10 $`.
+    expect(INLINE_MATH_INPUT_REGEX.exec("Energy $E = mc^2$")?.[1]).toBe(
+      "E = mc^2",
+    );
+    expect(INLINE_MATH_INPUT_REGEX.exec("Price $ 10 $")).toBeNull();
+    expect(INLINE_MATH_INPUT_REGEX.exec("Escaped \\$x$")).toBeNull();
+    expect(BLOCK_MATH_INPUT_REGEX.test("$$ ")).toBe(true);
+
+    // 3. KaTeX renders inline & display equations, populates cache, blocks untrusted `\href{javascript:...}`, and reports syntax errors cleanly.
+    const inlineOut = await renderKatexHtml("E = mc^2", false);
+    expect(inlineOut.ok).toBe(true);
+    if (inlineOut.ok) {
+      expect(inlineOut.html).toContain('class="katex"');
+      expect(inlineOut.html).not.toContain("katex-display");
+    }
+    expect(getCachedKatexHtml("E = mc^2", false)).toContain('class="katex"');
+
+    const blockOut = await renderKatexHtml(
+      "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
+      true,
+    );
+    expect(blockOut.ok).toBe(true);
+    if (blockOut.ok) {
+      expect(blockOut.html).toContain("katex-display");
+    }
+
+    const untrustedOut = await renderKatexHtml(
+      "\\href{javascript:alert(1)}{click}",
+      false,
+    );
+    expect(untrustedOut.ok).toBe(true);
+    if (untrustedOut.ok) {
+      expect(untrustedOut.html).not.toContain("<a ");
+      expect(untrustedOut.html).not.toContain("href=");
+    }
+
+    const syntaxErr = await renderKatexHtml("\\frac{1}{", true);
+    expect(syntaxErr.ok).toBe(false);
+    if (!syntaxErr.ok) {
+      expect(syntaxErr.error).toContain("KaTeX parse error");
+    }
+
+    // 4. `updateSelectedMathInlineCommand` updates `mathInline` attrs, escapes pipes safely in GFM table cells, and moves cursor after on commit.
+    const parsed = parseMarkdownDocument(
+      "Solve $x + 1 = 0$ in $\\mathbb{R}$.\n\n| Expr |\n| --- |\n| $a + b$ |\n",
+    );
+    expect(
+      extractOutline(
+        parseMarkdownDocument("## Euler $e^{i\\pi} + 1 = 0$\n").doc,
+      )[0]?.text,
+    ).toBe("Euler e^{i\\pi} + 1 = 0");
+
+    const pmDoc = ProseMirrorNode.fromJSON(schema, parsed.doc);
+    let firstMathPos = -1;
+    let tableMathPos = -1;
+    pmDoc.descendants((node, pos) => {
+      if (node.type.name === "mathInline") {
+        if (firstMathPos < 0) firstMathPos = pos;
+        else tableMathPos = pos;
+      }
+    });
+    expect(firstMathPos).toBeGreaterThan(0);
+    expect(tableMathPos).toBeGreaterThan(firstMathPos);
+
+    let state = EditorState.create({
+      schema,
+      doc: pmDoc,
+      selection: NodeSelection.create(pmDoc, tableMathPos),
+    });
+
+    // Update table cell formula to include an unescaped pipe `P(A | B)` -> serializer escapes pipe so GFM table round-trips cleanly!
+    expect(
+      updateSelectedMathInlineCommand(
+        state,
+        "P(A | B)",
+        (tr) => {
+          state = state.apply(tr);
+        },
+        { moveCursorAfter: true },
+      ),
+    ).toBe(true);
+    expect(state.selection).toBeInstanceOf(TextSelection);
+
+    const md1 = serializeMarkdownDocument({
+      doc: state.doc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(md1).toContain("$P(A \\| B)$");
+    const md2 = serializeMarkdownDocument({
+      doc: parseMarkdownDocument(md1).doc,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(md2).toBe(md1);
   });
 });

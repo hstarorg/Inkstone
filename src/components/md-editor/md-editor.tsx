@@ -25,7 +25,8 @@ import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import NodeRange from "@tiptap/extension-node-range";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
-import { GripVertical, X } from "lucide-react";
+import { GripVertical } from "lucide-react";
+import { ImageLightboxDialog } from "@/components/image-lightbox-dialog";
 import {
   computeScrollRatio,
   resolveScrollTopFromRatio,
@@ -38,6 +39,7 @@ import {
   createAssetImage,
   createImageDropPaste,
   type PasteNativeClipboardImages,
+  type PickImages,
   type ResolveAssetSrc,
   type UploadImage,
 } from "./asset-image";
@@ -60,10 +62,12 @@ import {
   MarkdownTableHeader,
   MarkdownTableRow,
 } from "./markdown-table";
+import { MathBlock, MathInline } from "./math";
 import { RawBlock, RawInline } from "./raw-markdown";
 import { extractSingleLineSelectionSearchSeed, Search } from "./search";
 import { SearchPanel } from "./search-panel";
 import { SlashCommand } from "./slash-menu";
+import { SmartInputPairs } from "./smart-input";
 import "./md-editor.css";
 
 let nextMdEditorInstanceId = 1;
@@ -162,7 +166,10 @@ export interface MdEditorProps {
   readingMinutes?: number;
   uploadImage?: UploadImage;
   pasteNativeClipboardImages?: PasteNativeClipboardImages;
+  pickImages?: PickImages;
   resolveAssetSrc?: ResolveAssetSrc;
+  canRevealImage?: (src: string) => boolean;
+  onRevealImage?: (src: string) => void;
   onOpenLink?: (href: string) => void;
   sessionCache?: EditorSessionCache<EditorState, unknown>;
   topSlot?: React.ReactNode;
@@ -221,7 +228,10 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       readingMinutes,
       uploadImage,
       pasteNativeClipboardImages,
+      pickImages,
       resolveAssetSrc = (src) => src,
+      canRevealImage,
+      onRevealImage,
       onOpenLink,
       sessionCache,
       topSlot,
@@ -230,7 +240,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     },
     ref,
   ) {
-    const { t, i18n: activeI18n } = useTranslation();
+    const { i18n: activeI18n } = useTranslation();
     const [instanceId] = useState(() => nextMdEditorInstanceId++);
     const [searchPanelState, setSearchPanelState] = useState<{
       docKey: string;
@@ -282,7 +292,11 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       immediatelyRender: true,
       extensions: [
         createAssetImage(resolveAssetSrc),
-        createImageDropPaste(uploadImage, pasteNativeClipboardImages),
+        createImageDropPaste(
+          uploadImage,
+          pasteNativeClipboardImages,
+          pickImages,
+        ),
         StarterKit.configure({
           codeBlock: false,
           code: false,
@@ -306,10 +320,13 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         Search,
         FocusMode,
         Callout,
+        MathBlock,
+        MathInline,
         RawBlock,
         RawInline,
         SlashCommand.configure({ enabled: enableSlashMenu }),
         NodeRange,
+        SmartInputPairs,
         MarkdownClipboard,
       ],
       content: defaultValue,
@@ -345,6 +362,10 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           }
 
           if (!editableRef.current && target.tagName === "IMG") {
+            const wrapper = target.closest<HTMLElement>(".inkstone-image-node");
+            if (wrapper?.dataset.status === "broken") {
+              return false;
+            }
             const img = target as HTMLImageElement;
             if (img.src) {
               setLightbox({
@@ -354,6 +375,27 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
               });
               return true;
             }
+          }
+          return false;
+        },
+        handleDoubleClick: (_view, _pos, event) => {
+          const target = event.target as HTMLElement | null;
+          if (!target || !editableRef.current || target.tagName !== "IMG") {
+            return false;
+          }
+          const wrapper = target.closest<HTMLElement>(".inkstone-image-node");
+          if (wrapper?.dataset.status === "broken") {
+            return false;
+          }
+          const img = target as HTMLImageElement;
+          if (img.src) {
+            event.preventDefault();
+            setLightbox({
+              docKey: docKeyRef.current,
+              src: img.src,
+              alt: img.alt ?? "",
+            });
+            return true;
           }
           return false;
         },
@@ -457,6 +499,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         editor.commands.setNativeClipboardPasteHandler(
           pasteNativeClipboardImages,
         );
+        editor.commands.setImagePickerHandler(pickImages);
 
         const cached = cache?.getEditSnapshot(docKey);
         const crossViewRatio = cache?.consumePendingCrossViewRatio(
@@ -674,6 +717,22 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       editor.commands.setSlashCommandEnabled(enableSlashMenu);
     }, [editor, smartTypography, autoCjkSpacing, enableSlashMenu]);
 
+    useEffect(() => {
+      if (!editor || editor.isDestroyed) return;
+      editor.commands.setAssetSrcResolver(resolveAssetSrc);
+      editor.commands.setImageUploadHandler(uploadImage);
+      editor.commands.setNativeClipboardPasteHandler(
+        pasteNativeClipboardImages,
+      );
+      editor.commands.setImagePickerHandler(pickImages);
+    }, [
+      editor,
+      pasteNativeClipboardImages,
+      pickImages,
+      resolveAssetSrc,
+      uploadImage,
+    ]);
+
     // Apply external reloads without emitting dirty change callbacks or triggering CJK auto-spacing.
     useEffect(() => {
       if (
@@ -701,7 +760,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       }
     }, [editor, externalRevision, externalValue]);
 
-    // Global keyboard listeners so Cmd/Ctrl+F and lightbox Esc work even when focus is on body in Read mode.
+    // Global keyboard listener so Cmd/Ctrl+F works even when focus is on body in Read mode.
     useEffect(() => {
       const openFindWithSelection = () => {
         let selectedSeed = "";
@@ -740,9 +799,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         ) {
           event.preventDefault();
           openFindWithSelection();
-        } else if (event.key === "Escape" && activeLightbox) {
-          event.preventDefault();
-          setLightbox(null);
         }
       };
       const onOpenFind = () => {
@@ -754,7 +810,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         window.removeEventListener("keydown", onWindowKeyDown);
         window.removeEventListener("inkstone:open-find-in-note", onOpenFind);
       };
-    }, [activeLightbox, docKey, editor]);
+    }, [docKey, editor]);
 
     useEffect(() => {
       if (!editor || editor.isDestroyed) return;
@@ -1118,7 +1174,21 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         )}
       >
         {editor && editable && (
-          <MdEditorBubbleMenu editor={editor} scrollTarget={scrollContainer} />
+          <MdEditorBubbleMenu
+            editor={editor}
+            scrollTarget={scrollContainer}
+            onPreviewImage={(canonicalSrc, alt) => {
+              const resolved = resolveAssetSrc(canonicalSrc);
+              if (!resolved) return;
+              setLightbox({
+                docKey: docKeyRef.current,
+                src: resolved,
+                alt,
+              });
+            }}
+            canRevealImage={canRevealImage}
+            onRevealImage={onRevealImage}
+          />
         )}
         {editor && editable && (
           <DragHandle editor={editor}>
@@ -1155,27 +1225,13 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         {editor && showStats && (
           <StatsBadge editor={editor} readingMinutes={readingMinutes} />
         )}
-        {activeLightbox && (
-          <div
-            className="print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
-            onClick={() => setLightbox(null)}
-          >
-            <button
-              type="button"
-              aria-label={t("editor.closeImagePreview")}
-              onClick={() => setLightbox(null)}
-              className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
-            >
-              <X className="size-5" />
-            </button>
-            <img
-              src={activeLightbox.src}
-              alt={activeLightbox.alt}
-              className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
-              onClick={(event) => event.stopPropagation()}
-            />
-          </div>
-        )}
+        <ImageLightboxDialog
+          open={activeLightbox !== null}
+          src={activeLightbox?.src ?? ""}
+          alt={activeLightbox?.alt ?? ""}
+          caption={activeLightbox?.alt || undefined}
+          onClose={() => setLightbox(null)}
+        />
       </div>
     );
   },

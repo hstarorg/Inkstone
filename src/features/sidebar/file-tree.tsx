@@ -6,9 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentType,
 } from "react";
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   ChevronRight,
@@ -22,6 +20,13 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import type { InlineCreateTarget } from "@/features/workspace/workspace-types";
 import { resolvePlatformKind } from "@/lib/platform";
 import {
@@ -41,20 +46,16 @@ export interface FileTreeHandle {
   collapseAll: () => void;
 }
 
-interface ContextMenuState {
-  x: number;
-  y: number;
-  target:
-    | { kind: "root" }
-    | { kind: "folder"; path: string; name: string }
-    | {
-        kind: "file";
-        path: string;
-        displayName: string;
-        name: string;
-        isImage: boolean;
-      };
-}
+type ContextMenuTarget =
+  | { kind: "root" }
+  | { kind: "folder"; path: string; name: string }
+  | {
+      kind: "file";
+      path: string;
+      displayName: string;
+      name: string;
+      isImage: boolean;
+    };
 
 function stripImageExtension(fileName: string): string {
   const dotIdx = fileName.lastIndexOf(".");
@@ -79,58 +80,6 @@ function revealLabelKey():
   if (kind === "mac") return "fileTree.revealInFinder";
   if (kind === "windows") return "fileTree.revealInExplorer";
   return "fileTree.revealInFileManager";
-}
-
-function ContextMenuItem({
-  icon: Icon,
-  label,
-  destructive = false,
-  onSelect,
-}: {
-  icon: ComponentType<{ className?: string }>;
-  label: string;
-  destructive?: boolean;
-  onSelect: () => void;
-}) {
-  const handledOnPointerRef = useRef(false);
-
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-        handledOnPointerRef.current = true;
-        onSelect();
-      }}
-      onClick={(event) => {
-        event.stopPropagation();
-        if (handledOnPointerRef.current) {
-          handledOnPointerRef.current = false;
-          return;
-        }
-        onSelect();
-      }}
-      className={cn(
-        "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors select-none",
-        destructive
-          ? "text-destructive hover:bg-destructive/10 active:bg-destructive/15"
-          : "hover:bg-accent active:bg-accent/80",
-      )}
-    >
-      <Icon
-        className={cn(
-          "pointer-events-none size-3.5 shrink-0",
-          !destructive && "text-muted-foreground",
-        )}
-      />
-      <span className="pointer-events-none min-w-0 flex-1 truncate">
-        {label}
-      </span>
-    </button>
-  );
 }
 
 export interface FileTreeProps {
@@ -180,10 +129,9 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
     const [renameValue, setRenameValue] = useState("");
     const [createValue, setCreateValue] = useState("");
     const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
-    const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(
-      null,
-    );
-    const menuRef = useRef<HTMLDivElement>(null);
+    const [menuTarget, setMenuTarget] = useState<ContextMenuTarget>({
+      kind: "root",
+    });
     const draggingPathRef = useRef<string | null>(null);
     const nodesRef = useRef(nodes);
 
@@ -211,39 +159,6 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       }),
       [],
     );
-
-    useEffect(() => {
-      if (!contextMenu) return;
-      const close = () => setContextMenu(null);
-      const onPointerDown = (event: PointerEvent) => {
-        if (!menuRef.current?.contains(event.target as Node)) close();
-      };
-      const onKeyDown = (event: KeyboardEvent) => {
-        if (event.key === "Escape") close();
-      };
-      document.addEventListener("pointerdown", onPointerDown);
-      document.addEventListener("keydown", onKeyDown);
-      window.addEventListener("resize", close);
-      return () => {
-        document.removeEventListener("pointerdown", onPointerDown);
-        document.removeEventListener("keydown", onKeyDown);
-        window.removeEventListener("resize", close);
-      };
-    }, [contextMenu]);
-
-    const openContextMenu = (
-      event: React.MouseEvent,
-      target: ContextMenuState["target"],
-    ) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const menuWidth = 208;
-      const menuHeight =
-        target.kind === "folder" ? 260 : target.kind === "file" ? 232 : 140;
-      const x = Math.min(event.clientX, window.innerWidth - menuWidth - 8);
-      const y = Math.min(event.clientY, window.innerHeight - menuHeight - 8);
-      setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), target });
-    };
 
     const revealedAncestors = useMemo(() => {
       const pathsToReveal: string[] = [];
@@ -338,6 +253,10 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       setDragOverFolder(null);
     };
 
+    const runAfterMenuClose = (action: () => void) => {
+      window.setTimeout(action, 0);
+    };
+
     const canAcceptInternalDrag = (
       event: React.DragEvent,
       targetFolder: string,
@@ -404,8 +323,8 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
             <div key={node.path}>
               <div
                 draggable={!isRenaming}
-                onContextMenu={(event) =>
-                  openContextMenu(event, {
+                onContextMenuCapture={() =>
+                  setMenuTarget({
                     kind: "folder",
                     path: node.path,
                     name: node.name,
@@ -523,8 +442,8 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
           <div
             key={node.path}
             draggable={!isRenaming}
-            onContextMenu={(event) =>
-              openContextMenu(event, {
+            onContextMenuCapture={() =>
+              setMenuTarget({
                 kind: "file",
                 path: node.path,
                 displayName: node.displayName,
@@ -612,197 +531,219 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       });
 
     return (
-      <div
-        className={cn(
-          "flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 py-1.5 [scrollbar-gutter:stable]",
-          dragOverFolder === "" && "bg-sidebar-accent/30",
-        )}
-        onContextMenu={(event) => openContextMenu(event, { kind: "root" })}
-        onDragOver={(event) => {
-          if (canAcceptInternalDrag(event, "")) {
-            event.preventDefault();
-            if (dragOverFolder !== "") setDragOverFolder("");
-          }
-        }}
-        onDragLeave={(event) => {
-          if (
-            event.currentTarget.contains(event.relatedTarget as Node | null)
-          ) {
-            return;
-          }
-          if (dragOverFolder === "") setDragOverFolder(null);
-        }}
-        onDrop={(event) => {
-          event.preventDefault();
-          const dragged = draggingPathRef.current;
-          const payload = event.dataTransfer.getData("text/inkstone-path");
-          clearDragState();
-          if (
-            dragged &&
-            payload === dragged &&
-            parentDirectory(dragged) !== ""
-          ) {
-            onMove(dragged, "");
-          }
-        }}
-      >
-        {renderInlineCreateInput("")}
-        {nodes.length === 0 && !inlineCreate ? (
-          <p className="px-2 py-8 text-center text-xs text-muted-foreground">
-            {t("fileTree.empty")}
-          </p>
-        ) : (
-          renderNodes(nodes)
-        )}
-
-        {contextMenu &&
-          createPortal(
+      <ContextMenu>
+        <ContextMenuTrigger
+          render={
             <div
-              ref={menuRef}
-              role="menu"
-              data-tauri-drag-region="false"
-              style={{ left: contextMenu.x, top: contextMenu.y }}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
+              className={cn(
+                "flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 py-1.5 [scrollbar-gutter:stable]",
+                dragOverFolder === "" && "bg-sidebar-accent/30",
+              )}
+              onContextMenuCapture={(event) => {
+                if ((event.target as HTMLElement).closest("input")) {
+                  event.stopPropagation();
+                  return;
+                }
+                setMenuTarget({ kind: "root" });
               }}
-              className="print-hide fixed z-[80] w-52 rounded-xl border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl select-none"
-            >
-              {(contextMenu.target.kind === "root" ||
-                contextMenu.target.kind === "folder") && (
-                <>
-                  <ContextMenuItem
-                    icon={FilePlus}
-                    label={t("fileTree.newNote")}
-                    onSelect={() => {
-                      const dir =
-                        contextMenu.target.kind === "folder"
-                          ? contextMenu.target.path
-                          : "";
-                      setContextMenu(null);
-                      setCreateValue("");
-                      onStartCreateInFolder(dir, "file");
-                    }}
-                  />
-                  <ContextMenuItem
-                    icon={FolderPlus}
-                    label={
-                      contextMenu.target.kind === "folder"
-                        ? t("fileTree.newSubfolder")
-                        : t("fileTree.newFolder")
-                    }
-                    onSelect={() => {
-                      const dir =
-                        contextMenu.target.kind === "folder"
-                          ? contextMenu.target.path
-                          : "";
-                      setContextMenu(null);
-                      setCreateValue("");
-                      onStartCreateInFolder(dir, "folder");
-                    }}
-                  />
-                  <div className="my-1 h-px bg-border" />
-                </>
-              )}
-
-              {contextMenu.target.kind === "file" && (
-                <>
-                  {contextMenu.target.isImage ? (
-                    <ContextMenuItem
-                      icon={Eye}
-                      label={t("fileTree.previewImage")}
-                      onSelect={() => {
-                        const target = contextMenu.target;
-                        setContextMenu(null);
-                        if (target.kind === "file") {
-                          onPreviewImage?.(target.path);
-                        }
-                      }}
-                    />
-                  ) : (
-                    <ContextMenuItem
-                      icon={Plus}
-                      label={t("fileTree.openInNewTab")}
-                      onSelect={() => {
-                        const target = contextMenu.target;
-                        setContextMenu(null);
-                        if (target.kind === "file") {
-                          onSelectFile(target.path, { newTab: true });
-                        }
-                      }}
-                    />
-                  )}
-                  <div className="my-1 h-px bg-border" />
-                </>
-              )}
-
-              {contextMenu.target.kind !== "root" && (
-                <>
-                  <ContextMenuItem
-                    icon={Pencil}
-                    label={t("common.rename")}
-                    onSelect={() => {
-                      const target = contextMenu.target;
-                      setContextMenu(null);
-                      if (target.kind === "folder") {
-                        startRename(target.path, target.name);
-                      } else if (target.kind === "file") {
-                        startRename(
-                          target.path,
-                          target.isImage
-                            ? stripImageExtension(target.name)
-                            : target.displayName,
-                        );
-                      }
-                    }}
-                  />
-                  <ContextMenuItem
-                    icon={Copy}
-                    label={t("fileTree.copyRelativePath")}
-                    onSelect={() => {
-                      const target = contextMenu.target;
-                      setContextMenu(null);
-                      if (target.kind !== "root") {
-                        void navigator.clipboard.writeText(target.path);
-                      }
-                    }}
-                  />
-                </>
-              )}
-
-              <ContextMenuItem
-                icon={FolderSearch}
-                label={t(revealLabelKey())}
-                onSelect={() => {
-                  const target = contextMenu.target;
-                  setContextMenu(null);
-                  onReveal(target.kind === "root" ? undefined : target.path);
-                }}
-              />
-
-              {contextMenu.target.kind !== "root" && (
-                <>
-                  <div className="my-1 h-px bg-border" />
-                  <ContextMenuItem
-                    icon={Trash2}
-                    label={t("common.moveToTrash")}
-                    destructive
-                    onSelect={() => {
-                      const target = contextMenu.target;
-                      setContextMenu(null);
-                      if (target.kind === "folder") {
-                        onDelete(target.path, target.name, true);
-                      } else if (target.kind === "file") {
-                        onDelete(target.path, target.name, false);
-                      }
-                    }}
-                  />
-                </>
-              )}
-            </div>,
-            document.body,
+              onDragOver={(event) => {
+                if (canAcceptInternalDrag(event, "")) {
+                  event.preventDefault();
+                  if (dragOverFolder !== "") setDragOverFolder("");
+                }
+              }}
+              onDragLeave={(event) => {
+                if (
+                  event.currentTarget.contains(
+                    event.relatedTarget as Node | null,
+                  )
+                ) {
+                  return;
+                }
+                if (dragOverFolder === "") setDragOverFolder(null);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                const dragged = draggingPathRef.current;
+                const payload =
+                  event.dataTransfer.getData("text/inkstone-path");
+                clearDragState();
+                if (
+                  dragged &&
+                  payload === dragged &&
+                  parentDirectory(dragged) !== ""
+                ) {
+                  onMove(dragged, "");
+                }
+              }}
+            />
+          }
+        >
+          {renderInlineCreateInput("")}
+          {nodes.length === 0 && !inlineCreate ? (
+            <p className="px-2 py-8 text-center text-xs text-muted-foreground">
+              {t("fileTree.empty")}
+            </p>
+          ) : (
+            renderNodes(nodes)
           )}
-      </div>
+        </ContextMenuTrigger>
+
+        <ContextMenuContent
+          finalFocus={false}
+          data-tauri-drag-region="false"
+          className="print-hide w-52 rounded-xl p-1.5 text-xs shadow-xl"
+        >
+          {(menuTarget.kind === "root" || menuTarget.kind === "folder") && (
+            <>
+              <ContextMenuItem
+                className="gap-2 rounded-lg px-2.5 py-2 text-xs"
+                onClick={() => {
+                  const dir =
+                    menuTarget.kind === "folder" ? menuTarget.path : "";
+                  runAfterMenuClose(() => {
+                    setCreateValue("");
+                    onStartCreateInFolder(dir, "file");
+                  });
+                }}
+              >
+                <FilePlus className="size-3.5 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">
+                  {t("fileTree.newNote")}
+                </span>
+              </ContextMenuItem>
+              <ContextMenuItem
+                className="gap-2 rounded-lg px-2.5 py-2 text-xs"
+                onClick={() => {
+                  const dir =
+                    menuTarget.kind === "folder" ? menuTarget.path : "";
+                  runAfterMenuClose(() => {
+                    setCreateValue("");
+                    onStartCreateInFolder(dir, "folder");
+                  });
+                }}
+              >
+                <FolderPlus className="size-3.5 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">
+                  {menuTarget.kind === "folder"
+                    ? t("fileTree.newSubfolder")
+                    : t("fileTree.newFolder")}
+                </span>
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+            </>
+          )}
+
+          {menuTarget.kind === "file" && (
+            <>
+              {menuTarget.isImage ? (
+                <ContextMenuItem
+                  className="gap-2 rounded-lg px-2.5 py-2 text-xs"
+                  onClick={() => {
+                    onPreviewImage?.(menuTarget.path);
+                  }}
+                >
+                  <Eye className="size-3.5 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">
+                    {t("fileTree.previewImage")}
+                  </span>
+                </ContextMenuItem>
+              ) : (
+                <ContextMenuItem
+                  className="gap-2 rounded-lg px-2.5 py-2 text-xs"
+                  onClick={() => {
+                    onSelectFile(menuTarget.path, { newTab: true });
+                  }}
+                >
+                  <Plus className="size-3.5 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">
+                    {t("fileTree.openInNewTab")}
+                  </span>
+                </ContextMenuItem>
+              )}
+              <ContextMenuSeparator />
+            </>
+          )}
+
+          {menuTarget.kind !== "root" && (
+            <>
+              <ContextMenuItem
+                className="gap-2 rounded-lg px-2.5 py-2 text-xs"
+                onClick={() => {
+                  const target = menuTarget;
+                  runAfterMenuClose(() => {
+                    if (target.kind === "folder") {
+                      startRename(target.path, target.name);
+                    } else if (target.kind === "file") {
+                      startRename(
+                        target.path,
+                        target.isImage
+                          ? stripImageExtension(target.name)
+                          : target.displayName,
+                      );
+                    }
+                  });
+                }}
+              >
+                <Pencil className="size-3.5 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">
+                  {t("common.rename")}
+                </span>
+              </ContextMenuItem>
+              <ContextMenuItem
+                className="gap-2 rounded-lg px-2.5 py-2 text-xs"
+                onClick={() => {
+                  void navigator.clipboard.writeText(menuTarget.path);
+                }}
+              >
+                <Copy className="size-3.5 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">
+                  {t("fileTree.copyRelativePath")}
+                </span>
+              </ContextMenuItem>
+            </>
+          )}
+
+          <ContextMenuItem
+            className="gap-2 rounded-lg px-2.5 py-2 text-xs"
+            onClick={() => {
+              onReveal(
+                menuTarget.kind === "root" ? undefined : menuTarget.path,
+              );
+            }}
+          >
+            <FolderSearch className="size-3.5 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate">
+              {t(revealLabelKey())}
+            </span>
+          </ContextMenuItem>
+
+          {menuTarget.kind !== "root" && (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                variant="destructive"
+                className="gap-2 rounded-lg px-2.5 py-2 text-xs"
+                onClick={() => {
+                  const target = menuTarget;
+                  runAfterMenuClose(() => {
+                    if (target.kind === "folder") {
+                      onDelete(target.path, target.name, true);
+                    } else if (target.kind === "file") {
+                      onDelete(target.path, target.name, false);
+                    }
+                  });
+                }}
+              >
+                <Trash2 className="size-3.5" />
+                <span className="min-w-0 flex-1 truncate">
+                  {t("common.moveToTrash")}
+                </span>
+              </ContextMenuItem>
+            </>
+          )}
+        </ContextMenuContent>
+      </ContextMenu>
     );
   },
 );

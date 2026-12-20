@@ -1,7 +1,7 @@
 use crate::paths::{
     atomic_write, canonicalize_clean, display_name_from_rel, is_ignored_name, is_image_file,
     is_markdown_file, mtime_ms, normalize_rel_posix, resolve_vault_path, sha256_hex,
-    sweep_temp_files,
+    sweep_temp_files, validate_segment,
 };
 use serde::Serialize;
 use std::fs;
@@ -80,6 +80,36 @@ pub fn open_vault(path: &str) -> Result<VaultInfo, String> {
     let (info, canonical) = validate_vault_root(path)?;
     sweep_temp_files(&canonical);
     Ok(info)
+}
+
+pub fn create_vault_dir(parent_dir: &str, name: &str) -> Result<(VaultInfo, PathBuf), String> {
+    let trimmed = name.trim();
+    validate_segment(trimmed)?;
+
+    let parent = Path::new(parent_dir);
+    if !parent.exists() {
+        return Err(format!("parent folder does not exist: {parent_dir}"));
+    }
+    if !parent.is_dir() {
+        return Err(format!("parent path is not a directory: {parent_dir}"));
+    }
+    let canonical_parent = canonicalize_clean(parent)?;
+    let target = canonical_parent.join(trimmed);
+
+    if fs::symlink_metadata(&target).is_ok() || target.exists() {
+        return Err(format!("folder already exists: {trimmed}"));
+    }
+    if sibling_exists_case_insensitive(&canonical_parent, trimmed) {
+        return Err(format!(
+            "a file or folder with a conflicting name already exists: {trimmed}"
+        ));
+    }
+
+    fs::create_dir(&target).map_err(|err| err.to_string())?;
+    let target_str = target
+        .to_str()
+        .ok_or_else(|| "vault path contains invalid UTF-8".to_string())?;
+    validate_vault_root(target_str)
 }
 
 pub fn tree_contains_file(nodes: &[TreeNode], target: &str) -> bool {

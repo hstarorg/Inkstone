@@ -2,11 +2,17 @@ import {
   EditorSelection,
   type EditorState,
   type StateCommand,
+  type TransactionSpec,
 } from "@codemirror/state";
 import type { Heading, Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import {
+  parseStandalonePasteUrl,
+  PUNCTUATION_WRAP_PAIRS,
+  type WrapPair,
+} from "@/components/md-editor/smart-input";
 import { splitFrontmatter } from "@/lib/markdown";
 
 const headingParser = unified().use(remarkParse).use(remarkGfm);
@@ -133,7 +139,7 @@ function isSingleStarWrappedNotBold(
 }
 
 export function createToggleMarkdownMarkerCommand(
-  marker: "**" | "*" | "`",
+  marker: "**" | "*" | "`" | "~~",
 ): StateCommand {
   const mLen = marker.length;
 
@@ -215,3 +221,106 @@ export const toggleSourceBoldCommand = createToggleMarkdownMarkerCommand("**");
 export const toggleSourceItalicCommand = createToggleMarkdownMarkerCommand("*");
 export const toggleSourceInlineCodeCommand =
   createToggleMarkdownMarkerCommand("`");
+export const toggleSourceStrikeCommand =
+  createToggleMarkdownMarkerCommand("~~");
+
+export const insertSourceLinkCommand: StateCommand = ({ state, dispatch }) => {
+  if (state.readOnly) return false;
+  const transaction = state.changeByRange((range) => {
+    const selected = state.sliceDoc(range.from, range.to);
+    if (selected.length > 0 && !selected.includes("\n")) {
+      const insert = `[${selected}]()`;
+      return {
+        changes: { from: range.from, to: range.to, insert },
+        range: EditorSelection.cursor(range.from + selected.length + 3),
+      };
+    }
+    return {
+      changes: { from: range.from, to: range.to, insert: "[]()" },
+      range: EditorSelection.cursor(range.from + 1),
+    };
+  });
+  if (dispatch) {
+    dispatch(
+      state.update(transaction, { scrollIntoView: true, userEvent: "input" }),
+    );
+  }
+  return true;
+};
+
+const SOURCE_WRAP_PAIRS: Readonly<Record<string, WrapPair>> = {
+  ...PUNCTUATION_WRAP_PAIRS,
+  "`": { open: "`", close: "`" },
+  "*": { open: "*", close: "*" },
+  "~": { open: "~", close: "~" },
+};
+
+export function buildSourceSelectionWrapSpec(
+  state: EditorState,
+  key: string,
+): TransactionSpec | null {
+  if (state.readOnly) return null;
+  const pair = SOURCE_WRAP_PAIRS[key];
+  if (!pair) return null;
+  const main = state.selection.main;
+  if (main.empty) return null;
+  const selected = state.sliceDoc(main.from, main.to);
+  if (!selected || selected.includes("\n") || selected.includes("\r")) {
+    return null;
+  }
+
+  const transaction = state.changeByRange((range) => {
+    if (range.empty) return { range };
+    const text = state.sliceDoc(range.from, range.to);
+    if (text.includes("\n") || text.includes("\r")) return { range };
+    const wrapped = `${pair.open}${text}${pair.close}`;
+    return {
+      changes: { from: range.from, to: range.to, insert: wrapped },
+      range: EditorSelection.range(
+        range.from + pair.open.length,
+        range.to + pair.open.length,
+      ),
+    };
+  });
+
+  return {
+    ...transaction,
+    scrollIntoView: true,
+    userEvent: "input",
+  };
+}
+
+export function buildSourceUrlPasteLinkSpec(
+  state: EditorState,
+  pastedPlainText: string,
+): TransactionSpec | null {
+  if (state.readOnly) return null;
+  const url = parseStandalonePasteUrl(pastedPlainText);
+  if (!url) return null;
+
+  const sel = state.selection.main;
+  if (sel.empty) return null;
+  const selected = state.sliceDoc(sel.from, sel.to);
+  if (
+    !selected.trim() ||
+    selected.includes("\n") ||
+    selected.includes("\r") ||
+    parseStandalonePasteUrl(selected) !== null
+  ) {
+    return null;
+  }
+
+  const before = sel.from >= 2 ? state.sliceDoc(sel.from - 2, sel.from) : "";
+  const after = state.sliceDoc(sel.to, sel.to + 1);
+  if (before === "](" || after === ")") {
+    return null;
+  }
+
+  const markdownLink = `[${selected}](${url})`;
+  return {
+    changes: { from: sel.from, to: sel.to, insert: markdownLink },
+    selection: EditorSelection.cursor(sel.from + markdownLink.length),
+    scrollIntoView: true,
+    userEvent: "input.paste",
+  };
+}

@@ -26,6 +26,7 @@ export const COMMON_LANGUAGE_ALIASES: Readonly<
   lua: [],
   makefile: ["make", "mk"],
   markdown: ["md", "mdx", "gfm"],
+  mermaid: ["mmd", "diagram", "flowchart", "sequence"],
   objectivec: ["objc", "obj-c", "mm"],
   perl: ["pl", "pm"],
   php: [],
@@ -47,15 +48,17 @@ export const COMMON_LANGUAGE_ALIASES: Readonly<
   yaml: ["yml"],
 };
 
+const SUPPLEMENTAL_LANGUAGES = ["mermaid"] as const;
+
 export function buildCodeLanguageOptions(
   registeredLanguages: readonly string[],
   plainLabel: string,
   currentLanguage: string | null | undefined,
 ): CodeLanguageOption[] {
   const normalizedCurrent = (currentLanguage ?? "").trim();
-  const sorted = [...new Set(registeredLanguages)].sort((a, b) =>
-    a.localeCompare(b),
-  );
+  const sorted = [
+    ...new Set([...registeredLanguages, ...SUPPLEMENTAL_LANGUAGES]),
+  ].sort((a, b) => a.localeCompare(b));
 
   const options: CodeLanguageOption[] = [
     {

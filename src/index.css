@@ -330,6 +330,20 @@
   ::selection {
     background: var(--selection-bg);
   }
+  /* Native desktop menus and dialogs open/close instantaneously and must never stall
+     Base UI's `getAnimations()` unmount lifecycle when WKWebView is occluded. */
+  [data-slot="dialog-overlay"],
+  [data-slot="dialog-content"],
+  [data-slot="alert-dialog-overlay"],
+  [data-slot="alert-dialog-content"],
+  [data-slot="dropdown-menu-content"],
+  [data-slot="dropdown-menu-sub-content"],
+  [data-slot="context-menu-content"],
+  [data-slot="context-menu-sub-content"],
+  [data-slot="popover-content"],
+  [data-slot="tooltip-content"] {
+    animation: none !important;
+  }
 }
 
 @media print {
@@ -415,5 +429,17 @@
   .tiptap .code-block-gutter {
     color: #78716c !important;
     border-right-color: #d6d3d1 !important;
+  }
+
+  .tiptap
+    .code-block[data-mermaid="true"]:not([data-mermaid-fallback="true"])
+    .code-block-body {
+    display: none !important;
+  }
+
+  .tiptap .code-block[data-mermaid="true"] .mermaid-preview-panel {
+    display: block !important;
+    background: #ffffff !important;
+    border-top: none !important;
   }
 }
