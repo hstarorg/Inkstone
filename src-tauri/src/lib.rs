@@ -129,7 +129,6 @@ pub fn run() {
             commands::app::app_cancel_exit,
             commands::history_backup::backup_get_settings,
             commands::history_backup::backup_set_settings,
-            commands::history_backup::backup_default_excludes,
             commands::history_backup::backup_get_vault_status,
             commands::history_backup::backup_run,
             commands::history_backup::backup_reveal_dir,

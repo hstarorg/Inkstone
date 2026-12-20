@@ -301,7 +301,7 @@ fn is_recent_self_write(
     true
 }
 
-fn reconcile_dir_history(hook: &HistoryHook, vault_root_str: &str, dir: &Path, rel_prefix: &str) {
+fn collect_dir_markdown_files(dir: &Path, rel_prefix: &str, out: &mut Vec<(String, Vec<u8>)>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -326,12 +326,10 @@ fn reconcile_dir_history(hook: &HistoryHook, vault_root_str: &str, dir: &Path, r
             format!("{rel_prefix}/{name}")
         };
         if ft.is_dir() {
-            reconcile_dir_history(hook, vault_root_str, &abs, &rel);
+            collect_dir_markdown_files(&abs, &rel, out);
         } else if ft.is_file() && is_markdown_file(&abs) {
             if let Ok(bytes) = fs::read(&abs) {
-                let _ =
-                    hook.manager
-                        .record_baseline(&hook.root, vault_root_str, &rel, &bytes, None);
+                out.push((rel, bytes));
             }
         }
     }
@@ -372,27 +370,37 @@ fn collect_fs_changes(
     }
 
     // Process deletions before creations/edits so external renames preserve pre-move history first.
-    for (_path, rel) in missing_items {
+    if !missing_items.is_empty() {
         if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
-            for (doc_rel, known_content) in index.collect_docs_under_path(&rel) {
-                let _ = hook.manager.record_before_delete(
-                    &hook.root,
-                    v_str,
-                    &doc_rel,
-                    known_content.as_bytes(),
-                    None,
-                );
+            let mut deleted_docs: Vec<(String, String)> = Vec::new();
+            for (_path, rel) in &missing_items {
+                deleted_docs.extend(index.collect_docs_under_path(rel));
+            }
+            if !deleted_docs.is_empty() {
+                let refs: Vec<(&str, &[u8])> = deleted_docs
+                    .iter()
+                    .map(|(doc_rel, content)| (doc_rel.as_str(), content.as_bytes()))
+                    .collect();
+                let _ = hook
+                    .manager
+                    .record_before_delete_batch(&hook.root, v_str, &refs, None);
             }
         }
-        index.remove_path(&rel);
-        changed_paths.insert(rel);
-        structural = true;
+        for (_path, rel) in missing_items {
+            index.remove_path(&rel);
+            changed_paths.insert(rel);
+            structural = true;
+        }
     }
 
     for (path, rel) in existing_items {
         if path.is_dir() {
             if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
-                reconcile_dir_history(hook, v_str, &path, &rel);
+                let mut dir_docs = Vec::new();
+                collect_dir_markdown_files(&path, &rel, &mut dir_docs);
+                let _ = hook
+                    .manager
+                    .record_baselines_batch(&hook.root, v_str, &dir_docs, None);
             }
             index.index_dir(&path, &rel);
             structural = true;

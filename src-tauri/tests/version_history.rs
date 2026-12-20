@@ -58,6 +58,21 @@ fn samples_baseline_coalesces_autosaves_promotes_manual_and_preserves_crlf_zero_
         .unwrap();
     assert!(tip_content.contains("Draft typing 2 (coalesced)."));
 
+    let vault_hist_subdir = fs::read_dir(&history_root)
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .unwrap()
+        .path();
+    let blob_count_after_coalesce = fs::read_dir(vault_hist_subdir.join("blobs"))
+        .unwrap()
+        .flatten()
+        .count();
+    assert_eq!(
+        blob_count_after_coalesce, 2,
+        "coalesced autosave must immediately GC displaced intermediate blob"
+    );
+
     // 3. Promoting current state via Manual snapshot locks it so future edits push a new AutoSave.
     let manual = session
         .create_manual_snapshot(vault, "spec.md", Some("Before AI review".to_string()))
@@ -447,4 +462,40 @@ fn conflict_overwrite_preserves_unrecorded_external_disk_bytes_and_bom_renames_r
         3,
         "CRLF external edit must not append a duplicate LF BeforeExternal snapshot"
     );
+
+    // 4. External directory addition and deletion batch-record baselines and pre-delete snapshots.
+    let batch_dir = vault_dir.join("imported");
+    fs::create_dir_all(&batch_dir).unwrap();
+    fs::write(batch_dir.join("one.md"), "# Imported One\n").unwrap();
+    fs::write(batch_dir.join("two.md"), "# Imported Two\n").unwrap();
+    let _ = session.watcher.process_paths_with_history(
+        &session.search_index,
+        &vault_dir,
+        hook.as_ref(),
+        vec![batch_dir.clone()],
+    );
+    assert_eq!(
+        session
+            .list_snapshots(vault, "imported/one.md")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        session
+            .list_snapshots(vault, "imported/two.md")
+            .unwrap()
+            .len(),
+        1
+    );
+
+    fs::remove_dir_all(&batch_dir).unwrap();
+    let _ = session.watcher.process_paths_with_history(
+        &session.search_index,
+        &vault_dir,
+        hook.as_ref(),
+        vec![batch_dir],
+    );
+    let deleted_batch = session.list_deleted_docs(vault, Some("imported")).unwrap();
+    assert_eq!(deleted_batch.len(), 2);
 }

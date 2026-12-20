@@ -1,6 +1,21 @@
 import type { FileNode, SearchHit, TreeNode } from "@/lib/vault";
 
-const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i;
+export const VAULT_IMAGE_EXTENSIONS = [
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "svg",
+  "avif",
+  "bmp",
+  "ico",
+] as const;
+
+const IMAGE_FILE_RE = new RegExp(
+  `\\.(${VAULT_IMAGE_EXTENSIONS.join("|")})$`,
+  "i",
+);
 const MARKDOWN_FILE_RE = /\.(md|markdown)$/i;
 
 export function isMarkdownPath(relPath: string): boolean {

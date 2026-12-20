@@ -1,16 +1,12 @@
-const IMAGE_EXTENSIONS = new Set([
-  "png",
-  "jpg",
-  "jpeg",
-  "gif",
-  "webp",
-  "svg",
-  "avif",
-  "bmp",
-  "ico",
+import { VAULT_IMAGE_EXTENSIONS } from "@/lib/tree-utils";
+
+export const IMPORTABLE_IMAGE_EXTENSIONS = [
+  ...VAULT_IMAGE_EXTENSIONS,
   "tif",
   "tiff",
-]);
+] as const;
+
+const IMAGE_EXTENSIONS = new Set<string>(IMPORTABLE_IMAGE_EXTENSIONS);
 
 export const EXT_BY_MIME: Record<string, string> = {
   "image/png": "png",

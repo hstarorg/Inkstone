@@ -1,9 +1,8 @@
-use crate::paths::{canonicalize_clean, mtime_ms, sha256_hex};
+use crate::paths::{canonicalize_clean, mtime_ms, sha256_hex, unix_ms_now};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
@@ -462,13 +461,6 @@ fn compute_manifest_hash(candidates: &[CandidateFile]) -> String {
         buf.push('\n');
     }
     sha256_hex(buf.as_bytes())
-}
-
-fn unix_ms_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 fn civil_from_days(days_since_epoch: i64) -> (i32, u8, u8) {

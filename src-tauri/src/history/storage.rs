@@ -1,10 +1,9 @@
 use crate::paths::atomic_write;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_SNAPSHOTS_PER_DOC: usize = 50;
 pub const AUTOSAVE_COALESCE_WINDOW_MS: u64 = 5 * 60 * 1_000;
@@ -76,13 +75,6 @@ pub(crate) fn next_snapshot_id(now_ms: u64) -> String {
     format!("s-{now_ms:x}-{seq:x}")
 }
 
-pub(crate) fn unix_ms_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 fn index_file_path(vault_history_dir: &Path) -> PathBuf {
     vault_history_dir.join("index.json")
 }
@@ -132,40 +124,44 @@ pub(crate) fn read_blob(vault_history_dir: &Path, hash: &str) -> Result<Vec<u8>,
     fs::read(&target).map_err(|err| format!("failed to read snapshot blob '{hash}': {err}"))
 }
 
-pub(crate) fn gc_unreferenced_blobs(vault_history_dir: &Path, index: &VaultHistoryIndex) {
-    let mut referenced = HashSet::new();
-    for stream in index.streams.values() {
-        for snap in &stream.snapshots {
-            referenced.insert(snap.content_hash.as_str());
-        }
-    }
-    let Ok(entries) = fs::read_dir(blobs_dir_path(vault_history_dir)) else {
+pub(crate) fn gc_evicted_blobs(
+    vault_history_dir: &Path,
+    index: &VaultHistoryIndex,
+    candidates: &[String],
+) {
+    if candidates.is_empty() {
         return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            continue;
-        };
-        if name_str.contains(".inkstone-tmp-") {
-            continue;
-        }
-        if !referenced.contains(name_str) {
-            let _ = fs::remove_file(entry.path());
+    }
+    let blobs_dir = blobs_dir_path(vault_history_dir);
+    for hash in candidates {
+        let still_referenced = index.streams.values().any(|stream| {
+            stream
+                .snapshots
+                .iter()
+                .any(|snap| snap.content_hash == *hash)
+        });
+        if !still_referenced {
+            let _ = fs::remove_file(blobs_dir.join(hash));
         }
     }
 }
 
-pub(crate) fn trim_stream_snapshots(stream: &mut DocHistoryStream) -> bool {
+pub(crate) fn trim_stream_snapshots(stream: &mut DocHistoryStream) -> Vec<String> {
     if stream.snapshots.len() <= MAX_SNAPSHOTS_PER_DOC {
-        return false;
+        return Vec::new();
     }
     let excess = stream.snapshots.len() - MAX_SNAPSHOTS_PER_DOC;
-    stream.snapshots.drain(0..excess);
-    true
+    stream
+        .snapshots
+        .drain(0..excess)
+        .map(|snap| snap.content_hash)
+        .collect()
 }
 
-pub(crate) fn merge_streams(dest: &mut DocHistoryStream, incoming: DocHistoryStream) -> bool {
+pub(crate) fn merge_streams(
+    dest: &mut DocHistoryStream,
+    incoming: DocHistoryStream,
+) -> Vec<String> {
     let mut combined = Vec::with_capacity(dest.snapshots.len() + incoming.snapshots.len());
     combined.append(&mut dest.snapshots);
     combined.extend(incoming.snapshots);
@@ -276,10 +272,10 @@ pub(crate) fn append_snapshot_unlocked(
     source: SnapshotSource,
     label: Option<String>,
     now_ms: u64,
-) -> Result<(Option<SnapshotEntry>, bool), String> {
+) -> Result<(Option<SnapshotEntry>, Vec<String>), String> {
     let stream = index.streams.entry(norm_rel.to_string()).or_default();
     if stream.latest_hash() == Some(hash) {
-        return Ok((None, false));
+        return Ok((None, Vec::new()));
     }
 
     write_blob(vault_history_dir, hash, raw_bytes)?;
@@ -290,11 +286,16 @@ pub(crate) fn append_snapshot_unlocked(
             if tip.source == SnapshotSource::AutoSave
                 && now_ms.saturating_sub(tip.created_at_ms) < AUTOSAVE_COALESCE_WINDOW_MS
             {
+                let evicted_hash = std::mem::replace(&mut tip.content_hash, hash.to_string());
                 tip.id = next_snapshot_id(now_ms);
-                tip.content_hash = hash.to_string();
                 tip.created_at_ms = now_ms;
                 tip.byte_size = raw_bytes.len() as u64;
-                return Ok((Some(tip.clone()), true));
+                let evicted = if evicted_hash != hash {
+                    vec![evicted_hash]
+                } else {
+                    Vec::new()
+                };
+                return Ok((Some(tip.clone()), evicted));
             }
         }
     }
@@ -308,8 +309,8 @@ pub(crate) fn append_snapshot_unlocked(
         label,
     };
     stream.snapshots.push(entry.clone());
-    let pruned = trim_stream_snapshots(stream);
-    Ok((Some(entry), pruned))
+    let evicted = trim_stream_snapshots(stream);
+    Ok((Some(entry), evicted))
 }
 
 pub(crate) fn summarize_preview(content: &str) -> String {

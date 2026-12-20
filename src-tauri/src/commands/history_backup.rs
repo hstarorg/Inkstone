@@ -50,11 +50,6 @@ pub(crate) async fn backup_set_settings(
 }
 
 #[tauri::command]
-pub(crate) fn backup_default_excludes() -> Vec<String> {
-    backup::default_exclude_patterns()
-}
-
-#[tauri::command]
 pub(crate) async fn backup_get_vault_status(
     app: tauri::AppHandle,
     config_store: tauri::State<'_, config::ConfigStore>,

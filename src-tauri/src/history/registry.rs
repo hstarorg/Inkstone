@@ -1,5 +1,5 @@
-use super::storage::{next_seq, unix_ms_now, VaultHistoryIndex};
-use crate::paths::{atomic_write, is_ignored_name, is_markdown_file, sha256_hex};
+use super::storage::{next_seq, VaultHistoryIndex};
+use crate::paths::{atomic_write, is_ignored_name, is_markdown_file, sha256_hex, unix_ms_now};
 use file_id::{get_file_id, FileId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;

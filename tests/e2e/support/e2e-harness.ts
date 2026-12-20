@@ -77,14 +77,8 @@ export async function resetE2eWorkspace(): Promise<void> {
         }
       }
 
-      const defaultExcludes = await internals.invoke("backup_default_excludes");
       await internals.invoke("backup_set_settings", {
-        settings: {
-          interval: "daily",
-          retentionCount: 10,
-          customDirectory: null,
-          excludePatterns: defaultExcludes,
-        },
+        settings: {},
       });
 
       if (await internals.invoke("plugin:window|is_maximized")) {
