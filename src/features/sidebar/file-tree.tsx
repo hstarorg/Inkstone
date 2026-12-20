@@ -409,6 +409,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 ) : (
                   <button
                     type="button"
+                    aria-expanded={isOpen}
                     onClick={() => toggleFolder(node.path)}
                     className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left focus:outline-none"
                   >
@@ -493,6 +494,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
             ) : (
               <button
                 type="button"
+                aria-current={active ? "page" : undefined}
                 onClick={(event) => {
                   if (isImage) {
                     onPreviewImage?.(node.path);

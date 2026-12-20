@@ -6,7 +6,7 @@ import {
   ActionTooltip,
   ActionTooltipProvider,
 } from "@/components/action-tooltip";
-import { ConfirmDialogController } from "@/components/confirm-dialog";
+import { ConfirmDialogController } from "@/components/confirm-dialog-controller";
 import {
   ErrorBoundary,
   LazyOverlayBoundary,

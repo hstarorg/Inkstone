@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
 import {
   computeReadingStats,
+  extractMarkdownOutline,
   extractOutline,
   findOutlineHeadingByAnchor,
   parseMarkdownDocument,
@@ -889,6 +890,11 @@ describe("Markdown converter & frontmatter edge-case workflows", () => {
     });
     expect(out).toContain(
       "# Heading\n\nEdited first.\n\nUntouched __second__.",
+    );
+    const sampleOutlineMd =
+      "---\ntitle: T\n---\n\n# Intro `code` $E=mc^2$\n\n## Intro `code` $E=mc^2$\n";
+    expect(extractMarkdownOutline(sampleOutlineMd)).toEqual(
+      extractOutline(parseMarkdownDocument(sampleOutlineMd).doc),
     );
   });
 });

@@ -28,8 +28,8 @@ import {
 } from "@/features/workspace/use-workspace";
 import {
   computeReadingStats,
+  extractMarkdownOutline,
   extractOutline,
-  parseMarkdownDocument,
 } from "@/lib/markdown";
 
 const SourceEditor = lazy(() =>
@@ -132,7 +132,7 @@ export function EditorPane({
   const headings = useMemo(() => {
     if (!outlineOpen || !activeDoc) return [];
     if (viewMode === "source") {
-      return extractOutline(parseMarkdownDocument(activeDoc.rawMarkdown).doc);
+      return extractMarkdownOutline(activeDoc.rawMarkdown);
     }
     return extractOutline(activeDoc.doc);
   }, [activeDoc, outlineOpen, viewMode]);

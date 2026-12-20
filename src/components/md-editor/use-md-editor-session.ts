@@ -282,6 +282,7 @@ export function useMdEditorSession({
       }
     }
 
+    /* eslint-disable react-hooks/exhaustive-deps */
     return () => {
       const activeCache = sessionCacheRef.current;
       if (!activeCache || editor.isDestroyed) return;
@@ -298,8 +299,8 @@ export function useMdEditorSession({
         ownerInstanceId: instanceId,
       });
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
+  /* eslint-enable react-hooks/exhaustive-deps */
 
   // Track live scroll ratio in the session cache so switching Edit -> Source lands at the matching position.
   useEffect(() => {

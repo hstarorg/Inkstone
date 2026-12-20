@@ -1,5 +1,5 @@
 import { lazy, useCallback, useEffect, useRef, type ReactNode } from "react";
-import { useConfirmDialog } from "@/components/confirm-dialog";
+import { useConfirmDialog } from "@/components/confirm-dialog-controller";
 import { LazyOverlayBoundary } from "@/components/error-boundary";
 import type { SettingsController } from "@/features/settings/settings-controller";
 import { SettingsContext } from "@/features/settings/use-settings";

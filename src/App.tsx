@@ -1,10 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ActionTooltipProvider } from "@/components/action-tooltip";
-import {
-  ConfirmDialogController,
-  ConfirmDialogProvider,
-} from "@/components/confirm-dialog";
+import { ConfirmDialogProvider } from "@/components/confirm-dialog";
+import { ConfirmDialogController } from "@/components/confirm-dialog-controller";
 import { SettingsProvider } from "@/features/settings/settings-context";
 import { SettingsController } from "@/features/settings/settings-controller";
 import { LayoutController } from "@/features/workspace/layout-controller";
