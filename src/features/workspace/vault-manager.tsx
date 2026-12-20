@@ -25,6 +25,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   useSettingsController,
   useSettingsSelector,
@@ -490,14 +492,16 @@ export function VaultManagerView({
               className="w-full max-w-[440px] space-y-4"
             >
               <div className="space-y-1.5">
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="xs"
                   onClick={handleExitCreate}
-                  className="-ml-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="-ml-1.5 gap-1.5 px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground"
                 >
                   <ArrowLeft className="size-3.5" />
                   <span>{t("vault.backToActions")}</span>
-                </button>
+                </Button>
                 <h2 className="text-lg font-semibold tracking-tight text-foreground">
                   {t("vault.createHeading")}
                 </h2>
@@ -506,17 +510,17 @@ export function VaultManagerView({
               <div className="divide-y overflow-hidden rounded-xl border bg-card/45">
                 <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                   <div className="min-w-0 flex-1 space-y-0.5">
-                    <label
+                    <Label
                       htmlFor="inkstone-new-vault-name"
-                      className="block text-sm font-medium text-foreground"
+                      className="text-sm font-medium text-foreground"
                     >
                       {t("vault.vaultNameLabel")}
-                    </label>
+                    </Label>
                     <span className="block text-xs text-muted-foreground">
                       {t("vault.vaultNameDescription")}
                     </span>
                   </div>
-                  <input
+                  <Input
                     ref={nameInputRef}
                     id="inkstone-new-vault-name"
                     type="text"
@@ -528,7 +532,7 @@ export function VaultManagerView({
                     placeholder={t("vault.vaultNamePlaceholder")}
                     autoFocus
                     spellCheck={false}
-                    className="h-8 w-44 shrink-0 rounded-lg border bg-background/80 px-2.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                    className="h-8 w-44 shrink-0 bg-background/80 text-xs"
                   />
                 </div>
 

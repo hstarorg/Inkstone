@@ -27,8 +27,11 @@ import {
   Trash2,
   type LucideIcon,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
+import { Toggle } from "@/components/ui/toggle";
 import { IS_MAC, resolvePlatformKind } from "@/lib/platform";
-import { cn } from "@/lib/utils";
 import { updateSelectedImageAltCommand } from "./asset-image";
 import { updateSelectedMathInlineCommand } from "./math";
 import {
@@ -169,20 +172,17 @@ function ActionButton({
 }) {
   const title = action.shortcut ? `${label} (${action.shortcut})` : label;
   return (
-    <button
-      type="button"
+    <Toggle
+      size="sm"
+      pressed={active}
       aria-label={label}
-      aria-pressed={active}
       title={title}
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => action.toggle(editor)}
-      className={cn(
-        "rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground",
-        active && "bg-accent text-accent-foreground",
-      )}
+      onPressedChange={() => action.toggle(editor)}
+      className="size-7 min-w-7 rounded-md p-0 hover:bg-accent hover:text-accent-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
     >
       <action.icon className="size-4" />
-    </button>
+    </Toggle>
   );
 }
 
@@ -289,7 +289,7 @@ function ImageBubbleControls({
       <span className="px-1.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase select-none">
         {t("editor.image.altLabel")}
       </span>
-      <input
+      <Input
         data-slot="image-alt-input"
         value={altDraft}
         onChange={(event) => setAltDraft(event.target.value)}
@@ -304,55 +304,63 @@ function ImageBubbleControls({
           }
         }}
         placeholder={t("editor.image.altPlaceholder")}
-        className="h-7 w-48 rounded-md bg-muted/45 px-2 text-xs focus:bg-muted/70 focus:outline-none"
+        className="h-7 w-48 rounded-md border-0 bg-muted/45 px-2 text-xs shadow-none focus-visible:bg-muted/70 focus-visible:ring-0 md:text-xs"
       />
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         aria-label={applyAltLabel}
         title={applyAltLabel}
         disabled={altDraft === imageAlt}
         onMouseDown={(event) => event.preventDefault()}
         onClick={commitAlt}
-        className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-35"
+        className="size-7 rounded-md"
       >
         <Check className="size-3.5" />
-      </button>
-      <div className="mx-0.5 h-5 w-px bg-border" />
+      </Button>
+      <Separator orientation="vertical" className="mx-0.5 h-5 self-auto" />
       {onPreviewImage && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-xs"
           aria-label={previewLabel}
           title={previewLabel}
           disabled={imageBroken || !imageSrc}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onPreviewImage(imageSrc, imageAlt)}
-          className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-35"
+          className="size-7 rounded-md"
         >
           <Maximize2 className="size-3.5" />
-        </button>
+        </Button>
       )}
       {showReveal && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-xs"
           aria-label={revealLabel}
           title={revealLabel}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onRevealImage?.(imageSrc)}
-          className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
+          className="size-7 rounded-md"
         >
           <FolderOpen className="size-3.5" />
-        </button>
+        </Button>
       )}
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         aria-label={removeLabel}
         title={removeLabel}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => editor.chain().focus().deleteSelection().run()}
-        className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
+        className="size-7 rounded-md"
       >
         <Trash2 className="size-3.5" />
-      </button>
+      </Button>
     </div>
   );
 }
@@ -406,7 +414,7 @@ function MathInlineBubbleControls({
       <span className="px-1 font-mono text-xs font-semibold text-muted-foreground select-none">
         $
       </span>
-      <input
+      <Input
         data-slot="math-inline-input"
         value={draft}
         spellCheck={false}
@@ -435,32 +443,36 @@ function MathInlineBubbleControls({
           }
         }}
         placeholder={t("editor.math.inlinePlaceholder")}
-        className="h-7 w-48 rounded-md bg-muted/45 px-2 font-mono text-xs focus:bg-muted/70 focus:outline-none"
+        className="h-7 w-48 rounded-md border-0 bg-muted/45 px-2 font-mono text-xs shadow-none focus-visible:bg-muted/70 focus-visible:ring-0 md:text-xs"
       />
       <span className="px-1 font-mono text-xs font-semibold text-muted-foreground select-none">
         $
       </span>
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         aria-label={t("editor.math.applyInline")}
         title={t("editor.math.applyInline")}
         disabled={!draft.trim()}
         onMouseDown={(event) => event.preventDefault()}
         onClick={applyAndExit}
-        className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-35"
+        className="size-7 rounded-md"
       >
         <Check className="size-3.5" />
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         aria-label={t("editor.math.remove")}
         title={t("editor.math.remove")}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => editor.chain().focus().deleteSelection().run()}
-        className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
+        className="size-7 rounded-md"
       >
         <Trash2 className="size-3.5" />
-      </button>
+      </Button>
     </div>
   );
 }
@@ -649,55 +661,56 @@ export function MdEditorBubbleMenu({
         const active = state.tableAlign === item.align;
         const Icon = item.icon;
         return (
-          <button
+          <Toggle
             key={item.key}
-            type="button"
+            size="sm"
+            pressed={active}
             aria-label={label}
-            aria-pressed={active}
             title={label}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
+            onPressedChange={() => {
               setTableColumnAlignCommand(editor.state, item.align, (tr) =>
                 editor.view.dispatch(tr),
               );
               editor.commands.focus();
             }}
-            className={cn(
-              "rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground",
-              active && "bg-accent text-accent-foreground",
-            )}
+            className="size-7 min-w-7 rounded-md p-0 hover:bg-accent hover:text-accent-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
           >
             <Icon className="size-3.5" />
-          </button>
+          </Toggle>
         );
       })}
-      <div className="mx-0.5 h-5 w-px bg-border" />
+      <Separator orientation="vertical" className="mx-0.5 h-5 self-auto" />
       {TABLE_ACTIONS.map((action) => {
         const label = t(`editor.bubbleMenu.${action.key}`);
         return (
-          <button
+          <Button
             key={action.key}
             type="button"
+            variant="ghost"
+            size="xs"
             aria-label={label}
             title={label}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => action.run(editor)}
-            className="rounded-md px-1.5 py-1 text-xs hover:bg-accent hover:text-accent-foreground"
+            className="h-6 rounded-md px-1.5 text-xs font-normal"
           >
             {label}
-          </button>
+          </Button>
         );
       })}
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         aria-label={t("editor.bubbleMenu.deleteTable")}
         title={t("editor.bubbleMenu.deleteTable")}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => editor.chain().focus().deleteTable().run()}
-        className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
+        className="size-7 rounded-md"
       >
         <Trash2 className="size-4" />
-      </button>
+      </Button>
     </>
   );
 
@@ -761,7 +774,7 @@ export function MdEditorBubbleMenu({
             }
           }}
         >
-          <input
+          <Input
             ref={linkInputRef}
             autoFocus
             value={url}
@@ -777,28 +790,32 @@ export function MdEditorBubbleMenu({
               }
             }}
             placeholder="https://"
-            className="h-7 w-56 bg-transparent px-2 text-sm focus:outline-none"
+            className="h-7 w-56 border-0 bg-transparent px-2 text-sm shadow-none focus-visible:ring-0"
           />
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label={t("editor.bubbleMenu.applyLink")}
             title={t("editor.bubbleMenu.applyLink")}
             onMouseDown={(event) => event.preventDefault()}
             onClick={applyLink}
-            className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
+            className="size-7 rounded-md"
           >
             <Check className="size-4" />
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label={t("editor.bubbleMenu.removeLink")}
             title={t("editor.bubbleMenu.removeLink")}
             onMouseDown={(event) => event.preventDefault()}
             onClick={removeLink}
-            className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
+            className="size-7 rounded-md"
           >
             <Trash2 className="size-4" />
-          </button>
+          </Button>
         </div>
       ) : (
         <>
@@ -811,7 +828,7 @@ export function MdEditorBubbleMenu({
               editor={editor}
             />
           ))}
-          <div className="mx-0.5 h-5 w-px bg-border" />
+          <Separator orientation="vertical" className="mx-0.5 h-5 self-auto" />
           {MARK_ACTIONS.map((action, index) => (
             <ActionButton
               key={action.key}
@@ -821,34 +838,36 @@ export function MdEditorBubbleMenu({
               editor={editor}
             />
           ))}
-          <div className="mx-0.5 h-5 w-px bg-border" />
-          <button
-            type="button"
+          <Separator orientation="vertical" className="mx-0.5 h-5 self-auto" />
+          <Toggle
+            size="sm"
+            pressed={state.link}
             aria-label={editLinkLabel}
-            aria-pressed={state.link}
             title={`${editLinkLabel} (${EDIT_LINK_SHORTCUT})`}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={openLinkInput}
-            className={cn(
-              "rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground",
-              state.link && "bg-accent text-accent-foreground",
-            )}
+            onPressedChange={openLinkInput}
+            className="size-7 min-w-7 rounded-md p-0 hover:bg-accent hover:text-accent-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
           >
             <LinkIcon className="size-4" />
-          </button>
-          <button
+          </Toggle>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label={clearFormattingLabel}
             title={clearFormattingLabel}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => editor.chain().focus().unsetAllMarks().run()}
-            className="rounded-md p-1.5 hover:bg-accent hover:text-accent-foreground"
+            className="size-7 rounded-md"
           >
             <RemoveFormatting className="size-4" />
-          </button>
+          </Button>
           {state.table && (
             <>
-              <div className="mx-0.5 h-5 w-px bg-border" />
+              <Separator
+                orientation="vertical"
+                className="mx-0.5 h-5 self-auto"
+              />
               {tableControls}
             </>
           )}

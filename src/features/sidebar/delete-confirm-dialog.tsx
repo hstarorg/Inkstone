@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import type { DeleteEntryTarget } from "@/features/workspace/workspace-types";
 
 export type DeleteTarget = DeleteEntryTarget;
@@ -137,16 +138,16 @@ export function DeleteConfirmDialog({
 
           {isNonEmptyFolder && (
             <div className="space-y-1.5 pt-1">
-              <label
+              <Label
                 htmlFor="delete-confirm-folder-input"
-                className="block text-xs text-muted-foreground"
+                className="inline-block text-xs leading-normal font-normal text-muted-foreground"
               >
                 {t("dialogs.delete.typeToConfirmBefore")}{" "}
                 <span className="font-mono font-medium text-foreground">
                   {target.displayName}
                 </span>{" "}
                 {t("dialogs.delete.typeToConfirmAfter")}
-              </label>
+              </Label>
               <Input
                 id="delete-confirm-folder-input"
                 ref={nameInputRef}

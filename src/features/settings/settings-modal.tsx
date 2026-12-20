@@ -21,8 +21,10 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
+import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import type { SettingsSectionId } from "@/features/settings/settings-controller";
 import { changeLanguage, locales, type Language } from "@/i18n";
 import {
@@ -461,7 +463,7 @@ function BackupSectionPanel({
           </Button>
         </div>
 
-        <textarea
+        <Textarea
           value={excludeDraft ?? committedText}
           aria-label={t("settings.backup.excludesAriaLabel")}
           spellCheck={false}
@@ -482,7 +484,7 @@ function BackupSectionPanel({
             commitExcludes(event.target.value);
             setExcludeDraft(null);
           }}
-          className="w-full resize-y rounded-lg border bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="resize-y bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed"
         />
       </div>
 
@@ -673,15 +675,17 @@ export function SettingsModal({
             </div>
 
             <div className="space-y-2 border-t pt-3">
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 disabled={isDefault}
                 onClick={onReset}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-40"
+                className="w-full justify-start gap-2 rounded-lg px-2.5 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
               >
                 <RotateCcw className="size-3.5 shrink-0" />
                 <span className="truncate">{t("settings.resetDefaults")}</span>
-              </button>
+              </Button>
               <p className="px-2.5 text-[11px] text-muted-foreground/80">
                 {t("settings.savedAutomatically")}
               </p>
@@ -770,17 +774,19 @@ export function SettingsModal({
                       >
                         <Minus className="size-3.5" />
                       </Button>
-                      <input
-                        type="range"
+                      <Slider
                         min={MIN_FONT_SIZE}
                         max={MAX_FONT_SIZE}
                         step={1}
-                        value={preferences.fontSize}
-                        onChange={(event) =>
-                          onUpdate({ fontSize: Number(event.target.value) })
-                        }
+                        value={[preferences.fontSize]}
+                        onValueChange={(val) => {
+                          const next = Array.isArray(val) ? val[0] : val;
+                          if (typeof next === "number") {
+                            onUpdate({ fontSize: next });
+                          }
+                        }}
                         aria-label={t("settings.typography.fontSize")}
-                        className="w-36 accent-primary"
+                        className="w-36"
                       />
                       <Button
                         type="button"

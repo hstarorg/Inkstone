@@ -11,6 +11,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
+import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -543,14 +544,16 @@ export function TabBar({
         label={t("tabs.newTabTooltip")}
         shortcut={isMac ? "⌘T" : "Ctrl+T"}
       >
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           aria-label={t("tabs.newTabTooltip")}
           onClick={onNewTab}
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]"
+          className="shrink-0 text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]"
         >
           <Plus className="size-4" />
-        </button>
+        </Button>
       </ActionTooltip>
     </div>
   );

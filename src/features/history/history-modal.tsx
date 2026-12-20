@@ -10,8 +10,15 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStore } from "@/hooks/use-store";
 import { formatArchiveSize } from "@/lib/backup";
@@ -329,7 +336,7 @@ export function HistoryModal({
             <div className="flex min-h-0 flex-1">
               <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar/55">
                 <div className="space-y-1.5 border-b p-2.5">
-                  <input
+                  <Input
                     ref={snapshotLabelInputRef}
                     type="text"
                     value={snapshotLabel}
@@ -345,7 +352,7 @@ export function HistoryModal({
                     }}
                     placeholder={t("history.snapshotLabelPlaceholder")}
                     aria-label={t("history.snapshotLabelPlaceholder")}
-                    className="h-7 w-full rounded-lg border bg-background/80 px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/75 focus:border-ring/70"
+                    className="h-7 bg-background/80 px-2.5 text-xs"
                   />
                   <Button
                     type="button"
@@ -404,14 +411,15 @@ export function HistoryModal({
                             )}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span
+                              <Badge
+                                variant="outline"
                                 className={cn(
-                                  "inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                                  "h-auto rounded px-1.5 py-0.5 text-[10px]",
                                   sourceBadgeClass(snap.source),
                                 )}
                               >
                                 {t(`history.sources.${snap.source}`)}
-                              </span>
+                              </Badge>
                               <span className="font-mono text-[10px] text-muted-foreground">
                                 {formatArchiveSize(snap.byteSize)}
                               </span>
@@ -544,18 +552,20 @@ export function HistoryModal({
           <div className="flex min-h-0 flex-1">
             <aside className="flex w-72 shrink-0 flex-col border-r bg-sidebar/55">
               <div className="border-b p-2.5">
-                <div className="flex items-center gap-2 rounded-lg border bg-background/75 px-2.5 py-1.5">
-                  <Search className="size-3.5 shrink-0 text-muted-foreground" />
-                  <input
+                <InputGroup className="h-8 bg-background/75">
+                  <InputGroupAddon>
+                    <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                  </InputGroupAddon>
+                  <InputGroupInput
                     type="text"
                     value={state.deletedQuery}
                     onChange={(event) =>
                       void controller.setDeletedQuery(event.target.value)
                     }
                     placeholder={t("history.deleted.searchPlaceholder")}
-                    className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                    className="text-xs"
                   />
-                </div>
+                </InputGroup>
               </div>
 
               <div className="flex-1 overflow-y-auto p-2">

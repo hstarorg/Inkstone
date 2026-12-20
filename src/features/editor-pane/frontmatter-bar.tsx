@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Code2, Tag } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Collapsible,
   CollapsibleContent,
@@ -84,21 +86,26 @@ export function FrontmatterBar({
                 : t("frontmatter.properties")}
             </span>
             {parseError && (
-              <span className="ml-2 truncate text-amber-600 dark:text-amber-400">
+              <Badge
+                variant="outline"
+                className="ml-2 h-auto max-w-48 truncate border-amber-500/35 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-700 dark:text-amber-400"
+              >
                 {t("frontmatter.invalidYamlBadge")}
-              </span>
+              </Badge>
             )}
           </CollapsibleTrigger>
 
           {expanded && onEditInSource && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               onClick={onEditInSource}
-              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="h-6 shrink-0 gap-1 rounded px-1.5 text-[11px] font-normal text-muted-foreground hover:text-foreground"
             >
               <Code2 className="size-3" />
               <span>{t("frontmatter.editInSource")}</span>
-            </button>
+            </Button>
           )}
         </div>
 
@@ -121,12 +128,13 @@ export function FrontmatterBar({
                   {Array.isArray(value) ? (
                     <span className="flex flex-wrap gap-1">
                       {value.map((item, idx) => (
-                        <span
+                        <Badge
                           key={idx}
-                          className="rounded bg-accent px-1.5 py-0.5 text-[11px]"
+                          variant="secondary"
+                          className="h-auto rounded bg-accent px-1.5 py-0.5 text-[11px] font-normal text-foreground"
                         >
                           {formatPropertyValue(item)}
-                        </span>
+                        </Badge>
                       ))}
                     </span>
                   ) : (

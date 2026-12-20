@@ -9,6 +9,13 @@ import {
   WholeWord,
   X,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { searchPluginKey } from "./search";
@@ -90,68 +97,67 @@ export function SearchPanel({
       onKeyDown={handleKeyDown}
     >
       <div className="flex flex-col gap-1">
-        <div
-          className={cn(
-            "flex h-7 w-56 items-center gap-0.5 rounded-md border bg-transparent pr-1 pl-2",
-            regexError && "border-destructive ring-1 ring-destructive/30",
-          )}
+        <InputGroup
+          className="h-7 w-56 rounded-md bg-transparent"
           title={regexError ? t("editor.searchPanel.invalidRegex") : undefined}
         >
-          <input
+          <InputGroupInput
             ref={findInputRef}
             autoFocus={autoFocusInput}
             value={term}
             aria-invalid={regexError || undefined}
             onChange={(event) => setTerm(event.target.value)}
             placeholder={t("editor.searchPanel.findPlaceholder")}
-            className="h-full min-w-0 flex-1 bg-transparent text-sm focus:outline-none"
+            className="h-full px-2 text-xs md:text-xs"
           />
-          <ToggleGroup
-            multiple
-            spacing={1}
-            value={[
-              ...(caseSensitive ? ["case"] : []),
-              ...(wholeWord ? ["word"] : []),
-              ...(useRegex ? ["regex"] : []),
-            ]}
-            onValueChange={(vals) => {
-              setCaseSensitive(vals.includes("case"));
-              setWholeWord(vals.includes("word"));
-              setUseRegex(vals.includes("regex"));
-            }}
-          >
-            <ToggleGroupItem
-              value="case"
-              aria-label={t("editor.searchPanel.matchCase")}
-              title={t("editor.searchPanel.matchCase")}
-              className="size-5 min-w-5 rounded p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/35"
+          <InputGroupAddon align="inline-end" className="pr-1">
+            <ToggleGroup
+              multiple
+              spacing={1}
+              value={[
+                ...(caseSensitive ? ["case"] : []),
+                ...(wholeWord ? ["word"] : []),
+                ...(useRegex ? ["regex"] : []),
+              ]}
+              onValueChange={(vals) => {
+                setCaseSensitive(vals.includes("case"));
+                setWholeWord(vals.includes("word"));
+                setUseRegex(vals.includes("regex"));
+              }}
             >
-              <CaseSensitive className="size-3.5" />
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="word"
-              aria-label={t("editor.searchPanel.wholeWord")}
-              title={t("editor.searchPanel.wholeWord")}
-              className="size-5 min-w-5 rounded p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/35"
-            >
-              <WholeWord className="size-3.5" />
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="regex"
-              aria-label={t("editor.searchPanel.useRegex")}
-              title={t("editor.searchPanel.useRegex")}
-              className="size-5 min-w-5 rounded p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/35"
-            >
-              <Regex className="size-3.5" />
-            </ToggleGroupItem>
-          </ToggleGroup>
-        </div>
+              <ToggleGroupItem
+                value="case"
+                aria-label={t("editor.searchPanel.matchCase")}
+                title={t("editor.searchPanel.matchCase")}
+                className="size-5 min-w-5 rounded p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/35"
+              >
+                <CaseSensitive className="size-3.5" />
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="word"
+                aria-label={t("editor.searchPanel.wholeWord")}
+                title={t("editor.searchPanel.wholeWord")}
+                className="size-5 min-w-5 rounded p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/35"
+              >
+                <WholeWord className="size-3.5" />
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="regex"
+                aria-label={t("editor.searchPanel.useRegex")}
+                title={t("editor.searchPanel.useRegex")}
+                className="size-5 min-w-5 rounded p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/35"
+              >
+                <Regex className="size-3.5" />
+              </ToggleGroupItem>
+            </ToggleGroup>
+          </InputGroupAddon>
+        </InputGroup>
         {editable && (
-          <input
+          <Input
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
             placeholder={t("editor.searchPanel.replacePlaceholder")}
-            className="h-7 w-56 rounded-md border bg-transparent px-2 text-sm focus:outline-none"
+            className="h-7 w-56 rounded-md bg-transparent px-2 text-xs md:text-xs"
           />
         )}
       </div>
@@ -165,47 +171,54 @@ export function SearchPanel({
           >
             {count > 0 ? `${active + 1}/${count}` : "0/0"}
           </span>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label={t("editor.searchPanel.previousMatch")}
             onClick={() => editor.commands.findPrevious()}
-            className="rounded-md p-1 hover:bg-accent hover:text-accent-foreground"
           >
             <ChevronUp className="size-4" />
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label={t("editor.searchPanel.nextMatch")}
             onClick={() => editor.commands.findNext()}
-            className="rounded-md p-1 hover:bg-accent hover:text-accent-foreground"
           >
             <ChevronDown className="size-4" />
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label={t("editor.searchPanel.closeSearch")}
             onClick={onClose}
-            className="rounded-md p-1 hover:bg-accent hover:text-accent-foreground"
           >
             <X className="size-4" />
-          </button>
+          </Button>
         </div>
         {editable && (
           <div className="flex items-center gap-1">
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               onClick={() => editor.commands.replaceActive(replacement)}
-              className="rounded-md px-2 py-0.5 text-xs hover:bg-accent hover:text-accent-foreground"
+              className="h-6 px-2 text-xs font-normal"
             >
               {t("editor.searchPanel.replace")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               onClick={() => editor.commands.replaceAll(replacement)}
-              className="rounded-md px-2 py-0.5 text-xs hover:bg-accent hover:text-accent-foreground"
+              className="h-6 px-2 text-xs font-normal"
             >
               {t("editor.searchPanel.replaceAll")}
-            </button>
+            </Button>
           </div>
         )}
       </div>
