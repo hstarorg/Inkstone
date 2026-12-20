@@ -196,11 +196,16 @@ export class DocumentSaveCoordinator {
 
         this.#host.updateTab(result.path, (current) => {
           if (!stillLatest) {
-            return { ...current, contentHash: result.contentHash };
+            return {
+              ...current,
+              contentHash: result.contentHash,
+              savedMarkdown: savePayload.markdown,
+            };
           }
           return {
             ...current,
             contentHash: result.contentHash,
+            savedMarkdown: savePayload.markdown,
             rawMarkdown: savePayload.markdown,
             rawFrontmatter: reparsed.rawFrontmatter,
             frontmatterData: reparsed.frontmatterData,

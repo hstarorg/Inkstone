@@ -362,7 +362,12 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
       fsListener?.({ changedPaths: [path], structural: !cur });
     },
     externalDelete: (vault: string, path: string) => {
-      vaults.get(vault)!.delete(path);
+      const fileMap = vaults.get(vault)!;
+      for (const k of Array.from(fileMap.keys())) {
+        if (k === path || k.startsWith(`${path}/`)) {
+          fileMap.delete(k);
+        }
+      }
       fsListener?.({ changedPaths: [path], structural: true });
     },
   };
@@ -1463,5 +1468,82 @@ describe("Platform window close and application quit lifecycle", () => {
       /CONFLICT:/,
     );
     ws.dispose();
+  });
+
+  it("cancels dirty write on revert to saved baseline, prunes unhydrated & folder-deleted tabs, pins saveImageAsset docPath, and blocks background menu mutations under modals", async () => {
+    const fake = createFakeVault({
+      "/vault": {
+        "root.md": "# Root\n",
+        "notes/a.md": "# Note A\n",
+        "notes/b.md": "# Note B\n",
+      },
+    });
+    fake.setOpenTabsSeed(
+      "/vault",
+      ["root.md", "notes/a.md", "notes/b.md"],
+      "root.md",
+    );
+    const writeSpy = vi.spyOn(fake.gateway, "writeDoc");
+    const saveAssetSpy = vi.spyOn(fake.gateway, "saveAsset");
+
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      saveDebounceMs: 30,
+    });
+    const layout = new LayoutController();
+    const settings = new SettingsController();
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+
+    // 1. Editing then reverting back to `savedMarkdown` resets `dirty: false` and performs zero disk writes.
+    ws.handleSourceChange("# Root edited\n");
+    expect(ws.getActiveDoc()?.dirty).toBe(true);
+    ws.handleSourceChange("# Root\n");
+    expect(ws.getActiveDoc()?.dirty).toBe(false);
+    await ws.flushAllPendingSaves();
+    expect(writeSpy).not.toHaveBeenCalled();
+
+    // 2. `saveImageAsset` with `expectedDocPath` targets the originating note even after switching tabs.
+    await ws.openDocument("notes/a.md", { newTab: true });
+    await ws.activateTab("root.md");
+    await ws.saveImageAsset("ZmFrZQ==", "png", "notes/a.md");
+    expect(saveAssetSpy).toHaveBeenCalledWith(
+      "/vault",
+      "notes/a.md",
+      "ZmFrZQ==",
+      "png",
+    );
+
+    // 3. External folder deletion (`rm -rf notes`) closes both hydrated `notes/a.md` and unhydrated `notes/b.md`.
+    expect(ws.getState().tabs["notes/a.md"]).toBeDefined();
+    expect(ws.getState().tabs["notes/b.md"]).toBeUndefined();
+    fake.externalDelete("/vault", "notes");
+    await vi.waitFor(() => {
+      expect(ws.getState().tabOrder).toEqual(["root.md"]);
+    });
+    expect(ws.getState().tabs["notes/a.md"]).toBeUndefined();
+
+    // 4. Open modal overlays block background `close_tab_or_window` while allowing modal-own toggle actions.
+    const target = {
+      workspace: ws,
+      layout,
+      settings,
+      isMac: true,
+      hideMainWindow: vi.fn(async () => {}),
+      openFindInNote: vi.fn(),
+    };
+    settings.openSettings();
+    await dispatchWorkspaceMenuAction("close_tab_or_window", target);
+    expect(ws.getState().activeTabPath).toBe("root.md");
+    settings.setSettingsOpen(false);
+
+    ws.requestDeleteEntry("root.md", "root", false);
+    await dispatchWorkspaceMenuAction("close_tab_or_window", target);
+    expect(ws.getState().activeTabPath).toBe("root.md");
+    ws.cancelDeleteEntry();
+
+    ws.dispose();
+    layout.dispose();
+    settings.dispose();
   });
 });

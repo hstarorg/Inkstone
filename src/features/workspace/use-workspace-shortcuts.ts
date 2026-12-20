@@ -36,10 +36,72 @@ export interface MenuActionTarget {
   openFindInNote: () => void;
 }
 
+const KNOWN_MENU_ACTIONS = new Set<AppMenuActionId>([
+  "preferences",
+  "new_note",
+  "new_tab",
+  "open_folder",
+  "manage_vaults",
+  "save",
+  "version_history",
+  "close_tab_or_window",
+  "search_notes",
+  "find_in_note",
+  "toggle_sidebar",
+  "toggle_outline",
+  "toggle_view_mode",
+  "toggle_lock",
+  "toggle_zen",
+]);
+
+function hasActiveTopOverlay(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.querySelector(
+      '[role="alertdialog"], [data-testid="editor-image-lightbox"]',
+    ) !== null
+  );
+}
+
+export function isActionBlockedByOverlay(
+  action: AppMenuActionId,
+  target: Pick<MenuActionTarget, "workspace" | "layout" | "settings">,
+): boolean {
+  const ws = target.workspace.getState();
+  if (
+    ws.pendingDelete !== null ||
+    ws.missingLinkTarget !== null ||
+    hasActiveTopOverlay()
+  ) {
+    return true;
+  }
+  const ly = target.layout.getState();
+  const st = target.settings.getState();
+  const openCount =
+    Number(st.settingsOpen) +
+    Number(ly.searchOpen) +
+    Number(ly.historyOpen) +
+    Number(ly.vaultManagerOpen);
+  if (openCount === 0) return false;
+  if (openCount === 1) {
+    if (st.settingsOpen && action === "preferences") return false;
+    if (ly.searchOpen && action === "search_notes") return false;
+    if (ly.historyOpen && action === "version_history") return false;
+  }
+  return true;
+}
+
 export async function dispatchWorkspaceMenuAction(
   action: string,
   target: MenuActionTarget,
 ): Promise<boolean> {
+  if (!KNOWN_MENU_ACTIONS.has(action as AppMenuActionId)) {
+    return false;
+  }
+  if (isActionBlockedByOverlay(action as AppMenuActionId, target)) {
+    return true;
+  }
+
   const { workspace, layout, settings, isMac, hideMainWindow, openFindInNote } =
     target;
   const wsState = workspace.getState();
@@ -166,15 +228,13 @@ export function useWorkspaceShortcuts({
 
       const layoutState = layout.getState();
       const wsState = workspace.getState();
+      const overlayCtx = { workspace, layout, settings };
 
       if (
         event.key === "Escape" &&
         !event.defaultPrevented &&
         layoutState.zenMode &&
-        !layoutState.searchOpen &&
-        !layoutState.historyOpen &&
-        !layoutState.vaultManagerOpen &&
-        !settings.getState().settingsOpen
+        !isActionBlockedByOverlay("toggle_zen", overlayCtx)
       ) {
         event.preventDefault();
         layout.toggleZenMode();
@@ -188,6 +248,7 @@ export function useWorkspaceShortcuts({
       }
 
       if (event.key === ",") {
+        if (isActionBlockedByOverlay("preferences", overlayCtx)) return;
         event.preventDefault();
         settings.toggleSettingsOpen();
         return;
@@ -202,18 +263,22 @@ export function useWorkspaceShortcuts({
       );
 
       if (key === "k" && hasVault) {
+        if (isActionBlockedByOverlay("search_notes", overlayCtx)) return;
         event.preventDefault();
         layout.toggleSearchOpen();
       } else if (key === "t" && hasVault) {
+        if (isActionBlockedByOverlay("new_tab", overlayCtx)) return;
         event.preventDefault();
         void workspace.openNewBlankTab();
       } else if (key === "n" && hasVault) {
+        if (isActionBlockedByOverlay("new_note", overlayCtx)) return;
         event.preventDefault();
         const activeParentDir = hasActiveDoc
           ? resolveParentDirectory(wsState.activeTabPath)
           : "";
         layout.startCreateNoteFromShortcut(activeParentDir);
       } else if (key === "w") {
+        if (isActionBlockedByOverlay("close_tab_or_window", overlayCtx)) return;
         if (wsState.activeTabPath) {
           event.preventDefault();
           void workspace.closeTab(wsState.activeTabPath);
@@ -225,6 +290,7 @@ export function useWorkspaceShortcuts({
           );
         }
       } else if (key === "s" && hasActiveDoc) {
+        if (isActionBlockedByOverlay("save", overlayCtx)) return;
         event.preventDefault();
         void workspace.flushActiveTabSave();
       }

@@ -139,8 +139,14 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   readonly cancelDeleteEntry: () => void;
   readonly confirmDeleteEntry: () => Promise<void>;
   readonly revealEntry: (path?: string) => void;
-  readonly saveImageAsset: (base64Data: string, ext: string) => Promise<string>;
-  readonly pasteNativeClipboardImages: () => Promise<string[]>;
+  readonly saveImageAsset: (
+    base64Data: string,
+    ext: string,
+    expectedDocPath?: string,
+  ) => Promise<string>;
+  readonly pasteNativeClipboardImages: (
+    expectedDocPath?: string,
+  ) => Promise<string[]>;
   readonly importImageAssets: (
     filePaths: string[],
     expectedDocPath?: string,
@@ -512,6 +518,22 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     });
 
     const seq = this.#saves.bumpSeq(current.path);
+    if (!current.conflict && serialized === current.savedMarkdown) {
+      this.#saves.cancel(current.path);
+      this.setState({
+        tabs: {
+          ...this.getState().tabs,
+          [current.path]: {
+            ...current,
+            doc: nextDoc,
+            rawMarkdown: serialized,
+            dirty: false,
+          },
+        },
+      });
+      return;
+    }
+
     this.setState({
       tabs: {
         ...this.getState().tabs,
@@ -540,6 +562,21 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     if (!vault || !current) return;
 
     const seq = this.#saves.bumpSeq(current.path);
+    if (!current.conflict && nextRaw === current.savedMarkdown) {
+      this.#saves.cancel(current.path);
+      this.setState({
+        tabs: {
+          ...this.getState().tabs,
+          [current.path]: {
+            ...current,
+            rawMarkdown: nextRaw,
+            dirty: false,
+          },
+        },
+      });
+      return;
+    }
+
     this.setState({
       tabs: {
         ...this.getState().tabs,

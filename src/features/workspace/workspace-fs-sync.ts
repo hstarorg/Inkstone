@@ -3,6 +3,7 @@ import {
   type VaultGateway,
   type WorkspaceState,
 } from "@/features/workspace/workspace-types";
+import { isDraftTabId } from "@/lib/tabs";
 import type { FsChangedEvent, TreeNode } from "@/lib/vault";
 
 export interface WorkspaceFsSyncHost {
@@ -19,20 +20,32 @@ export function reconcileExternalFsChange(
   event: FsChangedEvent,
   host: WorkspaceFsSyncHost,
 ): void {
-  const vaultPath = host.getState().vaultInfo?.path;
+  const state = host.getState();
+  const vaultPath = state.vaultInfo?.path;
   if (!vaultPath) return;
 
   if (event.structural) {
     void host.refreshTree(vaultPath);
   }
 
-  const openMap = host.getState().tabs;
+  const allTabPaths = Array.from(
+    new Set([...state.tabOrder, ...Object.keys(state.tabs)]),
+  ).filter((p) => !isDraftTabId(p));
+  const candidatePaths = new Set<string>();
   for (const changedPath of event.changedPaths) {
-    const tab = openMap[changedPath];
-    if (!tab) continue;
+    const dirPrefix = `${changedPath}/`;
+    for (const tabPath of allTabPaths) {
+      if (tabPath === changedPath || tabPath.startsWith(dirPrefix)) {
+        if (state.tabs[tabPath] || event.structural) {
+          candidatePaths.add(tabPath);
+        }
+      }
+    }
+  }
 
+  for (const tabPath of candidatePaths) {
     void host.vault
-      .readDoc(vaultPath, changedPath)
+      .readDoc(vaultPath, tabPath)
       .then((diskDoc) => {
         if (
           host.isDisposed() ||
@@ -40,7 +53,7 @@ export function reconcileExternalFsChange(
         ) {
           return;
         }
-        const latestTab = host.getState().tabs[changedPath];
+        const latestTab = host.getState().tabs[tabPath];
         if (!latestTab || diskDoc.contentHash === latestTab.contentHash) {
           return;
         }
@@ -59,7 +72,7 @@ export function reconcileExternalFsChange(
             },
           });
         } else {
-          host.cancelPendingSave(changedPath);
+          host.cancelPendingSave(tabPath);
           host.setState({
             tabs: {
               ...host.getState().tabs,
@@ -78,15 +91,20 @@ export function reconcileExternalFsChange(
         ) {
           return;
         }
-        const latestTab = host.getState().tabs[changedPath];
-        if (!latestTab) return;
+        const latestTab = host.getState().tabs[tabPath];
+        if (!latestTab) {
+          if (host.getState().tabOrder.includes(tabPath)) {
+            void host.closeTab(tabPath, true);
+          }
+          return;
+        }
         if (!latestTab.dirty) {
-          void host.closeTab(changedPath, true);
+          void host.closeTab(tabPath, true);
         } else {
           host.setState({
             tabs: {
               ...host.getState().tabs,
-              [changedPath]: {
+              [tabPath]: {
                 ...latestTab,
                 conflict: true,
               },

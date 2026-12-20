@@ -51,16 +51,24 @@ export function useEditorBridge({
 }) {
   const uploadImage = useCallback(
     async (file: File) => {
+      const docPath = workspace.getState().activeTabPath ?? undefined;
       const ext = inferImageExtension(file) ?? "png";
-      return workspace.saveImageAsset(toBase64(await file.arrayBuffer()), ext);
+      const rel = await workspace.saveImageAsset(
+        toBase64(await file.arrayBuffer()),
+        ext,
+        docPath,
+      );
+      return docPath && workspace.getState().activeTabPath !== docPath
+        ? ""
+        : rel;
     },
     [workspace],
   );
 
-  const pasteNativeClipboardImages = useCallback(
-    () => workspace.pasteNativeClipboardImages(),
-    [workspace],
-  );
+  const pasteNativeClipboardImages = useCallback(() => {
+    const docPath = workspace.getState().activeTabPath ?? undefined;
+    return workspace.pasteNativeClipboardImages(docPath);
+  }, [workspace]);
 
   const pickImages = useCallback(async (): Promise<string[]> => {
     const docPath = workspace.getState().activeTabPath;

@@ -263,15 +263,6 @@ export function TabBar({
                       isDraft: Boolean(tab.isDraft),
                     });
                   }}
-                  onPointerDown={(event) => {
-                    if (
-                      event.button === 0 &&
-                      !isRenaming &&
-                      !(event.target as HTMLElement).closest("button, input")
-                    ) {
-                      onSelect(tab.path);
-                    }
-                  }}
                   onClick={(event) => {
                     if (
                       !isRenaming &&

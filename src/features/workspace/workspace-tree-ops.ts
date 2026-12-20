@@ -278,9 +278,13 @@ export class WorkspaceTreeCollaborator {
       .catch((err) => this.#host.setState({ error: String(err) }));
   };
 
-  saveImageAsset = async (base64Data: string, ext: string): Promise<string> => {
+  saveImageAsset = async (
+    base64Data: string,
+    ext: string,
+    expectedDocPath?: string,
+  ): Promise<string> => {
     const vault = this.#host.getState().vaultInfo?.path;
-    const docPath = this.#host.getState().activeTabPath;
+    const docPath = expectedDocPath ?? this.#host.getState().activeTabPath;
     if (!vault || !docPath || isDraftTabId(docPath)) {
       const msg = i18n.t("app.noActiveDocument");
       this.#host.setState({ error: msg });
@@ -301,17 +305,31 @@ export class WorkspaceTreeCollaborator {
     }
   };
 
-  pasteNativeClipboardImages = async (): Promise<string[]> => {
+  pasteNativeClipboardImages = async (
+    expectedDocPath?: string,
+  ): Promise<string[]> => {
     if (!this.#host.vault.pasteClipboardAssets) return [];
     const vault = this.#host.getState().vaultInfo?.path;
-    const docPath = this.#host.getState().activeTabPath;
-    if (!vault || !docPath || isDraftTabId(docPath)) {
+    const docPath = expectedDocPath ?? this.#host.getState().activeTabPath;
+    if (
+      !vault ||
+      !docPath ||
+      isDraftTabId(docPath) ||
+      (expectedDocPath &&
+        this.#host.getState().activeTabPath !== expectedDocPath)
+    ) {
       return [];
     }
     try {
       const saved = await this.#host.vault.pasteClipboardAssets(vault, docPath);
       if (saved.length > 0) {
         void this.#host.refreshTree(vault);
+      }
+      if (
+        expectedDocPath &&
+        this.#host.getState().activeTabPath !== expectedDocPath
+      ) {
+        return [];
       }
       return saved;
     } catch (err) {
@@ -344,6 +362,12 @@ export class WorkspaceTreeCollaborator {
       );
       if (saved.length > 0) {
         void this.#host.refreshTree(vault);
+      }
+      if (
+        expectedDocPath &&
+        this.#host.getState().activeTabPath !== expectedDocPath
+      ) {
+        return [];
       }
       return saved;
     } catch (err) {

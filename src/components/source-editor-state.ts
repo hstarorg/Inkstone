@@ -112,15 +112,16 @@ export function createSourceEditorFreshState(options: {
     uploadedPaths: string[],
     dropPos?: number | null,
   ) => {
+    const validPaths = uploadedPaths.filter(Boolean);
     if (
       bridge.viewRef.current !== view ||
       !bridge.editableRef.current ||
       bridge.docKeyRef.current !== targetKey ||
-      uploadedPaths.length === 0
+      validPaths.length === 0
     ) {
       return;
     }
-    const snippet = formatSourceImageMarkdown(uploadedPaths);
+    const snippet = formatSourceImageMarkdown(validPaths);
     if (typeof dropPos === "number") {
       const clamped = Math.max(0, Math.min(dropPos, view.state.doc.length));
       view.dispatch({

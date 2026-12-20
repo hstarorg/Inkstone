@@ -182,21 +182,6 @@ export function HistoryModal({
   }, [controller, vaultPath, docPath, initialTab]);
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
-      if (
-        (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-        !(document.activeElement instanceof HTMLInputElement)
-      ) {
-        event.preventDefault();
-        void controller.stepSelection(event.key === "ArrowDown" ? 1 : -1);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [controller]);
-
-  useEffect(() => {
     if (state.activeTab === "document" && state.selectedSnapshotId) {
       timelineRefs.current
         .get(state.selectedSnapshotId)
@@ -261,6 +246,29 @@ export function HistoryModal({
       <DialogContent
         showCloseButton={false}
         aria-label={t("history.title")}
+        onKeyDown={(event) => {
+          if (
+            event.nativeEvent.isComposing ||
+            event.defaultPrevented ||
+            event.shiftKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            (event.key !== "ArrowDown" && event.key !== "ArrowUp")
+          ) {
+            return;
+          }
+          const target = event.target;
+          if (
+            target instanceof HTMLInputElement ||
+            target instanceof HTMLTextAreaElement ||
+            (target instanceof HTMLElement && target.isContentEditable)
+          ) {
+            return;
+          }
+          event.preventDefault();
+          void controller.stepSelection(event.key === "ArrowDown" ? 1 : -1);
+        }}
         className="print-hide flex h-[min(640px,86vh)] w-full max-w-[920px] flex-col gap-0 overflow-hidden rounded-2xl border p-0 shadow-2xl sm:max-w-[920px]"
       >
         <div className="flex h-13 shrink-0 items-center justify-between gap-4 border-b px-5">

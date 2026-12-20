@@ -361,15 +361,16 @@ function insertUploadedImageSources(
   sources: string[],
   dropPos?: number,
 ): void {
+  const validSources = sources.filter(Boolean);
   if (
     editor.isDestroyed ||
     !editor.isEditable ||
-    sources.length === 0 ||
+    validSources.length === 0 ||
     editor.isActive("codeBlock")
   ) {
     return;
   }
-  const nodes = sources.flatMap((src, idx) =>
+  const nodes = validSources.flatMap((src, idx) =>
     idx === 0
       ? [{ type: "image", attrs: { src } }]
       : [
