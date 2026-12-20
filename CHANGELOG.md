@@ -10,6 +10,40 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ---
 
+## [0.2.0] - 2026-12-20
+
+聚焦知识库管理工作台、Mermaid 图表与 KaTeX 数学公式按需渲染、深度表格/图片/查找替换写作体验及全量 `shadcn/ui` 组件架构升级的重要特性版本（`v0.2.0`）。
+Major feature and UI architecture release (`v0.2.0`) delivering the zero-intrusion Vault Manager, lazy-loaded Mermaid diagrams & KaTeX math, upgraded GFM tables/images/find-replace workflows, and a full `shadcn/ui` (`@base-ui/react`) primitive migration.
+
+### 新增 · Added
+
+- **零侵入知识库管理工作台（Vault Manager）**：新增独立双栏知识库管理对话框，支持指定名称与位置新建空白文件夹并直接作为知识库打开、打开已有本地目录、在最近知识库间零闪烁原子切换、在系统文件管理器中定位目录，以及非破坏性地从列表移除（移除当前激活知识库时自动无缝切换至下一知识库，绝不修改或删除磁盘文件）。
+  **Zero-intrusion Vault Manager**: Added a dedicated two-pane Vault Manager dialog supporting creating new folder vaults (`Name` + `Location`), opening existing directories, atomic flicker-free switching across recent vaults, revealing folders in the OS file manager, and non-destructive list removal (seamlessly falling back when removing the active vault without touching disk files).
+- **按需加载 Mermaid 图表渲染与分栏实时编辑**：默认零包体积驻留，遇到 ` ```mermaid ` 代码块时按需异步加载渲染引擎；默认渲染适配当前纸墨深浅色主题的矢量图，点击进入「上源码、下实时预览」分栏编辑模式（支持 `Preview` / `Split` / `Code` 切换与编辑期语法错误保留上一帧有效图），并支持 `/mermaid`（及拼音首字母 `/lct`）斜杠命令插入。
+  **Lazy-loaded Mermaid diagrams & split live editing**: Added zero-initial-overhead ` ```mermaid ` vector diagram rendering synchronized with active light/dark paper-and-ink themes, click-to-edit split mode (`Preview` / `Split` / `Code` with non-destructive syntax error handling), and `/mermaid` (`/lct`) slash insertion.
+- **按需加载 KaTeX 行内与块级数学公式**：原生支持 `$...$` 行内公式与 `$$...$$` 独立公式块并按需加载 KaTeX 渲染（零脏写盘、零未知语法破坏）；严格遵循 Pandoc 边界规则保证 `$10 and $20` 等货币文本不被误解析，支持点击公式呼出实时 LaTeX 编辑面板及 `/math`（`/gs`）斜杠快捷插入。
+  **Lazy-loaded KaTeX inline & display mathematics**: Added `$...$` inline and `$$...$$` block math rendering with lazy KaTeX loading, strict Pandoc delimiter rules keeping currency like `$10 and $20` as plain text, click-to-edit live LaTeX controls, and `/math` (`/gs`) slash insertion.
+- **GFM 表格增强、完整图片工作流与侧栏资源预览**：宽表格支持容器内横向滚动不撑破正文版心，悬浮右/下边缘提供 `+` 快捷增行列按钮、末格按 `Tab` 自动追加新行，并支持 Excel / Numbers / 网页表格（HTML / TSV）直接粘贴为纯净 GFM 表格；补齐 `/image`（`/tp`）选图导入、大图最大高度约束、浮动 `alt` 编辑 / 灯箱预览 / 文件定位工具栏与损坏路径友好占位卡片；侧栏目录树展示知识库图片资源并支持单击灯箱预览，同时升级跨平台截图与复制图片文件直粘（含 macOS TIFF 自动无损转码 PNG）。
+  **Upgraded GFM tables, full image workflow & sidebar asset preview**: Added horizontal overflow scrolling, edge `+` column/row quick-add handles, last-cell `Tab` row creation, and HTML/TSV spreadsheet paste for GFM tables; completed `/image` (`/tp`) file import, `max-height` constraints, floating `alt`/Lightbox/Reveal controls, and broken-image placeholders; surfaced image assets in the sidebar file tree with Lightbox preview; and hardened direct screenshot and copied-file clipboard pasting (including automatic macOS TIFF-to-PNG transcoding).
+- **智能成对包裹、粘贴 URL 自动转链接、可搜索代码语言选择器与页内正则替换**：选中文本输入括号/引号/反引号自动成对包裹，选中文字直接粘贴 URL 自动转为 `[文本](url)` 并在气泡工具栏新增任务列表切换与 `Cmd/Ctrl+Shift+K` 链接快捷键；代码块语言切换升级为支持别名检索（如 `py`、`ts`、`sh`）的可搜索 Combobox；页内查找替换支持选词自动回填、大小写匹配、全词匹配及正则表达式捕获组（`$1`）批量替换，并打通源码视图下的大纲实时跳转与字数统计。
+  **Smart pair-wrapping, paste-URL auto-linking, searchable code language combobox & regex Find/Replace**: Added selection pair-wrapping, paste-URL-over-selection auto-linking, and Bubble Menu task list & `Cmd/Ctrl+Shift+K` link shortcuts; upgraded code block language selection to a searchable alias-aware combobox; upgraded in-note Find & Replace with selection prefill, Match Case, Whole Word, and regex capture-group Replace All; and unified live Outline jumps and word-count stats in Source mode.
+- **中英双语 VitePress 官方网站上线**：发布与桌面端共享纸墨视觉风格的中英双语官方网站（简体中文默认根路径与 `/en/` 英文站）及 GitHub Pages 自动部署工作流。
+  **Bilingual VitePress official website**: Launched the bilingual official website (Simplified Chinese default root and `/en/` English locale) styled with Inkstone's paper-and-ink aesthetic and automated GitHub Pages deployment.
+
+### 优化与调整 · Changed
+
+- **全量交互组件迁移至 `shadcn/ui`（`@base-ui/react`）与原子化切库状态**：将对话框、确认弹窗、右键与下拉菜单、命令面板、弹出层、分段按钮组、开关、标签页、滑杆、输入框组与徽标统一重构为标准 `shadcn/ui` v4 无障碍原语；将知识库会话切换收敛为单次原子快照提交以彻底消除中间态闪烁；应用 Bundle Identifier 更新为 `org.hstar.inkstone`。
+  **Full `shadcn/ui` (`@base-ui/react`) primitive migration & atomic vault session snapshots**: Consolidated all dialogs, alert dialogs, context/dropdown menus, command palettes, popovers, toggle groups, switches, tabs, sliders, input groups, and badges onto standard `shadcn/ui` v4 primitives; unified vault session transitions into atomic single-commit snapshots; and updated the app bundle identifier to `org.hstar.inkstone`.
+- **全界面 DOM 几何布局不变量原生 E2E 门禁**：在桌面端 WebDriver E2E 套件中新增覆盖全量弹窗、菜单、顶栏与编辑器浮层的真实渲染盒模型尺寸、同行/纵向排布方向、计算字号与视口边界断言。
+  **Native E2E DOM geometry & layout invariant gate**: Added real-WebView bounding-box, flex-orientation, computed font-size, and viewport-containment assertions across all dialogs, menus, headers, and floating editor toolbars in the desktop E2E suite.
+
+### 修复 · Fixed
+
+- **沉浸式顶栏双击缩放、拖拽阈值与跨平台构建加固**：支持双击顶栏空白区域原生最大化 / 还原窗口并加入拖拽位移阈值避免单击误拖动；修复 `shadcn` v4 变体类覆盖、长路径横向撑破弹窗与 Callout 类型菜单点击自动收起问题，并在全平台 CI 矩阵启用 Rust `clippy -D warnings` 严格检查。
+  **Titlebar double-click zoom, drag threshold & layout/CI hardening**: Added native window zoom/restore on blank titlebar double-clicks with a drag movement threshold, resolved `shadcn` v4 variant class overrides, long-path flex modal overflow, and Callout radio menu auto-dismissal, and enforced `clippy -D warnings` across all desktop CI targets.
+
+---
+
 ## [0.1.1] - 2026-12-19
 
 聚焦原生桌面生命周期、多标签编辑会话连续性与高频写作动线的体验精修版本（`v0.1.1`）。
@@ -163,7 +197,8 @@ First official milestone release (`v0.1.0`), delivering the complete zero-intrus
 - **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
   **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
 
-[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.2.0
 [0.1.1]: https://github.com/hstarorg/Inkstone/releases/tag/v0.1.1
 [0.1.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.1.0
 [0.0.5]: https://github.com/hstarorg/Inkstone/releases/tag/v0.0.5
