@@ -8,136 +8,31 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { InputRule } from "@tiptap/core";
-import { EditorState, TextSelection } from "@tiptap/pm/state";
-import {
-  EditorContent,
-  ReactNodeViewRenderer,
-  useEditor,
-  useEditorState,
-  type Editor,
-  type JSONContent,
-} from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import { CharacterCount, Placeholder } from "@tiptap/extensions";
-import Typography from "@tiptap/extension-typography";
-import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
-import NodeRange from "@tiptap/extension-node-range";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
+import type { EditorState } from "@tiptap/pm/state";
+import { EditorContent, useEditor, type JSONContent } from "@tiptap/react";
 import { GripVertical } from "lucide-react";
 import { ImageLightboxDialog } from "@/components/image-lightbox-dialog";
-import {
-  computeScrollRatio,
-  resolveScrollTopFromRatio,
-  type EditorSessionCache,
-} from "@/features/editor-pane/editor-session-cache";
+import type { EditorSessionCache } from "@/features/editor-pane/editor-session-cache";
 import { i18n } from "@/i18n";
 import { formatModShortcut } from "@/lib/platform";
 import { cn } from "@/lib/utils";
-import {
-  createAssetImage,
-  createImageDropPaste,
-  type PasteNativeClipboardImages,
-  type PickImages,
-  type ResolveAssetSrc,
-  type UploadImage,
+import type {
+  PasteNativeClipboardImages,
+  PickImages,
+  ResolveAssetSrc,
+  UploadImage,
 } from "./asset-image";
 import { MdEditorBubbleMenu } from "./bubble-menu";
-import { Callout } from "./callout";
-import { CjkAutoSpacing } from "./cjk-spacing-extension";
-import { createLazyLowlightPlugin, lowlight } from "./code-block-highlight";
-import {
-  indentCodeBlockCommand,
-  outdentCodeBlockCommand,
-  selectAllInCodeBlockCommand,
-} from "./code-block-keymap";
-import { CodeBlockView } from "./code-block-view";
-import { FocusMode } from "./focus-mode";
-import { MarkdownClipboard } from "./markdown-clipboard";
-import { MarkdownCode } from "./markdown-code";
-import {
-  MarkdownTable,
-  MarkdownTableCell,
-  MarkdownTableHeader,
-  MarkdownTableRow,
-} from "./markdown-table";
-import { MathBlock, MathInline } from "./math";
-import { RawBlock, RawInline } from "./raw-markdown";
-import { extractSingleLineSelectionSearchSeed, Search } from "./search";
+import { createMdEditorExtensions } from "./md-editor-extensions";
+import { extractSingleLineSelectionSearchSeed } from "./search";
 import { SearchPanel } from "./search-panel";
-import { SlashCommand } from "./slash-menu";
-import { SmartInputPairs } from "./smart-input";
+import { StatsBadge } from "./stats-badge";
+import { useMdEditorSession } from "./use-md-editor-session";
+import { useTypewriterScroll } from "./use-typewriter-scroll";
 import "./md-editor.css";
 
 let nextMdEditorInstanceId = 1;
-
-const CodeBlock = CodeBlockLowlight.extend({
-  addAttributes() {
-    return {
-      ...this.parent?.(),
-      meta: { default: null },
-    };
-  },
-  addKeyboardShortcuts() {
-    return {
-      ...this.parent?.(),
-      Tab: ({ editor }) =>
-        indentCodeBlockCommand(editor.state, (tr) => editor.view.dispatch(tr)),
-      "Shift-Tab": ({ editor }) =>
-        outdentCodeBlockCommand(editor.state, (tr) => editor.view.dispatch(tr)),
-      "Mod-a": ({ editor }) =>
-        selectAllInCodeBlockCommand(editor.state, (tr) =>
-          editor.view.dispatch(tr),
-        ),
-    };
-  },
-  addNodeView() {
-    return ReactNodeViewRenderer(CodeBlockView, {
-      contentDOMElementTag: "code",
-    });
-  },
-  addProseMirrorPlugins() {
-    const parentPlugins = (this.parent?.() ?? []).filter(
-      (plugin) =>
-        !String((plugin as { key?: string }).key ?? "").startsWith("lowlight"),
-    );
-    return [...parentPlugins, createLazyLowlightPlugin(this.name)];
-  },
-}).configure({ lowlight });
-
-declare module "@tiptap/core" {
-  interface Commands<ReturnType> {
-    toggleableTypography: {
-      setSmartTypography: (enabled: boolean) => ReturnType;
-    };
-  }
-}
-
-const ToggleableTypography = Typography.extend({
-  addStorage() {
-    return { enabled: true };
-  },
-  addCommands() {
-    return {
-      setSmartTypography: (enabled: boolean) => () => {
-        this.storage.enabled = enabled;
-        return true;
-      },
-    };
-  },
-  addInputRules() {
-    const parentRules = this.parent?.() ?? [];
-    return parentRules.map(
-      (rule) =>
-        new InputRule({
-          find: rule.find,
-          handler: (props) =>
-            this.storage.enabled ? rule.handler(props) : null,
-        }),
-    );
-  },
-});
 
 export interface MdEditorHandle {
   scrollToHeading: (index: number) => void;
@@ -175,37 +70,6 @@ export interface MdEditorProps {
   topSlot?: React.ReactNode;
   className?: string;
   contentClassName?: string;
-}
-
-function StatsBadge({
-  editor,
-  readingMinutes,
-}: {
-  editor: Editor;
-  readingMinutes?: number;
-}) {
-  const { t } = useTranslation();
-  const { words, characters } = useEditorState({
-    editor,
-    selector: ({ editor }) => ({
-      words: editor.storage.characterCount.words(),
-      characters: editor.storage.characterCount.characters(),
-    }),
-  });
-
-  return (
-    <div className="print-hide pointer-events-none absolute right-4 bottom-2.5 z-20 flex items-center gap-2 rounded-md bg-background/85 px-2 py-0.5 text-[11px] text-muted-foreground backdrop-blur-xs">
-      <span>{t("editor.stats.words", { count: words })}</span>
-      <span className="opacity-40">·</span>
-      <span>{t("editor.stats.chars", { count: characters })}</span>
-      {readingMinutes !== undefined && readingMinutes > 0 && (
-        <>
-          <span className="opacity-40">·</span>
-          <span>{t("editor.stats.minRead", { count: readingMinutes })}</span>
-        </>
-      )}
-    </div>
-  );
 }
 
 export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
@@ -260,14 +124,13 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       useState<HTMLDivElement | null>(null);
     const rootWrapperRef = useRef<HTMLDivElement | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-    const lastDocKeyRef = useRef(docKey);
-    const lastExternalRevisionRef = useRef(externalRevision);
     const suppressingUpdateRef = useRef(false);
     const onChangeRef = useRef(onChange);
     const editableRef = useRef(editable);
     const onOpenLinkRef = useRef(onOpenLink);
     const docKeyRef = useRef(docKey);
     const sessionCacheRef = useRef(sessionCache);
+
     useLayoutEffect(() => {
       sessionCacheRef.current = sessionCache;
     }, [sessionCache]);
@@ -290,45 +153,15 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
 
     const rawEditor = useEditor({
       immediatelyRender: true,
-      extensions: [
-        createAssetImage(resolveAssetSrc),
-        createImageDropPaste(
-          uploadImage,
-          pasteNativeClipboardImages,
-          pickImages,
-        ),
-        StarterKit.configure({
-          codeBlock: false,
-          code: false,
-          underline: false,
-          link: { openOnClick: false },
-        }),
-        MarkdownCode,
-        CodeBlock,
-        MarkdownTable,
-        MarkdownTableRow,
-        MarkdownTableHeader,
-        MarkdownTableCell,
-        TaskList,
-        TaskItem.configure({ nested: true }),
-        ToggleableTypography,
-        CjkAutoSpacing.configure({ enabled: autoCjkSpacing }),
-        Placeholder.configure({
-          placeholder: () => placeholder ?? i18n.t("editor.placeholder"),
-        }),
-        CharacterCount,
-        Search,
-        FocusMode,
-        Callout,
-        MathBlock,
-        MathInline,
-        RawBlock,
-        RawInline,
-        SlashCommand.configure({ enabled: enableSlashMenu }),
-        NodeRange,
-        SmartInputPairs,
-        MarkdownClipboard,
-      ],
+      extensions: createMdEditorExtensions({
+        resolveAssetSrc,
+        uploadImage,
+        pasteNativeClipboardImages,
+        pickImages,
+        autoCjkSpacing,
+        enableSlashMenu,
+        placeholder,
+      }),
       content: defaultValue,
       editable,
       autofocus: false,
@@ -416,275 +249,25 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       );
     }, [editor, pasteNativeClipboardImages, resolveAssetSrc, uploadImage]);
 
-    const restoreCachedEditState = (
-      cached: NonNullable<
-        ReturnType<EditorSessionCache<EditorState, unknown>["getEditSnapshot"]>
-      >,
-    ) => {
-      if (cached.ownerInstanceId === instanceId) {
-        const reboundState = cached.state.reconfigure({
-          plugins: editor!.state.plugins,
-        });
-        editor!.view.updateState(reboundState);
-        return;
-      }
-
-      // When MdEditor remounted (e.g. returning from Source mode or EmptyEditorState),
-      // build a fresh EditorState from the current live instance's schema & plugins so
-      // no node or plugin state references a destroyed Editor instance.
-      const shouldUseFreshPropDoc =
-        cached.externalRevision !== lastExternalRevisionRef.current &&
-        Boolean(defaultValue);
-      const rawDocJson = shouldUseFreshPropDoc
-        ? defaultValue!
-        : (defaultValue ?? cached.state.doc.toJSON());
-      const doc = editor!.schema.nodeFromJSON(rawDocJson);
-      const maxPos = doc.content.size;
-      const clampedFrom = Math.max(
-        0,
-        Math.min(cached.state.selection.from, maxPos),
-      );
-      const clampedTo = Math.max(
-        clampedFrom,
-        Math.min(cached.state.selection.to, maxPos),
-      );
-      let selection: TextSelection | undefined;
-      try {
-        selection = TextSelection.between(
-          doc.resolve(clampedFrom),
-          doc.resolve(clampedTo),
-        ) as TextSelection;
-      } catch {
-        selection = undefined;
-      }
-      const freshState = EditorState.create({
-        doc,
-        selection,
-        plugins: editor!.state.plugins,
-      });
-      editor!.view.updateState(freshState);
-    };
-
-    // Persist the outgoing tab's ProseMirror EditorState (including cursor selection & undo stack)
-    // and scroll offset, and restore cached state on returning to an already-open tab.
-    useLayoutEffect(() => {
-      if (!editor || editor.isDestroyed) return;
-      const cache = sessionCacheRef.current;
-      const container = scrollContainerRef.current;
-
-      const prevDocKey = lastDocKeyRef.current;
-      if (prevDocKey !== docKey) {
-        if (cache) {
-          const prevScrollTop = container?.scrollTop ?? 0;
-          const prevRatio = container
-            ? computeScrollRatio(
-                prevScrollTop,
-                container.scrollHeight,
-                container.clientHeight,
-              )
-            : 0;
-          cache.saveEditSnapshot(prevDocKey, {
-            state: editor.state,
-            externalRevision: lastExternalRevisionRef.current,
-            scrollTop: prevScrollTop,
-            scrollRatio: prevRatio,
-            ownerInstanceId: instanceId,
-          });
-        }
-
-        lastDocKeyRef.current = docKey;
-        lastExternalRevisionRef.current = externalRevision;
-        editor.commands.setAssetSrcResolver(resolveAssetSrc);
-        editor.commands.setImageUploadHandler(uploadImage);
-        editor.commands.setNativeClipboardPasteHandler(
-          pasteNativeClipboardImages,
-        );
-        editor.commands.setImagePickerHandler(pickImages);
-
-        const cached = cache?.getEditSnapshot(docKey);
-        const crossViewRatio = cache?.consumePendingCrossViewRatio(
-          docKey,
-          "edit",
-        );
-
-        suppressingUpdateRef.current = true;
-        try {
-          if (cached) {
-            restoreCachedEditState(cached);
-            if (
-              cached.ownerInstanceId === instanceId &&
-              cached.externalRevision !== externalRevision &&
-              defaultValue
-            ) {
-              const nextDoc = editor.schema.nodeFromJSON(defaultValue);
-              editor.view.dispatch(
-                editor.state.tr
-                  .replaceWith(
-                    0,
-                    editor.state.doc.content.size,
-                    nextDoc.content,
-                  )
-                  .setMeta("externalReload", true)
-                  .setMeta("addToHistory", false),
-              );
-            } else {
-              editor.view.dispatch(
-                editor.state.tr
-                  .setMeta("externalReload", true)
-                  .setMeta("addToHistory", false),
-              );
-            }
-          } else {
-            const content = defaultValue ?? {
-              type: "doc",
-              content: [{ type: "paragraph" }],
-            };
-            const nextDoc = editor.schema.nodeFromJSON(content);
-            const freshState = EditorState.create({
-              doc: nextDoc,
-              plugins: editor.state.plugins,
-            });
-            editor.view.updateState(freshState);
-            editor.view.dispatch(
-              editor.state.tr
-                .setMeta("externalReload", true)
-                .setMeta("addToHistory", false),
-            );
-          }
-
-          const activeFocus = editable && focusMode;
-          editor.commands.setFocusMode(activeFocus);
-          editor.view.dom.classList.toggle("focus-typewriter", activeFocus);
-        } finally {
-          suppressingUpdateRef.current = false;
-        }
-
-        if (container) {
-          if (crossViewRatio !== null && crossViewRatio !== undefined) {
-            container.scrollTop = resolveScrollTopFromRatio(
-              crossViewRatio,
-              container.scrollHeight,
-              container.clientHeight,
-            );
-          } else if (cached) {
-            container.scrollTop = cached.scrollTop;
-          } else {
-            container.scrollTop = 0;
-          }
-        }
-      }
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [
-      defaultValue,
-      docKey,
-      editable,
+    useMdEditorSession({
       editor,
+      instanceId,
+      docKey,
+      docKeyRef,
+      defaultValue,
       externalRevision,
+      externalValue,
+      editable,
       focusMode,
+      sessionCacheRef,
+      scrollContainer,
+      scrollContainerRef,
+      suppressingUpdateRef,
       resolveAssetSrc,
       uploadImage,
-    ]);
-
-    // When `MdEditor` mounts (e.g. switching back from Source view to Edit view on the active tab),
-    // restore any cached Edit state & apply cross-view scroll synchronization, and save state on unmount.
-    useLayoutEffect(() => {
-      if (!editor || editor.isDestroyed) return;
-      const cache = sessionCacheRef.current;
-      const initialKey = docKeyRef.current;
-      const container = scrollContainerRef.current;
-
-      if (cache) {
-        const cached = cache.getEditSnapshot(initialKey);
-        const crossViewRatio = cache.consumePendingCrossViewRatio(
-          initialKey,
-          "edit",
-        );
-
-        if (cached) {
-          suppressingUpdateRef.current = true;
-          try {
-            restoreCachedEditState(cached);
-            if (
-              cached.ownerInstanceId === instanceId &&
-              cached.externalRevision !== lastExternalRevisionRef.current &&
-              defaultValue
-            ) {
-              const nextDoc = editor.schema.nodeFromJSON(defaultValue);
-              editor.view.dispatch(
-                editor.state.tr
-                  .replaceWith(
-                    0,
-                    editor.state.doc.content.size,
-                    nextDoc.content,
-                  )
-                  .setMeta("externalReload", true)
-                  .setMeta("addToHistory", false),
-              );
-            } else {
-              editor.view.dispatch(
-                editor.state.tr
-                  .setMeta("externalReload", true)
-                  .setMeta("addToHistory", false),
-              );
-            }
-          } finally {
-            suppressingUpdateRef.current = false;
-          }
-        }
-
-        if (container) {
-          if (crossViewRatio !== null) {
-            container.scrollTop = resolveScrollTopFromRatio(
-              crossViewRatio,
-              container.scrollHeight,
-              container.clientHeight,
-            );
-          } else if (cached) {
-            container.scrollTop = cached.scrollTop;
-          }
-        }
-      }
-
-      return () => {
-        const activeCache = sessionCacheRef.current;
-        if (!activeCache || editor.isDestroyed) return;
-        const scroller = scrollContainerRef.current;
-        const top = scroller?.scrollTop ?? 0;
-        const ratio = scroller
-          ? computeScrollRatio(
-              top,
-              scroller.scrollHeight,
-              scroller.clientHeight,
-            )
-          : 0;
-        activeCache.saveEditSnapshot(docKeyRef.current, {
-          state: editor.state,
-          externalRevision: lastExternalRevisionRef.current,
-          scrollTop: top,
-          scrollRatio: ratio,
-          ownerInstanceId: instanceId,
-        });
-      };
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [editor]);
-
-    // Track live scroll ratio in the session cache so switching Edit -> Source lands at the matching position.
-    useEffect(() => {
-      if (!scrollContainer) return;
-      const onScroll = () => {
-        const cache = sessionCacheRef.current;
-        if (!cache) return;
-        const top = scrollContainer.scrollTop;
-        const ratio = computeScrollRatio(
-          top,
-          scrollContainer.scrollHeight,
-          scrollContainer.clientHeight,
-        );
-        cache.updateLiveScroll(docKeyRef.current, "edit", top, ratio);
-      };
-      scrollContainer.addEventListener("scroll", onScroll, { passive: true });
-      return () => scrollContainer.removeEventListener("scroll", onScroll);
-    }, [scrollContainer]);
+      pasteNativeClipboardImages,
+      pickImages,
+    });
 
     // Only autofocus when explicitly requested and no other input owns focus.
     const didAutofocusRef = useRef(false);
@@ -732,33 +315,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       resolveAssetSrc,
       uploadImage,
     ]);
-
-    // Apply external reloads without emitting dirty change callbacks or triggering CJK auto-spacing.
-    useEffect(() => {
-      if (
-        !editor ||
-        editor.isDestroyed ||
-        externalRevision === lastExternalRevisionRef.current
-      ) {
-        return;
-      }
-      lastExternalRevisionRef.current = externalRevision;
-      if (!externalValue) return;
-      suppressingUpdateRef.current = true;
-      try {
-        editor.commands.command(({ tr, dispatch }) => {
-          if (!dispatch) return true;
-          const nextDoc = editor.schema.nodeFromJSON(externalValue);
-          tr.replaceWith(0, tr.doc.content.size, nextDoc.content);
-          tr.setMeta("externalReload", true);
-          tr.setMeta("addToHistory", false);
-          dispatch(tr);
-          return true;
-        });
-      } finally {
-        suppressingUpdateRef.current = false;
-      }
-    }, [editor, externalRevision, externalValue]);
 
     // Global keyboard listener so Cmd/Ctrl+F works even when focus is on body in Read mode.
     useEffect(() => {
@@ -812,243 +368,14 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       };
     }, [docKey, editor]);
 
-    useEffect(() => {
-      if (!editor || editor.isDestroyed) return;
-      const active = editable && focusMode;
-      editor.commands.setFocusMode(active);
-      editor.view.dom.classList.toggle("focus-typewriter", active);
-    }, [editor, editable, focusMode]);
-
-    useEffect(() => {
-      if (!editor || editor.isDestroyed || !editable || !focusMode) return;
-      const container = scrollContainer;
-      const dom = editor.view.dom;
-      const pointerTarget = container ?? dom;
-      let rafId: number | null = null;
-      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
-      let targetScrollTop = 0;
-      let lastStepAt = 0;
-      let pointerDown = false;
-      let keyboardIntentUntil = 0;
-
-      const stopGlide = () => {
-        if (rafId !== null) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-        if (fallbackTimer !== null) {
-          clearTimeout(fallbackTimer);
-          fallbackTimer = null;
-        }
-      };
-
-      const scheduleNextStep = () => {
-        if (rafId !== null || fallbackTimer !== null) return;
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          if (fallbackTimer !== null) {
-            clearTimeout(fallbackTimer);
-            fallbackTimer = null;
-          }
-          stepGlide();
-        });
-        // Fallback if the OS suspends rAF while the window is occluded (e.g. background E2E runs).
-        fallbackTimer = setTimeout(() => {
-          fallbackTimer = null;
-          if (rafId !== null) {
-            cancelAnimationFrame(rafId);
-            rafId = null;
-          }
-          stepGlide();
-        }, 24);
-      };
-
-      const stepGlide = (initialKick = false) => {
-        const el = scrollContainerRef.current;
-        if (!el || !el.isConnected || pointerDown) {
-          stopGlide();
-          return;
-        }
-        const now = performance.now();
-        const dt = initialKick ? 16 : Math.max(8, now - lastStepAt);
-        lastStepAt = now;
-        const diff = targetScrollTop - el.scrollTop;
-        if (Math.abs(diff) <= 0.75) {
-          el.scrollTop = targetScrollTop;
-          stopGlide();
-          return;
-        }
-        const alpha = Math.min(1, 1 - Math.exp(-dt / 45));
-        el.scrollTop += diff * alpha;
-        if (Math.abs(targetScrollTop - el.scrollTop) <= 0.75) {
-          el.scrollTop = targetScrollTop;
-          stopGlide();
-          return;
-        }
-        scheduleNextStep();
-      };
-
-      const onPointerDown = (event: MouseEvent | PointerEvent) => {
-        if (event.button === 0) {
-          pointerDown = true;
-        }
-        keyboardIntentUntil = 0;
-        stopGlide();
-      };
-
-      const onPointerMove = (event: MouseEvent | PointerEvent) => {
-        if (pointerDown && event.buttons === 0) {
-          pointerDown = false;
-        }
-      };
-
-      const onPointerRelease = () => {
-        pointerDown = false;
-      };
-
-      const onManualScroll = () => {
-        keyboardIntentUntil = 0;
-        stopGlide();
-      };
-
-      const onKeyDown = (event: KeyboardEvent) => {
-        if (pointerDown) return;
-        if (
-          event.key === "Shift" ||
-          event.key === "Meta" ||
-          event.key === "Control" ||
-          event.key === "Alt"
-        ) {
-          return;
-        }
-        if (
-          (event.metaKey || event.ctrlKey) &&
-          (event.key.toLowerCase() === "a" || event.key.toLowerCase() === "c")
-        ) {
-          return;
-        }
-        keyboardIntentUntil = performance.now() + 250;
-      };
-
-      const onTextInput = () => {
-        if (!pointerDown) {
-          keyboardIntentUntil = performance.now() + 250;
-        }
-      };
-
-      const onTransaction = ({
-        transaction,
-      }: {
-        transaction: {
-          docChanged: boolean;
-          selectionSet: boolean;
-          scrolledIntoView: boolean;
-          getMeta: (key: string) => unknown;
-        };
-      }) => {
-        if (
-          editor.isDestroyed ||
-          suppressingUpdateRef.current ||
-          pointerDown ||
-          Boolean(transaction.getMeta("pointer")) ||
-          Boolean(transaction.getMeta("externalReload"))
-        ) {
-          return;
-        }
-        const isKeyboardMove =
-          transaction.selectionSet &&
-          (transaction.scrolledIntoView ||
-            performance.now() <= keyboardIntentUntil);
-        if (!transaction.docChanged && !isKeyboardMove) {
-          return;
-        }
-        if (
-          !(
-            editor.isFocused || dom.contains(dom.ownerDocument.activeElement)
-          ) ||
-          !editor.state.selection.empty
-        ) {
-          return;
-        }
-        const el = scrollContainerRef.current;
-        if (!el) return;
-        const cursorRect = editor.view.coordsAtPos(editor.state.selection.head);
-        const containerRect = el.getBoundingClientRect();
-        const anchorY = containerRect.top + containerRect.height * 0.4;
-        const rawDelta = cursorRect.top - anchorY;
-        const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
-        const desired = Math.max(
-          0,
-          Math.min(maxScrollTop, el.scrollTop + rawDelta),
-        );
-        if (Math.abs(desired - el.scrollTop) < 2) {
-          stopGlide();
-          return;
-        }
-        const wasIdle = rafId === null && fallbackTimer === null;
-        targetScrollTop = desired;
-        if (wasIdle) {
-          stepGlide(true);
-        } else {
-          scheduleNextStep();
-        }
-      };
-
-      pointerTarget.addEventListener("pointerdown", onPointerDown, {
-        capture: true,
-      });
-      pointerTarget.addEventListener("mousedown", onPointerDown, {
-        capture: true,
-      });
-      window.addEventListener("pointermove", onPointerMove, { passive: true });
-      window.addEventListener("pointerup", onPointerRelease, { capture: true });
-      window.addEventListener("pointercancel", onPointerRelease, {
-        capture: true,
-      });
-      window.addEventListener("mouseup", onPointerRelease, { capture: true });
-      window.addEventListener("blur", onPointerRelease);
-      window.addEventListener("contextmenu", onPointerRelease, {
-        capture: true,
-      });
-      dom.addEventListener("keydown", onKeyDown, { capture: true });
-      dom.addEventListener("beforeinput", onTextInput);
-      dom.addEventListener("compositionend", onTextInput);
-      container?.addEventListener("wheel", onManualScroll, { passive: true });
-      container?.addEventListener("touchmove", onManualScroll, {
-        passive: true,
-      });
-      editor.on("transaction", onTransaction);
-
-      return () => {
-        stopGlide();
-        pointerTarget.removeEventListener("pointerdown", onPointerDown, {
-          capture: true,
-        });
-        pointerTarget.removeEventListener("mousedown", onPointerDown, {
-          capture: true,
-        });
-        window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("pointerup", onPointerRelease, {
-          capture: true,
-        });
-        window.removeEventListener("pointercancel", onPointerRelease, {
-          capture: true,
-        });
-        window.removeEventListener("mouseup", onPointerRelease, {
-          capture: true,
-        });
-        window.removeEventListener("blur", onPointerRelease);
-        window.removeEventListener("contextmenu", onPointerRelease, {
-          capture: true,
-        });
-        dom.removeEventListener("keydown", onKeyDown, { capture: true });
-        dom.removeEventListener("beforeinput", onTextInput);
-        dom.removeEventListener("compositionend", onTextInput);
-        container?.removeEventListener("wheel", onManualScroll);
-        container?.removeEventListener("touchmove", onManualScroll);
-        editor.off("transaction", onTransaction);
-      };
-    }, [editor, editable, focusMode, scrollContainer]);
+    useTypewriterScroll({
+      editor,
+      editable,
+      focusMode,
+      scrollContainer,
+      scrollContainerRef,
+      suppressingUpdateRef,
+    });
 
     // Track active heading in viewport for the Outline sidebar.
     useEffect(() => {
