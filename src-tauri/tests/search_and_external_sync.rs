@@ -1,6 +1,7 @@
 use inkstone_lib::WorkspaceSession;
 use std::fs;
-use std::time::Instant;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 #[test]
 fn indexes_vault_and_ranks_title_path_content_cjk_and_unicode_queries() {
@@ -231,5 +232,83 @@ fn searches_1000_markdown_documents_under_roadmap_budget() {
     assert!(
         elapsed.as_millis() < 100,
         "1000-doc search took too long: {elapsed:?}"
+    );
+}
+
+#[test]
+fn rejects_stale_watcher_generations_on_out_of_order_switch_and_vault_close() {
+    let vault_a = tempfile::tempdir().unwrap();
+    let vault_b = tempfile::tempdir().unwrap();
+    let session = WorkspaceSession::default();
+
+    // Begin opening Vault A and claim its watcher generation before spawning its OS watcher.
+    session
+        .open_vault(vault_a.path().to_str().unwrap())
+        .unwrap();
+    let gen_a = session.watcher.begin_watch();
+    assert!(session.watcher.is_current_gen(gen_a));
+
+    // Rapidly switch to Vault B before Vault A's background watcher registration runs.
+    session
+        .open_vault(vault_b.path().to_str().unwrap())
+        .unwrap();
+    let gen_b = session.watcher.begin_watch();
+    assert!(!session.watcher.is_current_gen(gen_a));
+    assert!(session.watcher.is_current_gen(gen_b));
+
+    let (tx_b, rx_b) = mpsc::channel();
+    session.watcher.watch_with_history_for_generation(
+        gen_b,
+        session.search_index.clone(),
+        None,
+        vault_b.path().to_path_buf(),
+        move |ev| {
+            let _ = tx_b.send(ev);
+        },
+    );
+
+    // Late completion of Vault A's background thread must be discarded without overwriting Vault B's live watcher.
+    let (tx_a, rx_a) = mpsc::channel();
+    session.watcher.watch_with_history_for_generation(
+        gen_a,
+        session.search_index.clone(),
+        None,
+        vault_a.path().to_path_buf(),
+        move |ev| {
+            let _ = tx_a.send(ev);
+        },
+    );
+
+    fs::write(vault_a.path().join("stale-a.md"), "# Stale A\n").unwrap();
+    fs::write(vault_b.path().join("live-b.md"), "# Live B\n").unwrap();
+
+    let live_event = rx_b
+        .recv_timeout(Duration::from_secs(4))
+        .expect("Vault B watcher must remain active after stale Vault A registration is rejected");
+    assert_eq!(live_event.changed_paths, vec!["live-b.md".to_string()]);
+    assert!(
+        rx_a.try_recv().is_err(),
+        "stale Vault A watcher must never emit events"
+    );
+
+    // Closing the vault before an in-flight watcher thread registers must also prevent stale installation.
+    let gen_after_close = session.watcher.begin_watch();
+    session.close_vault();
+    assert!(!session.watcher.is_current_gen(gen_after_close));
+
+    let (tx_closed, rx_closed) = mpsc::channel();
+    session.watcher.watch_with_history_for_generation(
+        gen_after_close,
+        session.search_index.clone(),
+        None,
+        vault_b.path().to_path_buf(),
+        move |ev| {
+            let _ = tx_closed.send(ev);
+        },
+    );
+    fs::write(vault_b.path().join("after-close.md"), "# Closed\n").unwrap();
+    assert!(
+        rx_closed.recv_timeout(Duration::from_millis(450)).is_err(),
+        "watcher registered after vault_close must be dropped"
     );
 }

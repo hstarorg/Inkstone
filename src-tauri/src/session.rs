@@ -153,6 +153,7 @@ impl WorkspaceSession {
 
     pub fn open_vault(&self, path: &str) -> Result<vault::VaultInfo, String> {
         let info = vault::open_vault(path)?;
+        self.watcher.stop();
         self.active_vault.set(Some(info.path.clone()));
         if let Some(h_root) = self.resolved_history_root() {
             let _ = self.history.bind_vault(&h_root, &info.path);
@@ -164,6 +165,7 @@ impl WorkspaceSession {
     /// Opens a vault without blocking on full-vault search indexing or stale temp-file sweeping.
     pub fn open_vault_fast(&self, path: &str) -> Result<(vault::VaultInfo, PathBuf, u64), String> {
         let (info, canonical) = vault::validate_vault_root(path)?;
+        self.watcher.stop();
         self.active_vault.set(Some(info.path.clone()));
         let generation = self.search_index.begin_async_rebuild();
         let search_index = self.search_index.clone();

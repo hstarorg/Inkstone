@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
@@ -36,29 +37,55 @@ pub struct HistoryHook {
     pub root: PathBuf,
 }
 
+struct WatcherSlot {
+    generation: u64,
+    debouncer: Option<Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>>,
+}
+
 #[derive(Clone)]
 pub struct VaultWatcher {
-    debouncer: Arc<Mutex<Option<Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>>>>,
+    slot: Arc<Mutex<WatcherSlot>>,
+    generation: Arc<AtomicU64>,
     self_writes: Arc<Mutex<HashMap<PathBuf, SelfWriteRecord>>>,
 }
 
 impl Default for VaultWatcher {
     fn default() -> Self {
         Self {
-            debouncer: Arc::new(Mutex::new(None)),
+            slot: Arc::new(Mutex::new(WatcherSlot {
+                generation: 0,
+                debouncer: None,
+            })),
+            generation: Arc::new(AtomicU64::new(0)),
             self_writes: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
 
 impl VaultWatcher {
-    pub fn stop(&self) {
-        if let Ok(mut slot) = self.debouncer.lock() {
-            *slot = None;
-        }
+    /// Invalidates any active or in-flight watcher registration and returns a new monotonic generation token.
+    pub fn begin_watch(&self) -> u64 {
+        let (next_gen, prev_debouncer) = if let Ok(mut slot) = self.slot.lock() {
+            let next = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            slot.generation = next;
+            (next, slot.debouncer.take())
+        } else {
+            (self.generation.fetch_add(1, Ordering::SeqCst) + 1, None)
+        };
+        // Drop the previous debouncer outside the slot mutex so joining its worker thread can never deadlock.
+        drop(prev_debouncer);
         if let Ok(mut map) = self.self_writes.lock() {
             map.clear();
         }
+        next_gen
+    }
+
+    pub fn is_current_gen(&self, watch_gen: u64) -> bool {
+        watch_gen != 0 && self.generation.load(Ordering::SeqCst) == watch_gen
+    }
+
+    pub fn stop(&self) {
+        let _ = self.begin_watch();
     }
 
     pub fn expect_self_write(&self, abs_path: &Path, expected_hash: Option<String>) {
@@ -117,9 +144,27 @@ impl VaultWatcher {
         history: Option<HistoryHook>,
         vault_root: PathBuf,
     ) {
-        self.watch_with_history(index, history, vault_root, move |payload| {
-            let _ = app.emit("vault:fs-changed", payload);
-        });
+        let watch_gen = self.begin_watch();
+        self.watch_for_generation(watch_gen, app, index, history, vault_root);
+    }
+
+    pub fn watch_for_generation(
+        &self,
+        watch_gen: u64,
+        app: tauri::AppHandle,
+        index: SearchIndex,
+        history: Option<HistoryHook>,
+        vault_root: PathBuf,
+    ) {
+        self.watch_with_history_for_generation(
+            watch_gen,
+            index,
+            history,
+            vault_root,
+            move |payload| {
+                let _ = app.emit("vault:fs-changed", payload);
+            },
+        );
     }
 
     pub fn watch_with<F>(&self, index: SearchIndex, vault_root: PathBuf, on_change: F)
@@ -138,20 +183,34 @@ impl VaultWatcher {
     ) where
         F: Fn(FsChangedEvent) + Send + 'static,
     {
-        // Always stop the previous watcher first so a failed watch never leaks old events.
-        if let Ok(mut slot) = self.debouncer.lock() {
-            *slot = None;
-        }
-        if let Ok(mut map) = self.self_writes.lock() {
-            map.clear();
+        let watch_gen = self.begin_watch();
+        self.watch_with_history_for_generation(watch_gen, index, history, vault_root, on_change);
+    }
+
+    pub fn watch_with_history_for_generation<F>(
+        &self,
+        watch_gen: u64,
+        index: SearchIndex,
+        history: Option<HistoryHook>,
+        vault_root: PathBuf,
+        on_change: F,
+    ) where
+        F: Fn(FsChangedEvent) + Send + 'static,
+    {
+        if !self.is_current_gen(watch_gen) {
+            return;
         }
 
         let self_writes = Arc::clone(&self.self_writes);
+        let generation_ref = Arc::clone(&self.generation);
         let root_for_cb = canonicalize_clean(&vault_root).unwrap_or_else(|_| vault_root.clone());
 
         let debouncer_result = new_debouncer(
             Duration::from_millis(250),
             move |events: Result<Vec<DebouncedEvent>, _>| {
+                if generation_ref.load(Ordering::SeqCst) != watch_gen {
+                    return;
+                }
                 let Ok(events) = events else {
                     return;
                 };
@@ -162,7 +221,9 @@ impl VaultWatcher {
                     history.as_ref(),
                     events.into_iter().map(|ev| ev.path),
                 ) {
-                    on_change(payload);
+                    if generation_ref.load(Ordering::SeqCst) == watch_gen {
+                        on_change(payload);
+                    }
                 }
             },
         );
@@ -171,17 +232,25 @@ impl VaultWatcher {
             return;
         };
 
-        if debouncer
-            .watcher()
-            .watch(&vault_root, RecursiveMode::Recursive)
-            .is_err()
+        if !self.is_current_gen(watch_gen)
+            || debouncer
+                .watcher()
+                .watch(&vault_root, RecursiveMode::Recursive)
+                .is_err()
         {
             return;
         }
 
-        if let Ok(mut slot) = self.debouncer.lock() {
-            *slot = Some(debouncer);
-        }
+        let to_drop = if let Ok(mut slot) = self.slot.lock() {
+            if slot.generation == watch_gen {
+                slot.debouncer.replace(debouncer)
+            } else {
+                Some(debouncer)
+            }
+        } else {
+            Some(debouncer)
+        };
+        drop(to_drop);
     }
 }
 

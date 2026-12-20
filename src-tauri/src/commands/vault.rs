@@ -43,14 +43,21 @@ fn spawn_vault_watcher(
     canonical: PathBuf,
     generation: u64,
 ) {
+    let watch_gen = session.watcher.begin_watch();
     std::thread::spawn(move || {
-        if !session.search_index.is_current_gen(generation) {
+        if !session.search_index.is_current_gen(generation)
+            || !session.watcher.is_current_gen(watch_gen)
+        {
             return;
         }
         let hook = session.history_hook();
-        session
-            .watcher
-            .watch(app, session.search_index.clone(), hook, canonical);
+        session.watcher.watch_for_generation(
+            watch_gen,
+            app,
+            session.search_index.clone(),
+            hook,
+            canonical,
+        );
     });
 }
 
