@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
-import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
-import { SettingsModal } from "@/features/settings/settings-modal";
+import { useConfirmDialog } from "@/components/confirm-dialog";
 import type { SettingsController } from "@/features/settings/settings-controller";
+import { SettingsModal } from "@/features/settings/settings-modal";
 import { SettingsContext } from "@/features/settings/use-settings";
 import { useStore } from "@/hooks/use-store";
 import { i18n } from "@/i18n";
 import { formatArchiveSize } from "@/lib/backup";
-import { IS_TAURI } from "@/lib/platform";
 import type { InstallSafetyGate } from "@/lib/updater";
 
 export function SettingsProvider({
@@ -20,6 +19,7 @@ export function SettingsProvider({
   onToast?: (message: string) => void;
   children: ReactNode;
 }) {
+  const confirm = useConfirmDialog();
   const gateRef = useRef(getInstallSafetyGate);
   const toastRef = useRef(onToast);
   useEffect(() => {
@@ -48,19 +48,19 @@ export function SettingsProvider({
   }, [controller]);
 
   const clearVaultHistory = useCallback(async () => {
-    const promptMessage = i18n.t("settings.backup.confirmClearHistory");
-    const approved = IS_TAURI
-      ? await confirmDialog(promptMessage, { kind: "warning" })
-      : typeof window !== "undefined"
-        ? window.confirm(promptMessage)
-        : true;
+    const approved = await confirm({
+      title: i18n.t("dialogs.confirm.clearHistoryTitle"),
+      description: i18n.t("settings.backup.confirmClearHistory"),
+      confirmLabel: i18n.t("settings.backup.clearHistory"),
+      variant: "destructive",
+    });
     if (!approved) {
       return;
     }
     void controller.clearVaultHistory(() => {
       toastRef.current?.(i18n.t("settings.backup.historyClearedToast"));
     });
-  }, [controller]);
+  }, [confirm, controller]);
 
   const modalSlice = useStore(controller, (state) => ({
     settingsOpen: state.settingsOpen,

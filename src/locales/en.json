@@ -294,6 +294,11 @@
     }
   },
   "dialogs": {
+    "confirm": {
+      "discardTitle": "Discard unsaved changes?",
+      "discardAction": "Discard changes",
+      "clearHistoryTitle": "Clear version history?"
+    },
     "delete": {
       "titleFolder": "Move folder to Trash?",
       "titleNote": "Move note to Trash?",

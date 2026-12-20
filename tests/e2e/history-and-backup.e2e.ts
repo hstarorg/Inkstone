@@ -329,6 +329,65 @@ describe("Version History snapshots, inline Diff, deleted-note recovery & ZIP va
     );
     expect(backupPaneText).toContain("snapshots across");
 
+    const clearHistoryTrigger = await prefsDialog.$("button*=Clear history");
+    await browser.execute(() => {
+      const btn = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[role="dialog"][aria-label="Preferences"] button',
+        ),
+      ).find((el) => el.textContent?.includes("Clear history"));
+      btn?.scrollIntoView({ block: "nearest" });
+    });
+    await clearHistoryTrigger.click();
+
+    const clearConfirmDialog = await $('[role="alertdialog"]');
+    await clearConfirmDialog.waitForDisplayed();
+    await assertControlBoxAndStyle('[role="alertdialog"]', {
+      label: "ConfirmAlertDialog clear history alertdialog",
+      minWidth: 320,
+      maxWidth: 480,
+      minHeight: 130,
+    });
+    await assertHorizontalRowLayout(
+      '[role="alertdialog"] [data-slot="alert-dialog-footer"]',
+      "button",
+      {
+        label: "ConfirmAlertDialog footer buttons",
+        exactCount: 2,
+        minItemWidth: 60,
+        minItemHeight: 26,
+        maxItemHeight: 36,
+      },
+    );
+    await clearConfirmDialog.$("button=Cancel").click();
+    await clearConfirmDialog.waitForDisplayed({ reverse: true });
+
+    await clearHistoryTrigger.click();
+    const reopenedConfirmDialog = await $('[role="alertdialog"]');
+    await reopenedConfirmDialog.waitForDisplayed();
+    await reopenedConfirmDialog.$("button=Clear history").click();
+    await reopenedConfirmDialog.waitForDisplayed({ reverse: true });
+
+    await $('[role="status"]*=Cleared local version history').waitForDisplayed({
+      timeout: 10000,
+    });
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(
+            () =>
+              document.querySelector(
+                '[role="dialog"][aria-label="Preferences"]',
+              )?.textContent ?? "",
+          )
+        ).includes("No local history snapshots stored for this folder."),
+      {
+        timeout: 5000,
+        timeoutMsg:
+          "expected in-app AlertDialog confirm to clear local version history",
+      },
+    );
+
     const closePrefsBtn = await prefsDialog.$(
       'button[aria-label="Close preferences"]',
     );

@@ -294,6 +294,11 @@
     }
   },
   "dialogs": {
+    "confirm": {
+      "discardTitle": "放弃未保存的更改？",
+      "discardAction": "放弃更改",
+      "clearHistoryTitle": "清理本地版本历史？"
+    },
     "delete": {
       "titleFolder": "将文件夹移至废纸篓？",
       "titleNote": "将笔记移至废纸篓？",

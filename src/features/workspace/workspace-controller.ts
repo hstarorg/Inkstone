@@ -149,12 +149,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   constructor(deps: WorkspaceControllerDeps = {}) {
     super(INITIAL_WORKSPACE_STATE);
     this.#vault = deps.vault ?? vaultApi;
-    this.#confirm =
-      deps.confirm ??
-      ((message: string) =>
-        typeof window !== "undefined"
-          ? Promise.resolve(window.confirm(message))
-          : true);
+    this.#confirm = deps.confirm ?? (() => true);
     this.#getPreserveUntouchedBlocks =
       deps.getPreserveUntouchedBlocks ?? (() => true);
     this.#onToast = deps.onToast;

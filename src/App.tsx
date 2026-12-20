@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import {
-  confirm as confirmDialog,
-  open as openDialog,
-} from "@tauri-apps/plugin-dialog";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ActionTooltipProvider } from "@/components/action-tooltip";
+import {
+  ConfirmDialogController,
+  ConfirmDialogProvider,
+} from "@/components/confirm-dialog";
 import { SettingsProvider } from "@/features/settings/settings-context";
 import { SettingsController } from "@/features/settings/settings-controller";
 import { LayoutController } from "@/features/workspace/layout-controller";
@@ -17,7 +18,7 @@ import {
 } from "@/hooks/use-platform-window";
 import { useStore } from "@/hooks/use-store";
 import { useToast } from "@/hooks/use-toast";
-import { IS_TAURI } from "@/lib/platform";
+import { i18n } from "@/i18n";
 import { normalizeDialogDirectoryPath } from "@/lib/vault";
 import { WelcomePage } from "@/pages/welcome-page";
 import { WorkspacePage } from "@/pages/workspace-page";
@@ -25,15 +26,19 @@ import { WorkspacePage } from "@/pages/workspace-page";
 function App() {
   const { toastMessage, showToast } = useToast();
 
+  const [confirmController] = useState(() => new ConfirmDialogController());
   const [settingsController] = useState(() => new SettingsController());
   const [layoutController] = useState(() => new LayoutController());
   const [workspaceController] = useState(
     () =>
       new WorkspaceController({
-        confirm: async (message) =>
-          IS_TAURI
-            ? confirmDialog(message, { kind: "warning" })
-            : window.confirm(message),
+        confirm: (message) =>
+          confirmController.confirm({
+            title: i18n.t("dialogs.confirm.discardTitle"),
+            description: message,
+            confirmLabel: i18n.t("dialogs.confirm.discardAction"),
+            variant: "destructive",
+          }),
         pickFolderDialog: async () => {
           const selected = await openDialog({ directory: true });
           return normalizeDialogDirectoryPath(selected);
@@ -75,24 +80,26 @@ function App() {
 
   return (
     <ActionTooltipProvider>
-      <SettingsProvider
-        controller={settingsController}
-        getInstallSafetyGate={workspaceController.createInstallSafetyGate}
-        onToast={showToast}
-      >
-        <WorkspaceProvider
-          workspace={workspaceController}
-          layout={layoutController}
+      <ConfirmDialogProvider controller={confirmController}>
+        <SettingsProvider
+          controller={settingsController}
+          getInstallSafetyGate={workspaceController.createInstallSafetyGate}
+          onToast={showToast}
         >
-          {!hasVault && bootstrapping ? (
-            <div className="h-screen bg-background" />
-          ) : !hasVault ? (
-            <WelcomePage />
-          ) : (
-            <WorkspacePage toastMessage={toastMessage} onToast={showToast} />
-          )}
-        </WorkspaceProvider>
-      </SettingsProvider>
+          <WorkspaceProvider
+            workspace={workspaceController}
+            layout={layoutController}
+          >
+            {!hasVault && bootstrapping ? (
+              <div className="h-screen bg-background" />
+            ) : !hasVault ? (
+              <WelcomePage />
+            ) : (
+              <WorkspacePage toastMessage={toastMessage} onToast={showToast} />
+            )}
+          </WorkspaceProvider>
+        </SettingsProvider>
+      </ConfirmDialogProvider>
     </ActionTooltipProvider>
   );
 }

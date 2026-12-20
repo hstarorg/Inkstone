@@ -6,6 +6,7 @@ import {
   ActionTooltip,
   ActionTooltipProvider,
 } from "@/components/action-tooltip";
+import { ConfirmDialogController } from "@/components/confirm-dialog";
 import {
   CompactInput,
   CompactInputGroup,
@@ -40,6 +41,8 @@ const VARIANT_WORKAROUND_RE =
   /group-data-|data-horizontal:|data-vertical:|md:text-|dark:data-active:|field-sizing-|data-unchecked:|\*\*:data-\[slot=/;
 
 const CUSTOM_DATA_SLOT_RE = /\bdata-slot\s*=|\bdataset\.slot\b/;
+const NATIVE_BLOCKING_CONFIRM_RE =
+  /\bwindow\.confirm\s*\(|import\s*\{[^}]*\bconfirm\b[^}]*\}\s*from\s*["']@tauri-apps\/plugin-dialog["']/;
 
 function collectBusinessSourceFiles(dir: string): string[] {
   const results: string[] = [];
@@ -67,6 +70,7 @@ describe("Application UI adapter seam & variant override hygiene", () => {
     const directImportViolations: string[] = [];
     const variantOverrideViolations: string[] = [];
     const customDataSlotViolations: string[] = [];
+    const blockingConfirmViolations: string[] = [];
 
     for (const file of files) {
       const content = fs.readFileSync(file, "utf8");
@@ -80,11 +84,51 @@ describe("Application UI adapter seam & variant override hygiene", () => {
       if (CUSTOM_DATA_SLOT_RE.test(content)) {
         customDataSlotViolations.push(rel);
       }
+      if (NATIVE_BLOCKING_CONFIRM_RE.test(content)) {
+        blockingConfirmViolations.push(rel);
+      }
     }
 
     expect(directImportViolations).toEqual([]);
     expect(variantOverrideViolations).toEqual([]);
     expect(customDataSlotViolations).toEqual([]);
+    expect(blockingConfirmViolations).toEqual([]);
+  });
+
+  it("queues non-blocking AlertDialog confirmations sequentially and settles pending promises on cancel or dispose", async () => {
+    const controller = new ConfirmDialogController();
+    expect(controller.getState().active).toBeNull();
+
+    const firstPromise = controller.confirm({
+      title: "Clear version history?",
+      description: "Your Markdown files on disk will not be touched.",
+      confirmLabel: "Clear history",
+    });
+    const secondPromise = controller.confirm({
+      title: "Discard unsaved changes?",
+      description: "README.md has unresolved external changes.",
+      confirmLabel: "Discard changes",
+    });
+
+    expect(controller.getState().active?.title).toBe("Clear version history?");
+    controller.cancel();
+    expect(await firstPromise).toBe(false);
+
+    expect(controller.getState().active?.title).toBe(
+      "Discard unsaved changes?",
+    );
+    controller.accept();
+    expect(await secondPromise).toBe(true);
+    expect(controller.getState().active).toBeNull();
+
+    const disposedPromise = controller.confirm({
+      title: "Discard unsaved changes?",
+      description: "Pending at unmount.",
+      confirmLabel: "Discard changes",
+    });
+    controller.dispose();
+    expect(await disposedPromise).toBe(false);
+    expect(controller.getState().active).toBeNull();
   });
 
   it("preserves child data-slot attributes when composing ActionTooltip via Base UI render prop", () => {
