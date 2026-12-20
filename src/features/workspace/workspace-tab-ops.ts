@@ -56,7 +56,7 @@ export class WorkspaceTabCollaborator {
   openNewBlankTab = async (): Promise<void> => {
     if (!this.#host.getState().vaultInfo) return;
     this.#openDocGen += 1;
-    this.#host.setState({ pendingOpenPath: null });
+    this.#host.setState({ pendingOpenPath: null, missingLinkTarget: null });
     const currentActive = this.#host.getState().activeTabPath;
     if (currentActive && !isDraftTabId(currentActive)) {
       this.#host.syncSourceTabBeforeLeaving(currentActive);
@@ -102,11 +102,12 @@ export class WorkspaceTabCollaborator {
       if (currentActive === relPath) {
         this.#host.setState({
           pendingOpenPath: null,
+          missingLinkTarget: null,
           ...(nextHighlight ? { pendingSearchHighlight: nextHighlight } : {}),
         });
         return;
       }
-      this.#host.setState({ pendingOpenPath: null });
+      this.#host.setState({ pendingOpenPath: null, missingLinkTarget: null });
       if (currentActive && !isDraftTabId(currentActive)) {
         this.#host.syncSourceTabBeforeLeaving(currentActive);
         await this.#host.flushTabSave(currentActive);
@@ -214,7 +215,7 @@ export class WorkspaceTabCollaborator {
     const vault = this.#host.getState().vaultInfo?.path;
     const currentActive = this.#host.getState().activeTabPath;
     this.#openDocGen += 1;
-    this.#host.setState({ pendingOpenPath: null });
+    this.#host.setState({ pendingOpenPath: null, missingLinkTarget: null });
 
     if (isDraftTabId(path)) {
       if (currentActive === path) return;
@@ -293,6 +294,7 @@ export class WorkspaceTabCollaborator {
     this.#host.setTabOrderAndPersist(nextOrder, {
       tabs: nextTabs,
       activeTabPath: nextActive,
+      missingLinkTarget: null,
       activeHeadingIdx: 0,
     });
 

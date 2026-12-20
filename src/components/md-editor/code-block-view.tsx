@@ -267,9 +267,8 @@ export function CodeBlockView({
   }, [grammarsReady]);
 
   const languages = useMemo(() => {
-    const listed = grammarsReady
-      ? (extension.options.lowlight.listLanguages() as string[])
-      : (extension.options.lowlight.listLanguages() as string[]);
+    void grammarsReady;
+    const listed = extension.options.lowlight.listLanguages() as string[];
     return listed.length > 0 ? [...listed].sort() : FALLBACK_COMMON_LANGUAGES;
   }, [extension, grammarsReady]);
 

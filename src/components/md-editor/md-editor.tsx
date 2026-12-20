@@ -1,6 +1,7 @@
 import {
   forwardRef,
   lazy,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -251,6 +252,14 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
     });
     const editor = rawEditor && !rawEditor.isDestroyed ? rawEditor : null;
 
+    const handleScrollContainerRef = useCallback(
+      (node: HTMLDivElement | null) => {
+        scrollContainerRef.current = node;
+        setScrollContainer(node);
+      },
+      [],
+    );
+
     useLayoutEffect(() => {
       if (!editor || editor.isDestroyed) return;
       editor.commands.setAssetSrcResolver(resolveAssetSrc);
@@ -258,7 +267,14 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       editor.commands.setNativeClipboardPasteHandler(
         pasteNativeClipboardImages,
       );
-    }, [editor, pasteNativeClipboardImages, resolveAssetSrc, uploadImage]);
+      editor.commands.setImagePickerHandler(pickImages);
+    }, [
+      editor,
+      pasteNativeClipboardImages,
+      pickImages,
+      resolveAssetSrc,
+      uploadImage,
+    ]);
 
     useMdEditorSession({
       editor,
@@ -274,10 +290,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       scrollContainer,
       scrollContainerRef,
       suppressingUpdateRef,
-      resolveAssetSrc,
-      uploadImage,
-      pasteNativeClipboardImages,
-      pickImages,
     });
 
     // Only autofocus when explicitly requested and no other input owns focus.
@@ -310,22 +322,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       editor.commands.setCjkAutoSpacing(autoCjkSpacing);
       editor.commands.setSlashCommandEnabled(enableSlashMenu);
     }, [editor, smartTypography, autoCjkSpacing, enableSlashMenu]);
-
-    useEffect(() => {
-      if (!editor || editor.isDestroyed) return;
-      editor.commands.setAssetSrcResolver(resolveAssetSrc);
-      editor.commands.setImageUploadHandler(uploadImage);
-      editor.commands.setNativeClipboardPasteHandler(
-        pasteNativeClipboardImages,
-      );
-      editor.commands.setImagePickerHandler(pickImages);
-    }, [
-      editor,
-      pasteNativeClipboardImages,
-      pickImages,
-      resolveAssetSrc,
-      uploadImage,
-    ]);
 
     // Global keyboard listener so Cmd/Ctrl+F works even when focus is on body in Read mode.
     useEffect(() => {
@@ -557,12 +553,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           </LazyOverlayBoundary>
         )}
         <div
-          ref={(node) => {
-            scrollContainerRef.current = node;
-            if (node !== scrollContainer) {
-              setScrollContainer(node);
-            }
-          }}
+          ref={handleScrollContainerRef}
           className="min-h-0 flex-1 overflow-y-auto"
         >
           {topSlot}

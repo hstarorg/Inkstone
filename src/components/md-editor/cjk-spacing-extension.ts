@@ -1,5 +1,5 @@
 import { Extension } from "@tiptap/core";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { spaceCjkLatin } from "@/lib/cjk-spacing";
 
 const META_KEY = "cjkAutoSpaced";
@@ -102,16 +102,29 @@ export const CjkAutoSpacing = Extension.create<
       });
 
       if (!changed) return null;
+      if (state.selection instanceof TextSelection) {
+        tr.setSelection(
+          TextSelection.create(
+            tr.doc,
+            tr.mapping.map(state.selection.anchor, -1),
+            tr.mapping.map(state.selection.head, -1),
+          ),
+        );
+      }
       tr.setMeta(META_KEY, true);
       return tr;
     };
 
-    const formatActiveBlock = () => {
+    let compositionRafId: number | null = null;
+
+    const formatActiveBlock = (expectedDoc: unknown) => {
+      compositionRafId = null;
       if (
         !isEnabled() ||
         !editor.isEditable ||
         editor.isDestroyed ||
-        editor.view?.composing
+        editor.view?.composing ||
+        editor.state.doc !== expectedDoc
       ) {
         return;
       }
@@ -124,11 +137,27 @@ export const CjkAutoSpacing = Extension.create<
     return [
       new Plugin({
         key: new PluginKey("cjkAutoSpacing"),
+        view() {
+          return {
+            destroy() {
+              if (compositionRafId !== null) {
+                cancelAnimationFrame(compositionRafId);
+                compositionRafId = null;
+              }
+            },
+          };
+        },
         props: {
           handleDOMEvents: {
             compositionend: () => {
               // Defer until after WKWebView commits the final composition text.
-              requestAnimationFrame(formatActiveBlock);
+              if (compositionRafId !== null) {
+                cancelAnimationFrame(compositionRafId);
+              }
+              const capturedDoc = editor.state.doc;
+              compositionRafId = requestAnimationFrame(() =>
+                formatActiveBlock(capturedDoc),
+              );
               return false;
             },
           },

@@ -20,6 +20,10 @@ export interface SearchMatch {
   from: number;
   to: number;
   matchedText: string;
+  captures?: (string | undefined)[];
+  namedGroups?: Record<string, string | undefined>;
+  context?: string;
+  contextIndex?: number;
 }
 
 export interface SearchPluginState {
@@ -171,6 +175,10 @@ export function computeSearchMatches(
           from,
           to: endPos + 1,
           matchedText,
+          captures: execMatch.slice(1),
+          namedGroups: execMatch.groups,
+          context: combined,
+          contextIndex: start,
         });
       }
     }
@@ -181,14 +189,62 @@ export function computeSearchMatches(
   return { matches, regexError: false };
 }
 
+function expandRegexReplacement(
+  matchedText: string,
+  replacement: string,
+  captures: readonly (string | undefined)[],
+  namedGroups?: Record<string, string | undefined>,
+  context = matchedText,
+  contextIndex = 0,
+): string {
+  return replacement.replace(
+    /\$(?:\$|&|`|'|<([^>]+)>|(\d{1,2}))/g,
+    (token, groupName?: string, digits?: string) => {
+      if (token === "$$") return "$";
+      if (token === "$&") return matchedText;
+      if (token === "$`") return context.slice(0, contextIndex);
+      if (token === "$'") {
+        return context.slice(contextIndex + matchedText.length);
+      }
+      if (groupName !== undefined) {
+        return namedGroups ? (namedGroups[groupName] ?? "") : "";
+      }
+      if (digits !== undefined) {
+        const n = Number.parseInt(digits, 10);
+        if (n >= 1 && n <= captures.length) {
+          return captures[n - 1] ?? "";
+        }
+        if (digits.length === 2) {
+          const first = Number.parseInt(digits[0], 10);
+          if (first >= 1 && first <= captures.length) {
+            return `${captures[first - 1] ?? ""}${digits[1]}`;
+          }
+        }
+      }
+      return token;
+    },
+  );
+}
+
 export function computeMatchReplacement(
   matchedText: string,
   replacement: string,
   term: string,
   options: SearchOptions,
+  match?: SearchMatch,
 ): string {
   if (!options.useRegex) {
     return replacement;
+  }
+  if (match?.captures) {
+    return expandRegexReplacement(
+      matchedText,
+      replacement,
+      match.captures,
+      match.namedGroups,
+      match.context,
+      match.contextIndex,
+    );
   }
   const flags = options.caseSensitive ? "u" : "iu";
   try {
@@ -365,9 +421,30 @@ export const Search = Extension.create({
             replacement,
             pluginState.term,
             pluginState.options,
+            match,
           );
           if (dispatch) {
-            dispatch(state.tr.insertText(computed, match.from, match.to));
+            const tr = state.tr.insertText(computed, match.from, match.to);
+            const afterPos = match.from + computed.length;
+            const { matches: nextMatches } = computeSearchMatches(
+              tr.doc,
+              pluginState.term,
+              pluginState.options,
+            );
+            if (nextMatches.length > 0) {
+              let nextIdx = nextMatches.findIndex((m) => m.from >= afterPos);
+              if (nextIdx === -1) nextIdx = 0;
+              const nextMatch = nextMatches[nextIdx];
+              tr.setMeta(searchPluginKey, {
+                activeIndex: nextIdx,
+                hasJumped: true,
+              })
+                .setSelection(
+                  TextSelection.create(tr.doc, nextMatch.from, nextMatch.to),
+                )
+                .scrollIntoView();
+            }
+            dispatch(tr);
           }
           return true;
         },
@@ -385,6 +462,7 @@ export const Search = Extension.create({
                 replacement,
                 pluginState.term,
                 pluginState.options,
+                match,
               );
               tr = tr.insertText(computed, match.from, match.to);
             });

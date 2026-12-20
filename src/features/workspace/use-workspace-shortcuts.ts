@@ -68,11 +68,7 @@ export function isActionBlockedByOverlay(
   target: Pick<MenuActionTarget, "workspace" | "layout" | "settings">,
 ): boolean {
   const ws = target.workspace.getState();
-  if (
-    ws.pendingDelete !== null ||
-    ws.missingLinkTarget !== null ||
-    hasActiveTopOverlay()
-  ) {
+  if (ws.pendingDelete !== null || hasActiveTopOverlay()) {
     return true;
   }
   const ly = target.layout.getState();
@@ -114,7 +110,7 @@ export async function dispatchWorkspaceMenuAction(
 
   switch (action as AppMenuActionId) {
     case "preferences":
-      settings.openSettings();
+      settings.toggleSettingsOpen();
       return true;
     case "new_note":
       if (hasVault) {

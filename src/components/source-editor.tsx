@@ -2,10 +2,12 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import { EditorState } from "@codemirror/state";
 import { EditorView, placeholder } from "@codemirror/view";
 import type {
@@ -149,9 +151,10 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
     ]);
 
     useEffect(() => {
+      if (lastDocKeyRef.current !== docKey) return;
       lineEndingRef.current =
         lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n");
-    }, [lineEnding, value]);
+    }, [docKey, lineEnding, value]);
 
     const buildFreshState = (
       docText: string,
@@ -176,7 +179,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
         },
       });
 
-    useEffect(() => {
+    useLayoutEffect(() => {
       const parent = containerRef.current;
       if (!parent) return;
 
@@ -190,43 +193,21 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       }) as Record<string, string>;
 
       const cached = cache?.getSourceSnapshot(initialKey);
-      const canReuseCachedState = Boolean(
-        cached &&
-        cached.ownerInstanceId === instanceId &&
-        normalizeLf(initialValue) ===
-          cached.state.doc.sliceString(0, undefined, "\n"),
-      );
       const crossViewRatio =
         cache?.consumePendingCrossViewRatio(initialKey, "source") ?? null;
 
-      const initialState =
-        canReuseCachedState && cached
-          ? cached.state
-          : buildFreshState(
-              initialValue,
-              initialEditable,
-              placeholderText,
-              phrasesMap,
-            );
+      const initialState = buildFreshState(
+        initialValue,
+        initialEditable,
+        placeholderText,
+        phrasesMap,
+      );
 
       const view = new EditorView({ state: initialState, parent });
       viewRef.current = view;
       lastDocKeyRef.current = initialKey;
 
-      if (canReuseCachedState) {
-        view.dispatch({
-          effects: [
-            editableCompartment.reconfigure([
-              EditorState.readOnly.of(!initialEditable),
-              EditorView.editable.of(initialEditable),
-            ]),
-            i18nCompartment.reconfigure([
-              placeholder(placeholderText),
-              EditorState.phrases.of(phrasesMap),
-            ]),
-          ],
-        });
-      } else if (cached) {
+      if (cached) {
         const sel = cached.state.selection.main;
         const maxLen = view.state.doc.length;
         view.dispatch({
@@ -464,14 +445,19 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
     useEffect(() => {
       const view = viewRef.current;
       if (!view || !pendingHighlight) return;
-      const needle = pendingHighlight.term.trim().toLowerCase();
-      if (needle) {
-        const hay = view.state.doc.toString().toLowerCase();
-        const idx = hay.indexOf(needle);
-        if (idx !== -1) {
+      const term = pendingHighlight.term.trim();
+      if (term) {
+        const query = new SearchQuery({ search: term });
+        const match = query.valid
+          ? query.getCursor(view.state.doc).next()
+          : null;
+        if (match && !match.done) {
           view.dispatch({
-            selection: { anchor: idx, head: idx + needle.length },
-            effects: EditorView.scrollIntoView(idx, { y: "center" }),
+            selection: { anchor: match.value.from, head: match.value.to },
+            effects: [
+              setSearchQuery.of(query),
+              EditorView.scrollIntoView(match.value.from, { y: "center" }),
+            ],
           });
         }
       }

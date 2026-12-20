@@ -158,6 +158,14 @@ export function SearchPanel({
             surface="ghost"
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                editor.commands.replaceActive(replacement);
+              }
+            }}
             placeholder={t("editor.searchPanel.replacePlaceholder")}
             className="h-7 w-56 rounded-md px-2"
           />

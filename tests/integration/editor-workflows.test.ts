@@ -1157,8 +1157,20 @@ describe("GFM table column alignment command & Source mode image Markdown insert
         "version-$1-$2",
         "v(\\d+)\\.(\\d+)",
         regexOpts,
+        regexRes.matches[0],
       ),
     ).toBe("version-1-2");
+    const lookbehindRes = computeSearchMatches(doc, "(?<=v)\\d+", regexOpts);
+    expect(lookbehindRes.matches[0]?.matchedText).toBe("1");
+    expect(
+      computeMatchReplacement(
+        lookbehindRes.matches[0].matchedText,
+        "9",
+        "(?<=v)\\d+",
+        regexOpts,
+        lookbehindRes.matches[0],
+      ),
+    ).toBe("9");
 
     // Zero-length regex like `^` or `(?=v)` terminates cleanly without infinite loops.
     const zeroLenRes = computeSearchMatches(doc, "(?=v\\d)", regexOpts);
@@ -1187,12 +1199,16 @@ describe("GFM table column alignment command & Source mode image Markdown insert
 
   it("aligns Source mode heading offsets with Outline (ignoring frontmatter and fenced code comments) and toggles Mod+B / Mod+I / Mod+E formatting cleanly", () => {
     const rawMd = [
-      "---",
+      "\uFEFF---",
       "title: Source Parity",
       "# yaml comment that is not a heading",
       "---",
       "",
       "# First Section",
+      "",
+      "$$",
+      "# latex macro inside math block must be ignored",
+      "$$",
       "",
       "```bash",
       "# shell comment inside fence must be ignored",
@@ -1273,6 +1289,32 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       },
     });
     expect(cm.doc.toString()).toBe("Hello world and code");
+
+    // Multi-span `**a** and **b**` must wrap cleanly rather than stripping outer markers into `a** and **b`,
+    // and full `***word***` selection unwraps italic cleanly on Mod+I.
+    let multiBoldCm = CmEditorState.create({
+      doc: "**a** and **b**",
+      selection: CmEditorSelection.range(0, 15),
+    });
+    toggleSourceBoldCommand({
+      state: multiBoldCm,
+      dispatch: (tr) => {
+        multiBoldCm = tr.state;
+      },
+    });
+    expect(multiBoldCm.doc.toString()).toBe("****a** and **b****");
+
+    let tripleStarCm = CmEditorState.create({
+      doc: "***word***",
+      selection: CmEditorSelection.range(0, 10),
+    });
+    toggleSourceItalicCommand({
+      state: tripleStarCm,
+      dispatch: (tr) => {
+        tripleStarCm = tr.state;
+      },
+    });
+    expect(tripleStarCm.doc.toString()).toBe("**word**");
 
     // Collapsed cursor Mod+E inserts "``" and places caret right in the middle.
     cm = CmEditorState.create({

@@ -1535,7 +1535,18 @@ describe("Platform window close and application quit lifecycle", () => {
     settings.openSettings();
     await dispatchWorkspaceMenuAction("close_tab_or_window", target);
     expect(ws.getState().activeTabPath).toBe("root.md");
-    settings.setSettingsOpen(false);
+    await dispatchWorkspaceMenuAction("preferences", target);
+    expect(settings.getState().settingsOpen).toBe(false);
+
+    // Non-modal `MissingLinkBanner` must not trap keyboard/menu shortcuts, and clears on tab actions.
+    await ws.openLinkedDocument("missing-note.md");
+    expect(ws.getState().missingLinkTarget).toEqual({
+      path: "missing-note.md",
+    });
+    await dispatchWorkspaceMenuAction("new_tab", target);
+    expect(ws.getState().missingLinkTarget).toBeNull();
+    await dispatchWorkspaceMenuAction("close_tab_or_window", target);
+    expect(ws.getState().activeTabPath).toBe("root.md");
 
     ws.requestDeleteEntry("root.md", "root", false);
     await dispatchWorkspaceMenuAction("close_tab_or_window", target);

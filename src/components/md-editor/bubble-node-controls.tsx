@@ -95,6 +95,7 @@ export function ImageBubbleControls({
         value={altDraft}
         onChange={(event) => setAltDraft(event.target.value)}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
           if (event.key === "Enter") {
             event.preventDefault();
             commitAlt();
@@ -221,6 +222,7 @@ export function MathInlineBubbleControls({
           }
         }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
           if (event.key === "Enter") {
             event.preventDefault();
             applyAndExit();

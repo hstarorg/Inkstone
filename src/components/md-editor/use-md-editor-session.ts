@@ -12,12 +12,24 @@ import {
   resolveScrollTopFromRatio,
   type EditorSessionCache,
 } from "@/features/editor-pane/editor-session-cache";
-import type {
-  PasteNativeClipboardImages,
-  PickImages,
-  ResolveAssetSrc,
-  UploadImage,
-} from "./asset-image";
+
+function buildClampedSelection(
+  doc: import("@tiptap/pm/model").Node,
+  from: number,
+  to: number,
+): TextSelection | undefined {
+  const maxPos = doc.content.size;
+  const clampedFrom = Math.max(0, Math.min(from, maxPos));
+  const clampedTo = Math.max(clampedFrom, Math.min(to, maxPos));
+  try {
+    return TextSelection.between(
+      doc.resolve(clampedFrom),
+      doc.resolve(clampedTo),
+    ) as TextSelection;
+  } catch {
+    return undefined;
+  }
+}
 
 export function useMdEditorSession({
   editor,
@@ -33,10 +45,6 @@ export function useMdEditorSession({
   scrollContainer,
   scrollContainerRef,
   suppressingUpdateRef,
-  resolveAssetSrc,
-  uploadImage,
-  pasteNativeClipboardImages,
-  pickImages,
 }: {
   editor: Editor | null;
   instanceId: number;
@@ -53,10 +61,6 @@ export function useMdEditorSession({
   scrollContainer: HTMLDivElement | null;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   suppressingUpdateRef: MutableRefObject<boolean>;
-  resolveAssetSrc: ResolveAssetSrc;
-  uploadImage?: UploadImage;
-  pasteNativeClipboardImages?: PasteNativeClipboardImages;
-  pickImages?: PickImages;
 }): void {
   const lastDocKeyRef = useRef(docKey);
   const lastExternalRevisionRef = useRef(externalRevision);
@@ -65,8 +69,10 @@ export function useMdEditorSession({
     cached: NonNullable<
       ReturnType<EditorSessionCache<EditorState, unknown>["getEditSnapshot"]>
     >,
+    targetRevision: number,
   ) => {
-    if (cached.ownerInstanceId === instanceId) {
+    const revisionChanged = cached.externalRevision !== targetRevision;
+    if (!revisionChanged && cached.ownerInstanceId === instanceId) {
       const reboundState = cached.state.reconfigure({
         plugins: editor!.state.plugins,
       });
@@ -74,34 +80,18 @@ export function useMdEditorSession({
       return;
     }
 
-    // When MdEditor remounted (e.g. returning from Source mode or EmptyEditorState),
-    // build a fresh EditorState from the current live instance's schema & plugins so
-    // no node or plugin state references a destroyed Editor instance.
-    const shouldUseFreshPropDoc =
-      cached.externalRevision !== lastExternalRevisionRef.current &&
-      Boolean(defaultValue);
-    const rawDocJson = shouldUseFreshPropDoc
-      ? defaultValue!
-      : (defaultValue ?? cached.state.doc.toJSON());
+    // Rebuild a fresh EditorState when MdEditor remounted or when an external reload /
+    // snapshot restore incremented `externalRevision`, clearing stale pre-reload undo steps.
+    const rawDocJson =
+      revisionChanged && defaultValue
+        ? defaultValue
+        : cached.state.doc.toJSON();
     const doc = editor!.schema.nodeFromJSON(rawDocJson);
-    const maxPos = doc.content.size;
-    const clampedFrom = Math.max(
-      0,
-      Math.min(cached.state.selection.from, maxPos),
+    const selection = buildClampedSelection(
+      doc,
+      cached.state.selection.from,
+      cached.state.selection.to,
     );
-    const clampedTo = Math.max(
-      clampedFrom,
-      Math.min(cached.state.selection.to, maxPos),
-    );
-    let selection: TextSelection | undefined;
-    try {
-      selection = TextSelection.between(
-        doc.resolve(clampedFrom),
-        doc.resolve(clampedTo),
-      ) as TextSelection;
-    } catch {
-      selection = undefined;
-    }
     const freshState = EditorState.create({
       doc,
       selection,
@@ -139,12 +129,6 @@ export function useMdEditorSession({
 
       lastDocKeyRef.current = docKey;
       lastExternalRevisionRef.current = externalRevision;
-      editor.commands.setAssetSrcResolver(resolveAssetSrc);
-      editor.commands.setImageUploadHandler(uploadImage);
-      editor.commands.setNativeClipboardPasteHandler(
-        pasteNativeClipboardImages,
-      );
-      editor.commands.setImagePickerHandler(pickImages);
 
       const cached = cache?.getEditSnapshot(docKey);
       const crossViewRatio = cache?.consumePendingCrossViewRatio(
@@ -155,26 +139,7 @@ export function useMdEditorSession({
       suppressingUpdateRef.current = true;
       try {
         if (cached) {
-          restoreCachedEditState(cached);
-          if (
-            cached.ownerInstanceId === instanceId &&
-            cached.externalRevision !== externalRevision &&
-            defaultValue
-          ) {
-            const nextDoc = editor.schema.nodeFromJSON(defaultValue);
-            editor.view.dispatch(
-              editor.state.tr
-                .replaceWith(0, editor.state.doc.content.size, nextDoc.content)
-                .setMeta("externalReload", true)
-                .setMeta("addToHistory", false),
-            );
-          } else {
-            editor.view.dispatch(
-              editor.state.tr
-                .setMeta("externalReload", true)
-                .setMeta("addToHistory", false),
-            );
-          }
+          restoreCachedEditState(cached, externalRevision);
         } else {
           const content = defaultValue ?? {
             type: "doc",
@@ -186,12 +151,12 @@ export function useMdEditorSession({
             plugins: editor.state.plugins,
           });
           editor.view.updateState(freshState);
-          editor.view.dispatch(
-            editor.state.tr
-              .setMeta("externalReload", true)
-              .setMeta("addToHistory", false),
-          );
         }
+        editor.view.dispatch(
+          editor.state.tr
+            .setMeta("externalReload", true)
+            .setMeta("addToHistory", false),
+        );
 
         const activeFocus = editable && focusMode;
         editor.commands.setFocusMode(activeFocus);
@@ -215,16 +180,7 @@ export function useMdEditorSession({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    defaultValue,
-    docKey,
-    editable,
-    editor,
-    externalRevision,
-    focusMode,
-    resolveAssetSrc,
-    uploadImage,
-  ]);
+  }, [defaultValue, docKey, editable, editor, externalRevision, focusMode]);
 
   // When `MdEditor` mounts (e.g. switching back from Source view to Edit view on the active tab),
   // restore any cached Edit state & apply cross-view scroll synchronization, and save state on unmount.
@@ -244,26 +200,12 @@ export function useMdEditorSession({
       if (cached) {
         suppressingUpdateRef.current = true;
         try {
-          restoreCachedEditState(cached);
-          if (
-            cached.ownerInstanceId === instanceId &&
-            cached.externalRevision !== lastExternalRevisionRef.current &&
-            defaultValue
-          ) {
-            const nextDoc = editor.schema.nodeFromJSON(defaultValue);
-            editor.view.dispatch(
-              editor.state.tr
-                .replaceWith(0, editor.state.doc.content.size, nextDoc.content)
-                .setMeta("externalReload", true)
-                .setMeta("addToHistory", false),
-            );
-          } else {
-            editor.view.dispatch(
-              editor.state.tr
-                .setMeta("externalReload", true)
-                .setMeta("addToHistory", false),
-            );
-          }
+          restoreCachedEditState(cached, lastExternalRevisionRef.current);
+          editor.view.dispatch(
+            editor.state.tr
+              .setMeta("externalReload", true)
+              .setMeta("addToHistory", false),
+          );
         } finally {
           suppressingUpdateRef.current = false;
         }
@@ -320,7 +262,7 @@ export function useMdEditorSession({
     return () => scrollContainer.removeEventListener("scroll", onScroll);
   }, [docKeyRef, scrollContainer, sessionCacheRef]);
 
-  // Apply external reloads without emitting dirty change callbacks or triggering CJK auto-spacing.
+  // Apply external reloads by rebuilding a fresh EditorState so stale undo history cannot corrupt reloaded text.
   useEffect(() => {
     if (
       !editor ||
@@ -333,15 +275,23 @@ export function useMdEditorSession({
     if (!externalValue) return;
     suppressingUpdateRef.current = true;
     try {
-      editor.commands.command(({ tr, dispatch }) => {
-        if (!dispatch) return true;
-        const nextDoc = editor.schema.nodeFromJSON(externalValue);
-        tr.replaceWith(0, tr.doc.content.size, nextDoc.content);
-        tr.setMeta("externalReload", true);
-        tr.setMeta("addToHistory", false);
-        dispatch(tr);
-        return true;
+      const nextDoc = editor.schema.nodeFromJSON(externalValue);
+      const selection = buildClampedSelection(
+        nextDoc,
+        editor.state.selection.from,
+        editor.state.selection.to,
+      );
+      const freshState = EditorState.create({
+        doc: nextDoc,
+        selection,
+        plugins: editor.state.plugins,
       });
+      editor.view.updateState(freshState);
+      editor.view.dispatch(
+        editor.state.tr
+          .setMeta("externalReload", true)
+          .setMeta("addToHistory", false),
+      );
     } finally {
       suppressingUpdateRef.current = false;
     }

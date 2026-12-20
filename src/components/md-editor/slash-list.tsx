@@ -48,7 +48,9 @@ export const SlashList = forwardRef<SlashListRef, SlashListProps>(
 
     useImperativeHandle(ref, () => ({
       onKeyDown: (event) => {
-        if (items.length === 0) return false;
+        if (event.isComposing || event.keyCode === 229 || items.length === 0) {
+          return false;
+        }
         if (event.key === "ArrowDown") {
           setSelected((current) => (current + 1) % items.length);
           return true;
