@@ -9,13 +9,13 @@ import {
   WholeWord,
   X,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group";
+  CompactInput,
+  CompactInputGroup,
+  CompactInputGroupAddon,
+  CompactInputGroupInput,
+} from "@/components/form-controls";
+import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { searchPluginKey } from "./search";
@@ -92,25 +92,26 @@ export function SearchPanel({
 
   return (
     <div
-      data-slot="editor-search-panel"
+      data-testid="editor-search-panel"
       className="print-hide absolute top-2 right-4 z-30 flex items-center gap-1.5 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md"
       onKeyDown={handleKeyDown}
     >
       <div className="flex flex-col gap-1">
-        <InputGroup
-          className="h-7 w-56 rounded-md bg-transparent dark:bg-transparent"
+        <CompactInputGroup
+          surface="ghost"
+          className="h-7 w-56 rounded-md"
           title={regexError ? t("editor.searchPanel.invalidRegex") : undefined}
         >
-          <InputGroupInput
+          <CompactInputGroupInput
             ref={findInputRef}
             autoFocus={autoFocusInput}
             value={term}
             aria-invalid={regexError || undefined}
             onChange={(event) => setTerm(event.target.value)}
             placeholder={t("editor.searchPanel.findPlaceholder")}
-            className="h-full px-2 text-xs md:text-xs"
+            className="h-full px-2"
           />
-          <InputGroupAddon align="inline-end" className="pr-1">
+          <CompactInputGroupAddon align="inline-end" className="pr-1">
             <ToggleGroup
               multiple
               spacing={1}
@@ -150,14 +151,23 @@ export function SearchPanel({
                 <Regex className="size-3.5" />
               </ToggleGroupItem>
             </ToggleGroup>
-          </InputGroupAddon>
-        </InputGroup>
+          </CompactInputGroupAddon>
+        </CompactInputGroup>
         {editable && (
-          <Input
+          <CompactInput
+            surface="ghost"
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                editor.commands.replaceActive(replacement);
+              }
+            }}
             placeholder={t("editor.searchPanel.replacePlaceholder")}
-            className="h-7 w-56 rounded-md bg-transparent px-2 text-xs md:text-xs dark:bg-transparent"
+            className="h-7 w-56 rounded-md px-2"
           />
         )}
       </div>

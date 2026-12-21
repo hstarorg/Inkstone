@@ -301,3 +301,105 @@ fn creates_new_vault_folder_safely_and_closes_active_vault_cleanly() {
     assert!(session.search_docs("needle-token", 10).is_empty());
     assert!(created_dir.join("inbox.md").is_file());
 }
+
+#[test]
+fn rejects_ignored_folder_names_and_preserves_unix_permissions_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = WorkspaceSession::default();
+    let info = session.open_vault(dir.path().to_str().unwrap()).unwrap();
+    let vault = &info.path;
+
+    for ignored in ["target", "node_modules", "docs/node_modules", ".git"] {
+        assert!(
+            session.create_folder(vault, ignored).is_err(),
+            "expected ignored folder '{ignored}' creation to be rejected"
+        );
+    }
+
+    session.create_folder(vault, "notes").unwrap();
+    assert!(session
+        .rename_entry(vault, "notes", "node_modules")
+        .is_err());
+
+    // Existing reserved project folders (`node_modules`, `target`, `dist`, `build`) cannot be renamed or trashed.
+    for reserved in ["node_modules", "target", "dist", "build"] {
+        let reserved_dir = dir.path().join(reserved);
+        fs::create_dir_all(&reserved_dir).unwrap();
+        fs::write(reserved_dir.join("pkg.md"), "# External Build Artifact\n").unwrap();
+        assert!(
+            session
+                .rename_entry(vault, reserved, &format!("renamed-{reserved}"))
+                .is_err(),
+            "expected renaming reserved folder '{reserved}' to be blocked"
+        );
+        assert!(
+            session
+                .delete_entry_with(vault, reserved, |_| Ok(()))
+                .is_err(),
+            "expected trashing reserved folder '{reserved}' to be blocked"
+        );
+        assert!(reserved_dir.is_dir());
+    }
+
+    // Folder rename suppresses watcher self-write notifications for moved subfolders & images, and no-op `SearchIndex::rename_path` preserves docs during rebuild.
+    session.create_folder(vault, "notes/sub").unwrap();
+    fs::write(dir.path().join("notes/sub/pic.png"), b"png").unwrap();
+    session
+        .create_doc(vault, "notes/sub/item.md", Some("# Sub Item\n"))
+        .unwrap();
+    let renamed_folder = session.rename_entry(vault, "notes", "guides").unwrap();
+    assert_eq!(renamed_folder, "guides");
+    let spurious = session.watcher.process_paths(
+        &session.search_index,
+        dir.path(),
+        vec![
+            dir.path().join("guides"),
+            dir.path().join("guides/sub"),
+            dir.path().join("guides/sub/pic.png"),
+            dir.path().join("guides/sub/item.md"),
+        ],
+    );
+    assert!(
+        spurious.is_none(),
+        "expected self-write suppression for entire renamed folder subtree"
+    );
+
+    // Non-Markdown / non-image files cannot be renamed into .md, created via .md rename, or deleted.
+    let secret_json = dir.path().join("credentials.json");
+    fs::write(&secret_json, "{\"token\":\"secret\"}\n").unwrap();
+    assert!(session
+        .rename_entry(vault, "credentials.json", "leaked.md")
+        .is_err());
+    assert!(session
+        .delete_entry_with(vault, "credentials.json", |_| Ok(()))
+        .is_err());
+    session
+        .create_doc(vault, "stage.md", Some("payload\n"))
+        .unwrap();
+    assert!(session.rename_entry(vault, "stage.md", "Makefile").is_err());
+    assert!(session
+        .rename_entry(vault, "stage.md", "disguised.png")
+        .is_err());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let created = session
+            .create_doc(vault, "private.md", Some("top secret\n"))
+            .unwrap();
+        let abs = dir.path().join("private.md");
+        fs::set_permissions(&abs, fs::Permissions::from_mode(0o600)).unwrap();
+
+        session
+            .write_doc(
+                vault,
+                "private.md",
+                "still secret\n",
+                Some(&created.content_hash),
+            )
+            .unwrap();
+        let mode = fs::metadata(&abs).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}

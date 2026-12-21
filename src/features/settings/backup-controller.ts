@@ -2,8 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { IS_TAURI } from "@/lib/platform";
 import { ExternalStore } from "@/lib/store";
-import type { InstallSafetyGate } from "@/lib/updater";
 import { normalizeDialogDirectoryPath } from "@/lib/vault";
+import {
+  formatArchiveSize,
+  type InstallSafetyGate,
+} from "@/lib/workspace-safety";
+
+export { formatArchiveSize };
 
 export type BackupInterval = "off" | "hourly" | "every_6_hours" | "daily";
 
@@ -158,25 +163,6 @@ export function areDefaultExcludePatterns(
     return false;
   }
   return patterns.every((val, idx) => val === DEFAULT_EXCLUDE_PATTERNS[idx]);
-}
-
-export function formatArchiveSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) {
-    return "0 B";
-  }
-  if (bytes < 1024) {
-    return `${Math.round(bytes)} B`;
-  }
-  const kb = bytes / 1024;
-  if (kb < 1024) {
-    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
-  }
-  const mb = kb / 1024;
-  if (mb < 1024) {
-    return `${mb.toFixed(1)} MB`;
-  }
-  const gb = mb / 1024;
-  return `${gb.toFixed(2)} GB`;
 }
 
 export function backupIntervalDurationMs(
@@ -414,53 +400,62 @@ export class BackupController extends ExternalStore<BackupState> {
     if (!this.#deps.isTauriRuntime() || this.getState().running) {
       return null;
     }
-    if (this.#scheduledInFlight) {
-      await this.#scheduledInFlight;
-    }
-    const vault = this.getState().activeVaultPath;
-    if (!vault) {
+    const targetVault = this.getState().activeVaultPath;
+    if (!targetVault) {
       this.setState({
         error: "No active vault is open.",
         errorKey: "noActiveVault",
       });
       return null;
     }
-
-    if (safetyGate.hasConflict()) {
-      this.setState({
-        error: "Resolve external document conflicts before backing up.",
-        errorKey: "conflictBeforeBackup",
-      });
-      return null;
-    }
-
-    await safetyGate.flushAllPendingSaves();
-    if (safetyGate.hasConflict()) {
-      this.setState({
-        error: "Resolve external document conflicts before backing up.",
-        errorKey: "conflictBeforeBackup",
-      });
-      return null;
-    }
-    if (safetyGate.hasUnsavedChanges()) {
-      this.setState({
-        error: "Could not save all open notes before backing up.",
-        errorKey: "saveBeforeBackupFailed",
-      });
-      return null;
-    }
+    const gen = this.#vaultGen;
+    const isSameVault = () =>
+      gen === this.#vaultGen && this.getState().activeVaultPath === targetVault;
 
     this.setState({ running: true, error: null, errorKey: null });
     try {
-      const result = await this.#deps.runBackup(vault, "manual");
-      await this.refreshVaultStatus(vault);
-      if (result.performed && result.record) {
+      if (this.#scheduledInFlight) {
+        await this.#scheduledInFlight;
+      }
+      if (!isSameVault()) return null;
+
+      if (safetyGate.hasConflict()) {
+        this.setState({
+          error: "Resolve external document conflicts before backing up.",
+          errorKey: "conflictBeforeBackup",
+        });
+        return null;
+      }
+
+      await safetyGate.flushAllPendingSaves();
+      if (!isSameVault()) return null;
+      if (safetyGate.hasConflict()) {
+        this.setState({
+          error: "Resolve external document conflicts before backing up.",
+          errorKey: "conflictBeforeBackup",
+        });
+        return null;
+      }
+      if (safetyGate.hasUnsavedChanges()) {
+        this.setState({
+          error: "Could not save all open notes before backing up.",
+          errorKey: "saveBeforeBackupFailed",
+        });
+        return null;
+      }
+
+      const result = await this.#deps.runBackup(targetVault, "manual");
+      if (!isSameVault()) return null;
+      await this.refreshVaultStatus(targetVault);
+      if (isSameVault() && result.performed && result.record) {
         onSuccess?.(result.record);
       }
       return result;
     } catch (err) {
-      const { error, errorKey } = classifyBackupError(err);
-      this.setState({ error, errorKey });
+      if (isSameVault()) {
+        const { error, errorKey } = classifyBackupError(err);
+        this.setState({ error, errorKey });
+      }
       return null;
     } finally {
       this.setState({ running: false });

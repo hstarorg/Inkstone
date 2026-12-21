@@ -1,4 +1,4 @@
-import type { HistoryModalTab } from "@/lib/history";
+import type { HistoryModalTab } from "@/features/history/history-controller";
 import { ExternalStore } from "@/lib/store";
 import type { FileTreeSortOrder } from "@/lib/tree-utils";
 import type { InlineCreateTarget } from "@/features/workspace/workspace-types";
@@ -97,7 +97,16 @@ export class LayoutController extends ExternalStore<LayoutState> {
   };
 
   toggleSidebar = (): void => {
-    this.setState({ sidebarOpen: !this.getState().sidebarOpen });
+    const current = this.getState();
+    if (current.zenMode) {
+      this.setState({
+        zenMode: false,
+        sidebarOpen: true,
+        outlineOpen: this.#preZenPanels.outline,
+      });
+      return;
+    }
+    this.setState({ sidebarOpen: !current.sidebarOpen });
   };
 
   setSidebarWidth = (width: number): void => {
@@ -106,10 +115,6 @@ export class LayoutController extends ExternalStore<LayoutState> {
     if (!this.getState().resizingSidebar) {
       this.#persistSidebarWidth(clamped);
     }
-  };
-
-  resetSidebarWidth = (): void => {
-    this.setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
   };
 
   setResizingSidebar = (resizing: boolean): void => {
@@ -125,7 +130,16 @@ export class LayoutController extends ExternalStore<LayoutState> {
   };
 
   toggleOutline = (): void => {
-    this.setState({ outlineOpen: !this.getState().outlineOpen });
+    const current = this.getState();
+    if (current.zenMode) {
+      this.setState({
+        zenMode: false,
+        sidebarOpen: this.#preZenPanels.sidebar,
+        outlineOpen: true,
+      });
+      return;
+    }
+    this.setState({ outlineOpen: !current.outlineOpen });
   };
 
   toggleZenMode = (): void => {
@@ -181,10 +195,6 @@ export class LayoutController extends ExternalStore<LayoutState> {
 
   closeVaultManager = (): void => {
     this.setState({ vaultManagerOpen: false });
-  };
-
-  setVaultManagerOpen = (open: boolean): void => {
-    this.setState({ vaultManagerOpen: open });
   };
 
   setAnyFolderExpanded = (expanded: boolean): void => {

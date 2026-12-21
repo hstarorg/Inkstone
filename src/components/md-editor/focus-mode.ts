@@ -1,7 +1,7 @@
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
-import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
 interface FocusModeState {
   enabled: boolean;
@@ -74,16 +74,39 @@ export function buildFocusDecorations(state: EditorState): DecorationSet {
   return DecorationSet.create(state.doc, decorations);
 }
 
-export const FocusMode = Extension.create({
+export function getMountedEditorView(editor: unknown): EditorView | null {
+  const candidate = editor as {
+    isDestroyed?: boolean;
+    editorView?: EditorView | null;
+  } | null;
+  if (!candidate || candidate.isDestroyed) return null;
+  return candidate.editorView ?? null;
+}
+
+export function getMountedEditorDom(editor: unknown): HTMLElement | null {
+  return getMountedEditorView(editor)?.dom ?? null;
+}
+
+export const FocusMode = Extension.create<
+  Record<string, never>,
+  { enabled: boolean }
+>({
   name: "focusMode",
+
+  addStorage() {
+    return {
+      enabled: false,
+    };
+  },
 
   addCommands() {
     return {
       setFocusMode:
         (enabled) =>
         ({ tr, editor, dispatch }) => {
+          this.storage.enabled = enabled;
           if (dispatch) {
-            const dom = !editor.isDestroyed ? editor.view.dom : null;
+            const dom = getMountedEditorDom(editor);
             const hasDomFocus = Boolean(
               dom &&
               (editor.isFocused ||
@@ -105,11 +128,23 @@ export const FocusMode = Extension.create({
       new Plugin<FocusModeState>({
         key: focusModePluginKey,
         state: {
-          init: () => ({
-            enabled: false,
-            focused: false,
-            decorations: DecorationSet.empty,
-          }),
+          init: (_, state) => {
+            const enabled = this.storage.enabled;
+            const dom = getMountedEditorDom(this.editor);
+            const focused = Boolean(
+              dom &&
+              (this.editor.isFocused ||
+                dom.contains(dom.ownerDocument.activeElement)),
+            );
+            return {
+              enabled,
+              focused,
+              decorations:
+                enabled && focused
+                  ? buildFocusDecorations(state)
+                  : DecorationSet.empty,
+            };
+          },
           apply(tr, value, _oldState, newState) {
             const meta = tr.getMeta(focusModePluginKey) as
               FocusModeMeta | undefined;

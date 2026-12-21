@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { SettingsController } from "@/features/settings/settings-controller";
-import { DEFAULT_PREFERENCES } from "@/lib/preferences";
 import {
   RELEASES_LATEST_URL,
   UpdaterController,
   type UpdaterDeps,
-} from "@/lib/updater";
+} from "@/features/settings/updater-controller";
+import { DEFAULT_PREFERENCES } from "@/lib/preferences";
 
 function createMemoryStorage(initial: Record<string, string> = {}) {
   const map = new Map(Object.entries(initial));

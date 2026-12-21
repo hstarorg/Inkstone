@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { Focus, Lock, LockOpen, Minimize2 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
+import { ToolbarSeparator } from "@/components/form-controls";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import {
   useSettingsController,
   useSettingsSelector,
@@ -79,10 +79,7 @@ export function ZenFloatingBar({
         </ActionTooltip>
         {viewMode === "edit" && !noteLocked && (
           <>
-            <Separator
-              orientation="vertical"
-              className="h-3.5 data-vertical:h-3.5 data-vertical:self-center"
-            />
+            <ToolbarSeparator size="sm" />
             <ActionTooltip label={t("app.focusTooltip")}>
               <Button
                 type="button"
@@ -110,10 +107,7 @@ export function ZenFloatingBar({
             </ActionTooltip>
           </>
         )}
-        <Separator
-          orientation="vertical"
-          className="h-3.5 data-vertical:h-3.5 data-vertical:self-center"
-        />
+        <ToolbarSeparator size="sm" />
         <ActionTooltip
           label={t("app.exitExpandedTooltip")}
           shortcut="Esc"

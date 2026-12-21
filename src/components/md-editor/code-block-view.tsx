@@ -106,9 +106,6 @@ export function CodeBlockView({
   const [query, setQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState(PLAIN_OPTION_KEY);
   const [pinnedMode, setPinnedMode] = useState<MermaidPinnedMode>(null);
-  const [editorFocused, setEditorFocused] = useState(() =>
-    editor.isDestroyed ? false : editor.view.hasFocus(),
-  );
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -150,17 +147,23 @@ export function CodeBlockView({
     };
   }, [asyncMermaid, cachedMermaid, isMermaid, targetRenderKey, trimmedCode]);
 
-  useEffect(() => {
-    if (editor.isDestroyed) return;
-    const onFocus = () => setEditorFocused(true);
-    const onBlur = () => setEditorFocused(false);
-    editor.on("focus", onFocus);
-    editor.on("blur", onBlur);
-    return () => {
-      editor.off("focus", onFocus);
-      editor.off("blur", onBlur);
-    };
-  }, [editor]);
+  const subscribeEditorFocus = useCallback(
+    (onStoreChange: () => void) => {
+      if (editor.isDestroyed) return () => {};
+      editor.on("focus", onStoreChange);
+      editor.on("blur", onStoreChange);
+      return () => {
+        editor.off("focus", onStoreChange);
+        editor.off("blur", onStoreChange);
+      };
+    },
+    [editor],
+  );
+  const editorFocused = useSyncExternalStore(
+    isMermaid ? subscribeEditorFocus : NOOP_SUBSCRIBE,
+    () => (isMermaid && !editor.isDestroyed ? editor.view.hasFocus() : false),
+    () => false,
+  );
 
   const selectionSnapshot = useEditorState({
     editor,
@@ -264,9 +267,8 @@ export function CodeBlockView({
   }, [grammarsReady]);
 
   const languages = useMemo(() => {
-    const listed = grammarsReady
-      ? (extension.options.lowlight.listLanguages() as string[])
-      : (extension.options.lowlight.listLanguages() as string[]);
+    void grammarsReady;
+    const listed = extension.options.lowlight.listLanguages() as string[];
     return listed.length > 0 ? [...listed].sort() : FALLBACK_COMMON_LANGUAGES;
   }, [extension, grammarsReady]);
 
@@ -438,7 +440,7 @@ export function CodeBlockView({
                 className="print-hide w-56 gap-0 overflow-hidden rounded-xl border p-0 text-xs shadow-xl select-none"
               >
                 <Command
-                  data-slot="code-language-picker"
+                  data-testid="code-language-picker"
                   shouldFilter={false}
                   value={effectiveSelectedKey}
                   onValueChange={setSelectedKey}
@@ -512,7 +514,7 @@ export function CodeBlockView({
         <div className="flex items-center gap-1">
           {isMermaid && !collapsed && selectionSnapshot.editable && (
             <ToggleGroup
-              data-slot="mermaid-mode-bar"
+              data-testid="mermaid-mode-bar"
               spacing={1}
               aria-label={t("editor.mermaid.modeGroupLabel")}
               value={effectiveMermaidMode ? [effectiveMermaidMode] : []}
@@ -611,7 +613,7 @@ export function CodeBlockView({
 
       {showMermaidPreviewPanel && (
         <div
-          data-slot="mermaid-preview-panel"
+          data-testid="mermaid-preview-panel"
           className="mermaid-preview-panel"
           contentEditable={false}
         >
@@ -623,7 +625,7 @@ export function CodeBlockView({
             <>
               {mermaidState.error && (
                 <div
-                  data-slot="mermaid-error"
+                  data-testid="mermaid-error"
                   className="mermaid-error-banner"
                   role="status"
                 >
@@ -640,7 +642,7 @@ export function CodeBlockView({
               )}
               {mermaidState.svg ? (
                 <div
-                  data-slot="mermaid-diagram"
+                  data-testid="mermaid-diagram"
                   title={
                     selectionSnapshot.editable &&
                     effectiveMermaidMode === "preview"

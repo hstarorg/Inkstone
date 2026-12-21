@@ -18,6 +18,38 @@ export const INLINE_MATH_INPUT_REGEX =
 
 export const BLOCK_MATH_INPUT_REGEX = /^\$\$\s$/;
 
+export function insertEmptyMathBlock(
+  tr: Transaction,
+  range: { from: number; to: number },
+  apply = true,
+): boolean {
+  const mathType = tr.doc.type.schema.nodes.mathBlock;
+  if (!mathType) return false;
+  if (!apply) return true;
+
+  const mathNode = mathType.create({ latex: "" });
+  tr.delete(range.from, range.to);
+  tr.replaceSelectionWith(mathNode);
+
+  const searchFrom = Math.max(0, tr.mapping.map(range.from, -1) - 2);
+  const searchTo = Math.min(
+    tr.doc.content.size,
+    tr.mapping.map(range.to, 1) + mathNode.nodeSize + 2,
+  );
+  let insertedPos: number | null = null;
+  tr.doc.nodesBetween(searchFrom, searchTo, (node, pos) => {
+    if (insertedPos === null && node === mathNode) {
+      insertedPos = pos;
+      return false;
+    }
+    return undefined;
+  });
+  if (insertedPos !== null) {
+    tr.setSelection(NodeSelection.create(tr.doc, insertedPos));
+  }
+  return true;
+}
+
 export function updateSelectedMathInlineCommand(
   state: EditorState,
   nextLatex: string,
@@ -123,15 +155,15 @@ export const MathBlock = MathBlockBase.extend({
         handler: ({ state, range }) => {
           const $from = state.doc.resolve(range.from);
           if (
-            !$from.parent.isTextblock ||
-            $from.parent.type.name === "codeBlock" ||
-            $from.parent.type.name === "tableCell" ||
-            $from.parent.type.name === "tableHeader"
+            $from.parent.type.name !== "paragraph" ||
+            $from.parent.content.size !== range.to - range.from
           ) {
             return null;
           }
+          const pos = $from.before();
           const blockNode = this.type.create({ latex: "" });
-          state.tr.replaceRangeWith($from.before(), $from.after(), blockNode);
+          state.tr.replaceRangeWith(pos, $from.after(), blockNode);
+          state.tr.setSelection(NodeSelection.create(state.tr.doc, pos));
         },
       }),
     ];
@@ -196,7 +228,7 @@ class MathInlineNodeView implements NodeView {
     this.dom = doc.createElement("span");
     this.dom.className = "inkstone-math-inline";
     this.dom.dataset.type = "math-inline";
-    this.dom.dataset.slot = "math-inline";
+    this.dom.dataset.testid = "math-inline";
     this.dom.dataset.nodeViewWrapper = "true";
     this.dom.contentEditable = "false";
 
@@ -298,7 +330,7 @@ export const MathInline = MathInlineBase.extend({
         find: INLINE_MATH_INPUT_REGEX,
         handler: ({ state, range, match }) => {
           const latex = match[1];
-          if (!latex) return null;
+          if (!latex || /^\d[\d.,]*[-+*/~–—]$/.test(latex)) return null;
 
           const $from = state.doc.resolve(range.from);
           if ($from.parent.type.name === "codeBlock") return null;

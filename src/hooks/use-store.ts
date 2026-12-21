@@ -16,10 +16,14 @@ export function useStore<T, S = T>(
 ): S {
   const cacheRef = useRef<{
     hasValue: boolean;
+    store: ReadonlyStore<T> | undefined;
+    selector: ((state: T) => S) | undefined;
     state: T | undefined;
     selected: S | undefined;
   }>({
     hasValue: false,
+    store: undefined,
+    selector: undefined,
     state: undefined,
     selected: undefined,
   });
@@ -28,17 +32,29 @@ export function useStore<T, S = T>(
     const nextState = store.getState();
     const cache = cacheRef.current;
 
-    if (cache.hasValue && Object.is(cache.state, nextState)) {
+    if (
+      cache.hasValue &&
+      cache.store === store &&
+      cache.selector === selector &&
+      Object.is(cache.state, nextState)
+    ) {
       return cache.selected as S;
     }
 
     const nextSelected = selector(nextState);
-    if (cache.hasValue && isEqual(cache.selected as S, nextSelected)) {
+    if (
+      cache.hasValue &&
+      cache.store === store &&
+      isEqual(cache.selected as S, nextSelected)
+    ) {
+      cache.selector = selector;
       cache.state = nextState;
       return cache.selected as S;
     }
 
     cache.hasValue = true;
+    cache.store = store;
+    cache.selector = selector;
     cache.state = nextState;
     cache.selected = nextSelected;
     return nextSelected;

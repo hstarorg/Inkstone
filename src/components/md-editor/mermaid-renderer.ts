@@ -31,18 +31,99 @@ export function isMermaidLanguage(
   return normalized === "mermaid" || normalized === "mmd";
 }
 
+const FORBIDDEN_SVG_TAGS =
+  "script, iframe, object, embed, animate, animateMotion, animateTransform, set, base, meta, link";
+const URI_ATTR_NAMES = new Set([
+  "href",
+  "xlink:href",
+  "src",
+  "action",
+  "formaction",
+]);
+
+function decodeNumericHtmlEntities(input: string): string {
+  return input
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
+        ? String.fromCodePoint(cp)
+        : "";
+    })
+    .replace(/&#([0-9]+);?/g, (_, dec: string) => {
+      const cp = Number.parseInt(dec, 10);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
+        ? String.fromCodePoint(cp)
+        : "";
+    });
+}
+
+function isDangerousSvgUri(rawValue: string): boolean {
+  const decoded = decodeNumericHtmlEntities(rawValue);
+  let compact = "";
+  for (let i = 0; i < decoded.length; i += 1) {
+    if (decoded.charCodeAt(i) > 0x20) {
+      compact += decoded[i];
+    }
+  }
+  const normalized = compact.toLowerCase();
+  return (
+    normalized.startsWith("javascript:") ||
+    normalized.startsWith("vbscript:") ||
+    normalized.startsWith("data:")
+  );
+}
+
 export function sanitizeMermaidSvg(rawSvg: string): string {
   const trimmed = rawSvg.trim();
-  if (!trimmed.startsWith("<svg")) {
+  if (!/^<svg(?=[\s/>])/i.test(trimmed)) {
     return "";
   }
+
+  if (typeof DOMParser !== "undefined") {
+    const doc = new DOMParser().parseFromString(trimmed, "text/html");
+    const svgEl = doc.body.firstElementChild;
+    if (!svgEl || svgEl.tagName.toLowerCase() !== "svg") {
+      return "";
+    }
+    svgEl.querySelectorAll(FORBIDDEN_SVG_TAGS).forEach((el) => el.remove());
+    for (const el of [svgEl, ...Array.from(svgEl.querySelectorAll("*"))]) {
+      for (const attr of Array.from(el.attributes)) {
+        const lower = attr.name.toLowerCase();
+        if (
+          lower.startsWith("on") ||
+          (URI_ATTR_NAMES.has(lower) && isDangerousSvgUri(attr.value))
+        ) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+    return svgEl.outerHTML;
+  }
+
   return trimmed
-    .replace(/<script\b[\s\S]*?<\/script>/gi, "")
-    .replace(/<(?:iframe|object|embed)\b[^>]*>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(
-      /\s(?:href|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi,
+      /<(script|iframe|object|embed|animate|animateMotion|animateTransform|set|base|meta|link)\b[\s\S]*?<\/\1>/gi,
       "",
+    )
+    .replace(
+      /<\/?(?:script|iframe|object|embed|animate|animateMotion|animateTransform|set|base|meta|link)\b[^>]*\/?>/gi,
+      "",
+    )
+    .replace(
+      /([\s/"'])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+      (_, sep: string) => (sep === '"' || sep === "'" ? sep : " "),
+    )
+    .replace(
+      /([\s/"'])(?:href|xlink:href|src|action|formaction)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,
+      (full, sep: string, rawVal: string) => {
+        const unquoted =
+          (rawVal.startsWith('"') && rawVal.endsWith('"')) ||
+          (rawVal.startsWith("'") && rawVal.endsWith("'"))
+            ? rawVal.slice(1, -1)
+            : rawVal;
+        if (!isDangerousSvgUri(unquoted)) return full;
+        return sep === '"' || sep === "'" ? sep : " ";
+      },
     );
 }
 

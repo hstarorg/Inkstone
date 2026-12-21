@@ -146,6 +146,10 @@ describe("SearchPalette match highlight & create-note fallback helpers", () => {
     expect(parseSearchCreateTarget(".hidden/secret")).toBeNull();
     expect(parseSearchCreateTarget("bad:name?")).toBeNull();
     expect(parseSearchCreateTarget("CON")).toBeNull();
+    expect(parseSearchCreateTarget("con.txt")).toBeNull();
+    expect(parseSearchCreateTarget("node_modules/note")).toBeNull();
+    expect(parseSearchCreateTarget("trailing.")).toBeNull();
+    expect(parseSearchCreateTarget("draft.inkstone-tmp-1")).toBeNull();
   });
 
   it("queues and clears one-shot pendingSearchHighlight across newly opened and already-active tabs", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import type { LayoutController } from "@/features/workspace/layout-controller";
 import { WorkspaceContext } from "@/features/workspace/use-workspace";
 import type { WorkspaceController } from "@/features/workspace/workspace-controller";
@@ -16,8 +16,13 @@ export function WorkspaceProvider({
     return workspace.start();
   }, [workspace]);
 
+  const contextValue = useMemo(
+    () => ({ workspace, layout }),
+    [layout, workspace],
+  );
+
   return (
-    <WorkspaceContext.Provider value={{ workspace, layout }}>
+    <WorkspaceContext.Provider value={contextValue}>
       {children}
     </WorkspaceContext.Provider>
   );

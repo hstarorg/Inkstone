@@ -36,10 +36,68 @@ export interface MenuActionTarget {
   openFindInNote: () => void;
 }
 
+const KNOWN_MENU_ACTIONS = new Set<AppMenuActionId>([
+  "preferences",
+  "new_note",
+  "new_tab",
+  "open_folder",
+  "manage_vaults",
+  "save",
+  "version_history",
+  "close_tab_or_window",
+  "search_notes",
+  "find_in_note",
+  "toggle_sidebar",
+  "toggle_outline",
+  "toggle_view_mode",
+  "toggle_lock",
+  "toggle_zen",
+]);
+
+function hasActiveTopOverlay(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.querySelector(
+      '[role="alertdialog"], [data-testid="editor-image-lightbox"]',
+    ) !== null
+  );
+}
+
+export function isActionBlockedByOverlay(
+  action: AppMenuActionId,
+  target: Pick<MenuActionTarget, "workspace" | "layout" | "settings">,
+): boolean {
+  const ws = target.workspace.getState();
+  if (ws.pendingDelete !== null || hasActiveTopOverlay()) {
+    return true;
+  }
+  const ly = target.layout.getState();
+  const st = target.settings.getState();
+  const openCount =
+    Number(st.settingsOpen) +
+    Number(ly.searchOpen) +
+    Number(ly.historyOpen) +
+    Number(ly.vaultManagerOpen);
+  if (openCount === 0) return false;
+  if (openCount === 1) {
+    if (st.settingsOpen && action === "preferences") return false;
+    if (ly.searchOpen && action === "search_notes") return false;
+    if (ly.historyOpen && action === "version_history") return false;
+  }
+  return true;
+}
+
 export async function dispatchWorkspaceMenuAction(
   action: string,
   target: MenuActionTarget,
 ): Promise<boolean> {
+  if (!KNOWN_MENU_ACTIONS.has(action as AppMenuActionId)) {
+    return false;
+  }
+  if (isActionBlockedByOverlay(action as AppMenuActionId, target)) {
+    return true;
+  }
+
   const { workspace, layout, settings, isMac, hideMainWindow, openFindInNote } =
     target;
   const wsState = workspace.getState();
@@ -52,7 +110,7 @@ export async function dispatchWorkspaceMenuAction(
 
   switch (action as AppMenuActionId) {
     case "preferences":
-      settings.openSettings();
+      settings.toggleSettingsOpen();
       return true;
     case "new_note":
       if (hasVault) {
@@ -166,15 +224,13 @@ export function useWorkspaceShortcuts({
 
       const layoutState = layout.getState();
       const wsState = workspace.getState();
+      const overlayCtx = { workspace, layout, settings };
 
       if (
         event.key === "Escape" &&
         !event.defaultPrevented &&
         layoutState.zenMode &&
-        !layoutState.searchOpen &&
-        !layoutState.historyOpen &&
-        !layoutState.vaultManagerOpen &&
-        !settings.getState().settingsOpen
+        !isActionBlockedByOverlay("toggle_zen", overlayCtx)
       ) {
         event.preventDefault();
         layout.toggleZenMode();
@@ -188,8 +244,9 @@ export function useWorkspaceShortcuts({
       }
 
       if (event.key === ",") {
+        if (isActionBlockedByOverlay("preferences", overlayCtx)) return;
         event.preventDefault();
-        settings.toggleSettingsOpen();
+        void dispatchWorkspaceMenuAction("preferences", createTarget());
         return;
       }
 
@@ -201,32 +258,27 @@ export function useWorkspaceShortcuts({
         wsState.tabs[wsState.activeTabPath],
       );
 
+      let action: AppMenuActionId | null = null;
       if (key === "k" && hasVault) {
-        event.preventDefault();
-        layout.toggleSearchOpen();
+        action = "search_notes";
       } else if (key === "t" && hasVault) {
-        event.preventDefault();
-        void workspace.openNewBlankTab();
+        action = "new_tab";
       } else if (key === "n" && hasVault) {
-        event.preventDefault();
-        const activeParentDir = hasActiveDoc
-          ? resolveParentDirectory(wsState.activeTabPath)
-          : "";
-        layout.startCreateNoteFromShortcut(activeParentDir);
-      } else if (key === "w") {
-        if (wsState.activeTabPath) {
-          event.preventDefault();
-          void workspace.closeTab(wsState.activeTabPath);
-        } else if (IS_MAC && IS_TAURI) {
-          event.preventDefault();
-          void dispatchWorkspaceMenuAction(
-            "close_tab_or_window",
-            createTarget(),
-          );
-        }
+        action = "new_note";
+      } else if (
+        key === "w" &&
+        (wsState.activeTabPath || (IS_MAC && IS_TAURI))
+      ) {
+        action = "close_tab_or_window";
       } else if (key === "s" && hasActiveDoc) {
+        action = "save";
+      } else if (key === "f" && hasActiveDoc) {
+        action = "find_in_note";
+      }
+
+      if (action && !isActionBlockedByOverlay(action, overlayCtx)) {
         event.preventDefault();
-        void workspace.flushActiveTabSave();
+        void dispatchWorkspaceMenuAction(action, createTarget());
       }
     };
 

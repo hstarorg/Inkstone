@@ -1,5 +1,7 @@
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,18 +16,30 @@ pub const ALLOWED_IMAGE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico",
 ];
 
-const WINDOWS_RESERVED: &[&str] = &[
+pub(crate) const WINDOWS_RESERVED: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
+
+pub fn is_ignored_dir_segment(segment: &str) -> bool {
+    IGNORED_DIRS
+        .iter()
+        .any(|ignored| segment.eq_ignore_ascii_case(ignored))
+}
+
+pub fn ensure_not_reserved_dir_name(rel_posix: &str) -> Result<(), String> {
+    let leaf = rel_posix.rsplit('/').next().unwrap_or(rel_posix);
+    if is_ignored_dir_segment(leaf) {
+        return Err(format!("folder name '{leaf}' is reserved in vaults"));
+    }
+    Ok(())
+}
 
 pub fn is_ignored_name(name: &str) -> bool {
     if name.starts_with('.') || name.contains(TEMP_MARKER) {
         return true;
     }
-    IGNORED_DIRS
-        .iter()
-        .any(|ignored| name.eq_ignore_ascii_case(ignored))
+    is_ignored_dir_segment(name)
 }
 
 pub fn is_markdown_file(path: &Path) -> bool {
@@ -48,13 +62,12 @@ pub fn is_image_file(path: &Path) -> bool {
 
 pub fn display_name_from_rel(rel_posix: &str) -> String {
     let file_name = rel_posix.rsplit('/').next().unwrap_or(rel_posix);
-    if let Some(stem) = file_name
-        .strip_suffix(".md")
-        .or_else(|| file_name.strip_suffix(".MD"))
-        .or_else(|| file_name.strip_suffix(".markdown"))
-        .or_else(|| file_name.strip_suffix(".MARKDOWN"))
-    {
-        stem.to_string()
+    let path = Path::new(file_name);
+    if is_markdown_file(path) {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(file_name)
+            .to_string()
     } else {
         file_name.to_string()
     }
@@ -97,9 +110,13 @@ pub fn normalize_rel_posix(rel: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("relative path cannot be empty".to_string());
     }
-    let mut parts = Vec::new();
-    for segment in trimmed.split('/') {
+    let segments: Vec<&str> = trimmed.split('/').collect();
+    let mut parts = Vec::with_capacity(segments.len());
+    for (idx, segment) in segments.iter().copied().enumerate() {
         validate_segment(segment)?;
+        if idx + 1 < segments.len() {
+            ensure_not_reserved_dir_name(segment)?;
+        }
         parts.push(segment);
     }
     Ok(parts.join("/"))
@@ -252,6 +269,48 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+pub fn strip_utf8_bom_str(s: &str) -> &str {
+    s.strip_prefix('\u{feff}').unwrap_or(s)
+}
+
+pub fn strip_utf8_bom_bytes(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
+pub fn read_json_or_default<T: DeserializeOwned + Default>(
+    path: &Path,
+    label: &str,
+) -> Result<T, String> {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(err) => return Err(format!("failed to read {label}: {err}")),
+    };
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(T::default());
+    }
+    serde_json::from_slice(&bytes).map_err(|err| format!("failed to parse {label}: {err}"))
+}
+
+pub fn write_json_atomic<T: Serialize>(
+    path: &Path,
+    value: &T,
+    dir_label: &str,
+) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("failed to create {dir_label}: {err}"))?;
+    }
+    let bytes = serde_json::to_vec_pretty(value).map_err(|err| err.to_string())?;
+    atomic_write(path, &bytes)
+}
+
+pub fn unix_ms_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 pub fn mtime_ms(path: &Path) -> u64 {
     fs::metadata(path)
         .and_then(|meta| meta.modified())
@@ -261,10 +320,61 @@ pub fn mtime_ms(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+pub fn next_case_swap_name() -> String {
+    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!(".inkstone-case-swap-{}-{seq}", std::process::id())
+}
+
+pub fn exact_rel_exists(canonical_vault: &Path, rel_posix: &str) -> bool {
+    resolve_vault_path(canonical_vault, rel_posix)
+        .ok()
+        .filter(|p| p.exists())
+        .and_then(|p| to_rel_posix(canonical_vault, &p).ok())
+        .is_some_and(|actual| actual == rel_posix)
+}
+
+pub fn collect_dir_markdown_files(dir: &Path, rel_prefix: &str, out: &mut Vec<(String, Vec<u8>)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let os_name = entry.file_name();
+        let Some(name) = os_name.to_str() else {
+            continue;
+        };
+        if is_ignored_name(name) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let abs = entry.path();
+        let rel = if rel_prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{rel_prefix}/{name}")
+        };
+        if ft.is_dir() {
+            collect_dir_markdown_files(&abs, &rel, out);
+        } else if ft.is_file() && is_markdown_file(&abs) {
+            if let Ok(bytes) = fs::read(&abs) {
+                out.push((rel, bytes));
+            }
+        }
+    }
+}
+
 pub fn atomic_write(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = target
         .parent()
         .ok_or_else(|| "target path has no parent directory".to_string())?;
+    let existing_perms = fs::metadata(target).ok().map(|m| m.permissions());
+    if existing_perms.as_ref().is_some_and(|p| p.readonly()) {
+        return Err("target file is read-only".to_string());
+    }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -276,7 +386,14 @@ pub fn atomic_write(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp_path = parent.join(tmp_name);
 
     let write_result = (|| -> Result<(), String> {
-        let mut file = File::create(&tmp_path).map_err(|err| err.to_string())?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(|err| err.to_string())?;
+        if let Some(perms) = existing_perms {
+            let _ = fs::set_permissions(&tmp_path, perms);
+        }
         file.write_all(bytes).map_err(|err| err.to_string())?;
         file.sync_all().map_err(|err| err.to_string())?;
         drop(file);
@@ -291,6 +408,11 @@ pub fn atomic_write(target: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 pub fn sweep_temp_files(dir: &Path) {
+    let own_marker = format!("{TEMP_MARKER}{}-", std::process::id());
+    sweep_temp_files_excluding(dir, &own_marker);
+}
+
+fn sweep_temp_files_excluding(dir: &Path, own_marker: &str) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -306,7 +428,7 @@ pub fn sweep_temp_files(dir: &Path) {
             continue;
         }
         let path = entry.path();
-        if name_str.contains(TEMP_MARKER) && file_type.is_file() {
+        if name_str.contains(TEMP_MARKER) && !name_str.contains(own_marker) && file_type.is_file() {
             let _ = fs::remove_file(&path);
             continue;
         }
@@ -314,7 +436,7 @@ pub fn sweep_temp_files(dir: &Path) {
             continue;
         }
         if file_type.is_dir() {
-            sweep_temp_files(&path);
+            sweep_temp_files_excluding(&path, own_marker);
         }
     }
 }

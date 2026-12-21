@@ -97,6 +97,47 @@ fn removes_recent_vault_non_destructively_and_tracks_closed_vault_state() {
 }
 
 #[test]
+fn rekeys_last_doc_open_tabs_and_backup_records_across_equivalent_vault_paths() {
+    let config_dir = tempfile::tempdir().unwrap();
+    let config_path = config_dir.path().join("config.json");
+    let vault_dir = tempfile::tempdir().unwrap();
+    let canonical = inkstone_lib::paths::canonicalize_clean(vault_dir.path())
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let with_trailing_slash = format!("{canonical}/");
+
+    let store = ConfigStore::new(config_path);
+    store.record_recent_vault(&with_trailing_slash);
+    store.set_last_doc(&with_trailing_slash, Some("notes/a.md".to_string()));
+    store.set_open_tabs(&with_trailing_slash, vec!["notes/a.md".to_string()]);
+    let sample_record = inkstone_lib::backup::VaultBackupRecord {
+        last_backup_at_ms: 1_765_900_000_000,
+        last_manifest_hash: "abc123".to_string(),
+        last_archive_path: "/tmp/archive.zip".to_string(),
+        last_file_count: 1,
+        last_size_bytes: 128,
+    };
+    store.set_vault_backup_record(&with_trailing_slash, sample_record.clone());
+
+    store.record_recent_vault(&canonical);
+    assert_eq!(store.load().recent_vaults, vec![canonical.clone()]);
+    assert_eq!(
+        store.get_last_doc(&canonical),
+        Some("notes/a.md".to_string())
+    );
+    assert_eq!(
+        store.get_open_tabs(&canonical),
+        vec!["notes/a.md".to_string()]
+    );
+    assert_eq!(
+        store.get_vault_backup_record(&canonical),
+        Some(sample_record)
+    );
+}
+
+#[test]
 fn caps_recent_vaults_at_ten_and_never_overwrites_corrupted_config_file() {
     let config_dir = tempfile::tempdir().unwrap();
     let config_path = config_dir.path().join("config.json");

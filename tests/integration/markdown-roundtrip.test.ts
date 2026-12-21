@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
 import {
   computeReadingStats,
+  extractMarkdownOutline,
   extractOutline,
   findOutlineHeadingByAnchor,
   parseMarkdownDocument,
@@ -594,6 +595,17 @@ describe("Document metadata, outline, and vault-relative resource links", () => 
     const stats = computeReadingStats("Hello world 你好世界");
     expect(stats.words).toBe(6);
     expect(stats.readingMinutes).toBe(1);
+
+    expect(
+      computeReadingStats("---\ntitle: Draft\ntags: [a, b]\n---\n"),
+    ).toEqual({
+      words: 0,
+      characters: 0,
+      readingMinutes: 0,
+    });
+    expect(
+      computeReadingStats("---\ntitle: Draft\n---\n\nHello world\n").words,
+    ).toBe(2);
   });
 
   it("resolves local relative Markdown links and rejects traversal or external URLs", () => {
@@ -860,5 +872,212 @@ describe("Markdown converter & frontmatter edge-case workflows", () => {
     expect(preserved).toBe(
       raw.replace("Edit this trailing line.", "Updated trailing line."),
     );
+  });
+
+  it("preserves idempotency for $$x$$2 digit adjacency, consecutive table-cell pipes, and BOM-prefixed inputs", () => {
+    for (const sample of [
+      "$$x$$2\n",
+      "**$$x$$2** and [$$x_1$$2](https://example.com)\n",
+      "| Norm | Ref |\n| --- | --- |\n| $\\|\\|x\\|\\| = 1$ | [a \\| b][r] |\n\n[r]: https://example.com\n",
+    ]) {
+      const md1 = roundTrip(sample);
+      const md2 = roundTrip(md1);
+      expect(md2).toBe(md1);
+    }
+
+    const edgeDoc = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "mathInline", attrs: { latex: "a\\" } },
+            { type: "text", text: " and $10" },
+          ],
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "text", text: "Expr" }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    { type: "mathInline", attrs: { latex: "\\text{a}\\\\|" } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "callout",
+          attrs: { variant: "note" },
+          content: [
+            { type: "paragraph" },
+            { type: "paragraph", content: [{ type: "text", text: "Second" }] },
+          ],
+        },
+      ],
+    };
+    const edgeMd1 = serializeMarkdownDocument({
+      doc: edgeDoc,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    const edgeMd2 = roundTrip(edgeMd1);
+    expect(edgeMd2).toBe(edgeMd1);
+
+    const bomRaw =
+      "\uFEFF---\ntitle: BOM Test\n---\n\n# Heading\n\nFirst paragraph.\n\nUntouched __second__.\n";
+    const parsed = parseMarkdownDocument(bomRaw);
+    expect(parsed.frontmatterData).toEqual({ title: "BOM Test" });
+    const edited = structuredClone(parsed.doc);
+    edited.content![1] = {
+      type: "paragraph",
+      content: [{ type: "text", text: "Edited first." }],
+    };
+    const out = serializeMarkdownDocument({
+      doc: edited,
+      rawFrontmatter: parsed.rawFrontmatter,
+      lineEnding: parsed.lineEnding,
+      blockMap: parsed.blockMap,
+    });
+    expect(out).toContain(
+      "# Heading\n\nEdited first.\n\nUntouched __second__.",
+    );
+    const sampleOutlineMd =
+      "---\ntitle: T\n---\n\n# Intro `code` $E=mc^2$\n\n## Intro `code` $E=mc^2$\n";
+    expect(extractMarkdownOutline(sampleOutlineMd)).toEqual(
+      extractOutline(parseMarkdownDocument(sampleOutlineMd).doc),
+    );
+  });
+
+  it("preserves block-first non-task list items, marks spanning boundary hardBreaks, strict Callout headers, and $$a\\$$ math idempotently", () => {
+    const blockFirstList = [
+      "- > Quote inside list",
+      "",
+      "  Follow-up paragraph.",
+      "",
+      "- # Heading inside list",
+      "",
+    ].join("\n");
+    const listMd1 = roundTrip(blockFirstList);
+    const listMd2 = roundTrip(listMd1);
+    expect(listMd2).toBe(listMd1);
+    expect(parseMarkdownDocument(listMd1).doc.content?.[0]?.type).toBe(
+      "bulletList",
+    );
+
+    const markAcrossBreakDoc = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Hello", marks: [{ type: "bold" }] },
+            { type: "hardBreak", marks: [{ type: "bold" }] },
+            { type: "text", text: "World" },
+          ],
+        },
+      ],
+    };
+    const breakMd1 = serializeMarkdownDocument({
+      doc: markAcrossBreakDoc,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    const breakMd2 = roundTrip(breakMd1);
+    expect(breakMd2).toBe(breakMd1);
+    expect(breakMd1).not.toContain("\\*\\*");
+
+    const sameLineQuote = parseMarkdownDocument("> [!NOTE]**not an alert**\n");
+    expect(sameLineQuote.doc.content?.[0]?.type).toBe("blockquote");
+
+    const trailingSpacesAlert = roundTrip("> [!NOTE]  \n> Body\n");
+    expect(trailingSpacesAlert).not.toContain("> \\");
+    expect(roundTrip(trailingSpacesAlert)).toBe(trailingSpacesAlert);
+
+    const doubleDollarBackslash = parseMarkdownDocument("Value $$a\\$$ end.\n");
+    const inlineNodes = doubleDollarBackslash.doc.content?.[0]?.content ?? [];
+    expect(
+      inlineNodes.some(
+        (n) => n.type === "mathInline" && n.attrs?.latex === "a\\",
+      ),
+    ).toBe(true);
+
+    // Escaped `> \[!NOTE]` must remain a literal blockquote rather than converting into a Callout.
+    const escapedAlert = "> \\[!NOTE]\n> Literal body\n";
+    expect(parseMarkdownDocument(escapedAlert).doc.content?.[0]?.type).toBe(
+      "blockquote",
+    );
+    const escapedMd1 = roundTrip(escapedAlert);
+    expect(roundTrip(escapedMd1)).toBe(escapedMd1);
+
+    // Bold spanning a trailing `hardBreak` inside a GFM table cell hoists `<br>` outside `**` without hex-entity escapes.
+    const cellBreakDoc = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "text", text: "H" }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    { type: "text", text: "Hello", marks: [{ type: "bold" }] },
+                    { type: "hardBreak", marks: [{ type: "bold" }] },
+                    { type: "text", text: "World" },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const cellBreakMd = serializeMarkdownDocument({
+      doc: cellBreakDoc,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(cellBreakMd).toContain("**Hello**<br>World");
+    expect(cellBreakMd).not.toContain("&#x");
+
+    // Adjacent lists whose first list starts with an empty item remain distinct lists on preserved save.
+    const emptyFirstLists = "1.\n2. First list\n\n1) Second list\n";
+    const parsedLists = parseMarkdownDocument(emptyFirstLists);
+    const editedLists = structuredClone(parsedLists.doc);
+    editedLists.content![1].content![0].content![0].content = [
+      { type: "text", text: "Second list edited" },
+    ];
+    const preservedLists = serializeMarkdownDocument({
+      doc: editedLists,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+      blockMap: parsedLists.blockMap,
+    });
+    expect(parseMarkdownDocument(preservedLists).doc.content).toHaveLength(2);
   });
 });

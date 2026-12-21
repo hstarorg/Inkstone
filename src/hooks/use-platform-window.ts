@@ -248,7 +248,9 @@ export interface WindowLifecycleDeps {
   isMac: boolean;
   flushAllPendingSaves: () => Promise<void>;
   hasUnsavedOrConflictTabs: () => boolean;
-  confirmCanCloseWindow: () => Promise<boolean>;
+  confirmCanCloseWindow: (options?: {
+    alreadyFlushed?: boolean;
+  }) => Promise<boolean>;
   onBeforeExit?: () => Promise<void>;
   hideWindow: () => Promise<void>;
   showAndFocusWindow: () => Promise<void>;
@@ -269,7 +271,7 @@ export async function handleWindowCloseRequest(
     return;
   }
 
-  let shouldDestroy = true;
+  let shouldDestroy = false;
   try {
     shouldDestroy = await deps.confirmCanCloseWindow();
     if (shouldDestroy && deps.onBeforeExit) {
@@ -295,13 +297,15 @@ export async function handleAppQuitRequest(
 
   let shouldQuit = false;
   try {
-    shouldQuit = await deps.confirmCanCloseWindow();
+    shouldQuit = await deps.confirmCanCloseWindow({ alreadyFlushed: true });
     if (shouldQuit && deps.onBeforeExit) {
       await deps.onBeforeExit().catch(() => {});
     }
   } finally {
     if (shouldQuit) {
-      await deps.confirmAppExit();
+      await deps.confirmAppExit().catch(async () => {
+        await deps.cancelAppExit().catch(() => {});
+      });
     } else {
       await deps.cancelAppExit().catch(() => {});
     }
@@ -369,7 +373,8 @@ export function useWindowCloseGuard(
         Object.values(workspace.getState().tabs).some(
           (tab) => tab.conflict || tab.dirty,
         ),
-      confirmCanCloseWindow: () => workspace.confirmCanCloseWindow(),
+      confirmCanCloseWindow: (options) =>
+        workspace.confirmCanCloseWindow(options),
       onBeforeExit: beforeDestroyRef.current,
       hideWindow: () => win.hide(),
       showAndFocusWindow: async () => {
@@ -382,10 +387,17 @@ export function useWindowCloseGuard(
       cancelAppExit: () => invoke("app_cancel_exit"),
     });
 
+    let closeInFlight = false;
     void win
       .onCloseRequested(async (event) => {
         event.preventDefault();
-        await handleWindowCloseRequest(createDeps());
+        if (closeInFlight) return;
+        closeInFlight = true;
+        try {
+          await handleWindowCloseRequest(createDeps());
+        } finally {
+          closeInFlight = false;
+        }
       })
       .then((fn) => {
         if (disposed) {
@@ -405,6 +417,7 @@ export function useWindowCloseGuard(
             fn();
           } else {
             unlistenQuit = fn;
+            void invoke("app_mark_quit_guard_ready").catch(() => {});
           }
         })
         .catch(() => {});
@@ -413,7 +426,10 @@ export function useWindowCloseGuard(
     return () => {
       disposed = true;
       unlistenClose?.();
-      unlistenQuit?.();
+      if (unlistenQuit) {
+        unlistenQuit();
+        void invoke("app_unmark_quit_guard_ready").catch(() => {});
+      }
     };
   }, [workspace]);
 }

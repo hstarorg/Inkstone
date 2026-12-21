@@ -1,16 +1,12 @@
-const IMAGE_EXTENSIONS = new Set([
-  "png",
-  "jpg",
-  "jpeg",
-  "gif",
-  "webp",
-  "svg",
-  "avif",
-  "bmp",
-  "ico",
+import { VAULT_IMAGE_EXTENSIONS } from "@/lib/tree-utils";
+
+export const IMPORTABLE_IMAGE_EXTENSIONS = [
+  ...VAULT_IMAGE_EXTENSIONS,
   "tif",
   "tiff",
-]);
+] as const;
+
+const IMAGE_EXTENSIONS = new Set<string>(IMPORTABLE_IMAGE_EXTENSIONS);
 
 export const EXT_BY_MIME: Record<string, string> = {
   "image/png": "png",
@@ -216,17 +212,25 @@ export function shouldAttemptNativeClipboardImagePaste(
     if (typeof DOMParser !== "undefined") {
       const doc = new DOMParser().parseFromString(html, "text/html");
       const textContent = (doc.body.textContent ?? "").trim();
+      const imgs = Array.from(doc.body.querySelectorAll("img"));
+      if (
+        imgs.some((img) =>
+          /^https?:\/\//i.test(img.getAttribute("src")?.trim() ?? ""),
+        )
+      ) {
+        return false;
+      }
       const nonImgRichNodes = doc.body.querySelectorAll(
         "p, h1, h2, h3, h4, h5, h6, ul, ol, li, table, pre, code, blockquote, a",
       );
       if (textContent.length > 0) return false;
-      if (
-        nonImgRichNodes.length > 0 &&
-        doc.body.querySelectorAll("img").length === 0
-      ) {
+      if (nonImgRichNodes.length > 0 && imgs.length === 0) {
         return false;
       }
-    } else if (html.replace(/<[^>]+>/g, "").trim().length > 0) {
+    } else if (
+      /<img\b[^>]*\bsrc\s*=\s*["']https?:\/\//i.test(html) ||
+      html.replace(/<[^>]+>/g, "").trim().length > 0
+    ) {
       return false;
     }
   }

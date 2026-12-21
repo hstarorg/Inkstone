@@ -32,7 +32,7 @@ export function NoteBreadcrumbs({
 
   return (
     <div
-      data-slot="note-breadcrumbs"
+      data-testid="note-breadcrumbs"
       className={cn(
         "print-hide inkstone-prose-measure mx-auto flex items-center gap-1.5 px-8 pt-6 text-xs text-muted-foreground/80",
         !hasRawFrontmatter && "-mb-5",

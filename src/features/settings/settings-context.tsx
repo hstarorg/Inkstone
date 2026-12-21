@@ -1,13 +1,27 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
-import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
-import { SettingsModal } from "@/features/settings/settings-modal";
+import {
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
+import { useConfirmDialog } from "@/components/confirm-dialog-controller";
+import { LazyOverlayBoundary } from "@/components/error-boundary";
 import type { SettingsController } from "@/features/settings/settings-controller";
 import { SettingsContext } from "@/features/settings/use-settings";
 import { useStore } from "@/hooks/use-store";
 import { i18n } from "@/i18n";
-import { formatArchiveSize } from "@/lib/backup";
-import { IS_TAURI } from "@/lib/platform";
-import type { InstallSafetyGate } from "@/lib/updater";
+import {
+  formatArchiveSize,
+  type InstallSafetyGate,
+} from "@/lib/workspace-safety";
+
+const SettingsModal = lazy(() =>
+  import("@/features/settings/settings-modal").then((mod) => ({
+    default: mod.SettingsModal,
+  })),
+);
 
 export function SettingsProvider({
   controller,
@@ -20,6 +34,7 @@ export function SettingsProvider({
   onToast?: (message: string) => void;
   children: ReactNode;
 }) {
+  const confirm = useConfirmDialog();
   const gateRef = useRef(getInstallSafetyGate);
   const toastRef = useRef(onToast);
   useEffect(() => {
@@ -48,64 +63,77 @@ export function SettingsProvider({
   }, [controller]);
 
   const clearVaultHistory = useCallback(async () => {
-    const promptMessage = i18n.t("settings.backup.confirmClearHistory");
-    const approved = IS_TAURI
-      ? await confirmDialog(promptMessage, { kind: "warning" })
-      : typeof window !== "undefined"
-        ? window.confirm(promptMessage)
-        : true;
+    const approved = await confirm({
+      title: i18n.t("dialogs.confirm.clearHistoryTitle"),
+      description: i18n.t("settings.backup.confirmClearHistory"),
+      confirmLabel: i18n.t("settings.backup.clearHistory"),
+      variant: "destructive",
+    });
     if (!approved) {
       return;
     }
     void controller.clearVaultHistory(() => {
       toastRef.current?.(i18n.t("settings.backup.historyClearedToast"));
     });
-  }, [controller]);
+  }, [confirm, controller]);
 
-  const modalSlice = useStore(controller, (state) => ({
-    settingsOpen: state.settingsOpen,
-    settingsSection: state.settingsSection,
-    preferences: state.preferences,
-    themePreference: state.themePreference,
-    activeTheme: state.activeTheme,
-    updater: state.updater,
-    backup: state.backup,
-    historyStats: state.historyStats,
-    clearingHistory: state.clearingHistory,
-  }));
+  const contextValue = useMemo(
+    () => ({ controller, installUpdate }),
+    [controller, installUpdate],
+  );
+
+  const modalSlice = useStore(controller, (state) =>
+    state.settingsOpen
+      ? {
+          settingsSection: state.settingsSection,
+          preferences: state.preferences,
+          themePreference: state.themePreference,
+          activeTheme: state.activeTheme,
+          updater: state.updater,
+          backup: state.backup,
+          historyStats: state.historyStats,
+          clearingHistory: state.clearingHistory,
+        }
+      : null,
+  );
 
   return (
-    <SettingsContext.Provider value={{ controller, installUpdate }}>
+    <SettingsContext.Provider value={contextValue}>
       {children}
-      {modalSlice.settingsOpen && (
-        <SettingsModal
-          activeSection={modalSlice.settingsSection}
-          preferences={modalSlice.preferences}
-          themePreference={modalSlice.themePreference}
-          activeTheme={modalSlice.activeTheme}
-          updater={modalSlice.updater}
-          backup={modalSlice.backup}
-          historyStats={modalSlice.historyStats}
-          clearingHistory={modalSlice.clearingHistory}
-          onSelectSection={controller.setSettingsSection}
-          onUpdate={controller.updatePreferences}
-          onSelectTheme={controller.selectTheme}
-          onToggleFollowSystem={controller.setFollowSystem}
-          onReset={controller.resetPreferences}
-          onCheckForUpdates={() =>
-            controller.checkForUpdates({ silent: false })
-          }
-          onInstallUpdate={installUpdate}
-          onOpenReleasePage={controller.openReleasePage}
-          onRunManualBackup={runManualBackup}
-          onUpdateBackupSettings={controller.updateBackupSettings}
-          onPickBackupDirectory={controller.pickBackupDirectory}
-          onResetBackupDirectory={controller.resetBackupDirectory}
-          onResetBackupExcludes={controller.resetBackupExcludes}
-          onRevealBackupDirectory={controller.revealBackupDirectory}
-          onClearVaultHistory={clearVaultHistory}
+      {modalSlice && (
+        <LazyOverlayBoundary
+          resetKey={modalSlice.settingsSection}
           onClose={() => controller.setSettingsOpen(false)}
-        />
+        >
+          <SettingsModal
+            activeSection={modalSlice.settingsSection}
+            preferences={modalSlice.preferences}
+            themePreference={modalSlice.themePreference}
+            activeTheme={modalSlice.activeTheme}
+            updater={modalSlice.updater}
+            backup={modalSlice.backup}
+            historyStats={modalSlice.historyStats}
+            clearingHistory={modalSlice.clearingHistory}
+            onSelectSection={controller.setSettingsSection}
+            onUpdate={controller.updatePreferences}
+            onSelectTheme={controller.selectTheme}
+            onToggleFollowSystem={controller.setFollowSystem}
+            onReset={controller.resetPreferences}
+            onCheckForUpdates={() =>
+              controller.checkForUpdates({ silent: false })
+            }
+            onInstallUpdate={installUpdate}
+            onOpenReleasePage={controller.openReleasePage}
+            onRunManualBackup={runManualBackup}
+            onUpdateBackupSettings={controller.updateBackupSettings}
+            onPickBackupDirectory={controller.pickBackupDirectory}
+            onResetBackupDirectory={controller.resetBackupDirectory}
+            onResetBackupExcludes={controller.resetBackupExcludes}
+            onRevealBackupDirectory={controller.revealBackupDirectory}
+            onClearVaultHistory={clearVaultHistory}
+            onClose={() => controller.setSettingsOpen(false)}
+          />
+        </LazyOverlayBoundary>
       )}
     </SettingsContext.Provider>
   );

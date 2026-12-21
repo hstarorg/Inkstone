@@ -79,6 +79,21 @@ const NAMED_HTML_ENTITIES: Record<string, string> = {
   ndash: "–",
   mdash: "—",
   hellip: "…",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  rarr: "→",
+  larr: "←",
+  times: "×",
+  divide: "÷",
+  plusmn: "±",
+  euro: "€",
+  pound: "£",
+  yen: "¥",
+  bull: "•",
+  middot: "·",
+  deg: "°",
   copy: "©",
   reg: "®",
   trade: "™",
@@ -125,8 +140,44 @@ function parseTagAttributes(attrSource: string): Record<string, string> {
   return attrs;
 }
 
-// Lightweight tree builder that runs identically in WKWebView/Chromium and headless Node tests.
+function domElementToParsed(el: Element): ParsedHtmlElement {
+  const attrs: Record<string, string> = {};
+  for (let i = 0; i < el.attributes.length; i += 1) {
+    const attr = el.attributes[i];
+    attrs[attr.name.toLowerCase()] = attr.value;
+  }
+  const children: ParsedHtmlNode[] = [];
+  for (let i = 0; i < el.childNodes.length; i += 1) {
+    const child = el.childNodes[i];
+    if (child.nodeType === 3) {
+      const value = child.nodeValue ?? "";
+      if (value.length > 0) {
+        children.push({ kind: "text", value });
+      }
+    } else if (child.nodeType === 1) {
+      children.push(domElementToParsed(child as Element));
+    }
+  }
+  return {
+    kind: "element",
+    tag: el.tagName.toLowerCase(),
+    attrs,
+    children,
+  };
+}
+
 function parseHtmlFragment(html: string): ParsedHtmlElement {
+  if (typeof DOMParser !== "undefined") {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    return {
+      kind: "element",
+      tag: "root",
+      attrs: {},
+      children: domElementToParsed(doc.body).children,
+    };
+  }
+
+  // Headless Node fallback for integration tests without browser DOMParser.
   const cleaned = html
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<!DOCTYPE[^>]*>/gi, "");
@@ -138,7 +189,8 @@ function parseHtmlFragment(html: string): ParsedHtmlElement {
   };
   const stack: ParsedHtmlElement[] = [root];
 
-  const tokenRegex = /<\/?([a-zA-Z][a-zA-Z0-9:-]*)(\s[^<>]*?)?\s*\/?>/g;
+  const tokenRegex =
+    /<\/?([a-zA-Z][a-zA-Z0-9:-]*)(\s(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*\/?>/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -733,16 +785,19 @@ function parseTsvCellInline(
     .trim();
   if (!singleLine) return [];
 
-  // Prevent leading list/heading/blockquote prefixes inside a spreadsheet cell from parsing as block syntax.
-  const escapedBlockTrigger = singleLine.replace(
-    /^([#>]|[-*+](?=\s)|\d+\.(?=\s))/,
-    "\\$1",
-  );
+  // Prevent leading list/heading/blockquote/hr/unclosed-fence/unclosed-math prefixes inside a spreadsheet cell from parsing as block syntax.
+  const escapedBlockTrigger = singleLine
+    .replace(/^([#>]|[-*+](?=\s)|`{3,}(?!.*`)|~{3,}|\$\$(?!.*\$\$))/, "\\$1")
+    .replace(/^([-*_])(?:\s*\1){2,}$/, "\\$&")
+    .replace(/^(\d+)([.)])(?=\s)/, "$1\\$2");
 
   try {
     const doc = parseMarkdownBody(escapedBlockTrigger);
     if (doc.content && doc.content.length > 0) {
-      return normalizeInlineNodes(flattenBlocks(doc.content));
+      const inline = normalizeInlineNodes(flattenBlocks(doc.content));
+      if (inline.length > 0) {
+        return inline;
+      }
     }
   } catch {
     // Fall back to plain text if Markdown parsing fails.

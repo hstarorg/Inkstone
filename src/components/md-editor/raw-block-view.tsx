@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react";
+import {
+  NodeViewWrapper,
+  useEditorState,
+  type ReactNodeViewProps,
+} from "@tiptap/react";
 import { Code2 } from "lucide-react";
 
 // Match only blocks composed exclusively of HTML comments so visible HTML between comments is never hidden.
@@ -15,8 +19,12 @@ export function RawBlockView({
   const markdown = String(node.attrs.markdown ?? "");
   const isComment = HTML_COMMENT_RE.test(markdown);
   const [editing, setEditing] = useState(false);
+  const isEditable = useEditorState({
+    editor,
+    selector: ({ editor: e }) => e.isEditable,
+  });
 
-  if (!editor.isEditable) {
+  if (!isEditable) {
     if (isComment) {
       return <NodeViewWrapper className="hidden" />;
     }
@@ -54,6 +62,7 @@ export function RawBlockView({
       </div>
       {editing ? (
         <textarea
+          autoFocus
           contentEditable={false}
           value={markdown}
           onChange={(event) =>

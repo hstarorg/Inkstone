@@ -4,7 +4,10 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { MdEditorHandle } from "@/components/md-editor";
 import type { WorkspaceController } from "@/features/workspace/workspace-controller";
 import { i18n } from "@/i18n";
-import { inferImageExtension } from "@/lib/clipboard-images";
+import {
+  IMPORTABLE_IMAGE_EXTENSIONS,
+  inferImageExtension,
+} from "@/lib/clipboard-images";
 import {
   extractOutline,
   findOutlineHeadingByAnchor,
@@ -13,20 +16,7 @@ import {
   resolveVaultRelativeImagePath,
 } from "@/lib/markdown";
 import { isDraftTabId } from "@/lib/tabs";
-
-const IMAGE_DIALOG_EXTENSIONS = [
-  "png",
-  "jpg",
-  "jpeg",
-  "gif",
-  "webp",
-  "svg",
-  "avif",
-  "bmp",
-  "ico",
-  "tif",
-  "tiff",
-];
+import { normalizeDialogDirectoryPath } from "@/lib/vault";
 
 function toBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -51,34 +41,54 @@ export function useEditorBridge({
 }) {
   const uploadImage = useCallback(
     async (file: File) => {
+      const snap = workspace.getState();
+      const origVault = snap.vaultInfo?.path ?? undefined;
+      const docPath = snap.activeTabPath ?? undefined;
       const ext = inferImageExtension(file) ?? "png";
-      return workspace.saveImageAsset(toBase64(await file.arrayBuffer()), ext);
+      const rel = await workspace.saveImageAsset(
+        toBase64(await file.arrayBuffer()),
+        ext,
+        docPath,
+        origVault,
+      );
+      const latest = workspace.getState();
+      return (origVault && latest.vaultInfo?.path !== origVault) ||
+        (docPath && latest.activeTabPath !== docPath)
+        ? ""
+        : rel;
     },
     [workspace],
   );
 
-  const pasteNativeClipboardImages = useCallback(
-    () => workspace.pasteNativeClipboardImages(),
-    [workspace],
-  );
+  const pasteNativeClipboardImages = useCallback(() => {
+    const snap = workspace.getState();
+    return workspace.pasteNativeClipboardImages(
+      snap.activeTabPath ?? undefined,
+      snap.vaultInfo?.path ?? undefined,
+    );
+  }, [workspace]);
 
   const pickImages = useCallback(async (): Promise<string[]> => {
-    const docPath = workspace.getState().activeTabPath;
-    if (!docPath || isDraftTabId(docPath)) return [];
+    const snap = workspace.getState();
+    const origVault = snap.vaultInfo?.path;
+    const docPath = snap.activeTabPath;
+    if (!origVault || !docPath || isDraftTabId(docPath)) return [];
     const selected = await openDialog({
       multiple: true,
       directory: false,
       filters: [
         {
           name: i18n.t("editor.image.dialogFilterName"),
-          extensions: IMAGE_DIALOG_EXTENSIONS,
+          extensions: [...IMPORTABLE_IMAGE_EXTENSIONS],
         },
       ],
     });
     if (!selected) return [];
-    const paths = Array.isArray(selected) ? selected : [selected];
+    const paths = (Array.isArray(selected) ? selected : [selected])
+      .map(normalizeDialogDirectoryPath)
+      .filter((p): p is string => Boolean(p));
     if (paths.length === 0) return [];
-    return workspace.importImageAssets(paths, docPath);
+    return workspace.importImageAssets(paths, docPath, origVault);
   }, [workspace]);
 
   const resolveAssetSrc = useCallback(

@@ -6,7 +6,7 @@ import {
   type UpdateCapability,
   type UpdateHandle,
   type UpdaterDeps,
-} from "../../src/lib/updater";
+} from "@/features/settings/updater-controller";
 
 function createFakeHandle(
   overrides: Partial<UpdateHandle> = {},

@@ -1,10 +1,10 @@
 use crate::backup::{BackupSettings, VaultBackupRecord};
-use crate::paths::{atomic_write, canonicalize_clean};
+use crate::paths::{canonicalize_clean, read_json_or_default, write_json_atomic};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 const MAX_RECENT_VAULTS: usize = 10;
@@ -13,11 +13,6 @@ struct ConfigCache {
     config: Option<AppConfig>,
     unreadable: bool,
 }
-
-static CONFIG_CACHE: Mutex<ConfigCache> = Mutex::new(ConfigCache {
-    config: None,
-    unreadable: false,
-});
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,7 +60,11 @@ pub fn theme_background_rgb(theme_id: Option<&str>, system_dark: bool) -> (u8, u
     }
 }
 
-fn matches_vault_entry(entry: &str, target: &str, target_canonical: Option<&Path>) -> bool {
+pub(crate) fn matches_vault_entry(
+    entry: &str,
+    target: &str,
+    target_canonical: Option<&Path>,
+) -> bool {
     if entry == target
         || entry.trim_end_matches(['/', '\\']) == target.trim_end_matches(['/', '\\'])
     {
@@ -79,13 +78,36 @@ fn matches_vault_entry(entry: &str, target: &str, target_canonical: Option<&Path
     false
 }
 
+fn rekey_vault_map<V>(
+    map: &mut HashMap<String, V>,
+    vault_path: &str,
+    target_canonical: Option<&Path>,
+) {
+    let stale_keys: Vec<String> = map
+        .keys()
+        .filter(|k| {
+            k.as_str() != vault_path && matches_vault_entry(k, vault_path, target_canonical)
+        })
+        .cloned()
+        .collect();
+    for old_key in stale_keys {
+        if let Some(val) = map.remove(&old_key) {
+            map.entry(vault_path.to_string()).or_insert(val);
+        }
+    }
+}
+
 fn record_vault_in_config(config: &mut AppConfig, vault_path: &str) {
     let target_canonical = canonicalize_clean(Path::new(vault_path)).ok();
+    let canon_ref = target_canonical.as_deref();
     config
         .recent_vaults
-        .retain(|p| !matches_vault_entry(p, vault_path, target_canonical.as_deref()));
+        .retain(|p| !matches_vault_entry(p, vault_path, canon_ref));
     config.recent_vaults.insert(0, vault_path.to_string());
     config.recent_vaults.truncate(MAX_RECENT_VAULTS);
+    rekey_vault_map(&mut config.last_docs, vault_path, canon_ref);
+    rekey_vault_map(&mut config.open_tabs, vault_path, canon_ref);
+    rekey_vault_map(&mut config.vault_backups, vault_path, canon_ref);
     config.active_vault_closed = false;
 }
 
@@ -95,41 +117,60 @@ fn remove_vault_from_config(config: &mut AppConfig, vault_path: &str) -> bool {
     let prev_recent_len = config.recent_vaults.len();
     let prev_docs_len = config.last_docs.len();
     let prev_tabs_len = config.open_tabs.len();
+    let prev_backups_len = config.vault_backups.len();
 
     config.recent_vaults.retain(|p| !matches(p));
     config.last_docs.retain(|k, _| !matches(k));
     config.open_tabs.retain(|k, _| !matches(k));
+    config.vault_backups.retain(|k, _| !matches(k));
 
     config.recent_vaults.len() != prev_recent_len
         || config.last_docs.len() != prev_docs_len
         || config.open_tabs.len() != prev_tabs_len
+        || config.vault_backups.len() != prev_backups_len
 }
 
-pub struct ConfigStore {
-    path: PathBuf,
+struct ConfigStoreInner {
+    path: Option<PathBuf>,
     cache: Mutex<ConfigCache>,
 }
 
+#[derive(Clone)]
+pub struct ConfigStore(Arc<ConfigStoreInner>);
+
 impl ConfigStore {
     pub fn new(path: PathBuf) -> Self {
-        Self {
-            path,
+        Self(Arc::new(ConfigStoreInner {
+            path: Some(path),
             cache: Mutex::new(ConfigCache {
                 config: None,
                 unreadable: false,
             }),
+        }))
+    }
+
+    pub fn for_app(app: &tauri::AppHandle) -> Self {
+        match resolve_config_file(app) {
+            Ok(path) => Self::new(path),
+            Err(_) => Self(Arc::new(ConfigStoreInner {
+                path: None,
+                cache: Mutex::new(ConfigCache {
+                    config: Some(AppConfig::default()),
+                    unreadable: true,
+                }),
+            })),
         }
     }
 
     pub fn load(&self) -> AppConfig {
-        let Ok(mut cache) = self.cache.lock() else {
+        let Ok(mut cache) = self.0.cache.lock() else {
             return AppConfig::default();
         };
         self.ensure_loaded(&mut cache).clone()
     }
 
     pub fn record_recent_vault(&self, vault_path: &str) {
-        let Ok(mut cache) = self.cache.lock() else {
+        let Ok(mut cache) = self.0.cache.lock() else {
             return;
         };
         let _ = self.ensure_loaded(&mut cache);
@@ -141,7 +182,7 @@ impl ConfigStore {
     }
 
     pub fn remove_recent_vault(&self, vault_path: &str) -> Vec<String> {
-        let Ok(mut cache) = self.cache.lock() else {
+        let Ok(mut cache) = self.0.cache.lock() else {
             return Vec::new();
         };
         let _ = self.ensure_loaded(&mut cache);
@@ -161,7 +202,7 @@ impl ConfigStore {
     }
 
     pub fn set_active_vault_closed(&self, closed: bool) {
-        let Ok(mut cache) = self.cache.lock() else {
+        let Ok(mut cache) = self.0.cache.lock() else {
             return;
         };
         let _ = self.ensure_loaded(&mut cache);
@@ -188,7 +229,7 @@ impl ConfigStore {
     }
 
     pub fn set_last_doc(&self, vault_path: &str, rel_path: Option<String>) {
-        let Ok(mut cache) = self.cache.lock() else {
+        let Ok(mut cache) = self.0.cache.lock() else {
             return;
         };
         let _ = self.ensure_loaded(&mut cache);
@@ -218,7 +259,7 @@ impl ConfigStore {
     }
 
     pub fn set_open_tabs(&self, vault_path: &str, paths: Vec<String>) {
-        let Ok(mut cache) = self.cache.lock() else {
+        let Ok(mut cache) = self.0.cache.lock() else {
             return;
         };
         let _ = self.ensure_loaded(&mut cache);
@@ -242,7 +283,7 @@ impl ConfigStore {
     }
 
     pub fn set_window_theme(&self, theme: &str, follow_system: bool) {
-        let Ok(mut cache) = self.cache.lock() else {
+        let Ok(mut cache) = self.0.cache.lock() else {
             return;
         };
         let _ = self.ensure_loaded(&mut cache);
@@ -265,7 +306,7 @@ impl ConfigStore {
 
     pub fn set_backup_settings(&self, next: BackupSettings) -> BackupSettings {
         let sanitized = next.sanitized();
-        let Ok(mut cache) = self.cache.lock() else {
+        let Ok(mut cache) = self.0.cache.lock() else {
             return sanitized;
         };
         let _ = self.ensure_loaded(&mut cache);
@@ -285,7 +326,7 @@ impl ConfigStore {
     }
 
     pub fn set_vault_backup_record(&self, vault_path: &str, record: VaultBackupRecord) {
-        let Ok(mut cache) = self.cache.lock() else {
+        let Ok(mut cache) = self.0.cache.lock() else {
             return;
         };
         let _ = self.ensure_loaded(&mut cache);
@@ -300,14 +341,10 @@ impl ConfigStore {
     }
 
     fn read_from_disk(&self) -> Result<AppConfig, String> {
-        if !self.path.exists() {
-            return Ok(AppConfig::default());
-        }
-        let bytes = fs::read(&self.path).map_err(|err| err.to_string())?;
-        if bytes.iter().all(u8::is_ascii_whitespace) {
-            return Ok(AppConfig::default());
-        }
-        serde_json::from_slice(&bytes).map_err(|err| err.to_string())
+        let Some(ref path) = self.0.path else {
+            return Err("config file path unavailable".to_string());
+        };
+        read_json_or_default(path, "config")
     }
 
     fn ensure_loaded<'a>(&self, cache: &'a mut ConfigCache) -> &'a mut AppConfig {
@@ -331,18 +368,13 @@ impl ConfigStore {
         if unreadable {
             return;
         }
-        if let Some(parent) = self.path.parent() {
-            if fs::create_dir_all(parent).is_err() {
-                return;
-            }
-        }
-        if let Ok(bytes) = serde_json::to_vec_pretty(config) {
-            let _ = atomic_write(&self.path, &bytes);
+        if let Some(ref path) = self.0.path {
+            let _ = write_json_atomic(path, config, "config dir");
         }
     }
 }
 
-fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+fn resolve_config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     if let Ok(override_dir) = std::env::var("INKSTONE_CONFIG_DIR") {
         let trimmed = override_dir.trim();
         if !trimmed.is_empty() {
@@ -359,248 +391,27 @@ fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("config.json"))
 }
 
-fn read_from_disk(app: &tauri::AppHandle) -> Result<AppConfig, String> {
-    let path = config_file(app)?;
-    if !path.exists() {
-        return Ok(AppConfig::default());
-    }
-    let bytes = fs::read(&path).map_err(|err| err.to_string())?;
-    if bytes.iter().all(u8::is_ascii_whitespace) {
-        return Ok(AppConfig::default());
-    }
-    serde_json::from_slice(&bytes).map_err(|err| err.to_string())
+pub(crate) fn env_data_subdir(sub: &str) -> Option<PathBuf> {
+    let override_dir = std::env::var("INKSTONE_DATA_DIR").ok()?;
+    let trimmed = override_dir.trim();
+    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed).join(sub))
 }
 
-fn ensure_loaded<'a>(cache: &'a mut ConfigCache, app: &tauri::AppHandle) -> &'a mut AppConfig {
-    if cache.config.is_none() {
-        match read_from_disk(app) {
-            Ok(cfg) => {
-                cache.config = Some(cfg);
-                cache.unreadable = false;
-            }
-            Err(_) => {
-                // Keep an in-memory default without overwriting the unreadable config file.
-                cache.config = Some(AppConfig::default());
-                cache.unreadable = true;
-            }
-        }
+fn default_data_subdir(app: &tauri::AppHandle, sub: &str) -> Result<PathBuf, String> {
+    if let Some(dir) = env_data_subdir(sub) {
+        return Ok(dir);
     }
-    cache.config.as_mut().expect("config cache initialized")
-}
-
-fn save_unlocked(app: &tauri::AppHandle, config: &AppConfig, unreadable: bool) {
-    if unreadable {
-        return;
-    }
-    let Ok(path) = config_file(app) else {
-        return;
-    };
-    if let Ok(bytes) = serde_json::to_vec_pretty(config) {
-        let _ = atomic_write(&path, &bytes);
-    }
-}
-
-pub fn load(app: &tauri::AppHandle) -> AppConfig {
-    let Ok(mut cache) = CONFIG_CACHE.lock() else {
-        return AppConfig::default();
-    };
-    ensure_loaded(&mut cache, app).clone()
-}
-
-pub fn record_recent_vault(app: &tauri::AppHandle, vault_path: &str) {
-    let Ok(mut cache) = CONFIG_CACHE.lock() else {
-        return;
-    };
-    let _ = ensure_loaded(&mut cache, app);
-    let unreadable = cache.unreadable;
-    if let Some(config) = cache.config.as_mut() {
-        record_vault_in_config(config, vault_path);
-        save_unlocked(app, config, unreadable);
-    }
-}
-
-pub fn remove_recent_vault(app: &tauri::AppHandle, vault_path: &str) -> Vec<String> {
-    let Ok(mut cache) = CONFIG_CACHE.lock() else {
-        return Vec::new();
-    };
-    let _ = ensure_loaded(&mut cache, app);
-    let unreadable = cache.unreadable;
-    let Some(config) = cache.config.as_mut() else {
-        return Vec::new();
-    };
-    if remove_vault_from_config(config, vault_path) {
-        save_unlocked(app, config, unreadable);
-    }
-    config
-        .recent_vaults
-        .iter()
-        .filter(|path| Path::new(path).is_dir())
-        .cloned()
-        .collect()
-}
-
-pub fn set_active_vault_closed(app: &tauri::AppHandle, closed: bool) {
-    let Ok(mut cache) = CONFIG_CACHE.lock() else {
-        return;
-    };
-    let _ = ensure_loaded(&mut cache, app);
-    let unreadable = cache.unreadable;
-    if let Some(config) = cache.config.as_mut() {
-        if config.active_vault_closed == closed {
-            return;
-        }
-        config.active_vault_closed = closed;
-        save_unlocked(app, config, unreadable);
-    }
-}
-
-pub fn get_last_doc(app: &tauri::AppHandle, vault_path: &str) -> Option<String> {
-    load(app).last_docs.get(vault_path).cloned()
-}
-
-pub fn set_last_doc(app: &tauri::AppHandle, vault_path: &str, rel_path: Option<String>) {
-    let Ok(mut cache) = CONFIG_CACHE.lock() else {
-        return;
-    };
-    let _ = ensure_loaded(&mut cache, app);
-    let unreadable = cache.unreadable;
-    if let Some(config) = cache.config.as_mut() {
-        if config.last_docs.get(vault_path) == rel_path.as_ref() {
-            return;
-        }
-        match rel_path {
-            Some(doc) => {
-                config.last_docs.insert(vault_path.to_string(), doc);
-            }
-            None => {
-                config.last_docs.remove(vault_path);
-            }
-        }
-        save_unlocked(app, config, unreadable);
-    }
-}
-
-pub fn get_open_tabs(app: &tauri::AppHandle, vault_path: &str) -> Vec<String> {
-    load(app)
-        .open_tabs
-        .get(vault_path)
-        .cloned()
-        .unwrap_or_default()
-}
-
-pub fn set_open_tabs(app: &tauri::AppHandle, vault_path: &str, paths: Vec<String>) {
-    let Ok(mut cache) = CONFIG_CACHE.lock() else {
-        return;
-    };
-    let _ = ensure_loaded(&mut cache, app);
-    let unreadable = cache.unreadable;
-    if let Some(config) = cache.config.as_mut() {
-        let unchanged = if paths.is_empty() {
-            !config.open_tabs.contains_key(vault_path)
-        } else {
-            config.open_tabs.get(vault_path) == Some(&paths)
-        };
-        if unchanged {
-            return;
-        }
-        if paths.is_empty() {
-            config.open_tabs.remove(vault_path);
-        } else {
-            config.open_tabs.insert(vault_path.to_string(), paths);
-        }
-        save_unlocked(app, config, unreadable);
-    }
-}
-
-pub fn set_window_theme(app: &tauri::AppHandle, theme: &str, follow_system: bool) {
-    let Ok(mut cache) = CONFIG_CACHE.lock() else {
-        return;
-    };
-    let _ = ensure_loaded(&mut cache, app);
-    let unreadable = cache.unreadable;
-    if let Some(config) = cache.config.as_mut() {
-        if config.window_theme.as_deref() == Some(theme)
-            && config.window_follow_system == follow_system
-        {
-            return;
-        }
-        config.window_theme = Some(theme.to_string());
-        config.window_follow_system = follow_system;
-        save_unlocked(app, config, unreadable);
-    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("failed to resolve app data dir: {err}"))?;
+    Ok(dir.join(sub))
 }
 
 pub fn default_backups_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Ok(override_dir) = std::env::var("INKSTONE_DATA_DIR") {
-        let trimmed = override_dir.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed).join("backups"));
-        }
-    }
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("failed to resolve app data dir: {err}"))?;
-    Ok(dir.join("backups"))
+    default_data_subdir(app, "backups")
 }
 
 pub fn default_history_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Ok(override_dir) = std::env::var("INKSTONE_DATA_DIR") {
-        let trimmed = override_dir.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed).join("history"));
-        }
-    }
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("failed to resolve app data dir: {err}"))?;
-    Ok(dir.join("history"))
-}
-
-pub fn get_backup_settings(app: &tauri::AppHandle) -> BackupSettings {
-    load(app).backup.sanitized()
-}
-
-pub fn set_backup_settings(app: &tauri::AppHandle, next: BackupSettings) -> BackupSettings {
-    let sanitized = next.sanitized();
-    let Ok(mut cache) = CONFIG_CACHE.lock() else {
-        return sanitized;
-    };
-    let _ = ensure_loaded(&mut cache, app);
-    let unreadable = cache.unreadable;
-    if let Some(config) = cache.config.as_mut() {
-        if config.backup == sanitized {
-            return sanitized;
-        }
-        config.backup = sanitized.clone();
-        save_unlocked(app, config, unreadable);
-    }
-    sanitized
-}
-
-pub fn get_vault_backup_record(
-    app: &tauri::AppHandle,
-    vault_path: &str,
-) -> Option<VaultBackupRecord> {
-    load(app).vault_backups.get(vault_path).cloned()
-}
-
-pub fn set_vault_backup_record(
-    app: &tauri::AppHandle,
-    vault_path: &str,
-    record: VaultBackupRecord,
-) {
-    let Ok(mut cache) = CONFIG_CACHE.lock() else {
-        return;
-    };
-    let _ = ensure_loaded(&mut cache, app);
-    let unreadable = cache.unreadable;
-    if let Some(config) = cache.config.as_mut() {
-        if config.vault_backups.get(vault_path) == Some(&record) {
-            return;
-        }
-        config.vault_backups.insert(vault_path.to_string(), record);
-        save_unlocked(app, config, unreadable);
-    }
+    default_data_subdir(app, "history")
 }

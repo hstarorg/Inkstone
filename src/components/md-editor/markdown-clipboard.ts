@@ -16,7 +16,8 @@ const MARKDOWN_PATTERNS = [
   /^[ \t]*>[ \t]/m,
   /```/,
   /\*\*[^*\n]+\*\*/,
-  /\[[^[\]\n]+\]\([^()\n]+\)/,
+  /~~[^~\n]+~~/,
+  /!?\[[^[\]\n]*\]\([^()\n]+\)/,
   /^[ \t]*[-*_]{3,}[ \t]*$/m,
   /^\|[^\n]*\|/m,
   /^\$\$[\s\S]*\$\$$/m,
@@ -44,6 +45,53 @@ function isOpenSingleCodeBlockSlice(slice: Slice): boolean {
   );
 }
 
+function wrapOrphanClipboardNodes(rawContent: JSONContent[]): JSONContent[] {
+  const out: JSONContent[] = [];
+  let i = 0;
+  while (i < rawContent.length) {
+    const type = rawContent[i].type ?? "";
+    if (INLINE_TYPES.has(type)) {
+      const run: JSONContent[] = [];
+      while (
+        i < rawContent.length &&
+        INLINE_TYPES.has(rawContent[i].type ?? "")
+      ) {
+        run.push(rawContent[i++]);
+      }
+      out.push({ type: "paragraph", content: run });
+    } else if (type === "listItem" || type === "taskItem") {
+      const containerType = type === "taskItem" ? "taskList" : "bulletList";
+      const run: JSONContent[] = [];
+      while (i < rawContent.length && rawContent[i].type === type) {
+        run.push(rawContent[i++]);
+      }
+      out.push({ type: containerType, content: run });
+    } else if (type === "tableCell" || type === "tableHeader") {
+      const run: JSONContent[] = [];
+      while (
+        i < rawContent.length &&
+        (rawContent[i].type === "tableCell" ||
+          rawContent[i].type === "tableHeader")
+      ) {
+        run.push(rawContent[i++]);
+      }
+      out.push({
+        type: "table",
+        content: [{ type: "tableRow", content: run }],
+      });
+    } else if (type === "tableRow") {
+      const run: JSONContent[] = [];
+      while (i < rawContent.length && rawContent[i].type === "tableRow") {
+        run.push(rawContent[i++]);
+      }
+      out.push({ type: "table", content: run });
+    } else {
+      out.push(rawContent[i++]);
+    }
+  }
+  return out;
+}
+
 export function serializeClipboardSliceText(slice: Slice): string {
   if (isOpenSingleCodeBlockSlice(slice)) {
     return slice.content.firstChild?.textContent ?? "";
@@ -54,25 +102,23 @@ export function serializeClipboardSliceText(slice: Slice): string {
     return slice.content.textBetween(0, slice.content.size, "\n\n");
   }
 
-  let normalizedContent: JSONContent[] = rawContent;
-  if (rawContent.every((node) => INLINE_TYPES.has(node.type ?? ""))) {
-    normalizedContent = [{ type: "paragraph", content: rawContent }];
-  } else if (
+  const normalizedContent: JSONContent[] =
     slice.openStart > 0 &&
     slice.openEnd > 0 &&
     rawContent.length === 1 &&
     rawContent[0].type === "heading"
-  ) {
-    normalizedContent = [
-      { type: "paragraph", content: rawContent[0].content ?? [] },
-    ];
-  }
+      ? [{ type: "paragraph", content: rawContent[0].content ?? [] }]
+      : wrapOrphanClipboardNodes(rawContent);
 
   try {
-    return serializeMarkdownBody({
+    const serialized = serializeMarkdownBody({
       type: "doc",
       content: normalizedContent,
     }).trimEnd();
+    if (!serialized && slice.content.size > 0) {
+      return slice.content.textBetween(0, slice.content.size, "\n\n");
+    }
+    return serialized;
   } catch {
     return slice.content.textBetween(0, slice.content.size, "\n\n");
   }
@@ -248,7 +294,7 @@ export const MarkdownClipboard = Extension.create({
             cut: (view, event) =>
               handleCodeBlockCopyOrCut(view, event as ClipboardEvent),
           },
-          handlePaste: (_view, event) => {
+          handlePaste: (_view, event, slice) => {
             if (!editor.isEditable) return false;
             const clipboard = event.clipboardData;
             if (!clipboard) return false;
@@ -290,6 +336,27 @@ export const MarkdownClipboard = Extension.create({
               if (pastedTable) {
                 event.preventDefault();
                 editor.commands.insertContent(pastedTable);
+                return true;
+              }
+            } else if (html && !("$anchorCell" in editor.state.selection)) {
+              const sliceJson =
+                (slice.content.toJSON() as JSONContent[] | null) ?? [];
+              const isPureTableGridSlice =
+                sliceJson.length > 0 &&
+                sliceJson.every((n) =>
+                  ["table", "tableRow", "tableCell", "tableHeader"].includes(
+                    n.type ?? "",
+                  ),
+                );
+              const hasNonInlineBlocks = sliceJson.some(
+                (n) => !INLINE_TYPES.has(n.type ?? ""),
+              );
+              if (!isPureTableGridSlice && hasNonInlineBlocks) {
+                const inline = flattenBlocksToInline(sliceJson);
+                event.preventDefault();
+                if (inline.length > 0) {
+                  editor.commands.insertContent(inline);
+                }
                 return true;
               }
             }
@@ -337,7 +404,8 @@ export const MarkdownClipboard = Extension.create({
                 const { $from } = editor.state.selection;
                 if (
                   $from.parent.isTextblock &&
-                  $from.parent.textContent.length > 0
+                  ($from.parent.type.name !== "paragraph" ||
+                    $from.parent.textContent.length > 0)
                 ) {
                   editor.commands.insertContent(content[0].content);
                   return true;

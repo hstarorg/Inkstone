@@ -1,6 +1,7 @@
 use inkstone_lib::backup::{
     default_exclude_patterns, execute_vault_backup, inspect_vault_backup_status,
-    list_vault_archives, safe_vault_archive_name, BackupInterval, BackupSettings, BackupTrigger,
+    list_vault_archives, safe_vault_archive_name, validate_backup_target_path, BackupInterval,
+    BackupSettings, BackupTrigger,
 };
 use inkstone_lib::config::ConfigStore;
 use std::collections::BTreeMap;
@@ -365,4 +366,75 @@ fn switching_to_new_custom_directory_ignores_old_dir_baseline_and_sanitizes_wind
         "_aux.notes"
     );
     assert_eq!(safe_vault_archive_name(Path::new("/tmp/..   ..")), "vault");
+
+    // Same-second `-2.zip` / `-10.zip` archives must sort newer than `.zip`, and parent-folder overlap must be rejected.
+    let sort_dir = tmp.path().join("same-sec-sort");
+    fs::create_dir_all(&sort_dir).unwrap();
+    for name in [
+        "Research-20261220-100000.zip",
+        "Research-20261220-100000-2.zip",
+        "Research-20261220-100000-10.zip",
+    ] {
+        fs::write(sort_dir.join(name), b"PK").unwrap();
+    }
+    let ordered: Vec<String> = list_vault_archives(&sort_dir, "Research")
+        .into_iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        ordered,
+        vec![
+            "Research-20261220-100000-10.zip",
+            "Research-20261220-100000-2.zip",
+            "Research-20261220-100000.zip",
+        ]
+    );
+
+    let canon_vault = inkstone_lib::paths::canonicalize_clean(&vault_dir).unwrap();
+    let parent_as_custom = vault_dir.parent().unwrap().to_str().unwrap();
+    assert!(
+        inkstone_lib::backup::resolve_vault_backup_directory(
+            &canon_vault,
+            &default_root,
+            Some(parent_as_custom),
+        )
+        .is_err(),
+        "custom root whose <SafeVaultName> child equals the vault must be rejected"
+    );
+
+    // Non-ASCII uppercase Unicode exclusion rules must match case-insensitively.
+    let unicode_dir = vault_dir.join("Ébauches");
+    fs::create_dir_all(&unicode_dir).unwrap();
+    fs::write(unicode_dir.join("draft.md"), "# Excluded French Draft\n").unwrap();
+    let mut unicode_settings = BackupSettings::default();
+    unicode_settings
+        .exclude_patterns
+        .push("Ébauches".to_string());
+    let unicode_run = execute_vault_backup(
+        vault_dir.to_str().unwrap(),
+        &default_root,
+        &unicode_settings,
+        None,
+        BackupTrigger::Manual,
+        Some(t0 + 10 * 60 * 1000),
+    )
+    .unwrap();
+    let unicode_zip = fs::File::open(unicode_run.record.unwrap().last_archive_path).unwrap();
+    let mut archive = zip::ZipArchive::new(unicode_zip).unwrap();
+    for idx in 0..archive.len() {
+        let name = archive.by_index(idx).unwrap().name().unwrap().into_owned();
+        assert!(
+            !name.contains("Ébauches"),
+            "expected non-ASCII folder 'Ébauches' to be excluded, found {name}"
+        );
+    }
+
+    assert!(
+        validate_backup_target_path(Path::new("relative/backups"), None).is_err(),
+        "relative backup directories must be rejected even without an active vault"
+    );
+    assert!(
+        validate_backup_target_path(&tmp.path().join("usb-backups/../escaped"), None).is_err(),
+        "backup directories containing '..' segments must be rejected even without an active vault"
+    );
 }

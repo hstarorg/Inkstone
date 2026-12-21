@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "@/lib/platform";
 import { ExternalStore } from "@/lib/store";
-import type { InstallSafetyGate } from "@/lib/updater";
 import type { DocPayload } from "@/lib/vault";
+import type { InstallSafetyGate } from "@/lib/workspace-safety";
 
 export type SnapshotSource =
   | "baseline"
@@ -71,7 +71,8 @@ export interface TextDiffResult {
 export type HistoryModalTab = "document" | "deleted";
 export type HistoryDetailMode = "diff" | "preview";
 
-export type HistoryErrorKey = "conflictBeforeRestore";
+export type HistoryErrorKey =
+  "conflictBeforeRestore" | "saveBeforeRestoreFailed";
 
 export interface HistoryState {
   activeTab: HistoryModalTab;
@@ -420,10 +421,12 @@ export class HistoryController extends ExternalStore<HistoryState> {
     const { vaultPath, docPath } = this.getState();
     if (!vaultPath || !docPath) return null;
 
+    const gen = this.#contextGen;
     const cleanLabel = label?.trim() || undefined;
     this.setState({ creatingSnapshot: true, error: null, errorKey: null });
     try {
       const flushed = await flushSaves();
+      if (gen !== this.#contextGen) return null;
       this.setState({
         currentContent: flushed.content,
         currentContentHash: flushed.contentHash,
@@ -433,15 +436,25 @@ export class HistoryController extends ExternalStore<HistoryState> {
         docPath,
         cleanLabel,
       );
+      if (gen !== this.#contextGen) return null;
       await this.reloadSnapshots(created.id);
       return created;
     } catch (err) {
+      if (gen !== this.#contextGen) return null;
+      const message = err instanceof Error ? err.message : String(err);
       this.setState({
-        error: err instanceof Error ? err.message : String(err),
+        error: message,
+        errorKey: message.startsWith("CONFLICT:")
+          ? "conflictBeforeRestore"
+          : message.startsWith("SAVE_FAILED:")
+            ? "saveBeforeRestoreFailed"
+            : null,
       });
       return null;
     } finally {
-      this.setState({ creatingSnapshot: false });
+      if (this.getState().creatingSnapshot) {
+        this.setState({ creatingSnapshot: false });
+      }
     }
   };
 
@@ -465,31 +478,45 @@ export class HistoryController extends ExternalStore<HistoryState> {
       return false;
     }
 
-    await safetyGate.flushAllPendingSaves();
-    if (safetyGate.hasConflict()) {
-      this.setState({
-        error: "Resolve external document conflicts before restoring.",
-        errorKey: "conflictBeforeRestore",
-      });
-      return false;
-    }
-
+    const gen = this.#contextGen;
     this.setState({ restoring: true, error: null, errorKey: null });
     try {
+      await safetyGate.flushAllPendingSaves();
+      if (gen !== this.#contextGen) return false;
+      if (safetyGate.hasConflict()) {
+        this.setState({
+          error: "Resolve external document conflicts before restoring.",
+          errorKey: "conflictBeforeRestore",
+        });
+        return false;
+      }
+      if (safetyGate.hasUnsavedChanges()) {
+        this.setState({
+          error: "Could not save all open notes before restoring.",
+          errorKey: "saveBeforeRestoreFailed",
+        });
+        return false;
+      }
+
       const payload = await this.#deps.restoreSnapshot(
         vaultPath,
         docPath,
         selectedSnapshotId,
       );
+      if (gen !== this.#contextGen) return false;
       await onApplyRestored(payload);
       return true;
     } catch (err) {
-      this.setState({
-        error: err instanceof Error ? err.message : String(err),
-      });
+      if (gen === this.#contextGen) {
+        this.setState({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       return false;
     } finally {
-      this.setState({ restoring: false });
+      if (this.getState().restoring) {
+        this.setState({ restoring: false });
+      }
     }
   };
 
@@ -569,31 +596,45 @@ export class HistoryController extends ExternalStore<HistoryState> {
       return false;
     }
 
-    await safetyGate.flushAllPendingSaves();
-    if (safetyGate.hasConflict()) {
-      this.setState({
-        error: "Resolve external document conflicts before restoring.",
-        errorKey: "conflictBeforeRestore",
-      });
-      return false;
-    }
-
+    const gen = this.#contextGen;
     this.setState({ restoring: true, error: null, errorKey: null });
     try {
+      await safetyGate.flushAllPendingSaves();
+      if (gen !== this.#contextGen) return false;
+      if (safetyGate.hasConflict()) {
+        this.setState({
+          error: "Resolve external document conflicts before restoring.",
+          errorKey: "conflictBeforeRestore",
+        });
+        return false;
+      }
+      if (safetyGate.hasUnsavedChanges()) {
+        this.setState({
+          error: "Could not save all open notes before restoring.",
+          errorKey: "saveBeforeRestoreFailed",
+        });
+        return false;
+      }
+
       const payload = await this.#deps.restoreSnapshot(
         vaultPath,
         entry.path,
         entry.latestSnapshotId,
       );
+      if (gen !== this.#contextGen) return false;
       await onApplyRestored(payload);
       return true;
     } catch (err) {
-      this.setState({
-        error: err instanceof Error ? err.message : String(err),
-      });
+      if (gen === this.#contextGen) {
+        this.setState({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       return false;
     } finally {
-      this.setState({ restoring: false });
+      if (this.getState().restoring) {
+        this.setState({ restoring: false });
+      }
     }
   };
 

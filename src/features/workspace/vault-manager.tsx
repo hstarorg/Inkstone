@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
+import { CompactInput } from "@/components/form-controls";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import {
@@ -25,7 +26,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   useSettingsController,
@@ -38,7 +38,7 @@ import {
 import {
   formatModShortcut,
   IS_MAC_OVERLAY,
-  resolvePlatformKind,
+  revealInFileManagerKey,
 } from "@/lib/platform";
 import {
   folderDisplayName,
@@ -46,16 +46,6 @@ import {
   parentDirectoryOfVaultPath,
 } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
-
-function revealFolderKey():
-  | "vault.revealInFinder"
-  | "vault.revealInExplorer"
-  | "vault.revealInFileManager" {
-  const kind = resolvePlatformKind();
-  if (kind === "mac") return "vault.revealInFinder";
-  if (kind === "windows") return "vault.revealInExplorer";
-  return "vault.revealInFileManager";
-}
 
 function joinPreviewPath(parentDir: string, vaultName: string): string {
   const useBackslash = parentDir.includes("\\") && !parentDir.includes("/");
@@ -98,16 +88,19 @@ export function VaultManagerView({
   const [newVaultName, setNewVaultName] = useState("");
   const [parentDir, setParentDir] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [switchingPath, setSwitchingPath] = useState<string | null>(null);
   const [openRowMenuPath, setOpenRowMenuPath] = useState<string | null>(null);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const submittingCreateRef = useRef(false);
 
   useEffect(() => {
     if (!escapeInterceptRef) return;
     escapeInterceptRef.current = () => {
       if (subview === "create") {
         if (!creating) {
+          setFormError(null);
           workspace.setError(null);
           setSubview("actions");
         }
@@ -125,6 +118,7 @@ export function VaultManagerView({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || creating) return;
       event.preventDefault();
+      setFormError(null);
       workspace.setError(null);
       setSubview("actions");
     };
@@ -172,6 +166,7 @@ export function VaultManagerView({
 
   const handleEnterCreate = useCallback(() => {
     setOpenRowMenuPath(null);
+    setFormError(null);
     workspace.setError(null);
     setParentDir(
       (prev) =>
@@ -186,21 +181,24 @@ export function VaultManagerView({
 
   const handleExitCreate = useCallback(() => {
     if (creating) return;
+    setFormError(null);
     workspace.setError(null);
     setSubview("actions");
   }, [creating, workspace]);
 
   const handleBrowseLocation = useCallback(async () => {
+    if (creating || submittingCreateRef.current) return;
     const picked = await workspace.pickDirectory();
     if (picked) {
       setParentDir(picked);
+      setFormError(null);
       if (!nameInputRef.current?.value.trim()) {
         requestAnimationFrame(() => {
           nameInputRef.current?.focus();
         });
       }
     }
-  }, [workspace]);
+  }, [creating, workspace]);
 
   const trimmedName = newVaultName.trim();
   const previewPath = useMemo(
@@ -212,28 +210,30 @@ export function VaultManagerView({
   const handleSubmitCreate = useCallback(
     async (event: FormEvent) => {
       event.preventDefault();
-      if (creating) return;
+      if (creating || submittingCreateRef.current) return;
       if (!trimmedName) {
-        workspace.setError(t("vault.vaultNameRequired"));
+        setFormError(t("vault.vaultNameRequired"));
         nameInputRef.current?.focus();
         return;
       }
 
-      let targetParent = parentDir;
-      if (!targetParent) {
-        const picked = await workspace.pickDirectory();
-        if (!picked) {
-          if (!workspace.getState().error) {
-            workspace.setError(t("vault.locationRequired"));
-          }
-          return;
-        }
-        setParentDir(picked);
-        targetParent = picked;
-      }
-
-      setCreating(true);
+      submittingCreateRef.current = true;
       try {
+        let targetParent = parentDir;
+        if (!targetParent) {
+          const picked = await workspace.pickDirectory();
+          if (!picked) {
+            if (!workspace.getState().error) {
+              setFormError(t("vault.locationRequired"));
+            }
+            return;
+          }
+          setParentDir(picked);
+          targetParent = picked;
+        }
+
+        setFormError(null);
+        setCreating(true);
         const created = await workspace.createVault(targetParent, trimmedName);
         if (created) {
           setNewVaultName("");
@@ -241,6 +241,7 @@ export function VaultManagerView({
           onClose?.();
         }
       } finally {
+        submittingCreateRef.current = false;
         setCreating(false);
       }
     },
@@ -368,7 +369,9 @@ export function VaultManagerView({
                         className="cursor-pointer gap-2 rounded-lg px-2.5 py-1.5 text-xs"
                       >
                         <FolderSearch className="size-3.5 text-muted-foreground" />
-                        <span className="truncate">{t(revealFolderKey())}</span>
+                        <span className="truncate">
+                          {t(revealInFileManagerKey("vault"))}
+                        </span>
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => void handleRemoveFromList(path)}
@@ -496,6 +499,7 @@ export function VaultManagerView({
                   type="button"
                   variant="ghost"
                   size="xs"
+                  disabled={creating}
                   onClick={handleExitCreate}
                   className="-ml-1.5 gap-1.5 px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground"
                 >
@@ -520,19 +524,21 @@ export function VaultManagerView({
                       {t("vault.vaultNameDescription")}
                     </span>
                   </div>
-                  <Input
+                  <CompactInput
                     ref={nameInputRef}
                     id="inkstone-new-vault-name"
                     type="text"
+                    disabled={creating}
                     value={newVaultName}
                     onChange={(event) => {
                       setNewVaultName(event.target.value);
+                      if (formError) setFormError(null);
                       if (error) workspace.setError(null);
                     }}
                     placeholder={t("vault.vaultNamePlaceholder")}
                     autoFocus
                     spellCheck={false}
-                    className="h-8 w-44 shrink-0 bg-background/80 text-xs md:text-xs dark:bg-background/80"
+                    className="h-8 w-44 shrink-0"
                   />
                 </div>
 
@@ -558,6 +564,7 @@ export function VaultManagerView({
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={creating}
                     className="min-w-20 shrink-0"
                     onClick={() => void handleBrowseLocation()}
                   >
@@ -577,6 +584,7 @@ export function VaultManagerView({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  disabled={creating}
                   onClick={handleExitCreate}
                 >
                   {t("common.cancel")}
@@ -595,12 +603,12 @@ export function VaultManagerView({
             </form>
           )}
 
-          {error && (
+          {(formError || error) && (
             <p
               role="alert"
               className="mt-4 w-full max-w-[440px] rounded-lg border border-destructive/25 bg-destructive/10 px-3.5 py-2 text-xs break-words text-destructive"
             >
-              {error}
+              {formError ?? error}
             </p>
           )}
         </div>

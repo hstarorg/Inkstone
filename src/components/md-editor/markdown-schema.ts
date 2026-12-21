@@ -27,12 +27,18 @@ const CodeBlockMeta = Extension.create({
   },
 });
 
+export const MARKDOWN_LINK_OPTIONS = {
+  openOnClick: false,
+  linkOnPaste: false,
+  shouldAutoLink: (url: string) => /^(?:https?:\/\/|mailto:|www\.)/i.test(url),
+};
+
 export function createHeadlessMarkdownExtensions() {
   return [
     StarterKit.configure({
       code: false,
       underline: false,
-      link: { openOnClick: false },
+      link: MARKDOWN_LINK_OPTIONS,
     }),
     CodeBlockMeta,
     MarkdownCode,

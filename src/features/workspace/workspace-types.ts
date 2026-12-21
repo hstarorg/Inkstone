@@ -35,6 +35,7 @@ export interface DeleteEntryTarget {
 export interface OpenTabState {
   path: string;
   contentHash: string;
+  savedMarkdown: string;
   rawMarkdown: string;
   rawFrontmatter: string | null;
   frontmatterData: Record<string, unknown>;
@@ -136,6 +137,7 @@ export function buildTabState(
   return {
     path,
     contentHash,
+    savedMarkdown: content,
     rawMarkdown: content,
     rawFrontmatter: parsed.rawFrontmatter,
     frontmatterData: parsed.frontmatterData,

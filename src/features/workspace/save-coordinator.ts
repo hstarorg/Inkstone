@@ -2,7 +2,6 @@ import { parseMarkdownDocument } from "@/lib/markdown";
 import type {
   OpenTabState,
   VaultGateway,
-  ViewMode,
 } from "@/features/workspace/workspace-types";
 
 export interface SaveScheduleInput {
@@ -11,18 +10,26 @@ export interface SaveScheduleInput {
   markdown: string;
   expectedHash: string;
   seq: number;
+  fromSource?: boolean;
 }
 
 interface PendingSaveEntry extends SaveScheduleInput {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
+interface InFlightSaveEntry {
+  path: string;
+  remapped: boolean;
+  invalidated: boolean;
+  promise: Promise<void>;
+}
+
 export interface SaveCoordinatorHost {
   writeDoc: VaultGateway["writeDoc"];
   getCurrentVaultPath: () => string | null;
-  getCurrentViewMode: () => ViewMode;
   getTab: (path: string) => OpenTabState | undefined;
   getAllTabs: () => Record<string, OpenTabState>;
+  remapTabKey?: (oldPath: string, newPath: string) => void;
   updateTab: (
     path: string,
     updater: (current: OpenTabState) => OpenTabState,
@@ -34,8 +41,9 @@ export class DocumentSaveCoordinator {
   readonly #host: SaveCoordinatorHost;
   readonly #debounceMs: number;
   readonly #pendingSaves = new Map<string, PendingSaveEntry>();
-  readonly #inFlightSaves = new Map<string, Promise<void>>();
+  readonly #inFlightSaves = new Set<InFlightSaveEntry>();
   readonly #editSeq = new Map<string, number>();
+  readonly #lastEditFromSource = new Set<string>();
 
   constructor(host: SaveCoordinatorHost, debounceMs = 500) {
     this.#host = host;
@@ -53,18 +61,61 @@ export class DocumentSaveCoordinator {
   }
 
   clearSeq(): void {
+    for (const flight of this.#inFlightSaves) {
+      flight.invalidated = true;
+    }
     this.#editSeq.clear();
+    this.#lastEditFromSource.clear();
+  }
+
+  invalidate(path: string): void {
+    for (const flight of this.#inFlightSaves) {
+      if (flight.path === path) {
+        flight.invalidated = true;
+      }
+    }
+    this.#editSeq.delete(path);
+    this.#lastEditFromSource.delete(path);
+    this.cancel(path);
   }
 
   remapPath(
     matches: (path: string) => boolean,
     rewrite: (path: string) => string,
   ): void {
+    for (const flight of this.#inFlightSaves) {
+      if (matches(flight.path)) {
+        flight.path = rewrite(flight.path);
+        flight.remapped = true;
+      }
+    }
+
+    const movedSeq: Array<[string, number]> = [];
     for (const [key, seq] of Array.from(this.#editSeq.entries())) {
       if (matches(key)) {
         this.#editSeq.delete(key);
-        this.#editSeq.set(rewrite(key), seq);
+        movedSeq.push([rewrite(key), seq]);
       }
+    }
+    const movedSource: string[] = [];
+    for (const key of Array.from(this.#lastEditFromSource)) {
+      if (matches(key)) {
+        this.#lastEditFromSource.delete(key);
+        movedSource.push(rewrite(key));
+      }
+    }
+    for (const tabPath of Object.keys(this.#host.getAllTabs())) {
+      if (matches(tabPath)) {
+        const dest = rewrite(tabPath);
+        this.#editSeq.delete(dest);
+        this.#lastEditFromSource.delete(dest);
+      }
+    }
+    for (const [dest, seq] of movedSeq) {
+      this.#editSeq.set(dest, seq);
+    }
+    for (const dest of movedSource) {
+      this.#lastEditFromSource.add(dest);
     }
 
     for (const [key, entry] of Array.from(this.#pendingSaves.entries())) {
@@ -110,7 +161,33 @@ export class DocumentSaveCoordinator {
     this.#pendingSaves.clear();
   }
 
+  #getInFlightForPath(path: string): Promise<void> | undefined {
+    for (const flight of this.#inFlightSaves) {
+      if (flight.path === path) {
+        return flight.promise;
+      }
+    }
+    return undefined;
+  }
+
+  async cancelAndWait(path: string): Promise<void> {
+    this.invalidate(path);
+    const inflight = this.#getInFlightForPath(path);
+    if (inflight) {
+      await inflight.catch(() => {});
+    }
+  }
+
+  #recordEditOrigin(path: string, fromSource?: boolean): void {
+    if (fromSource) {
+      this.#lastEditFromSource.add(path);
+    } else {
+      this.#lastEditFromSource.delete(path);
+    }
+  }
+
   schedule(input: SaveScheduleInput): void {
+    this.#recordEditOrigin(input.path, input.fromSource);
     this.cancel(input.path);
     const timer = setTimeout(() => {
       void this.flush(input.path);
@@ -119,12 +196,13 @@ export class DocumentSaveCoordinator {
   }
 
   primeImmediate(input: SaveScheduleInput): void {
+    this.#recordEditOrigin(input.path, input.fromSource);
     this.cancel(input.path);
     this.#pendingSaves.set(input.path, { ...input, timer: null });
   }
 
   async flush(path: string, forceOverwrite = false): Promise<void> {
-    const existing = this.#inFlightSaves.get(path);
+    const existing = this.#getInFlightForPath(path);
     if (existing) {
       await existing;
     }
@@ -152,6 +230,7 @@ export class DocumentSaveCoordinator {
           markdown: dirtyTab.rawMarkdown,
           expectedHash: dirtyTab.contentHash,
           seq: this.getSeq(dirtyTab.path),
+          fromSource: this.#lastEditFromSource.has(dirtyTab.path),
         };
       }
     }
@@ -163,6 +242,12 @@ export class DocumentSaveCoordinator {
     if (pending.timer !== null) clearTimeout(pending.timer);
     this.#pendingSaves.delete(path);
     const savePayload = pending;
+    const flight: InFlightSaveEntry = {
+      path,
+      remapped: false,
+      invalidated: false,
+      promise: Promise.resolve(),
+    };
 
     const runSave = async () => {
       const expectedHash = forceOverwrite
@@ -177,40 +262,77 @@ export class DocumentSaveCoordinator {
           savePayload.markdown,
           expectedHash,
         );
-        if (this.#host.getCurrentVaultPath() !== vault) return;
+        if (this.#host.getCurrentVaultPath() !== vault || flight.invalidated) {
+          return;
+        }
 
-        const stillLatest = this.getSeq(result.path) === savePayload.seq;
+        if (!flight.remapped && result.path !== flight.path) {
+          this.#host.remapTabKey?.(flight.path, result.path);
+          flight.path = result.path;
+        }
+        const targetPath = flight.path;
+        const stillLatest = this.getSeq(targetPath) === savePayload.seq;
+        const wasSourceMode = Boolean(savePayload.fromSource);
+
+        if (!stillLatest) {
+          this.#host.updateTab(targetPath, (current) =>
+            current.conflict
+              ? current
+              : {
+                  ...current,
+                  contentHash: result.contentHash,
+                  savedMarkdown: savePayload.markdown,
+                },
+          );
+          return;
+        }
+
         // Refresh parsed doc & block snapshots from the saved markdown so Source-mode
         // autosaves stay in sync and subsequent edits preserve minimal diffs.
         const reparsed = parseMarkdownDocument(savePayload.markdown);
-        const wasSourceMode = this.#host.getCurrentViewMode() === "source";
+        const hasLineBreak = /[\r\n]/.test(savePayload.markdown);
 
-        this.#host.updateTab(result.path, (current) => {
-          if (!stillLatest) {
-            return { ...current, contentHash: result.contentHash };
-          }
-          return {
-            ...current,
-            contentHash: result.contentHash,
-            rawMarkdown: savePayload.markdown,
-            rawFrontmatter: reparsed.rawFrontmatter,
-            frontmatterData: reparsed.frontmatterData,
-            frontmatterError: reparsed.frontmatterError,
-            lineEnding: reparsed.lineEnding,
-            blockMap: reparsed.blockMap,
-            doc: reparsed.doc,
-            dirty: false,
-            conflict: false,
-            externalRevision: wasSourceMode
-              ? current.externalRevision + 1
-              : current.externalRevision,
-          };
-        });
+        this.#host.updateTab(targetPath, (current) => ({
+          ...current,
+          contentHash: result.contentHash,
+          savedMarkdown: savePayload.markdown,
+          rawMarkdown: savePayload.markdown,
+          rawFrontmatter: reparsed.rawFrontmatter,
+          frontmatterData: reparsed.frontmatterData,
+          frontmatterError: reparsed.frontmatterError,
+          lineEnding: hasLineBreak ? reparsed.lineEnding : current.lineEnding,
+          blockMap: reparsed.blockMap,
+          doc: reparsed.doc,
+          dirty: false,
+          conflict: false,
+          externalRevision: wasSourceMode
+            ? current.externalRevision + 1
+            : current.externalRevision,
+        }));
       } catch (writeError) {
-        if (this.#host.getCurrentVaultPath() !== vault) return;
+        if (this.#host.getCurrentVaultPath() !== vault || flight.invalidated) {
+          return;
+        }
+        const targetPath = flight.path;
         const message = String(writeError);
+        if (
+          flight.remapped &&
+          targetPath !== savePayload.path &&
+          message.includes("deleted or moved externally")
+        ) {
+          if (
+            !this.#pendingSaves.has(targetPath) &&
+            this.getSeq(targetPath) === savePayload.seq
+          ) {
+            this.schedule({
+              ...savePayload,
+              path: targetPath,
+            });
+          }
+          return;
+        }
         if (message.includes("CONFLICT:")) {
-          this.#host.updateTab(savePayload.path, (current) => ({
+          this.#host.updateTab(targetPath, (current) => ({
             ...current,
             conflict: true,
             dirty: true,
@@ -221,20 +343,18 @@ export class DocumentSaveCoordinator {
       }
     };
 
-    const promise = runSave();
-    this.#inFlightSaves.set(path, promise);
+    flight.promise = runSave();
+    this.#inFlightSaves.add(flight);
     try {
-      await promise;
+      await flight.promise;
     } finally {
-      if (this.#inFlightSaves.get(path) === promise) {
-        this.#inFlightSaves.delete(path);
-      }
+      this.#inFlightSaves.delete(flight);
     }
   }
 
   async flushAll(): Promise<void> {
     const allPaths = new Set([
-      ...this.#inFlightSaves.keys(),
+      ...Array.from(this.#inFlightSaves, (flight) => flight.path),
       ...this.#pendingSaves.keys(),
       ...Object.values(this.#host.getAllTabs())
         .filter((tab) => tab.dirty && !tab.conflict)
@@ -243,7 +363,7 @@ export class DocumentSaveCoordinator {
 
     await Promise.all(
       Array.from(allPaths).map(async (path) => {
-        const active = this.#inFlightSaves.get(path);
+        const active = this.#getInFlightForPath(path);
         if (active) await active;
         const tab = this.#host.getTab(path);
         if (

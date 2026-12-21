@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ArrowDownToLine, ExternalLink, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { UpdaterState } from "@/lib/updater";
+import type { UpdaterState } from "@/features/settings/updater-controller";
 
 function formatDownloadPercent(
   downloadedBytes: number,
@@ -32,7 +32,14 @@ export function UpdateBanner({
     errorKey,
     fallbackToDownload,
   } = state;
-  if (!available) return null;
+  if (
+    !available ||
+    (status !== "available" &&
+      status !== "downloading" &&
+      status !== "installing")
+  ) {
+    return null;
+  }
 
   const isBusy = status === "downloading" || status === "installing";
   const errorText = errorKey ? t(`updater.errors.${errorKey}`) : error;

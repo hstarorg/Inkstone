@@ -6,8 +6,9 @@ import {
   type ReactNodeViewProps,
 } from "@tiptap/react";
 import { AlertCircle, Check } from "lucide-react";
-import { IS_MAC } from "@/lib/platform";
+import { hasPrimaryModifier } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { getMountedEditorDom } from "./focus-mode";
 import { getCachedKatexHtml, renderKatexHtml } from "./katex-renderer";
 
 export function MathBlockView({
@@ -21,6 +22,22 @@ export function MathBlockView({
   const trimmed = latex.trim();
   const [editing, setEditing] = useState(() => trimmed.length === 0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const allowInitialAutoFocusRef = useRef(
+    trimmed.length === 0 &&
+      Boolean(
+        editor.isFocused ||
+        getMountedEditorDom(editor)?.contains(document.activeElement),
+      ),
+  );
+  const pendingFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (!allowInitialAutoFocusRef.current) return;
+    const timer = window.setTimeout(() => {
+      allowInitialAutoFocusRef.current = false;
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const editable = useEditorState({
     editor,
@@ -71,11 +88,17 @@ export function MathBlockView({
 
   useEffect(() => {
     if (!showSourceEditor) return;
+    const shouldFocus =
+      pendingFocusRef.current ||
+      (allowInitialAutoFocusRef.current && selected && trimmed.length === 0);
+    if (!shouldFocus) return;
+    pendingFocusRef.current = false;
+    allowInitialAutoFocusRef.current = false;
     const el = textareaRef.current;
     if (el && document.activeElement !== el) {
       el.focus();
     }
-  }, [showSourceEditor]);
+  }, [selected, showSourceEditor, trimmed.length]);
 
   const finishEditing = () => {
     if (trimmed.length === 0) return;
@@ -119,7 +142,7 @@ export function MathBlockView({
           </div>
           <textarea
             ref={textareaRef}
-            data-slot="math-block-input"
+            data-testid="math-block-input"
             value={latex}
             spellCheck={false}
             placeholder={t("editor.math.blockPlaceholder")}
@@ -138,9 +161,7 @@ export function MathBlockView({
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
-              const mod = IS_MAC
-                ? event.metaKey && !event.ctrlKey
-                : event.ctrlKey && !event.metaKey;
+              const mod = hasPrimaryModifier(event);
               if (
                 (event.key === "Escape" || (mod && event.key === "Enter")) &&
                 trimmed.length > 0
@@ -159,7 +180,7 @@ export function MathBlockView({
       )}
 
       <div
-        data-slot="math-block-display"
+        data-testid="math-block-display"
         contentEditable={false}
         title={
           editable && !showSourceEditor
@@ -168,6 +189,7 @@ export function MathBlockView({
         }
         onClick={() => {
           if (editable && !showSourceEditor) {
+            pendingFocusRef.current = true;
             setEditing(true);
           }
         }}
@@ -187,7 +209,7 @@ export function MathBlockView({
           <>
             {renderState.error && (
               <div
-                data-slot="math-block-error"
+                data-testid="math-block-error"
                 className="inkstone-math-error"
                 role="status"
               >

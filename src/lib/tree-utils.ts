@@ -1,6 +1,21 @@
 import type { FileNode, SearchHit, TreeNode } from "@/lib/vault";
 
-const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i;
+export const VAULT_IMAGE_EXTENSIONS = [
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "svg",
+  "avif",
+  "bmp",
+  "ico",
+] as const;
+
+const IMAGE_FILE_RE = new RegExp(
+  `\\.(${VAULT_IMAGE_EXTENSIONS.join("|")})$`,
+  "i",
+);
 const MARKDOWN_FILE_RE = /\.(md|markdown)$/i;
 
 export function isMarkdownPath(relPath: string): boolean {
@@ -17,13 +32,14 @@ export function resolveRenamedFileName(
   isFolder: boolean,
 ): string {
   if (isFolder) return newName;
+  const oldFile = oldPath.split("/").pop() ?? oldPath;
+  const dotIdx = oldFile.lastIndexOf(".");
+  const origExt = dotIdx === -1 ? "" : oldFile.slice(dotIdx);
   if (isImagePath(oldPath)) {
-    const oldFile = oldPath.split("/").pop() ?? oldPath;
-    const dotIdx = oldFile.lastIndexOf(".");
-    const origExt = dotIdx === -1 ? "" : oldFile.slice(dotIdx);
     return isImagePath(newName) ? newName : `${newName}${origExt}`;
   }
-  return isMarkdownPath(newName) ? newName : `${newName}.md`;
+  const fallbackExt = origExt && isMarkdownPath(oldFile) ? origExt : ".md";
+  return isMarkdownPath(newName) ? newName : `${newName}${fallbackExt}`;
 }
 
 export function folderDisplayName(path: string): string {

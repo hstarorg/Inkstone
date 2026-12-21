@@ -1,10 +1,17 @@
 import {
+  historyApi,
+  type HistoryStorageStats,
+} from "@/features/history/history-controller";
+import {
   BackupController,
   type BackupSettings,
   type BackupState,
   type VaultBackupRecord,
-} from "@/lib/backup";
-import { historyApi, type HistoryStorageStats } from "@/lib/history";
+} from "@/features/settings/backup-controller";
+import {
+  UpdaterController,
+  type UpdaterState,
+} from "@/features/settings/updater-controller";
 import { IS_TAURI } from "@/lib/platform";
 import {
   applyTypographyPreferences,
@@ -25,12 +32,8 @@ import {
   type ThemePreference,
   type ThemePreset,
 } from "@/lib/theme";
-import {
-  UpdaterController,
-  type InstallSafetyGate,
-  type UpdaterState,
-} from "@/lib/updater";
 import { vaultApi } from "@/lib/vault";
+import type { InstallSafetyGate } from "@/lib/workspace-safety";
 
 export type SettingsSectionId =
   | "general"
@@ -195,8 +198,8 @@ export class SettingsController extends ExternalStore<SettingsState> {
 
   #attachSubscriptions(): void {
     if (!this.#unlistenUpdater) {
-      this.#unlistenUpdater = this.#updater.subscribe((updaterState) => {
-        this.setState({ updater: updaterState });
+      this.#unlistenUpdater = this.#updater.subscribe(() => {
+        this.setState({ updater: this.#updater.getState() });
       });
     }
     if (!this.#unlistenBackup) {
@@ -267,6 +270,13 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.clearListeners();
   };
 
+  #refreshBackupSectionIfNeeded(section: SettingsSectionId): void {
+    if (section === "backup") {
+      void this.#backup.refreshVaultStatus();
+      void this.refreshHistoryStats();
+    }
+  }
+
   setSettingsOpen = (open: boolean, section?: SettingsSectionId): void => {
     if (open) {
       const targetSection = section ?? "general";
@@ -274,10 +284,7 @@ export class SettingsController extends ExternalStore<SettingsState> {
         settingsOpen: true,
         settingsSection: targetSection,
       });
-      if (targetSection === "backup") {
-        void this.#backup.refreshVaultStatus();
-        void this.refreshHistoryStats();
-      }
+      this.#refreshBackupSectionIfNeeded(targetSection);
     } else {
       this.setState({ settingsOpen: false });
     }
@@ -285,18 +292,11 @@ export class SettingsController extends ExternalStore<SettingsState> {
 
   setSettingsSection = (section: SettingsSectionId): void => {
     this.setState({ settingsSection: section });
-    if (section === "backup") {
-      void this.#backup.refreshVaultStatus();
-      void this.refreshHistoryStats();
-    }
+    this.#refreshBackupSectionIfNeeded(section);
   };
 
   openSettings = (section: SettingsSectionId = "general"): void => {
-    this.setState({ settingsOpen: true, settingsSection: section });
-    if (section === "backup") {
-      void this.#backup.refreshVaultStatus();
-      void this.refreshHistoryStats();
-    }
+    this.setSettingsOpen(true, section);
   };
 
   toggleSettingsOpen = (): void => {
@@ -382,7 +382,18 @@ export class SettingsController extends ExternalStore<SettingsState> {
     vaultPath: string | null,
     flushCleanSaves?: () => Promise<void>,
   ): void => {
+    const prevVault = this.getState().backup.activeVaultPath;
     this.#backup.setActiveVault(vaultPath, flushCleanSaves);
+    if (prevVault !== vaultPath) {
+      this.setState({ historyStats: null });
+      if (
+        vaultPath &&
+        this.getState().settingsOpen &&
+        this.getState().settingsSection === "backup"
+      ) {
+        void this.refreshHistoryStats();
+      }
+    }
   };
 
   runExitOrSwitchBackup = async (vaultPath?: string | null): Promise<void> => {
@@ -420,7 +431,9 @@ export class SettingsController extends ExternalStore<SettingsState> {
     const vault = this.getState().backup.activeVaultPath;
     try {
       const stats = await historyApi.getStorageStats(vault);
-      this.setState({ historyStats: stats });
+      if (this.getState().backup.activeVaultPath === vault) {
+        this.setState({ historyStats: stats });
+      }
     } catch {
       // Ignore transient stats read errors.
     }
@@ -434,8 +447,10 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.setState({ clearingHistory: true });
     try {
       const stats = await historyApi.clearVaultHistory(vault);
-      this.setState({ historyStats: stats });
-      onCleared?.();
+      if (this.getState().backup.activeVaultPath === vault) {
+        this.setState({ historyStats: stats });
+        onCleared?.();
+      }
     } catch {
       // Ignore cleanup errors.
     } finally {

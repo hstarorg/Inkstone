@@ -39,7 +39,6 @@ interface TabSessionRecord<TEditorState, TSourceState> {
   source?: CachedSourceViewSnapshot<TSourceState>;
   lastActiveView?: "edit" | "source";
   lastScrollRatio: number;
-  crossViewSyncPendingFor?: "edit" | "source";
 }
 
 export class EditorSessionCache<
@@ -61,10 +60,6 @@ export class EditorSessionCache<
       edit: snapshot,
       lastActiveView: "edit",
       lastScrollRatio: snapshot.scrollRatio,
-      crossViewSyncPendingFor:
-        prev?.crossViewSyncPendingFor === "edit"
-          ? undefined
-          : prev?.crossViewSyncPendingFor,
     });
   }
 
@@ -84,10 +79,6 @@ export class EditorSessionCache<
       source: snapshot,
       lastActiveView: "source",
       lastScrollRatio: snapshot.scrollRatio,
-      crossViewSyncPendingFor:
-        prev?.crossViewSyncPendingFor === "source"
-          ? undefined
-          : prev?.crossViewSyncPendingFor,
     });
   }
 
@@ -120,23 +111,19 @@ export class EditorSessionCache<
     }
   }
 
-  notifyViewModeSwitch(docKey: string, targetView: "edit" | "source"): void {
-    const record = this.#records.get(docKey);
-    if (!record) return;
-    if (record.lastActiveView && record.lastActiveView !== targetView) {
-      record.crossViewSyncPendingFor = targetView;
-    }
-  }
-
   consumePendingCrossViewRatio(
     docKey: string,
     targetView: "edit" | "source",
   ): number | null {
     const record = this.#records.get(docKey);
-    if (!record || record.crossViewSyncPendingFor !== targetView) {
+    if (
+      !record ||
+      !record.lastActiveView ||
+      record.lastActiveView === targetView
+    ) {
       return null;
     }
-    record.crossViewSyncPendingFor = undefined;
+    record.lastActiveView = targetView;
     return record.lastScrollRatio;
   }
 

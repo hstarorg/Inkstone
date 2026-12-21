@@ -28,11 +28,12 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import type { InlineCreateTarget } from "@/features/workspace/workspace-types";
-import { resolvePlatformKind } from "@/lib/platform";
+import { hasPrimaryModifier, revealInFileManagerKey } from "@/lib/platform";
 import {
   collectFolderPaths,
   hasAnyVisibleExpandedFolder,
   isImagePath,
+  resolveParentDirectory,
 } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 import type { TreeNode } from "@/lib/vault";
@@ -62,24 +63,9 @@ function stripImageExtension(fileName: string): string {
   return dotIdx > 0 ? fileName.slice(0, dotIdx) : fileName;
 }
 
-function parentDirectory(path: string): string {
-  const idx = path.lastIndexOf("/");
-  return idx === -1 ? "" : path.slice(0, idx);
-}
-
 function baseName(path: string): string {
   const idx = path.lastIndexOf("/");
   return idx === -1 ? path : path.slice(idx + 1);
-}
-
-function revealLabelKey():
-  | "fileTree.revealInFinder"
-  | "fileTree.revealInExplorer"
-  | "fileTree.revealInFileManager" {
-  const kind = resolvePlatformKind();
-  if (kind === "mac") return "fileTree.revealInFinder";
-  if (kind === "windows") return "fileTree.revealInExplorer";
-  return "fileTree.revealInFileManager";
 }
 
 export interface FileTreeProps {
@@ -162,7 +148,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
 
     const revealedAncestors = useMemo(() => {
       const pathsToReveal: string[] = [];
-      if (activePath) pathsToReveal.push(parentDirectory(activePath));
+      if (activePath) pathsToReveal.push(resolveParentDirectory(activePath));
       if (inlineCreate?.parentDir) pathsToReveal.push(inlineCreate.parentDir);
 
       const ancestors = new Set<string>();
@@ -267,7 +253,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
         return false;
       if (dragged === targetFolder) return false;
       if (targetFolder && targetFolder.startsWith(`${dragged}/`)) return false;
-      if (parentDirectory(dragged) === targetFolder) return false;
+      if (resolveParentDirectory(dragged) === targetFolder) return false;
       return true;
     };
 
@@ -320,7 +306,53 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
           const isDropTarget = dragOverFolder === node.path;
 
           return (
-            <div key={node.path}>
+            <div
+              key={node.path}
+              onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes("text/inkstone-path")) {
+                  return;
+                }
+                event.stopPropagation();
+                if (canAcceptInternalDrag(event, node.path)) {
+                  event.preventDefault();
+                  if (dragOverFolder !== node.path) {
+                    setDragOverFolder(node.path);
+                  }
+                } else if (dragOverFolder !== null) {
+                  setDragOverFolder(null);
+                }
+              }}
+              onDragLeave={(event) => {
+                if (
+                  event.currentTarget.contains(
+                    event.relatedTarget as Node | null,
+                  )
+                ) {
+                  return;
+                }
+                if (dragOverFolder === node.path) setDragOverFolder(null);
+              }}
+              onDrop={(event) => {
+                if (!event.dataTransfer.types.includes("text/inkstone-path")) {
+                  return;
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                const dragged = draggingPathRef.current;
+                const payload =
+                  event.dataTransfer.getData("text/inkstone-path");
+                clearDragState();
+                if (
+                  dragged &&
+                  payload === dragged &&
+                  dragged !== node.path &&
+                  !node.path.startsWith(`${dragged}/`) &&
+                  resolveParentDirectory(dragged) !== node.path
+                ) {
+                  onMove(dragged, node.path);
+                }
+              }}
+            >
               <div
                 draggable={!isRenaming}
                 onContextMenuCapture={() =>
@@ -336,42 +368,6 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                   event.dataTransfer.effectAllowed = "move";
                 }}
                 onDragEnd={clearDragState}
-                onDragOver={(event) => {
-                  if (canAcceptInternalDrag(event, node.path)) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (dragOverFolder !== node.path) {
-                      setDragOverFolder(node.path);
-                    }
-                  }
-                }}
-                onDragLeave={(event) => {
-                  if (
-                    event.currentTarget.contains(
-                      event.relatedTarget as Node | null,
-                    )
-                  ) {
-                    return;
-                  }
-                  if (dragOverFolder === node.path) setDragOverFolder(null);
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  const dragged = draggingPathRef.current;
-                  const payload =
-                    event.dataTransfer.getData("text/inkstone-path");
-                  clearDragState();
-                  if (
-                    dragged &&
-                    payload === dragged &&
-                    dragged !== node.path &&
-                    !node.path.startsWith(`${dragged}/`) &&
-                    parentDirectory(dragged) !== node.path
-                  ) {
-                    onMove(dragged, node.path);
-                  }
-                }}
                 className={cn(
                   "flex h-7 items-center rounded-md px-1.5 text-sidebar-foreground transition-colors duration-100 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
                   isDropTarget &&
@@ -388,6 +384,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                     />
                     <input
                       autoFocus
+                      aria-label={t("common.rename")}
                       value={renameValue}
                       onClick={(event) => event.stopPropagation()}
                       onChange={(event) => setRenameValue(event.target.value)}
@@ -409,6 +406,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 ) : (
                   <button
                     type="button"
+                    aria-expanded={isOpen}
                     onClick={() => toggleFolder(node.path)}
                     className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left focus:outline-none"
                   >
@@ -472,6 +470,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 )}
                 <input
                   autoFocus
+                  aria-label={t("common.rename")}
                   value={renameValue}
                   onClick={(event) => event.stopPropagation()}
                   onChange={(event) => setRenameValue(event.target.value)}
@@ -493,13 +492,14 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
             ) : (
               <button
                 type="button"
+                aria-current={active ? "page" : undefined}
                 onClick={(event) => {
                   if (isImage) {
                     onPreviewImage?.(node.path);
                     return;
                   }
                   onSelectFile(node.path, {
-                    newTab: event.metaKey || event.ctrlKey,
+                    newTab: hasPrimaryModifier(event),
                   });
                 }}
                 onMouseDown={(event) => {
@@ -547,9 +547,14 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 setMenuTarget({ kind: "root" });
               }}
               onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes("text/inkstone-path")) {
+                  return;
+                }
                 if (canAcceptInternalDrag(event, "")) {
                   event.preventDefault();
                   if (dragOverFolder !== "") setDragOverFolder("");
+                } else if (dragOverFolder !== null) {
+                  setDragOverFolder(null);
                 }
               }}
               onDragLeave={(event) => {
@@ -563,6 +568,9 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 if (dragOverFolder === "") setDragOverFolder(null);
               }}
               onDrop={(event) => {
+                if (!event.dataTransfer.types.includes("text/inkstone-path")) {
+                  return;
+                }
                 event.preventDefault();
                 const dragged = draggingPathRef.current;
                 const payload =
@@ -571,7 +579,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 if (
                   dragged &&
                   payload === dragged &&
-                  parentDirectory(dragged) !== ""
+                  resolveParentDirectory(dragged) !== ""
                 ) {
                   onMove(dragged, "");
                 }
@@ -714,7 +722,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
           >
             <FolderSearch className="size-3.5 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate">
-              {t(revealLabelKey())}
+              {t(revealInFileManagerKey())}
             </span>
           </ContextMenuItem>
 

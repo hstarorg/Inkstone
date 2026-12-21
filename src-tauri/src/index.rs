@@ -1,5 +1,6 @@
 use crate::paths::{
     canonicalize_clean, display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms,
+    strip_utf8_bom_str,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ struct IndexedDoc {
 #[derive(Debug, Default)]
 struct IndexInner {
     docs: HashMap<String, IndexedDoc>,
+    tombstones: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -68,6 +70,7 @@ impl SearchIndex {
         };
         if let Ok(mut guard) = self.inner.write() {
             guard.docs.clear();
+            guard.tombstones.clear();
         }
         generation
     }
@@ -84,6 +87,7 @@ impl SearchIndex {
         }
         if let Ok(mut guard) = self.inner.write() {
             guard.docs.clear();
+            guard.tombstones.clear();
         }
         self.rebuild_sync.1.notify_all();
     }
@@ -98,6 +102,9 @@ impl SearchIndex {
 
     /// Builds the full-text index off-lock and commits it only if `generation` is still the latest vault.
     pub fn finish_async_rebuild(&self, vault: &str, generation: u64) -> Result<(), String> {
+        if !self.is_current_gen(generation) {
+            return Ok(());
+        }
         let build_result = canonicalize_clean(Path::new(vault)).map(|root| {
             let mut docs = HashMap::new();
             collect_docs(&root, "", &mut docs);
@@ -116,7 +123,18 @@ impl SearchIndex {
         let res = match build_result {
             Ok(docs) => match self.inner.write() {
                 Ok(mut guard) => {
-                    guard.docs = docs;
+                    let tombstones = std::mem::take(&mut guard.tombstones);
+                    for (rel, doc) in docs {
+                        let was_removed = tombstones.iter().any(|t| {
+                            rel == *t
+                                || rel
+                                    .strip_prefix(t.as_str())
+                                    .is_some_and(|rest| rest.starts_with('/'))
+                        });
+                        if !was_removed {
+                            guard.docs.entry(rel).or_insert(doc);
+                        }
+                    }
                     Ok(())
                 }
                 Err(_) => Err("search index lock poisoned".to_string()),
@@ -158,14 +176,44 @@ impl SearchIndex {
         let mut found = HashMap::new();
         collect_docs(abs_dir, rel_prefix, &mut found);
         if let Ok(mut guard) = self.inner.write() {
+            let folder_prefix = format!("{rel_prefix}/");
+            guard.docs.retain(|k, _| {
+                if k == rel_prefix || k.starts_with(&folder_prefix) {
+                    found.contains_key(k)
+                } else {
+                    true
+                }
+            });
             for (k, v) in found {
+                guard.tombstones.retain(|t| t != &k);
                 guard.docs.insert(k, v);
             }
         }
     }
 
+    pub fn collect_case_colliding_keys(&self, rel_path: &str) -> Vec<String> {
+        let Ok(guard) = self.inner.read() else {
+            return Vec::new();
+        };
+        let target_lower = rel_path.to_lowercase();
+        let prefix_lower = format!("{target_lower}/");
+        guard
+            .docs
+            .keys()
+            .filter(|k| {
+                if k.as_str() == rel_path {
+                    return false;
+                }
+                let k_lower = k.to_lowercase();
+                k_lower == target_lower || k_lower.starts_with(&prefix_lower)
+            })
+            .cloned()
+            .collect()
+    }
+
     pub fn upsert_doc(&self, rel_path: String, content: String, mtime_ms: u64) -> bool {
         if let Ok(mut guard) = self.inner.write() {
+            guard.tombstones.retain(|t| t != &rel_path);
             let doc = build_indexed_doc(rel_path.clone(), content, mtime_ms);
             return guard.docs.insert(rel_path, doc).is_none();
         }
@@ -191,7 +239,16 @@ impl SearchIndex {
     }
 
     pub fn remove_path(&self, rel_path: &str) {
+        let building = self
+            .rebuild_sync
+            .0
+            .lock()
+            .map(|s| s.completed_gen < s.target_gen)
+            .unwrap_or(false);
         if let Ok(mut guard) = self.inner.write() {
+            if building {
+                guard.tombstones.push(rel_path.to_string());
+            }
             let folder_prefix = format!("{rel_path}/");
             guard
                 .docs
@@ -200,7 +257,19 @@ impl SearchIndex {
     }
 
     pub fn rename_path(&self, old_rel: &str, new_rel: &str) {
+        if old_rel == new_rel {
+            return;
+        }
+        let building = self
+            .rebuild_sync
+            .0
+            .lock()
+            .map(|s| s.completed_gen < s.target_gen)
+            .unwrap_or(false);
         if let Ok(mut guard) = self.inner.write() {
+            if building {
+                guard.tombstones.push(old_rel.to_string());
+            }
             let folder_prefix = format!("{old_rel}/");
             let affected: Vec<String> = guard
                 .docs
@@ -346,7 +415,7 @@ fn collect_docs(dir: &Path, prefix: &str, out: &mut HashMap<String, IndexedDoc>)
             collect_docs(&abs, &rel, out);
         } else if file_type.is_file() && is_markdown_file(&abs) {
             if let Ok(content) = fs::read_to_string(&abs) {
-                let clean = content.strip_prefix('\u{feff}').unwrap_or(&content);
+                let clean = strip_utf8_bom_str(&content);
                 out.insert(
                     rel.clone(),
                     build_indexed_doc(rel, clean.to_string(), mtime_ms(&abs)),

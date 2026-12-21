@@ -365,7 +365,7 @@ class MarkdownTableView implements NodeView {
     this.addColBtn = this.dom.appendChild(document.createElement("button"));
     this.addColBtn.type = "button";
     this.addColBtn.className = "inkstone-table-add-col print-hide";
-    this.addColBtn.dataset.slot = "table-add-col";
+    this.addColBtn.dataset.testid = "table-add-col";
     this.addColBtn.contentEditable = "false";
     this.addColBtn.tabIndex = -1;
     this.addColBtn.textContent = "+";
@@ -380,7 +380,7 @@ class MarkdownTableView implements NodeView {
     this.addRowBtn = this.dom.appendChild(document.createElement("button"));
     this.addRowBtn.type = "button";
     this.addRowBtn.className = "inkstone-table-add-row print-hide";
-    this.addRowBtn.dataset.slot = "table-add-row";
+    this.addRowBtn.dataset.testid = "table-add-row";
     this.addRowBtn.contentEditable = "false";
     this.addRowBtn.tabIndex = -1;
     this.addRowBtn.textContent = "+";
@@ -473,6 +473,12 @@ class MarkdownTableView implements NodeView {
   }
 }
 
+const lockedSpanAttribute = {
+  default: 1,
+  parseHTML: () => 1,
+  renderHTML: () => ({}),
+};
+
 // Lock table cells to `inline*` so users cannot create multi-paragraph or
 // nested-block cells that cannot be serialized to valid GFM tables.
 export const MarkdownTableCell = TableCell.extend({
@@ -481,6 +487,8 @@ export const MarkdownTableCell = TableCell.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
+      colspan: lockedSpanAttribute,
+      rowspan: lockedSpanAttribute,
       align: alignAttribute,
     };
   },
@@ -501,6 +509,8 @@ export const MarkdownTableHeader = TableHeader.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
+      colspan: lockedSpanAttribute,
+      rowspan: lockedSpanAttribute,
       align: alignAttribute,
     };
   },

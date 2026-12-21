@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef } from "react";
+import { lazy, useCallback, useMemo, useRef } from "react";
+import { LazyOverlayBoundary } from "@/components/error-boundary";
 import type { MdEditorHandle } from "@/components/md-editor";
 import { StatusToast } from "@/components/status-toast";
 import {
@@ -9,9 +10,6 @@ import {
 import { EditorPane } from "@/features/editor-pane/editor-pane";
 import { WorkspaceHeader } from "@/features/editor-pane/workspace-header";
 import { ZenFloatingBar } from "@/features/editor-pane/zen-floating-bar";
-import { HistoryModal } from "@/features/history/history-modal";
-import { SearchPalette } from "@/features/search/search-palette";
-import { DeleteConfirmDialog } from "@/features/sidebar/delete-confirm-dialog";
 import { WorkspaceSidebar } from "@/features/sidebar/workspace-sidebar";
 import {
   useLayoutController,
@@ -19,10 +17,30 @@ import {
   useWorkspaceController,
   useWorkspaceSelector,
 } from "@/features/workspace/use-workspace";
-import { VaultManagerModal } from "@/features/workspace/vault-manager";
 import { useTrafficLightInset } from "@/hooks/use-platform-window";
 import { isDraftTabId } from "@/lib/tabs";
 import { buildRecentSearchHits } from "@/lib/tree-utils";
+
+const SearchPalette = lazy(() =>
+  import("@/features/search/search-palette").then((mod) => ({
+    default: mod.SearchPalette,
+  })),
+);
+const HistoryModal = lazy(() =>
+  import("@/features/history/history-modal").then((mod) => ({
+    default: mod.HistoryModal,
+  })),
+);
+const DeleteConfirmDialog = lazy(() =>
+  import("@/features/sidebar/delete-confirm-dialog").then((mod) => ({
+    default: mod.DeleteConfirmDialog,
+  })),
+);
+const VaultManagerModal = lazy(() =>
+  import("@/features/workspace/vault-manager").then((mod) => ({
+    default: mod.VaultManagerModal,
+  })),
+);
 
 export function WorkspacePage({
   toastMessage,
@@ -69,9 +87,11 @@ export function WorkspacePage({
       pendingDelete: s.pendingDelete,
       deletingEntry: s.deletingEntry,
       activeDocPath: activeTab?.path ?? null,
-      activeDocContent: activeTab?.rawMarkdown ?? "",
+      activeDocContent: historyOpen ? (activeTab?.rawMarkdown ?? "") : "",
       activeDocHash:
-        activeTab && !activeTab.dirty ? activeTab.contentHash : null,
+        historyOpen && activeTab && !activeTab.dirty
+          ? activeTab.contentHash
+          : null,
     };
   });
 
@@ -83,47 +103,67 @@ export function WorkspacePage({
   return (
     <div className="relative flex h-screen overflow-hidden bg-background text-foreground">
       {searchOpen && (
-        <SearchPalette
-          initialHits={recentSearchHits}
-          onOpen={(path, options) => void workspace.openDocument(path, options)}
-          onCreateNote={async (parentDir, fileName) => {
-            const ok = await workspace.createEntry(parentDir, "file", fileName);
-            if (ok) {
-              focusEditorNextFrame();
+        <LazyOverlayBoundary onClose={() => layout.setSearchOpen(false)}>
+          <SearchPalette
+            initialHits={recentSearchHits}
+            onOpen={(path, options) =>
+              void workspace.openDocument(path, options)
             }
-            return ok;
-          }}
-          onClose={() => layout.setSearchOpen(false)}
-        />
+            onCreateNote={async (parentDir, fileName) => {
+              const ok = await workspace.createEntry(
+                parentDir,
+                "file",
+                fileName,
+              );
+              if (ok) {
+                focusEditorNextFrame();
+              }
+              return ok;
+            }}
+            onClose={() => layout.setSearchOpen(false)}
+          />
+        </LazyOverlayBoundary>
       )}
 
       {historyOpen && vaultPath && (
-        <HistoryModal
-          vaultPath={vaultPath}
-          docPath={activeDocPath}
-          currentContent={activeDocContent}
-          currentContentHash={activeDocHash}
-          initialTab={historyInitialTab}
-          getSafetyGate={workspace.createInstallSafetyGate}
-          onFlushActiveForSnapshot={workspace.flushActiveForManualSnapshot}
-          onApplyRestored={workspace.applyRestoredDocument}
-          onToast={onToast}
+        <LazyOverlayBoundary
+          resetKey={`${vaultPath}:${activeDocPath ?? ""}`}
           onClose={layout.closeHistory}
-        />
+        >
+          <HistoryModal
+            vaultPath={vaultPath}
+            docPath={activeDocPath}
+            currentContent={activeDocContent}
+            currentContentHash={activeDocHash}
+            initialTab={historyInitialTab}
+            getSafetyGate={workspace.createInstallSafetyGate}
+            onFlushActiveForSnapshot={workspace.flushActiveForManualSnapshot}
+            onApplyRestored={workspace.applyRestoredDocument}
+            onToast={onToast}
+            onClose={layout.closeHistory}
+          />
+        </LazyOverlayBoundary>
       )}
 
       {pendingDelete && (
-        <DeleteConfirmDialog
-          key={pendingDelete.path}
-          target={pendingDelete}
-          deleting={deletingEntry}
-          onConfirm={() => void workspace.confirmDeleteEntry()}
-          onCancel={workspace.cancelDeleteEntry}
-        />
+        <LazyOverlayBoundary
+          resetKey={pendingDelete.path}
+          onClose={workspace.cancelDeleteEntry}
+        >
+          <DeleteConfirmDialog
+            key={pendingDelete.path}
+            target={pendingDelete}
+            deleting={deletingEntry}
+            onConfirm={() => void workspace.confirmDeleteEntry()}
+            onCancel={workspace.cancelDeleteEntry}
+          />
+        </LazyOverlayBoundary>
       )}
 
       {vaultManagerOpen && (
-        <VaultManagerModal onClose={layout.closeVaultManager} />
+        <LazyOverlayBoundary onClose={layout.closeVaultManager}>
+          <VaultManagerModal onClose={layout.closeVaultManager} />
+        </LazyOverlayBoundary>
       )}
 
       <StatusToast message={toastMessage} />

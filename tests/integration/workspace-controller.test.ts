@@ -273,8 +273,13 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
       if (!fileMap) throw new Error("Unknown vault");
       const current = fileMap.get(path);
       if (expectedHash !== null && expectedHash !== undefined) {
-        if (!current || hashOf(current) !== expectedHash) {
-          throw new Error("CONFLICT: disk hash diverged");
+        if (!current) {
+          throw new Error(
+            "CONFLICT: file was deleted or moved externally on disk",
+          );
+        }
+        if (hashOf(current) !== expectedHash) {
+          throw new Error("CONFLICT: file was modified externally on disk");
         }
       }
       const next = { content, rev: (current?.rev ?? 0) + 1 };
@@ -362,7 +367,12 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
       fsListener?.({ changedPaths: [path], structural: !cur });
     },
     externalDelete: (vault: string, path: string) => {
-      vaults.get(vault)!.delete(path);
+      const fileMap = vaults.get(vault)!;
+      for (const k of Array.from(fileMap.keys())) {
+        if (k === path || k.startsWith(`${path}/`)) {
+          fileMap.delete(k);
+        }
+      }
       fsListener?.({ changedPaths: [path], structural: true });
     },
   };
@@ -1428,6 +1438,416 @@ describe("Platform window close and application quit lifecycle", () => {
     await Promise.resolve();
     expect(backupCompleted).toBe(true);
 
+    ws.dispose();
+  });
+
+  it("fails closed when window close confirmation throws and blocks manual snapshot flush on conflicted tabs", async () => {
+    const destroySpy = vi.fn(async () => {});
+    await expect(
+      handleWindowCloseRequest({
+        isMac: false,
+        flushAllPendingSaves: async () => {},
+        hasUnsavedOrConflictTabs: () => true,
+        confirmCanCloseWindow: async () => {
+          throw new Error("dialog crashed");
+        },
+        hideWindow: async () => {},
+        showAndFocusWindow: async () => {},
+        destroyWindow: destroySpy,
+        confirmAppExit: async () => {},
+        cancelAppExit: async () => {},
+      }),
+    ).rejects.toThrow("dialog crashed");
+    expect(destroySpy).not.toHaveBeenCalled();
+
+    const fake = createFakeVault({ "/vault": { "note.md": "# Base\n" } });
+    const ws = new WorkspaceController({ vault: fake.gateway });
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+
+    ws.handleSourceChange("# Local draft\n");
+    fake.externalWrite("/vault", "note.md", "# External edit\n");
+    await ws.flushActiveTabSave();
+    expect(ws.getActiveDoc()?.conflict).toBe(true);
+    await expect(ws.flushActiveForManualSnapshot()).rejects.toThrow(
+      /CONFLICT:/,
+    );
+    ws.dispose();
+  });
+
+  it("cancels dirty write on revert to saved baseline, prunes unhydrated & folder-deleted tabs, pins saveImageAsset docPath, and blocks background menu mutations under modals", async () => {
+    const fake = createFakeVault({
+      "/vault": {
+        "root.md": "# Root\n",
+        "notes/a.md": "# Note A\n",
+        "notes/b.md": "# Note B\n",
+      },
+    });
+    fake.setOpenTabsSeed(
+      "/vault",
+      ["root.md", "notes/a.md", "notes/b.md"],
+      "root.md",
+    );
+    const writeSpy = vi.spyOn(fake.gateway, "writeDoc");
+    const saveAssetSpy = vi.spyOn(fake.gateway, "saveAsset");
+
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      saveDebounceMs: 30,
+    });
+    const layout = new LayoutController();
+    const settings = new SettingsController();
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+
+    // 1. Editing then reverting back to `savedMarkdown` resets `dirty: false` and performs zero disk writes.
+    ws.handleSourceChange("# Root edited\n");
+    expect(ws.getActiveDoc()?.dirty).toBe(true);
+    ws.handleSourceChange("# Root\n");
+    expect(ws.getActiveDoc()?.dirty).toBe(false);
+    await ws.flushAllPendingSaves();
+    expect(writeSpy).not.toHaveBeenCalled();
+
+    // 2. `saveImageAsset` with `expectedDocPath` targets the originating note even after switching tabs.
+    await ws.openDocument("notes/a.md", { newTab: true });
+    await ws.activateTab("root.md");
+    await ws.saveImageAsset("ZmFrZQ==", "png", "notes/a.md");
+    expect(saveAssetSpy).toHaveBeenCalledWith(
+      "/vault",
+      "notes/a.md",
+      "ZmFrZQ==",
+      "png",
+    );
+
+    // 3. External folder deletion (`rm -rf notes`) closes both hydrated `notes/a.md` and unhydrated `notes/b.md`.
+    expect(ws.getState().tabs["notes/a.md"]).toBeDefined();
+    expect(ws.getState().tabs["notes/b.md"]).toBeUndefined();
+    fake.externalDelete("/vault", "notes");
+    await vi.waitFor(() => {
+      expect(ws.getState().tabOrder).toEqual(["root.md"]);
+    });
+    expect(ws.getState().tabs["notes/a.md"]).toBeUndefined();
+
+    // 4. Open modal overlays block background `close_tab_or_window` while allowing modal-own toggle actions.
+    const target = {
+      workspace: ws,
+      layout,
+      settings,
+      isMac: true,
+      hideMainWindow: vi.fn(async () => {}),
+      openFindInNote: vi.fn(),
+    };
+    settings.openSettings();
+    await dispatchWorkspaceMenuAction("close_tab_or_window", target);
+    expect(ws.getState().activeTabPath).toBe("root.md");
+    await dispatchWorkspaceMenuAction("preferences", target);
+    expect(settings.getState().settingsOpen).toBe(false);
+
+    // Non-modal `MissingLinkBanner` must not trap keyboard/menu shortcuts, and clears on tab actions.
+    await ws.openLinkedDocument("missing-note.md");
+    expect(ws.getState().missingLinkTarget).toEqual({
+      path: "missing-note.md",
+    });
+    await dispatchWorkspaceMenuAction("new_tab", target);
+    expect(ws.getState().missingLinkTarget).toBeNull();
+    await dispatchWorkspaceMenuAction("close_tab_or_window", target);
+    expect(ws.getState().activeTabPath).toBe("root.md");
+
+    ws.requestDeleteEntry("root.md", "root", false);
+    await dispatchWorkspaceMenuAction("close_tab_or_window", target);
+    expect(ws.getState().activeTabPath).toBe("root.md");
+    ws.cancelDeleteEntry();
+
+    ws.dispose();
+    layout.dispose();
+    settings.dispose();
+  });
+
+  it("preserves active draft tab when clicking unhydrated tabs, preserves CRLF on single-line Source edits, and guards external conflicts against stale in-flight writes", async () => {
+    const fake = createFakeVault({
+      "/vault": {
+        "a.md": "# Title\r\n\r\nCRLF body.\r\n",
+        "b.md": "# Unhydrated B\n",
+      },
+    });
+    fake.setOpenTabsSeed("/vault", ["a.md", "b.md"], "a.md");
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      saveDebounceMs: 20,
+    });
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+
+    // 1. Opening a draft tab then clicking unhydrated `b.md` keeps the draft tab in `tabOrder`.
+    await ws.openNewBlankTab();
+    expect(ws.getState().tabOrder).toHaveLength(3);
+    await ws.activateTab("b.md");
+    expect(ws.getState().tabOrder).toHaveLength(3);
+    expect(ws.getState().activeTabPath).toBe("b.md");
+
+    // 2. Replacing a CRLF note with a single newline-free line in Source mode keeps `lineEnding === "\r\n"`.
+    await ws.activateTab("a.md");
+    ws.switchViewMode("source");
+    ws.handleSourceChange("# Single Line Only");
+    await ws.flushActiveTabSave();
+    expect(ws.getActiveDoc()?.lineEnding).toBe("\r\n");
+    ws.switchViewMode("edit");
+    expect(ws.getActiveDoc()?.lineEnding).toBe("\r\n");
+
+    // 3. Stale in-flight `writeDoc` resolving after an external conflict must not clear `conflict: true`.
+    let releaseWrite!: () => void;
+    fake.setWriteDelay(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseWrite = resolve;
+        }),
+    );
+    ws.switchViewMode("source");
+    ws.handleSourceChange("# First save in flight\r\n");
+    const savePromise = ws.flushActiveTabSave();
+    await Promise.resolve();
+    ws.handleSourceChange(
+      "# Newer local edit while first save is in flight\r\n",
+    );
+    fake.externalWrite("/vault", "a.md", "# Concurrent external change\r\n");
+    await vi.waitFor(() => expect(ws.getActiveDoc()?.conflict).toBe(true));
+    releaseWrite();
+    await savePromise;
+    expect(ws.getActiveDoc()?.conflict).toBe(true);
+
+    ws.dispose();
+  });
+
+  it("resolves external-deletion conflicts cleanly on both Reload and Keep branches and resets lock state across vault switches", async () => {
+    const fake = createFakeVault({
+      "/vaultA": {
+        "keep.md": "# Keep Me\n",
+        "drop.md": "# Drop Me\n",
+      },
+      "/vaultB": {
+        "other.md": "# Other Vault\n",
+      },
+    });
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      saveDebounceMs: 5000,
+    });
+    const layout = new LayoutController();
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+
+    // 1. External deletion while dirty -> "Reload from disk" closes the deleted tab without trapping ConflictBanner.
+    await ws.openDocument("drop.md", { newTab: true });
+    ws.switchViewMode("source");
+    ws.handleSourceChange("# Unsaved Drop Edit\n");
+    fake.externalDelete("/vaultA", "drop.md");
+    await vi.waitFor(() => expect(ws.getActiveDoc()?.conflict).toBe(true));
+
+    await ws.reloadActiveFromDisk();
+    expect(ws.getState().tabOrder).not.toContain("drop.md");
+    expect(ws.getState().error).toBeNull();
+
+    // 2. External deletion while dirty -> "Keep my edits" recreates the file and refreshes the FileTree.
+    await ws.activateTab("keep.md");
+    ws.switchViewMode("source");
+    ws.handleSourceChange("# Resurrected Keep\n");
+    fake.externalDelete("/vaultA", "keep.md");
+    await vi.waitFor(() => expect(ws.getActiveDoc()?.conflict).toBe(true));
+
+    await ws.overwriteDiskWithLocal();
+    expect(ws.getActiveDoc()?.conflict).toBe(false);
+    expect(ws.getActiveDoc()?.dirty).toBe(false);
+    expect(
+      ws.getState().tree.some((n) => n.kind === "file" && n.path === "keep.md"),
+    ).toBe(true);
+
+    // 3. `zenMode` sidebar/outline toggles exit Expanded Editor, and `noteLocked` resets on vault switch.
+    layout.toggleZenMode();
+    expect(layout.getState().zenMode).toBe(true);
+    layout.toggleOutline();
+    expect(layout.getState().zenMode).toBe(false);
+    expect(layout.getState().outlineOpen).toBe(true);
+
+    ws.toggleNoteLocked();
+    expect(ws.getState().noteLocked).toBe(true);
+    await ws.openVault("/vaultB");
+    expect(ws.getState().noteLocked).toBe(false);
+
+    ws.dispose();
+    layout.dispose();
+  });
+
+  it("isolates Edit-mode externalRevision across mode switches, blocks stale in-flight writes after restore/reload, and retries saves remapped mid-flight", async () => {
+    const fake = createFakeVault({
+      "/vault": {
+        "a.md": "# Alpha\n",
+        "b.md": "# Beta\n",
+      },
+    });
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      saveDebounceMs: 5000,
+    });
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+    await ws.openDocument("b.md", { newTab: true });
+    await ws.activateTab("a.md");
+
+    // 1. Edit-mode save scheduled on Tab A must not bump Tab A's externalRevision if user switches to Tab B and enters Source mode before Tab A flushes.
+    const parsedEdit = parseMarkdownDocument("# Alpha Edited\n");
+    ws.handleEditorChange(parsedEdit.doc);
+    expect(ws.getState().tabs["a.md"]?.externalRevision).toBe(0);
+    await ws.activateTab("b.md");
+    ws.switchViewMode("source");
+    await ws.flushAllPendingSaves();
+    expect(ws.getState().tabs["a.md"]?.dirty).toBe(false);
+    expect(ws.getState().tabs["a.md"]?.externalRevision).toBe(0);
+
+    // 2. Stale in-flight write completing after `applyRestoredDocument` must never clobber restored contentHash / savedMarkdown.
+    await ws.activateTab("a.md");
+    let releaseStaleWrite!: () => void;
+    fake.setWriteDelay(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseStaleWrite = resolve;
+        }),
+    );
+    ws.handleSourceChange("# Stale In-Flight\n");
+    const staleFlush = ws.flushTabSave("a.md");
+    await Promise.resolve();
+
+    fake.externalDelete("/vault", "a.md");
+    fake.externalWrite("/vault", "A.md", "# Restored Snapshot\n");
+    const restoredFromDisk = await fake.gateway.readDoc("/vault", "A.md");
+    const restorePromise = ws.applyRestoredDocument(restoredFromDisk);
+    releaseStaleWrite();
+    await Promise.all([staleFlush, restorePromise]);
+    fake.setWriteDelay(null);
+
+    expect(ws.getState().tabs["a.md"]).toBeUndefined();
+    expect(ws.getState().activeTabPath).toBe("A.md");
+    expect(ws.getState().tabs["A.md"]?.savedMarkdown).toBe(
+      "# Restored Snapshot\n",
+    );
+    expect(ws.getState().tabs["A.md"]?.contentHash).toBe(
+      restoredFromDisk.contentHash,
+    );
+
+    // 3. In-flight write starting while `vault.renameEntry` is in flight re-schedules under the remapped path instead of raising a false conflict.
+    let notifyRenameEntered!: () => void;
+    const renameEntered = new Promise<void>((resolve) => {
+      notifyRenameEntered = resolve;
+    });
+    let releaseRenameIpc!: () => void;
+    const origRename = fake.gateway.renameEntry;
+    fake.gateway.renameEntry = async (vault, oldPath, newPath) => {
+      notifyRenameEntered();
+      await new Promise<void>((resolve) => {
+        releaseRenameIpc = resolve;
+      });
+      return origRename(vault, oldPath, newPath);
+    };
+
+    const renamePromise = ws.renameEntry("A.md", "renamed", false);
+    await renameEntered;
+
+    let releaseRenameRaceWrite!: () => void;
+    fake.setWriteDelay(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseRenameRaceWrite = resolve;
+        }),
+    );
+    ws.handleSourceChange("# Saved Across Rename\n");
+    const inFlightDuringRename = ws.flushTabSave("A.md");
+    await Promise.resolve();
+
+    releaseRenameIpc();
+    await renamePromise;
+    fake.gateway.renameEntry = origRename;
+    expect(ws.getState().activeTabPath).toBe("renamed.md");
+
+    fake.setWriteDelay(null);
+    releaseRenameRaceWrite();
+    await inFlightDuringRename;
+    expect(ws.getState().tabs["renamed.md"]?.conflict).toBe(false);
+
+    await ws.flushAllPendingSaves();
+    expect(ws.getState().tabs["renamed.md"]?.dirty).toBe(false);
+    expect(ws.getState().tabs["renamed.md"]?.conflict).toBe(false);
+    expect(fake.readDiskRaw("/vault", "renamed.md")).toBe(
+      "# Saved Across Rename\n",
+    );
+
+    // 4. Deleting `b.md` and renaming `renamed.md` -> `b.md` must never drop saves due to stale destination invalidation state.
+    await ws.openDocument("b.md");
+    ws.requestDeleteEntry("b.md", "b", false);
+    await ws.confirmDeleteEntry();
+    expect(ws.getState().tabs["b.md"]).toBeUndefined();
+    expect(ws.getState().activeTabPath).toBe("renamed.md");
+
+    let notifyReuseRename!: () => void;
+    const reuseRenameEntered = new Promise<void>((resolve) => {
+      notifyReuseRename = resolve;
+    });
+    let releaseReuseRename!: () => void;
+    fake.gateway.renameEntry = async (vault, oldPath, newPath) => {
+      notifyReuseRename();
+      await new Promise<void>((resolve) => {
+        releaseReuseRename = resolve;
+      });
+      return origRename(vault, oldPath, newPath);
+    };
+    const reuseRenamePromise = ws.renameEntry("renamed.md", "b", false);
+    await reuseRenameEntered;
+    ws.handleSourceChange("# Saved Onto Previously Deleted Path\n");
+    const reuseSavePromise = ws.flushTabSave("renamed.md");
+    releaseReuseRename();
+    await Promise.all([reuseRenamePromise, reuseSavePromise]);
+    fake.gateway.renameEntry = origRename;
+    await ws.flushAllPendingSaves();
+    expect(ws.getState().activeTabPath).toBe("b.md");
+    expect(ws.getState().tabs["b.md"]?.dirty).toBe(false);
+    expect(fake.readDiskRaw("/vault", "b.md")).toBe(
+      "# Saved Onto Previously Deleted Path\n",
+    );
+
+    // 5. Case-insensitive external rename (`b.md` -> `B.md`) remaps the open tab key and keeps conflict resolution functional
+    // regardless of host OS `navigator.platform` (including Linux CI runners or case-insensitive mounted volumes).
+    const platformSpy = vi
+      .spyOn(navigator, "platform", "get")
+      .mockReturnValue("Linux x86_64");
+    const origReadDoc = fake.gateway.readDoc;
+    const origWriteDoc = fake.gateway.writeDoc;
+    fake.gateway.readDoc = async (vault, relPath) => {
+      const target = relPath.toLowerCase() === "b.md" ? "B.md" : relPath;
+      return origReadDoc(vault, target);
+    };
+    fake.gateway.writeDoc = async (vault, relPath, content, expectedHash) => {
+      const target = relPath.toLowerCase() === "b.md" ? "B.md" : relPath;
+      return origWriteDoc(vault, target, content, expectedHash);
+    };
+
+    ws.handleSourceChange("# Local Dirty Before Case Rename\n");
+    fake.externalWrite("/vault", "B.md", "# External Case Renamed + Edited\n");
+    fake.externalDelete("/vault", "b.md");
+
+    await vi.waitFor(() => {
+      expect(ws.getState().activeTabPath).toBe("B.md");
+      expect(ws.getState().tabs["b.md"]).toBeUndefined();
+      expect(ws.getState().tabs["B.md"]?.conflict).toBe(true);
+    });
+
+    await ws.overwriteDiskWithLocal();
+    expect(ws.getState().tabs["B.md"]?.conflict).toBe(false);
+    expect(ws.getState().tabs["B.md"]?.dirty).toBe(false);
+    expect(fake.readDiskRaw("/vault", "B.md")).toBe(
+      "# Local Dirty Before Case Rename\n",
+    );
+
+    platformSpy.mockRestore();
+    fake.gateway.readDoc = origReadDoc;
+    fake.gateway.writeDoc = origWriteDoc;
     ws.dispose();
   });
 });

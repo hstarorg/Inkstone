@@ -12,8 +12,12 @@ import {
   Plus,
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
+import {
+  AppTabs,
+  PillTabsList,
+  PillTabsTrigger,
+} from "@/components/navigation-tabs";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TabBar, type TabBarItem } from "@/features/editor-pane/tab-bar";
 import {
   useLayoutController,
@@ -197,7 +201,7 @@ export function WorkspaceHeader({
 
       <div className="relative z-20 flex shrink-0 items-center gap-1.5">
         {hasActiveDoc && (
-          <Tabs
+          <AppTabs
             value={viewMode}
             onValueChange={(next) => {
               if (next === "edit" || next === "source") {
@@ -206,30 +210,21 @@ export function WorkspaceHeader({
             }}
             className="gap-0"
           >
-            <TabsList
-              aria-label={t("app.viewMode")}
-              className="h-7 rounded-lg border border-[var(--tabbar-border)] bg-background/40 p-0.5 text-xs group-data-horizontal/tabs:h-7 dark:bg-white/[0.04]"
-            >
+            <PillTabsList size="sm" aria-label={t("app.viewMode")}>
               <ActionTooltip label={t("app.editViewTooltip")}>
-                <TabsTrigger
-                  value="edit"
-                  className="h-full gap-1 rounded-md border-0 px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-background/60 hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:hover:bg-white/[0.06] dark:data-active:border-transparent dark:data-active:bg-background"
-                >
+                <PillTabsTrigger size="sm" value="edit">
                   <Pencil className="size-3.5" />
                   <span>{t("app.edit")}</span>
-                </TabsTrigger>
+                </PillTabsTrigger>
               </ActionTooltip>
               <ActionTooltip label={t("app.sourceViewTooltip")}>
-                <TabsTrigger
-                  value="source"
-                  className="h-full gap-1 rounded-md border-0 px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-background/60 hover:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs data-active:bg-background data-active:font-medium data-active:text-foreground dark:hover:bg-white/[0.06] dark:data-active:border-transparent dark:data-active:bg-background"
-                >
+                <PillTabsTrigger size="sm" value="source">
                   <Code2 className="size-3.5" />
                   <span>{t("app.source")}</span>
-                </TabsTrigger>
+                </PillTabsTrigger>
               </ActionTooltip>
-            </TabsList>
-          </Tabs>
+            </PillTabsList>
+          </AppTabs>
         )}
 
         <ActionTooltip

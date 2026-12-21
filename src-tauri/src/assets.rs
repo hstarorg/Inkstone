@@ -1,13 +1,13 @@
 use crate::paths::{
-    atomic_write, normalize_rel_posix, relative_markdown_path, resolve_vault_path, sha256_hex,
-    ALLOWED_IMAGE_EXTS,
+    atomic_write, canonicalize_clean, normalize_rel_posix, relative_markdown_path,
+    resolve_vault_path, sha256_hex, to_rel_posix, ALLOWED_IMAGE_EXTS,
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use image::codecs::png::PngEncoder;
 use image::{ColorType, ImageEncoder, ImageFormat};
-use std::fs;
-use std::io::Cursor;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MAX_ASSET_BYTES: usize = 25 * 1024 * 1024;
@@ -99,7 +99,8 @@ pub fn save_asset_bytes(
         atomic_write(&abs, &bytes)?;
     }
 
-    let markdown_rel = relative_markdown_path(&doc_norm, &asset_rel);
+    let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(asset_rel);
+    let markdown_rel = relative_markdown_path(&doc_norm, &actual_rel);
     Ok((markdown_rel, abs))
 }
 
@@ -109,6 +110,9 @@ pub fn save_asset(
     base64_data: &str,
     ext: &str,
 ) -> Result<(String, PathBuf), String> {
+    if base64_data.len() > (MAX_ASSET_BYTES / 3 + 1) * 4 + 64 {
+        return Err("image exceeds 25 MB size limit".to_string());
+    }
     let bytes = BASE64
         .decode(base64_data)
         .map_err(|err| format!("invalid base64 image data: {err}"))?;
@@ -122,21 +126,41 @@ pub fn save_assets_from_paths(
 ) -> Result<Vec<(String, PathBuf)>, String> {
     let mut saved = Vec::new();
     for path in paths {
-        let Some(raw_ext) = path.extension().and_then(|e| e.to_str()) else {
+        let Some(link_ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if !CLIPBOARD_IMAGE_FILE_EXTS.contains(&clean_ext(link_ext).as_str()) {
+            continue;
+        }
+        let Ok(resolved) = canonicalize_clean(path) else {
+            continue;
+        };
+        let Some(raw_ext) = resolved.extension().and_then(|e| e.to_str()) else {
             continue;
         };
         let cleaned = clean_ext(raw_ext);
         if !CLIPBOARD_IMAGE_FILE_EXTS.contains(&cleaned.as_str()) {
             continue;
         }
-        let meta = match fs::metadata(path) {
-            Ok(meta) if meta.is_file() => meta,
-            _ => continue,
+        let Ok(file) = File::open(&resolved) else {
+            continue;
         };
+        let Ok(meta) = file.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
         if meta.len() > MAX_ASSET_BYTES as u64 {
             return Err("image exceeds 25 MB size limit".to_string());
         }
-        let bytes = fs::read(path).map_err(|err| format!("failed to read copied image: {err}"))?;
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        file.take(MAX_ASSET_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| format!("failed to read copied image: {err}"))?;
+        if bytes.len() > MAX_ASSET_BYTES {
+            return Err("image exceeds 25 MB size limit".to_string());
+        }
         saved.push(save_asset_bytes(vault, doc_rel_path, bytes, &cleaned)?);
     }
     Ok(saved)
@@ -164,14 +188,7 @@ pub fn paste_system_clipboard_images(
             .map_err(|_| "clipboard image width exceeds u32".to_string())?;
         let height = u32::try_from(img.height)
             .map_err(|_| "clipboard image height exceeds u32".to_string())?;
-        let mut png_bytes = Vec::new();
-        {
-            let cursor = Cursor::new(&mut png_bytes);
-            let encoder = PngEncoder::new(cursor);
-            encoder
-                .write_image(img.bytes.as_ref(), width, height, ColorType::Rgba8.into())
-                .map_err(|err| format!("failed to encode clipboard image as PNG: {err}"))?;
-        }
+        let png_bytes = encode_rgba_to_png(width, height, img.bytes.as_ref())?;
         let saved = save_asset_bytes(vault, doc_rel_path, png_bytes, "png")?;
         return Ok(vec![saved]);
     }

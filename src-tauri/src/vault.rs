@@ -1,7 +1,8 @@
 use crate::paths::{
-    atomic_write, canonicalize_clean, display_name_from_rel, is_ignored_name, is_image_file,
-    is_markdown_file, mtime_ms, normalize_rel_posix, resolve_vault_path, sha256_hex,
-    sweep_temp_files, validate_segment,
+    atomic_write, canonicalize_clean, display_name_from_rel, ensure_not_reserved_dir_name,
+    is_ignored_name, is_image_file, is_markdown_file, mtime_ms, normalize_rel_posix,
+    resolve_vault_path, sha256_hex, strip_utf8_bom_str, sweep_temp_files, to_rel_posix,
+    validate_segment,
 };
 use serde::Serialize;
 use std::fs;
@@ -214,10 +215,6 @@ fn scan_dir(dir: &Path, prefix: &str) -> Result<Vec<TreeNode>, String> {
     Ok(folders)
 }
 
-pub fn read_doc(vault: &str, rel_path: &str) -> Result<DocPayload, String> {
-    read_doc_with_bytes(vault, rel_path).map(|(payload, _)| payload)
-}
-
 pub fn read_doc_with_bytes(vault: &str, rel_path: &str) -> Result<(DocPayload, Vec<u8>), String> {
     let normalized = normalize_rel_posix(rel_path)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
@@ -228,13 +225,11 @@ pub fn read_doc_with_bytes(vault: &str, rel_path: &str) -> Result<(DocPayload, V
     let content_hash = sha256_hex(&bytes);
     let raw_str = std::str::from_utf8(&bytes)
         .map_err(|_| format!("file '{normalized}' is not valid UTF-8"))?;
-    let content = raw_str
-        .strip_prefix('\u{feff}')
-        .unwrap_or(raw_str)
-        .to_string();
+    let content = strip_utf8_bom_str(raw_str).to_string();
+    let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
     Ok((
         DocPayload {
-            path: normalized,
+            path: actual_rel,
             content,
             mtime_ms: mtime_ms(&abs),
             content_hash,
@@ -243,7 +238,7 @@ pub fn read_doc_with_bytes(vault: &str, rel_path: &str) -> Result<(DocPayload, V
     ))
 }
 
-fn detect_crlf(existing_bytes: &[u8]) -> bool {
+pub(crate) fn detect_crlf(existing_bytes: &[u8]) -> bool {
     let mut crlf = 0usize;
     let mut lf = 0usize;
     for (idx, &byte) in existing_bytes.iter().enumerate() {
@@ -259,7 +254,8 @@ fn detect_crlf(existing_bytes: &[u8]) -> bool {
 }
 
 fn apply_line_ending(content: &str, use_crlf: bool) -> String {
-    let normalized = content.replace("\r\n", "\n");
+    let clean = strip_utf8_bom_str(content);
+    let normalized = clean.replace("\r\n", "\n");
     if use_crlf {
         normalized.replace('\n', "\r\n")
     } else {
@@ -272,16 +268,6 @@ pub struct WriteDocOutcome {
     pub abs_path: PathBuf,
     pub previous_bytes: Option<Vec<u8>>,
     pub outgoing_bytes: Vec<u8>,
-}
-
-pub fn write_doc(
-    vault: &str,
-    rel_path: &str,
-    content: &str,
-    expected_hash: Option<&str>,
-) -> Result<(WriteResult, PathBuf), String> {
-    write_doc_with_bytes(vault, rel_path, content, expected_hash)
-        .map(|out| (out.result, out.abs_path))
 }
 
 pub fn write_doc_with_bytes(
@@ -310,6 +296,14 @@ pub fn write_doc_with_bytes(
     } else if expected_hash.is_some() {
         return Err("CONFLICT: file was deleted or moved externally on disk".to_string());
     } else {
+        if let (Some(parent), Some(name)) = (abs.parent(), abs.file_name().and_then(|s| s.to_str()))
+        {
+            if sibling_exists_case_insensitive(parent, name) {
+                return Err(format!(
+                    "a file or folder with a conflicting name already exists: {normalized}"
+                ));
+            }
+        }
         (false, None)
     };
 
@@ -321,8 +315,9 @@ pub fn write_doc_with_bytes(
     let outgoing_bytes = outgoing.into_bytes();
     atomic_write(&abs, &outgoing_bytes)?;
 
+    let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
     let result = WriteResult {
-        path: normalized,
+        path: actual_rel,
         mtime_ms: mtime_ms(&abs),
         content_hash: sha256_hex(&outgoing_bytes),
     };
@@ -334,15 +329,16 @@ pub fn write_doc_with_bytes(
     })
 }
 
-fn sibling_exists_case_insensitive(parent: &Path, target_name: &str) -> bool {
+pub(crate) fn sibling_exists_case_insensitive(parent: &Path, target_name: &str) -> bool {
     let Ok(entries) = fs::read_dir(parent) else {
         return false;
     };
+    let target_lower = target_name.to_lowercase();
     entries.flatten().any(|entry| {
         entry
             .file_name()
             .to_str()
-            .map(|name| name.eq_ignore_ascii_case(target_name))
+            .map(|name| name.to_lowercase() == target_lower)
             .unwrap_or(false)
     })
 }
@@ -353,10 +349,7 @@ pub fn create_file(
     initial_content: &str,
 ) -> Result<(DocPayload, PathBuf), String> {
     let normalized = normalize_rel_posix(rel_path)?;
-    let normalized = if normalized.ends_with(".md")
-        || normalized.ends_with(".MD")
-        || normalized.ends_with(".markdown")
-    {
+    let normalized = if is_markdown_file(Path::new(&normalized)) {
         normalized
     } else {
         format!("{normalized}.md")
@@ -378,8 +371,9 @@ pub fn create_file(
 
     let outgoing = apply_line_ending(initial_content, false);
     atomic_write(&abs, outgoing.as_bytes())?;
+    let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
     let payload = DocPayload {
-        path: normalized,
+        path: actual_rel,
         content_hash: sha256_hex(outgoing.as_bytes()),
         content: outgoing,
         mtime_ms: mtime_ms(&abs),
@@ -389,6 +383,7 @@ pub fn create_file(
 
 pub fn create_folder(vault: &str, rel_path: &str) -> Result<(String, PathBuf), String> {
     let normalized = normalize_rel_posix(rel_path)?;
+    ensure_not_reserved_dir_name(&normalized)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
     if abs.exists() {
         return Err(format!("folder already exists: {normalized}"));
@@ -404,7 +399,8 @@ pub fn create_folder(vault: &str, rel_path: &str) -> Result<(String, PathBuf), S
         }
     }
     fs::create_dir(&abs).map_err(|err| err.to_string())?;
-    Ok((normalized, abs))
+    let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
+    Ok((actual_rel, abs))
 }
 
 fn is_same_entry(a: &Path, b: &Path) -> bool {
@@ -432,25 +428,38 @@ pub fn rename_entry(
 ) -> Result<(String, PathBuf, PathBuf), String> {
     let old_norm = normalize_rel_posix(old_rel)?;
     let new_norm = normalize_rel_posix(new_rel)?;
-    if old_norm == new_norm {
-        let abs = resolve_vault_path(Path::new(vault), &old_norm)?;
-        return Ok((new_norm, abs.clone(), abs));
-    }
-
     let old_abs = resolve_vault_path(Path::new(vault), &old_norm)?;
-    let new_abs = resolve_vault_path(Path::new(vault), &new_norm)?;
     if !old_abs.exists() {
         return Err(format!("source path does not exist: {old_norm}"));
     }
+    if old_abs.is_dir() {
+        ensure_not_reserved_dir_name(&old_norm)?;
+        ensure_not_reserved_dir_name(&new_norm)?;
+    } else {
+        let new_check = Path::new(&new_norm);
+        let valid_same_kind = (is_markdown_file(&old_abs) && is_markdown_file(new_check))
+            || (is_image_file(&old_abs) && is_image_file(new_check));
+        if !valid_same_kind {
+            return Err(format!(
+                "unsupported file type rename: '{old_norm}' -> '{new_norm}'"
+            ));
+        }
+    }
 
-    let old_lower = old_norm.to_ascii_lowercase();
-    let new_lower = new_norm.to_ascii_lowercase();
+    let old_actual = to_rel_posix(Path::new(vault), &old_abs).unwrap_or_else(|_| old_norm.clone());
+    if old_actual == new_norm {
+        return Ok((old_actual, old_abs.clone(), old_abs));
+    }
+
+    let new_abs = resolve_vault_path(Path::new(vault), &new_norm)?;
+    let old_lower = old_norm.to_lowercase();
+    let new_lower = new_norm.to_lowercase();
     let nested_prefix = format!("{old_lower}/");
     if old_abs.is_dir() && new_lower.starts_with(&nested_prefix) {
         return Err("cannot move a folder inside itself".to_string());
     }
 
-    let is_case_only_rename = old_norm.eq_ignore_ascii_case(&new_norm);
+    let is_case_only_rename = old_lower == new_lower;
     if is_case_only_rename {
         // On case-sensitive filesystems, a differently-cased sibling is a distinct file.
         if new_abs.exists() && !is_same_entry(&old_abs, &new_abs) {
@@ -477,8 +486,7 @@ pub fn rename_entry(
     if is_case_only_rename {
         // Case-insensitive filesystems (macOS/Windows) require a two-step rename
         // so changing only letter casing reliably updates the directory entry.
-        let pid = std::process::id();
-        let intermediate = old_abs.with_file_name(format!(".inkstone-tmp-rename-{pid}"));
+        let intermediate = old_abs.with_file_name(crate::paths::next_case_swap_name());
         fs::rename(&old_abs, &intermediate).map_err(|err| err.to_string())?;
         if let Err(err) = fs::rename(&intermediate, &new_abs) {
             let _ = fs::rename(&intermediate, &old_abs);
@@ -488,7 +496,8 @@ pub fn rename_entry(
         fs::rename(&old_abs, &new_abs).map_err(|err| err.to_string())?;
     }
 
-    Ok((new_norm, old_abs, new_abs))
+    let actual_rel = to_rel_posix(Path::new(vault), &new_abs).unwrap_or(new_norm);
+    Ok((actual_rel, old_abs, new_abs))
 }
 
 pub fn move_to_os_trash(path: &Path) -> Result<(), String> {
@@ -510,10 +519,6 @@ pub fn move_to_os_trash(path: &Path) -> Result<(), String> {
     }
 }
 
-pub fn delete_entry(vault: &str, rel_path: &str) -> Result<PathBuf, String> {
-    delete_entry_with(vault, rel_path, move_to_os_trash)
-}
-
 pub fn delete_entry_with<F>(vault: &str, rel_path: &str, remover: F) -> Result<PathBuf, String>
 where
     F: FnOnce(&Path) -> Result<(), String>,
@@ -522,6 +527,11 @@ where
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
     if !abs.exists() {
         return Err(format!("path does not exist: {normalized}"));
+    }
+    if abs.is_dir() {
+        ensure_not_reserved_dir_name(&normalized)?;
+    } else if !is_markdown_file(&abs) && !is_image_file(&abs) {
+        return Err(format!("unsupported file type for deletion: {normalized}"));
     }
     remover(&abs).map_err(|err| format!("failed to move '{normalized}' to Trash: {err}"))?;
     Ok(abs)

@@ -120,7 +120,7 @@ function createPandocMathTextConstruct() {
       }
       hasData = true;
       prevCode = code;
-      if (code === 92) {
+      if (sizeOpen === 1 && code === 92) {
         effects.consume(code);
         return dataEscaped;
       }

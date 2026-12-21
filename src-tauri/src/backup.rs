@@ -1,9 +1,11 @@
-use crate::paths::{canonicalize_clean, mtime_ms, sha256_hex};
+use crate::paths::{
+    canonicalize_allowing_missing, canonicalize_clean, mtime_ms, sha256_hex, unix_ms_now,
+    WINDOWS_RESERVED,
+};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
@@ -12,11 +14,6 @@ const ZIP_TEMP_SUFFIX: &str = ".zip.inkstone-tmp";
 
 pub const DEFAULT_RETENTION_COUNT: usize = 10;
 pub const ALLOWED_RETENTION_COUNTS: &[usize] = &[5, 10, 20, 50];
-
-const WINDOWS_RESERVED_NAMES: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
 
 pub const DEFAULT_EXCLUDE_PATTERNS: &[&str] = &[
     ".git",
@@ -181,7 +178,7 @@ pub fn safe_vault_archive_name(vault_root: &Path) -> String {
         return "vault".to_string();
     }
     let stem = trimmed.split('.').next().unwrap_or(trimmed);
-    if WINDOWS_RESERVED_NAMES
+    if WINDOWS_RESERVED
         .iter()
         .any(|reserved| stem.eq_ignore_ascii_case(reserved))
     {
@@ -196,37 +193,9 @@ pub fn vault_path_short_hash(canonical_vault_str: &str) -> String {
     full[..8].to_string()
 }
 
-fn canonicalize_existing_or_ancestors(path: &Path) -> Result<PathBuf, String> {
-    if path.exists() {
-        return canonicalize_clean(path);
-    }
-    let mut tail = Vec::new();
-    let mut cur = path;
-    while let Some(name) = cur.file_name() {
-        tail.push(name.to_os_string());
-        match cur.parent() {
-            Some(parent) => {
-                cur = parent;
-                if cur.exists() {
-                    let mut resolved = canonicalize_clean(cur)?;
-                    for seg in tail.into_iter().rev() {
-                        resolved.push(seg);
-                    }
-                    return Ok(resolved);
-                }
-            }
-            None => break,
-        }
-    }
-    Err(format!(
-        "backup directory parent does not exist: {}",
-        path.display()
-    ))
-}
-
-pub fn validate_backup_dir_outside_vault(
-    canonical_vault: &Path,
+pub fn validate_backup_target_path(
     target_dir: &Path,
+    canonical_vault: Option<&Path>,
 ) -> Result<PathBuf, String> {
     if !target_dir.is_absolute() {
         return Err("backup directory must be an absolute path".to_string());
@@ -236,9 +205,16 @@ pub fn validate_backup_dir_outside_vault(
             return Err("backup directory cannot contain '..' segments".to_string());
         }
     }
-    let resolved = canonicalize_existing_or_ancestors(target_dir)?;
-    if resolved == canonical_vault || resolved.starts_with(canonical_vault) {
-        return Err("backup directory cannot be inside the active vault folder".to_string());
+    let resolved = canonicalize_allowing_missing(target_dir).ok_or_else(|| {
+        format!(
+            "backup directory parent does not exist: {}",
+            target_dir.display()
+        )
+    })?;
+    if let Some(vault) = canonical_vault {
+        if resolved == vault || resolved.starts_with(vault) {
+            return Err("backup directory cannot be inside the active vault folder".to_string());
+        }
     }
     Ok(resolved)
 }
@@ -255,20 +231,19 @@ pub fn resolve_vault_backup_directory(
 
     if let Some(custom) = custom_directory.map(str::trim).filter(|s| !s.is_empty()) {
         let custom_root = PathBuf::from(custom);
-        let validated_root = validate_backup_dir_outside_vault(canonical_vault, &custom_root)?;
+        let validated_root = validate_backup_target_path(&custom_root, Some(canonical_vault))?;
         let per_vault = validated_root.join(&safe_name);
-        let validated_target = validate_backup_dir_outside_vault(canonical_vault, &per_vault)?;
+        let validated_target = validate_backup_target_path(&per_vault, Some(canonical_vault))?;
+        if canonical_vault.starts_with(&validated_target) {
+            return Err("backup directory cannot be inside the active vault folder".to_string());
+        }
         Ok((validated_target, true))
     } else {
         let hash8 = vault_path_short_hash(canonical_str);
         let folder_name = format!("{safe_name}-{hash8}");
         let target = default_backups_root.join(folder_name);
-        if default_backups_root.exists() {
-            let validated = validate_backup_dir_outside_vault(canonical_vault, &target)?;
-            Ok((validated, false))
-        } else {
-            Ok((target, false))
-        }
+        let validated = validate_backup_target_path(&target, Some(canonical_vault))?;
+        Ok((validated, false))
     }
 }
 
@@ -287,22 +262,22 @@ impl CompiledRule {
             return None;
         }
         if p.contains('/') {
-            return Some(Self::RelPathPrefix(p.to_ascii_lowercase()));
+            return Some(Self::RelPathPrefix(p.to_lowercase()));
         }
         if let Some(rest) = p.strip_prefix('*') {
             if !rest.is_empty() && !rest.contains('*') {
-                return Some(Self::Suffix(rest.to_ascii_lowercase()));
+                return Some(Self::Suffix(rest.to_lowercase()));
             }
         }
         if let Some((pre, suf)) = p.split_once('*') {
             if !suf.contains('*') {
                 return Some(Self::PrefixSegment {
-                    prefix: pre.to_ascii_lowercase(),
-                    suffix: suf.to_ascii_lowercase(),
+                    prefix: pre.to_lowercase(),
+                    suffix: suf.to_lowercase(),
                 });
             }
         }
-        Some(Self::ExactSegment(p.to_ascii_lowercase()))
+        Some(Self::ExactSegment(p.to_lowercase()))
     }
 
     fn matches(&self, segment_lower: &str, rel_posix_lower: &str) -> bool {
@@ -331,20 +306,12 @@ fn compile_rules(patterns: &[String]) -> Vec<CompiledRule> {
         .collect()
 }
 
-pub fn is_excluded_entry(name: &str, rel_posix: &str, patterns: &[String]) -> bool {
-    if name.contains(TEMP_MARKER) {
-        return true;
-    }
-    let rules = compile_rules(patterns);
-    is_excluded_with_compiled(name, rel_posix, &rules)
-}
-
 fn is_excluded_with_compiled(name: &str, rel_posix: &str, rules: &[CompiledRule]) -> bool {
     if name.contains(TEMP_MARKER) {
         return true;
     }
-    let name_lower = name.to_ascii_lowercase();
-    let rel_lower = rel_posix.to_ascii_lowercase();
+    let name_lower = name.to_lowercase();
+    let rel_lower = rel_posix.to_lowercase();
     rules
         .iter()
         .any(|rule| rule.matches(&name_lower, &rel_lower))
@@ -417,6 +384,23 @@ fn walk_candidates(
             if !resolved_target.starts_with(canonical_vault) || !resolved_target.is_file() {
                 continue;
             }
+            if let Ok(target_rel) = crate::paths::to_rel_posix(canonical_vault, &resolved_target) {
+                let mut ancestor = String::new();
+                let mut excluded_target = false;
+                for seg in target_rel.split('/') {
+                    if !ancestor.is_empty() {
+                        ancestor.push('/');
+                    }
+                    ancestor.push_str(seg);
+                    if is_excluded_with_compiled(seg, &ancestor, rules) {
+                        excluded_target = true;
+                        break;
+                    }
+                }
+                if excluded_target {
+                    continue;
+                }
+            }
             let size_bytes = fs::metadata(&resolved_target).map(|m| m.len()).unwrap_or(0);
             let mtime = mtime_ms(&resolved_target);
             out.push(CandidateFile {
@@ -453,13 +437,6 @@ fn compute_manifest_hash(candidates: &[CandidateFile]) -> String {
         buf.push('\n');
     }
     sha256_hex(buf.as_bytes())
-}
-
-fn unix_ms_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 fn civil_from_days(days_since_epoch: i64) -> (i32, u8, u8) {
@@ -503,29 +480,31 @@ fn archive_prefix(safe_vault_name: &str) -> String {
     format!("{safe_vault_name}-")
 }
 
-fn is_matching_vault_archive_filename(file_name: &str, safe_vault_name: &str) -> bool {
+fn parse_vault_archive_sort_key<'a>(
+    file_name: &'a str,
+    safe_vault_name: &str,
+) -> Option<(&'a str, u32)> {
     let prefix = archive_prefix(safe_vault_name);
-    let Some(rest) = file_name.strip_prefix(&prefix) else {
-        return false;
-    };
-    let Some(stamp) = rest.strip_suffix(".zip") else {
-        return false;
-    };
-    // Match `YYYYMMDD-HHMMSS` or `YYYYMMDD-HHMMSS-<N>`.
+    let rest = file_name.strip_prefix(&prefix)?;
+    let stamp = rest.strip_suffix(".zip")?;
     let bytes = stamp.as_bytes();
     if bytes.len() < 15 {
-        return false;
+        return None;
     }
     let date_ok = bytes[0..8].iter().all(u8::is_ascii_digit)
         && bytes[8] == b'-'
         && bytes[9..15].iter().all(u8::is_ascii_digit);
     if !date_ok {
-        return false;
+        return None;
     }
     if bytes.len() == 15 {
-        return true;
+        return Some((stamp, 1));
     }
-    bytes[15] == b'-' && bytes[16..].iter().all(u8::is_ascii_digit)
+    if bytes[15] == b'-' {
+        let suffix = stamp[16..].parse::<u32>().ok()?;
+        return Some((&stamp[..15], suffix));
+    }
+    None
 }
 
 pub fn sweep_stale_zip_temps(backup_dir: &Path) {
@@ -551,7 +530,7 @@ pub fn list_vault_archives(backup_dir: &Path, safe_vault_name: &str) -> Vec<Path
     let Ok(entries) = fs::read_dir(backup_dir) else {
         return Vec::new();
     };
-    let mut matched: Vec<(String, PathBuf)> = Vec::new();
+    let mut matched: Vec<((String, u32), PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else {
             continue;
@@ -563,11 +542,10 @@ pub fn list_vault_archives(backup_dir: &Path, safe_vault_name: &str) -> Vec<Path
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if is_matching_vault_archive_filename(name_str, safe_vault_name) {
-            matched.push((name_str.to_string(), entry.path()));
+        if let Some((stamp, suffix)) = parse_vault_archive_sort_key(name_str, safe_vault_name) {
+            matched.push(((stamp.to_string(), suffix), entry.path()));
         }
     }
-    // Lexicographical sort on `YYYYMMDD-HHMMSS` orders chronologically; reverse so newest is first.
     matched.sort_by(|a, b| b.0.cmp(&a.0));
     matched.into_iter().map(|(_, path)| path).collect()
 }
@@ -611,7 +589,7 @@ fn write_zip_archive_atomic(
     target_zip: &Path,
     top_folder: &str,
     candidates: &[CandidateFile],
-) -> Result<u64, String> {
+) -> Result<(u64, usize), String> {
     let tmp_name = format!(
         "{}{ZIP_TEMP_SUFFIX}",
         target_zip
@@ -624,7 +602,7 @@ fn write_zip_archive_atomic(
         .ok_or_else(|| "target archive has no parent directory".to_string())?;
     let tmp_path = parent.join(tmp_name);
 
-    let write_res = (|| -> Result<u64, String> {
+    let write_res = (|| -> Result<(u64, usize), String> {
         let out_file = File::create(&tmp_path)
             .map_err(|err| format!("failed to create backup archive temp file: {err}"))?;
         let mut zip = ZipWriter::new(out_file);
@@ -634,6 +612,7 @@ fn write_zip_archive_atomic(
         zip.add_directory(format!("{top_folder}/"), dir_options)
             .map_err(|err| format!("failed to write zip root folder: {err}"))?;
 
+        let mut written_count = 0usize;
         for item in candidates {
             let mut src = match File::open(&item.abs_path) {
                 Ok(file) => file,
@@ -652,6 +631,7 @@ fn write_zip_archive_atomic(
                 .map_err(|err| format!("failed to start zip entry {}: {err}", item.rel_posix))?;
             io::copy(&mut src, &mut zip)
                 .map_err(|err| format!("failed to compress {}: {err}", item.rel_posix))?;
+            written_count += 1;
         }
 
         let mut finished_file = zip
@@ -668,7 +648,7 @@ fn write_zip_archive_atomic(
 
         fs::rename(&tmp_path, target_zip)
             .map_err(|err| format!("failed to commit zip archive: {err}"))?;
-        Ok(size_bytes)
+        Ok((size_bytes, written_count))
     })();
 
     if write_res.is_err() {
@@ -816,12 +796,13 @@ pub fn execute_vault_backup(
     fs::create_dir_all(&backup_dir)
         .map_err(|err| format!("failed to create backup directory: {err}"))?;
     // Re-verify canonicalized directory after creation to block symlink tricks on intermediate folders.
-    let verified_backup_dir = validate_backup_dir_outside_vault(&canonical_vault, &backup_dir)?;
+    let verified_backup_dir = validate_backup_target_path(&backup_dir, Some(&canonical_vault))?;
     sweep_stale_zip_temps(&verified_backup_dir);
 
     let safe_name = safe_vault_archive_name(&canonical_vault);
     let archive_path = allocate_archive_path(&verified_backup_dir, &safe_name, now_ms);
-    let size_bytes = write_zip_archive_atomic(&archive_path, &safe_name, &candidates)?;
+    let (size_bytes, written_count) =
+        write_zip_archive_atomic(&archive_path, &safe_name, &candidates)?;
     let pruned_count =
         prune_excess_archives(&verified_backup_dir, &safe_name, sanitized.retention_count);
 
@@ -830,7 +811,7 @@ pub fn execute_vault_backup(
         last_manifest_hash: manifest_hash,
         last_archive_path: archive_path.to_string_lossy().to_string(),
         last_size_bytes: size_bytes,
-        last_file_count: candidates.len(),
+        last_file_count: written_count,
     };
 
     Ok(BackupRunResult {

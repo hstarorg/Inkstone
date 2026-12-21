@@ -25,7 +25,11 @@ import {
   buildCodeLanguageOptions,
   filterCodeLanguageOptions,
 } from "@/components/md-editor/code-block-languages";
-import { buildFocusDecorations } from "@/components/md-editor/focus-mode";
+import {
+  buildFocusDecorations,
+  getMountedEditorDom,
+  getMountedEditorView,
+} from "@/components/md-editor/focus-mode";
 import {
   flattenBlocksToInline,
   serializeClipboardSliceText,
@@ -52,6 +56,7 @@ import {
 import {
   BLOCK_MATH_INPUT_REGEX,
   INLINE_MATH_INPUT_REGEX,
+  insertEmptyMathBlock,
   updateSelectedMathInlineCommand,
 } from "@/components/md-editor/math";
 import {
@@ -102,9 +107,11 @@ import {
 } from "@/lib/clipboard-images";
 import {
   extractOutline,
+  joinVaultDiskPath,
   parseMarkdownBody,
   parseMarkdownDocument,
   resolveVaultImagePath,
+  resolveVaultMarkdownLink,
   resolveVaultRelativeImagePath,
   serializeMarkdownDocument,
 } from "@/lib/markdown";
@@ -591,9 +598,9 @@ describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
     expect(restoredEdit?.state.selection.from).toBe(5);
     expect(restoredEdit?.scrollTop).toBe(450);
 
-    // 2. Live scroll update in Edit view followed by Edit -> Source view switch transfers proportional scroll ratio once.
+    // 2. Live scroll update in Edit view followed by Edit -> Source view switch transfers proportional scroll ratio once
+    // without requiring any parent useLayoutEffect notification (child mount useLayoutEffect runs first in React).
     cache.updateLiveScroll("/vault:a.md", "edit", 750, 0.75);
-    cache.notifyViewModeSwitch("/vault:a.md", "source");
     expect(
       cache.consumePendingCrossViewRatio("/vault:a.md", "edit"),
     ).toBeNull();
@@ -615,7 +622,6 @@ describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
     expect(
       cache.getSourceSnapshot("/vault:a.md")?.state.selection.main.head,
     ).toBe(12);
-    cache.notifyViewModeSwitch("/vault:a.md", "edit");
     expect(
       cache.consumePendingCrossViewRatio("/vault:a.md", "edit"),
     ).toBeCloseTo(0.4, 5);
@@ -1052,6 +1058,45 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     expect(shouldAttemptNativeClipboardImagePaste(plainTextTransfer)).toBe(
       false,
     );
+
+    // Remote web `<img src="https://...">` HTML with empty `text/plain` must not be swallowed by native clipboard fallback.
+    const remoteImgTransfer = {
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      types: ["text/html"],
+      getData: (type: string) =>
+        type === "text/html"
+          ? '<meta charset="utf-8"><img src="https://example.com/chart.png" alt="Chart">'
+          : "",
+    };
+    expect(shouldAttemptNativeClipboardImagePaste(remoteImgTransfer)).toBe(
+      false,
+    );
+
+    // Multi-item list, task-list, and same-row multi-cell slices serialize cleanly to non-empty Markdown.
+    const multiDoc = ProseMirrorNode.fromJSON(
+      schema,
+      parseMarkdownDocument(
+        "- First\n- Second\n\n- [x] Done\n- [ ] Next\n\n| A | B |\n| --- | --- |\n| c1 | c2 |\n",
+      ).doc,
+    );
+    const bulletListNode = multiDoc.child(0);
+    const bulletPos = 1;
+    const bulletSlice = multiDoc.slice(
+      bulletPos + 2,
+      bulletPos + bulletListNode.nodeSize - 2,
+    );
+    expect(serializeClipboardSliceText(bulletSlice)).toContain("First");
+    expect(serializeClipboardSliceText(bulletSlice)).toContain("Second");
+
+    const taskPos = 1 + bulletListNode.nodeSize;
+    const taskListNode = multiDoc.child(1);
+    const taskSlice = multiDoc.slice(
+      taskPos + 2,
+      taskPos + taskListNode.nodeSize - 2,
+    );
+    expect(serializeClipboardSliceText(taskSlice)).toContain("[x] Done");
+    expect(serializeClipboardSliceText(taskSlice)).toContain("[ ] Next");
   });
 
   it("ranks and filters code block languages by exact name, common aliases (ts/py/sh/yml), prefix, and preserves custom fence identifiers", () => {
@@ -1155,8 +1200,20 @@ describe("GFM table column alignment command & Source mode image Markdown insert
         "version-$1-$2",
         "v(\\d+)\\.(\\d+)",
         regexOpts,
+        regexRes.matches[0],
       ),
     ).toBe("version-1-2");
+    const lookbehindRes = computeSearchMatches(doc, "(?<=v)\\d+", regexOpts);
+    expect(lookbehindRes.matches[0]?.matchedText).toBe("1");
+    expect(
+      computeMatchReplacement(
+        lookbehindRes.matches[0].matchedText,
+        "9",
+        "(?<=v)\\d+",
+        regexOpts,
+        lookbehindRes.matches[0],
+      ),
+    ).toBe("9");
 
     // Zero-length regex like `^` or `(?=v)` terminates cleanly without infinite loops.
     const zeroLenRes = computeSearchMatches(doc, "(?=v\\d)", regexOpts);
@@ -1185,12 +1242,16 @@ describe("GFM table column alignment command & Source mode image Markdown insert
 
   it("aligns Source mode heading offsets with Outline (ignoring frontmatter and fenced code comments) and toggles Mod+B / Mod+I / Mod+E formatting cleanly", () => {
     const rawMd = [
-      "---",
+      "\uFEFF---",
       "title: Source Parity",
       "# yaml comment that is not a heading",
       "---",
       "",
       "# First Section",
+      "",
+      "$$",
+      "# latex macro inside math block must be ignored",
+      "$$",
       "",
       "```bash",
       "# shell comment inside fence must be ignored",
@@ -1271,6 +1332,32 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       },
     });
     expect(cm.doc.toString()).toBe("Hello world and code");
+
+    // Multi-span `**a** and **b**` must wrap cleanly rather than stripping outer markers into `a** and **b`,
+    // and full `***word***` selection unwraps italic cleanly on Mod+I.
+    let multiBoldCm = CmEditorState.create({
+      doc: "**a** and **b**",
+      selection: CmEditorSelection.range(0, 15),
+    });
+    toggleSourceBoldCommand({
+      state: multiBoldCm,
+      dispatch: (tr) => {
+        multiBoldCm = tr.state;
+      },
+    });
+    expect(multiBoldCm.doc.toString()).toBe("****a** and **b****");
+
+    let tripleStarCm = CmEditorState.create({
+      doc: "***word***",
+      selection: CmEditorSelection.range(0, 10),
+    });
+    toggleSourceItalicCommand({
+      state: tripleStarCm,
+      dispatch: (tr) => {
+        tripleStarCm = tr.state;
+      },
+    });
+    expect(tripleStarCm.doc.toString()).toBe("**word**");
 
     // Collapsed cursor Mod+E inserts "``" and places caret right in the middle.
     cm = CmEditorState.create({
@@ -1490,6 +1577,19 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       ),
     ).toBeNull();
 
+    // Quoted `>`/`<` in attributes (Excel MSO formats) and typographic named entities (`&rarr;`, `&rsquo;`) parse cleanly.
+    const quotedAttrTable = parseHtmlTableToInlineTable(
+      '<table><tr><th>Rule</th></tr><tr><td style="mso-number-format:\'[<0]Red\'"><a href="https://example.com" title="a > b">A &rarr; B&rsquo;s</a></td></tr></table>',
+    );
+    expect(quotedAttrTable).not.toBeNull();
+    const quotedAttrMd = serializeMarkdownDocument({
+      doc: { type: "doc", content: [quotedAttrTable!] },
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(quotedAttrMd).toContain('[A → B’s](https://example.com "a > b")');
+    expect(quotedAttrMd).not.toContain("mso-number-format");
+
     // 2. Excel / Numbers TSV paste (with quoted multiline cell, inline Markdown, uneven row lengths).
     const tsvPayload = [
       "Module\tLatency\tCommand",
@@ -1535,6 +1635,28 @@ describe("GFM table column alignment command & Source mode image Markdown insert
         flattenBlocksToInline,
       ),
     ).toBeNull();
+
+    // TSV cells starting with `1. `, `1) `, or `---` preserve literal text without `\1.` artifacts or empty hr drops.
+    const blockTriggerTsv = parseTsvToInlineTable(
+      "Step\tDetail\n1. Build\t1) Test\nFallback\t---\nFence\t```ts\nMath\t$$\n",
+      flattenBlocksToInline,
+    );
+    expect(blockTriggerTsv).not.toBeNull();
+    const blockTriggerMd = normalizeTableSpacing(
+      serializeMarkdownDocument({
+        doc: { type: "doc", content: [blockTriggerTsv!] },
+        rawFrontmatter: null,
+        lineEnding: "\n",
+      }),
+    );
+    expect(blockTriggerMd).not.toContain("\\1.");
+    expect(blockTriggerMd).toContain("1) Test");
+    expect(blockTriggerMd).toContain("---");
+    const reparsedTriggerText = JSON.stringify(
+      parseMarkdownDocument(blockTriggerMd).doc,
+    );
+    expect(reparsedTriggerText).toContain("```ts");
+    expect(reparsedTriggerText).toContain("$$");
 
     // 3. Quick-add row/column commands preserve header column alignment and place cursor inside the new cell.
     let tableState = EditorState.create({
@@ -1586,6 +1708,31 @@ describe("GFM table column alignment command & Source mode image Markdown insert
         "./diagram%20v2.webp?raw=1",
       ),
     ).toBe("/Users/demo/Vault/projects/specs/diagram v2.webp");
+    expect(
+      resolveVaultImagePath(
+        "/Users/demo/Vault",
+        "notes/a.md",
+        "../assets/C%2B%2B%402x.png",
+      ),
+    ).toBe("/Users/demo/Vault/assets/C++@2x.png");
+    expect(
+      resolveVaultMarkdownLink("notes/a.md", "./C%2B%2B%231.md#overview"),
+    ).toEqual({
+      path: "notes/C++#1.md",
+      anchor: "overview",
+    });
+    expect(
+      resolveVaultImagePath("/Users/demo/Vault", "a.md", "..%2Fsecret.png"),
+    ).toBeNull();
+    expect(
+      resolveVaultImagePath("C:\\Vault", "a.md", "C:\\Users\\a.png"),
+    ).toBeNull();
+    expect(
+      resolveVaultImagePath("/Users/demo/Vault", "a.md", "file:///tmp/a.png"),
+    ).toBeNull();
+    expect(joinVaultDiskPath("/Users/demo/Vault", "assets/Shot #2?.png")).toBe(
+      "/Users/demo/Vault/assets/Shot #2?.png",
+    );
     expect(
       resolveVaultRelativeImagePath(
         "README.md",
@@ -1715,14 +1862,16 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       expect(badRes.error.length).toBeGreaterThan(0);
     }
 
-    // 3. Defense-in-depth SVG sanitizer strips script elements, inline event handlers, and javascript: hrefs.
+    // 3. Defense-in-depth SVG sanitizer strips script/SMIL elements, slash/quote-adjacent event handlers, and entity-encoded javascript:/data: URIs.
     const dirtySvg =
-      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><a href="javascript:evil()"><text>Safe</text></a></svg>';
+      '<svg/onload="alert(1)" xmlns="http://www.w3.org/2000/svg"><script>alert(2)</script><script href="data:text/javascript,alert(3)"/><set attributeName="onload" to="alert(4)"/><a href="&#106;avascript:evil()"><rect fill="red"onclick="alert(5)"/><text>Safe</text></a></svg>';
     const cleanSvg = sanitizeMermaidSvg(dirtySvg);
     expect(cleanSvg).toContain("<text>Safe</text>");
     expect(cleanSvg).not.toContain("<script");
+    expect(cleanSvg).not.toContain("<set");
     expect(cleanSvg).not.toContain("onload");
-    expect(cleanSvg).not.toContain("javascript:");
+    expect(cleanSvg).not.toContain("onclick");
+    expect(cleanSvg).not.toContain("evil()");
 
     // 4. Golden round-trip idempotency (`md1 === md2`) for ```mermaid fenced code blocks.
     const rawMd =
@@ -1854,5 +2003,78 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       lineEnding: "\n",
     });
     expect(md2).toBe(md1);
+
+    // 5. `insertEmptyMathBlock` replaces the slash range with a `mathBlock` and places a `NodeSelection` on the newly inserted block (even adjacent to an existing empty `mathBlock`).
+    const slashDoc = ProseMirrorNode.fromJSON(
+      schema,
+      parseMarkdownDocument("$$\n$$\n\n/gs\n\nIntro /gs\n").doc,
+    );
+    let firstSlashFrom = -1;
+    let secondSlashFrom = -1;
+    slashDoc.descendants((node, pos) => {
+      if (node.isText && node.text?.includes("/gs")) {
+        const at = pos + node.text.indexOf("/gs");
+        if (firstSlashFrom < 0) firstSlashFrom = at;
+        else secondSlashFrom = at;
+      }
+    });
+    expect(firstSlashFrom).toBeGreaterThan(0);
+    expect(secondSlashFrom).toBeGreaterThan(firstSlashFrom);
+
+    let slashState = EditorState.create({
+      schema,
+      doc: slashDoc,
+      selection: TextSelection.create(slashDoc, firstSlashFrom + 3),
+    });
+    const tr1 = slashState.tr;
+    expect(
+      insertEmptyMathBlock(tr1, {
+        from: firstSlashFrom,
+        to: firstSlashFrom + 3,
+      }),
+    ).toBe(true);
+    slashState = slashState.apply(tr1);
+    expect(slashState.selection).toBeInstanceOf(NodeSelection);
+    expect((slashState.selection as NodeSelection).node.type.name).toBe(
+      "mathBlock",
+    );
+    expect(slashState.selection.from).toBe(1);
+
+    // Inline trigger after text (`Intro /gs`) preserves `Intro ` and selects the newly inserted mathBlock.
+    let inlineSlashFrom = -1;
+    slashState.doc.descendants((node, pos) => {
+      if (node.isText && node.text?.includes("/gs")) {
+        inlineSlashFrom = pos + node.text.indexOf("/gs");
+      }
+    });
+    slashState = slashState.apply(
+      slashState.tr.setSelection(
+        TextSelection.create(slashState.doc, inlineSlashFrom + 3),
+      ),
+    );
+    const tr2 = slashState.tr;
+    expect(
+      insertEmptyMathBlock(tr2, {
+        from: inlineSlashFrom,
+        to: inlineSlashFrom + 3,
+      }),
+    ).toBe(true);
+    slashState = slashState.apply(tr2);
+    expect(slashState.selection).toBeInstanceOf(NodeSelection);
+    expect((slashState.selection as NodeSelection).node.type.name).toBe(
+      "mathBlock",
+    );
+    expect(slashState.doc.child(2).textContent).toBe("Intro ");
+
+    // 6. `getMountedEditorView` / `getMountedEditorDom` return null when destroyed or unmounted.
+    const fakeDom = {} as HTMLElement;
+    const fakeView = { dom: fakeDom };
+    expect(getMountedEditorView(null)).toBeNull();
+    expect(
+      getMountedEditorView({ isDestroyed: true, editorView: fakeView }),
+    ).toBeNull();
+    expect(
+      getMountedEditorDom({ isDestroyed: false, editorView: fakeView }),
+    ).toBe(fakeDom);
   });
 });

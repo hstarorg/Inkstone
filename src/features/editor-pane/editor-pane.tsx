@@ -2,7 +2,6 @@ import {
   lazy,
   Suspense,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -28,8 +27,8 @@ import {
 } from "@/features/workspace/use-workspace";
 import {
   computeReadingStats,
+  extractMarkdownOutline,
   extractOutline,
-  parseMarkdownDocument,
 } from "@/lib/markdown";
 
 const SourceEditor = lazy(() =>
@@ -76,17 +75,6 @@ export function EditorPane({
   const sourceEditorRef = useRef<SourceEditorHandle>(null);
   const activeDocKey =
     vaultPath && activeDoc ? `${vaultPath}:${activeDoc.path}` : null;
-  const prevViewModeRef = useRef(viewMode);
-
-  // Flag cross-view scroll synchronization whenever the user toggles between Edit and Source on an open note.
-  useLayoutEffect(() => {
-    if (prevViewModeRef.current !== viewMode) {
-      prevViewModeRef.current = viewMode;
-      if (activeDocKey) {
-        sessionCache.notifyViewModeSwitch(activeDocKey, viewMode);
-      }
-    }
-  }, [activeDocKey, sessionCache, viewMode]);
 
   // Evict closed/replaced tab states from cache so memory stays strictly bounded to currently open tabs.
   useEffect(() => {
@@ -132,7 +120,7 @@ export function EditorPane({
   const headings = useMemo(() => {
     if (!outlineOpen || !activeDoc) return [];
     if (viewMode === "source") {
-      return extractOutline(parseMarkdownDocument(activeDoc.rawMarkdown).doc);
+      return extractMarkdownOutline(activeDoc.rawMarkdown);
     }
     return extractOutline(activeDoc.doc);
   }, [activeDoc, outlineOpen, viewMode]);
@@ -203,7 +191,7 @@ export function EditorPane({
                 autoCjkSpacing={preferences.autoCjkSpacing}
                 enableSlashMenu={preferences.enableSlashMenu}
                 focusMode={preferences.typewriterFocus}
-                readingMinutes={readingStats?.readingMinutes}
+                readingStats={readingStats}
                 onChange={workspace.handleEditorChange}
                 onActiveHeadingChange={workspace.setActiveHeadingIdx}
                 uploadImage={uploadImage}

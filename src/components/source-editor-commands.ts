@@ -5,17 +5,13 @@ import {
   type TransactionSpec,
 } from "@codemirror/state";
 import type { Heading, Root, RootContent } from "mdast";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
 import {
   parseStandalonePasteUrl,
   PUNCTUATION_WRAP_PAIRS,
   type WrapPair,
 } from "@/components/md-editor/smart-input";
 import { splitFrontmatter } from "@/lib/markdown";
-
-const headingParser = unified().use(remarkParse).use(remarkGfm);
+import { parser } from "@/lib/markdown/remark-processors";
 
 export interface SourceHeadingLocation {
   index: number;
@@ -30,13 +26,16 @@ export function extractSourceHeadingLocations(
   const normalized = rawLfText.replace(/\r\n?/g, "\n");
   if (!normalized.trim()) return [];
 
+  const bomOffset = normalized.startsWith("\uFEFF") ? 1 : 0;
   const split = splitFrontmatter(normalized);
-  const bodyOffset = split.rawFrontmatter
-    ? split.rawFrontmatter.replace(/\r\n?/g, "\n").length
-    : 0;
+  const bodyOffset =
+    bomOffset +
+    (split.rawFrontmatter
+      ? split.rawFrontmatter.replace(/\r\n?/g, "\n").length
+      : 0);
   if (!split.body.trim()) return [];
 
-  const root = headingParser.parse(split.body) as Root;
+  const root = parser.parse(split.body) as Root;
   const locations: SourceHeadingLocation[] = [];
   let index = 0;
 
@@ -107,6 +106,14 @@ function isSingleStarWrappedNotBold(
   selected: string,
 ): boolean {
   if (
+    selected.startsWith("***") &&
+    selected.endsWith("***") &&
+    selected.length >= 6 &&
+    !selected.slice(3, -3).includes("*")
+  ) {
+    return true;
+  }
+  if (
     selected.startsWith("**") &&
     selected.endsWith("**") &&
     selected.length >= 4
@@ -118,7 +125,8 @@ function isSingleStarWrappedNotBold(
     selected.startsWith("*") &&
     selected.endsWith("*") &&
     !selected.startsWith("**") &&
-    !selected.endsWith("**")
+    !selected.endsWith("**") &&
+    !selected.slice(1, -1).includes("*")
   ) {
     return true;
   }
@@ -157,7 +165,7 @@ export function createToggleMarkdownMarkerCommand(
             selected.length >= 2 &&
             selected.startsWith("*") &&
             selected.endsWith("*") &&
-            !selected.startsWith("**")
+            (!selected.startsWith("**") || selected.startsWith("***"))
           ) {
             const inner = selected.slice(1, -1);
             return {
@@ -177,7 +185,8 @@ export function createToggleMarkdownMarkerCommand(
         if (
           selected.length >= mLen * 2 &&
           selected.startsWith(marker) &&
-          selected.endsWith(marker)
+          selected.endsWith(marker) &&
+          !selected.slice(mLen, selected.length - mLen).includes(marker)
         ) {
           const inner = selected.slice(mLen, selected.length - mLen);
           return {

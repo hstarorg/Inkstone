@@ -1,6 +1,7 @@
 import { Extension } from "@tiptap/core";
 import { ReactRenderer } from "@tiptap/react";
 import Suggestion, {
+  exitSuggestion,
   type SuggestionKeyDownProps,
   type SuggestionProps,
 } from "@tiptap/suggestion";
@@ -22,6 +23,8 @@ import {
   Workflow,
 } from "lucide-react";
 import { i18n } from "@/i18n";
+import { getMountedEditorView } from "./focus-mode";
+import { insertEmptyMathBlock } from "./math";
 import {
   SlashList,
   type SlashCommandItem,
@@ -143,11 +146,9 @@ const COMMANDS: SlashCommandItem[] = [
       editor
         .chain()
         .focus()
-        .deleteRange(range)
-        .insertContent({
-          type: "mathBlock",
-          attrs: { latex: "" },
-        })
+        .command(({ tr, dispatch }) =>
+          insertEmptyMathBlock(tr, range, Boolean(dispatch)),
+        )
         .run(),
   },
   {
@@ -182,29 +183,11 @@ export function filterSlashCommands(query: string): SlashCommandItem[] {
   });
 }
 
-function positionElement(
-  element: HTMLElement,
-  clientRect: (() => DOMRect | null) | null | undefined,
-) {
-  const rect = clientRect?.();
-  if (!rect) return;
-  element.style.position = "fixed";
-  element.style.zIndex = "50";
-  element.style.left = `${rect.left}px`;
-  const spaceBelow = window.innerHeight - rect.bottom;
-  if (spaceBelow < 320) {
-    element.style.top = "auto";
-    element.style.bottom = `${window.innerHeight - rect.top + 4}px`;
-  } else {
-    element.style.bottom = "auto";
-    element.style.top = `${rect.bottom + 4}px`;
-  }
-}
-
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
     slashCommand: {
       setSlashCommandEnabled: (enabled: boolean) => ReturnType;
+      dismissSlashMenu: () => ReturnType;
     };
   }
 }
@@ -227,6 +210,15 @@ export const SlashCommand = Extension.create<
     return {
       setSlashCommandEnabled: (enabled: boolean) => () => {
         this.storage.enabled = enabled;
+        if (!enabled) {
+          const view = getMountedEditorView(this.editor);
+          if (view) exitSuggestion(view);
+        }
+        return true;
+      },
+      dismissSlashMenu: () => () => {
+        const view = getMountedEditorView(this.editor);
+        if (view) exitSuggestion(view);
         return true;
       },
     };
@@ -237,6 +229,8 @@ export const SlashCommand = Extension.create<
       Suggestion<SlashCommandItem>({
         editor: this.editor,
         char: "/",
+        initialItems: COMMANDS,
+        floatingUi: { strategy: "fixed" },
         allow: ({ editor }) =>
           editor.isEditable &&
           this.storage.enabled &&
@@ -248,8 +242,13 @@ export const SlashCommand = Extension.create<
         render: () => {
           let component: ReactRenderer<SlashListRef, SlashListProps> | null =
             null;
+          let unmount: (() => void) | null = null;
+          let lastRenderKey: string | null = null;
 
           const destroy = () => {
+            lastRenderKey = null;
+            unmount?.();
+            unmount = null;
             component?.element.remove();
             component?.destroy();
             component = null;
@@ -257,35 +256,31 @@ export const SlashCommand = Extension.create<
 
           return {
             onStart: (props: SuggestionProps<SlashCommandItem>) => {
+              destroy();
+              lastRenderKey = `${props.range.from}:${props.range.to}:${props.query}`;
               component = new ReactRenderer(SlashList, {
                 props: {
-                  items: props.items,
+                  items: filterSlashCommands(props.query),
                   command: (item: SlashCommandItem) => props.command(item),
                 },
                 editor: props.editor,
               });
-              document.body.appendChild(component.element);
-              positionElement(
-                component.element as HTMLElement,
-                props.clientRect,
-              );
+              const el = component.element as HTMLElement;
+              el.style.zIndex = "50";
+              unmount = props.mount(el);
             },
             onUpdate: (props: SuggestionProps<SlashCommandItem>) => {
+              const nextKey = `${props.range.from}:${props.range.to}:${props.query}`;
+              if (nextKey === lastRenderKey) return;
+              lastRenderKey = nextKey;
               component?.updateProps({
-                items: props.items,
+                items: filterSlashCommands(props.query),
                 command: (item: SlashCommandItem) => props.command(item),
               });
-              if (component) {
-                positionElement(
-                  component.element as HTMLElement,
-                  props.clientRect,
-                );
-              }
             },
             onKeyDown: (props: SuggestionKeyDownProps) => {
-              if (props.event.key === "Escape") {
-                destroy();
-                return true;
+              if (props.event.isComposing || props.event.keyCode === 229) {
+                return false;
               }
               return component?.ref?.onKeyDown(props.event) ?? false;
             },

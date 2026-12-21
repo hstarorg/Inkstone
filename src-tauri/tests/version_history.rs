@@ -58,6 +58,21 @@ fn samples_baseline_coalesces_autosaves_promotes_manual_and_preserves_crlf_zero_
         .unwrap();
     assert!(tip_content.contains("Draft typing 2 (coalesced)."));
 
+    let vault_hist_subdir = fs::read_dir(&history_root)
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .unwrap()
+        .path();
+    let blob_count_after_coalesce = fs::read_dir(vault_hist_subdir.join("blobs"))
+        .unwrap()
+        .flatten()
+        .count();
+    assert_eq!(
+        blob_count_after_coalesce, 2,
+        "coalesced autosave must immediately GC displaced intermediate blob"
+    );
+
     // 3. Promoting current state via Manual snapshot locks it so future edits push a new AutoSave.
     let manual = session
         .create_manual_snapshot(vault, "spec.md", Some("Before AI review".to_string()))
@@ -398,4 +413,302 @@ fn conflict_overwrite_preserves_unrecorded_external_disk_bytes_and_bom_renames_r
     let bom_migrated = session.list_snapshots(vault, "bom-renamed.md").unwrap();
     assert_eq!(bom_migrated.len(), 1);
     assert_eq!(bom_migrated[0].source, SnapshotSource::Baseline);
+
+    // 3. CRLF note saved via `write_doc`: LF in-memory diff must not report false line_ending_changed,
+    // and a failed CONFLICT `write_doc` must not poison watcher self-write suppression.
+    let crlf_abs = vault_dir.join("crlf.md");
+    fs::write(&crlf_abs, "# Title\r\n\r\nLine one.\r\n").unwrap();
+    let crlf_doc = session.read_doc(vault, "crlf.md").unwrap();
+    let crlf_saved = session
+        .write_doc(
+            vault,
+            "crlf.md",
+            "# Title\n\nLine two.\n",
+            Some(&crlf_doc.content_hash),
+        )
+        .unwrap();
+    let crlf_snaps = session.list_snapshots(vault, "crlf.md").unwrap();
+    let crlf_diff = session
+        .diff_snapshot(
+            vault,
+            "crlf.md",
+            &crlf_snaps[0].id,
+            Some("# Title\n\nLine two.\n"),
+        )
+        .unwrap();
+    assert!(crlf_diff.identical && !crlf_diff.line_ending_changed);
+
+    fs::write(&crlf_abs, "# Title\r\n\r\nExternal CRLF edit.\r\n").unwrap();
+    assert!(session
+        .write_doc(
+            vault,
+            "crlf.md",
+            "# Title\n\nStale local.\n",
+            Some(&crlf_saved.content_hash),
+        )
+        .is_err());
+    let ext_ev = session.watcher.process_paths_with_history(
+        &session.search_index,
+        &vault_dir,
+        hook.as_ref(),
+        vec![crlf_abs],
+    );
+    assert!(
+        ext_ev.is_some(),
+        "failed CONFLICT write must not suppress external watcher event"
+    );
+    assert_eq!(
+        session.list_snapshots(vault, "crlf.md").unwrap().len(),
+        3,
+        "CRLF external edit must not append a duplicate LF BeforeExternal snapshot"
+    );
+
+    // 4. External directory addition and deletion batch-record baselines and pre-delete snapshots.
+    let batch_dir = vault_dir.join("imported");
+    fs::create_dir_all(&batch_dir).unwrap();
+    fs::write(batch_dir.join("one.md"), "# Imported One\n").unwrap();
+    fs::write(batch_dir.join("two.md"), "# Imported Two\n").unwrap();
+    let _ = session.watcher.process_paths_with_history(
+        &session.search_index,
+        &vault_dir,
+        hook.as_ref(),
+        vec![batch_dir.clone()],
+    );
+    assert_eq!(
+        session
+            .list_snapshots(vault, "imported/one.md")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        session
+            .list_snapshots(vault, "imported/two.md")
+            .unwrap()
+            .len(),
+        1
+    );
+
+    fs::remove_dir_all(&batch_dir).unwrap();
+    let _ = session.watcher.process_paths_with_history(
+        &session.search_index,
+        &vault_dir,
+        hook.as_ref(),
+        vec![batch_dir],
+    );
+    let deleted_batch = session.list_deleted_docs(vault, Some("imported")).unwrap();
+    assert_eq!(deleted_batch.len(), 2);
+}
+
+#[test]
+fn fixed_autosave_window_bounds_continuous_typing_and_merges_deleted_streams() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault_dir = tmp.path().join("vault");
+    let history_root = tmp.path().join("history");
+    fs::create_dir_all(&vault_dir).unwrap();
+
+    let session = WorkspaceSession::with_history_root(history_root.clone());
+    let info = session.open_vault(vault_dir.to_str().unwrap()).unwrap();
+    let vault = &info.path;
+
+    // Continuous typing every ~2-3 minutes must still checkpoint once 5 minutes elapse from window start.
+    session
+        .history
+        .record_autosave(
+            &history_root,
+            vault,
+            "draft.md",
+            Some(b"v0\n"),
+            b"v1\n",
+            Some(1_000),
+        )
+        .unwrap();
+    session
+        .history
+        .record_autosave(
+            &history_root,
+            vault,
+            "draft.md",
+            Some(b"v1\n"),
+            b"v2\n",
+            Some(121_000),
+        )
+        .unwrap();
+    assert_eq!(session.list_snapshots(vault, "draft.md").unwrap().len(), 2);
+
+    session
+        .history
+        .record_autosave(
+            &history_root,
+            vault,
+            "draft.md",
+            Some(b"v2\n"),
+            b"v3\n",
+            Some(302_000),
+        )
+        .unwrap();
+    let draft_snaps = session.list_snapshots(vault, "draft.md").unwrap();
+    assert_eq!(
+        draft_snaps.len(),
+        3,
+        "autosave window must not slide indefinitely past 5 minutes"
+    );
+
+    // Renaming a live doc onto a previously deleted path preserves the deleted Manual history and live tip.
+    session
+        .create_doc(vault, "archive.md", Some("old archived body\n"))
+        .unwrap();
+    session
+        .create_manual_snapshot(vault, "archive.md", Some("Pinned Old".to_string()))
+        .unwrap();
+    session
+        .delete_entry_with(vault, "archive.md", |p| {
+            fs::remove_file(p).map_err(|e| e.to_string())
+        })
+        .unwrap();
+
+    let live = session
+        .create_doc(vault, "fresh.md", Some("current live body\n"))
+        .unwrap();
+    let _ = session
+        .write_doc(
+            vault,
+            "fresh.md",
+            "current live body v2\n",
+            Some(&live.content_hash),
+        )
+        .unwrap();
+    session
+        .rename_entry(vault, "fresh.md", "archive.md")
+        .unwrap();
+
+    let merged = session.list_snapshots(vault, "archive.md").unwrap();
+    assert!(merged
+        .iter()
+        .any(|s| s.label.as_deref() == Some("Pinned Old")));
+    let tip_text = session
+        .read_snapshot(vault, "archive.md", &merged[0].id)
+        .unwrap();
+    assert_eq!(tip_text, "current live body v2\n");
+
+    // 0-byte empty new files must not hijack deleted notes whose final content was empty.
+    let emptied = session
+        .create_doc(vault, "emptied.md", Some("had history\n"))
+        .unwrap();
+    let _ = session
+        .write_doc(vault, "emptied.md", "", Some(&emptied.content_hash))
+        .unwrap();
+    session
+        .delete_entry_with(vault, "emptied.md", |p| {
+            fs::remove_file(p).map_err(|e| e.to_string())
+        })
+        .unwrap();
+    fs::write(vault_dir.join("scratch.md"), b"").unwrap();
+    let _ = session.read_doc(vault, "scratch.md").unwrap();
+    assert!(
+        session
+            .list_deleted_docs(vault, Some("emptied"))
+            .unwrap()
+            .iter()
+            .any(|d| d.path == "emptied.md"),
+        "0-byte scratch.md must not hijack deleted emptied.md history"
+    );
+
+    // Restoring deleted `case.md` must not clobber a differently-cased live `Case.md`.
+    let cased = session
+        .create_doc(vault, "case.md", Some("deleted lowercase\n"))
+        .unwrap();
+    let cased_snaps = session.list_snapshots(vault, &cased.path).unwrap();
+    session
+        .delete_entry_with(vault, &cased.path, |p| {
+            fs::remove_file(p).map_err(|e| e.to_string())
+        })
+        .unwrap();
+    session
+        .create_doc(vault, "Case.md", Some("live uppercase\n"))
+        .unwrap();
+    assert!(session
+        .restore_snapshot(vault, "case.md", &cased_snaps[0].id)
+        .is_err());
+    assert_eq!(
+        session.read_doc(vault, "Case.md").unwrap().content,
+        "live uppercase\n"
+    );
+}
+
+#[test]
+fn detects_mixed_line_ending_normalization_and_guards_cross_volume_vault_fingerprint_rebinding() {
+    let mixed_to_crlf = compute_text_diff("a\r\nb\n", "a\r\nb\r\n", 3);
+    assert!(
+        !mixed_to_crlf.identical && mixed_to_crlf.line_ending_changed,
+        "normalizing mixed CRLF+LF to pure CRLF must report line_ending_changed"
+    );
+    assert!(mixed_to_crlf.hunks.is_empty());
+
+    let tmp = TempDir::new().unwrap();
+    let history_root = tmp.path().join("history");
+    let orig_vault = tmp.path().join("MultiNoteVault");
+    fs::create_dir_all(&orig_vault).unwrap();
+    fs::write(orig_vault.join("shared.md"), "# Shared Boilerplate\n").unwrap();
+    fs::write(orig_vault.join("untouched-a.md"), "# Untouched Note A\n").unwrap();
+    fs::write(orig_vault.join("untouched-b.md"), "# Untouched Note B\n").unwrap();
+    fs::write(orig_vault.join("empty.md"), "").unwrap();
+
+    let session = WorkspaceSession::with_history_root(history_root);
+    let info = session.open_vault(orig_vault.to_str().unwrap()).unwrap();
+    let orig_path = info.path.clone();
+
+    // Edit only `shared.md`; `refresh_registry_fingerprints` must preserve untouched live notes' hashes.
+    let shared_doc = session.read_doc(&orig_path, "shared.md").unwrap();
+    let _ = session
+        .write_doc(
+            &orig_path,
+            "shared.md",
+            "# Shared Boilerplate v2\n",
+            Some(&shared_doc.content_hash),
+        )
+        .unwrap();
+
+    // Create both target directories while `orig_vault` is still alive so Linux `ext4` cannot
+    // recycle `orig_vault`'s freed directory inode onto `single_file_vault`.
+    let copied_tree = tmp.path().join("CopiedMultiNoteVault");
+    fs::create_dir_all(&copied_tree).unwrap();
+    for name in ["shared.md", "untouched-a.md", "untouched-b.md"] {
+        fs::write(
+            copied_tree.join(name),
+            fs::read(orig_vault.join(name)).unwrap(),
+        )
+        .unwrap();
+    }
+
+    let single_file_vault = tmp.path().join("UnrelatedSingleFileVault");
+    fs::create_dir_all(&single_file_vault).unwrap();
+    fs::write(
+        single_file_vault.join("readme.md"),
+        "# Shared Boilerplate v2\n",
+    )
+    .unwrap();
+
+    fs::remove_dir_all(&orig_vault).unwrap();
+
+    let unrelated_open = session
+        .open_vault(single_file_vault.to_str().unwrap())
+        .unwrap();
+    assert!(
+        session
+            .list_snapshots(&unrelated_open.path, "shared.md")
+            .unwrap()
+            .is_empty(),
+        "a 1-note vault matching a single hash must not steal a multi-note vault's history"
+    );
+
+    // Opening the genuine cross-volume copy (matching 3/3 non-empty hashes) must still rebind cleanly.
+    let rebound = session.open_vault(copied_tree.to_str().unwrap()).unwrap();
+    assert_eq!(
+        session
+            .list_snapshots(&rebound.path, "shared.md")
+            .unwrap()
+            .len(),
+        2
+    );
 }

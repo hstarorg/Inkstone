@@ -210,6 +210,12 @@ describe("tree-utils & cross-platform shortcut helpers", () => {
       resolveRenamedFileName("assets/9f86.png", "diagram.webp", false),
     ).toBe("diagram.webp");
     expect(resolveRenamedFileName("notes/a.md", "b", false)).toBe("b.md");
+    expect(resolveRenamedFileName("notes/guide.markdown", "guide", false)).toBe(
+      "guide.markdown",
+    );
+    expect(resolveRenamedFileName("notes/README.MD", "INTRO", false)).toBe(
+      "INTRO.MD",
+    );
     expect(resolveRenamedFileName("assets", "images", true)).toBe("images");
   });
 

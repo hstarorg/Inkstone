@@ -1,8 +1,9 @@
 use crate::history::HistoryManager;
 use crate::index::SearchIndex;
 use crate::paths::{
-    canonicalize_allowing_missing, canonicalize_clean, is_ignored_name, is_image_file,
-    is_markdown_file, mtime_ms, sha256_hex, to_rel_posix,
+    canonicalize_allowing_missing, canonicalize_clean, collect_dir_markdown_files,
+    exact_rel_exists, is_ignored_name, is_image_file, is_markdown_file, mtime_ms, sha256_hex,
+    strip_utf8_bom_str, to_rel_posix,
 };
 use notify_debouncer_mini::notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebouncedEvent, Debouncer};
@@ -10,6 +11,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
@@ -36,29 +38,55 @@ pub struct HistoryHook {
     pub root: PathBuf,
 }
 
+struct WatcherSlot {
+    generation: u64,
+    debouncer: Option<Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>>,
+}
+
 #[derive(Clone)]
 pub struct VaultWatcher {
-    debouncer: Arc<Mutex<Option<Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>>>>,
+    slot: Arc<Mutex<WatcherSlot>>,
+    generation: Arc<AtomicU64>,
     self_writes: Arc<Mutex<HashMap<PathBuf, SelfWriteRecord>>>,
 }
 
 impl Default for VaultWatcher {
     fn default() -> Self {
         Self {
-            debouncer: Arc::new(Mutex::new(None)),
+            slot: Arc::new(Mutex::new(WatcherSlot {
+                generation: 0,
+                debouncer: None,
+            })),
+            generation: Arc::new(AtomicU64::new(0)),
             self_writes: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
 
 impl VaultWatcher {
-    pub fn stop(&self) {
-        if let Ok(mut slot) = self.debouncer.lock() {
-            *slot = None;
-        }
+    /// Invalidates any active or in-flight watcher registration and returns a new monotonic generation token.
+    pub fn begin_watch(&self) -> u64 {
+        let (next_gen, prev_debouncer) = if let Ok(mut slot) = self.slot.lock() {
+            let next = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            slot.generation = next;
+            (next, slot.debouncer.take())
+        } else {
+            (self.generation.fetch_add(1, Ordering::SeqCst) + 1, None)
+        };
+        // Drop the previous debouncer outside the slot mutex so joining its worker thread can never deadlock.
+        drop(prev_debouncer);
         if let Ok(mut map) = self.self_writes.lock() {
             map.clear();
         }
+        next_gen
+    }
+
+    pub fn is_current_gen(&self, watch_gen: u64) -> bool {
+        watch_gen != 0 && self.generation.load(Ordering::SeqCst) == watch_gen
+    }
+
+    pub fn stop(&self) {
+        let _ = self.begin_watch();
     }
 
     pub fn expect_self_write(&self, abs_path: &Path, expected_hash: Option<String>) {
@@ -67,6 +95,15 @@ impl VaultWatcher {
 
     pub fn expect_self_write_dir_prefix(&self, abs_dir: &Path) {
         self.insert_self_write(abs_dir, None, true);
+    }
+
+    pub fn clear_unhashed_self_write(&self, abs_path: &Path) {
+        let key = canonicalize_allowing_missing(abs_path).unwrap_or_else(|| abs_path.to_path_buf());
+        if let Ok(mut map) = self.self_writes.lock() {
+            if map.get(&key).is_some_and(|rec| rec.expected_hash.is_none()) {
+                map.remove(&key);
+            }
+        }
     }
 
     fn insert_self_write(
@@ -110,27 +147,28 @@ impl VaultWatcher {
         collect_fs_changes(index, &root, &self.self_writes, history, paths)
     }
 
-    pub fn watch(
+    pub fn watch_for_generation(
         &self,
+        watch_gen: u64,
         app: tauri::AppHandle,
         index: SearchIndex,
         history: Option<HistoryHook>,
         vault_root: PathBuf,
     ) {
-        self.watch_with_history(index, history, vault_root, move |payload| {
-            let _ = app.emit("vault:fs-changed", payload);
-        });
+        self.watch_with_history_for_generation(
+            watch_gen,
+            index,
+            history,
+            vault_root,
+            move |payload| {
+                let _ = app.emit("vault:fs-changed", payload);
+            },
+        );
     }
 
-    pub fn watch_with<F>(&self, index: SearchIndex, vault_root: PathBuf, on_change: F)
-    where
-        F: Fn(FsChangedEvent) + Send + 'static,
-    {
-        self.watch_with_history(index, None, vault_root, on_change);
-    }
-
-    pub fn watch_with_history<F>(
+    pub fn watch_with_history_for_generation<F>(
         &self,
+        watch_gen: u64,
         index: SearchIndex,
         history: Option<HistoryHook>,
         vault_root: PathBuf,
@@ -138,20 +176,20 @@ impl VaultWatcher {
     ) where
         F: Fn(FsChangedEvent) + Send + 'static,
     {
-        // Always stop the previous watcher first so a failed watch never leaks old events.
-        if let Ok(mut slot) = self.debouncer.lock() {
-            *slot = None;
-        }
-        if let Ok(mut map) = self.self_writes.lock() {
-            map.clear();
+        if !self.is_current_gen(watch_gen) {
+            return;
         }
 
         let self_writes = Arc::clone(&self.self_writes);
+        let generation_ref = Arc::clone(&self.generation);
         let root_for_cb = canonicalize_clean(&vault_root).unwrap_or_else(|_| vault_root.clone());
 
         let debouncer_result = new_debouncer(
             Duration::from_millis(250),
             move |events: Result<Vec<DebouncedEvent>, _>| {
+                if generation_ref.load(Ordering::SeqCst) != watch_gen {
+                    return;
+                }
                 let Ok(events) = events else {
                     return;
                 };
@@ -162,7 +200,9 @@ impl VaultWatcher {
                     history.as_ref(),
                     events.into_iter().map(|ev| ev.path),
                 ) {
-                    on_change(payload);
+                    if generation_ref.load(Ordering::SeqCst) == watch_gen {
+                        on_change(payload);
+                    }
                 }
             },
         );
@@ -171,17 +211,25 @@ impl VaultWatcher {
             return;
         };
 
-        if debouncer
-            .watcher()
-            .watch(&vault_root, RecursiveMode::Recursive)
-            .is_err()
+        if !self.is_current_gen(watch_gen)
+            || debouncer
+                .watcher()
+                .watch(&vault_root, RecursiveMode::Recursive)
+                .is_err()
         {
             return;
         }
 
-        if let Ok(mut slot) = self.debouncer.lock() {
-            *slot = Some(debouncer);
-        }
+        let to_drop = if let Ok(mut slot) = self.slot.lock() {
+            if slot.generation == watch_gen {
+                slot.debouncer.replace(debouncer)
+            } else {
+                Some(debouncer)
+            }
+        } else {
+            Some(debouncer)
+        };
+        drop(to_drop);
     }
 }
 
@@ -220,42 +268,6 @@ fn is_recent_self_write(
     true
 }
 
-fn reconcile_dir_history(hook: &HistoryHook, vault_root_str: &str, dir: &Path, rel_prefix: &str) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let os_name = entry.file_name();
-        let Some(name) = os_name.to_str() else {
-            continue;
-        };
-        if is_ignored_name(name) {
-            continue;
-        }
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() {
-            continue;
-        }
-        let abs = entry.path();
-        let rel = if rel_prefix.is_empty() {
-            name.to_string()
-        } else {
-            format!("{rel_prefix}/{name}")
-        };
-        if ft.is_dir() {
-            reconcile_dir_history(hook, vault_root_str, &abs, &rel);
-        } else if ft.is_file() && is_markdown_file(&abs) {
-            if let Ok(bytes) = fs::read(&abs) {
-                let _ =
-                    hook.manager
-                        .record_baseline(&hook.root, vault_root_str, &rel, &bytes, None);
-            }
-        }
-    }
-}
-
 fn collect_fs_changes(
     index: &SearchIndex,
     vault_root: &Path,
@@ -269,6 +281,8 @@ fn collect_fs_changes(
 
     let mut missing_items: Vec<(PathBuf, String)> = Vec::new();
     let mut existing_items: Vec<(PathBuf, String)> = Vec::new();
+    let mut seen_missing = HashSet::new();
+    let mut seen_existing = HashSet::new();
 
     for path in paths {
         if path == vault_root {
@@ -284,34 +298,65 @@ fn collect_fs_changes(
             continue;
         }
         if path.exists() {
-            existing_items.push((path, rel));
-        } else {
+            if seen_existing.insert(rel.clone()) {
+                existing_items.push((path, rel));
+            }
+        } else if seen_missing.insert(rel.clone()) {
             missing_items.push((path, rel));
         }
     }
 
     // Process deletions before creations/edits so external renames preserve pre-move history first.
-    for (_path, rel) in missing_items {
+    if !missing_items.is_empty() {
         if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
-            for (doc_rel, known_content) in index.collect_docs_under_path(&rel) {
-                let _ = hook.manager.record_before_delete(
-                    &hook.root,
-                    v_str,
-                    &doc_rel,
-                    known_content.as_bytes(),
-                    None,
-                );
+            let mut deleted_docs: Vec<(String, String)> = Vec::new();
+            for (_path, rel) in &missing_items {
+                deleted_docs.extend(index.collect_docs_under_path(rel));
+            }
+            if !deleted_docs.is_empty() {
+                let refs: Vec<(&str, &[u8])> = deleted_docs
+                    .iter()
+                    .map(|(doc_rel, content)| (doc_rel.as_str(), content.as_bytes()))
+                    .collect();
+                let _ = hook
+                    .manager
+                    .record_before_delete_batch(&hook.root, v_str, &refs, None);
             }
         }
-        index.remove_path(&rel);
-        changed_paths.insert(rel);
-        structural = true;
+        for (_path, rel) in missing_items {
+            index.remove_path(&rel);
+            changed_paths.insert(rel);
+            structural = true;
+        }
     }
 
     for (path, rel) in existing_items {
+        for stale_key in index.collect_case_colliding_keys(&rel) {
+            if !exact_rel_exists(vault_root, &stale_key) {
+                if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
+                    let stale_docs = index.collect_docs_under_path(&stale_key);
+                    if !stale_docs.is_empty() {
+                        let refs: Vec<(&str, &[u8])> = stale_docs
+                            .iter()
+                            .map(|(doc_rel, content)| (doc_rel.as_str(), content.as_bytes()))
+                            .collect();
+                        let _ = hook
+                            .manager
+                            .record_before_delete_batch(&hook.root, v_str, &refs, None);
+                    }
+                }
+                index.remove_path(&stale_key);
+                changed_paths.insert(stale_key);
+                structural = true;
+            }
+        }
         if path.is_dir() {
             if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
-                reconcile_dir_history(hook, v_str, &path, &rel);
+                let mut dir_docs = Vec::new();
+                collect_dir_markdown_files(&path, &rel, &mut dir_docs);
+                let _ = hook
+                    .manager
+                    .record_baselines_batch(&hook.root, v_str, &dir_docs, None);
             }
             index.index_dir(&path, &rel);
             structural = true;
@@ -330,7 +375,7 @@ fn collect_fs_changes(
                     );
                 }
                 if let Ok(raw_str) = std::str::from_utf8(&raw_bytes) {
-                    let clean = raw_str.strip_prefix('\u{feff}').unwrap_or(raw_str);
+                    let clean = strip_utf8_bom_str(raw_str);
                     was_new = index.upsert_doc(rel.clone(), clean.to_string(), mtime_ms(&path));
                 }
             }

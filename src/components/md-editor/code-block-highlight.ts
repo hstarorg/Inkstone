@@ -67,10 +67,10 @@ function buildDecorations(doc: ProseMirrorNode, name: string): DecorationSet {
   for (const block of blocks) {
     let from = block.pos + 1;
     const language = (block.node.attrs.language as string | null) ?? null;
-    const root =
-      language && lowlight.registered(language)
-        ? lowlight.highlight(language, block.node.textContent)
-        : lowlight.highlightAuto(block.node.textContent);
+    if (!language || !lowlight.registered(language)) {
+      continue;
+    }
+    const root = lowlight.highlight(language, block.node.textContent);
 
     for (const piece of parseNodes(root.children as HastNode[])) {
       const to = from + piece.text.length;
@@ -111,6 +111,9 @@ export function createLazyLowlightPlugin(name: string): Plugin<DecorationSet> {
           return buildDecorations(newState.doc, name);
         }
         if (!grammarsLoaded) return DecorationSet.empty;
+        if (!transaction.docChanged) {
+          return decorationSet.map(transaction.mapping, transaction.doc);
+        }
 
         const oldNodeName = oldState.selection.$head.parent.type.name;
         const newNodeName = newState.selection.$head.parent.type.name;
@@ -124,30 +127,29 @@ export function createLazyLowlightPlugin(name: string): Plugin<DecorationSet> {
         );
 
         if (
-          transaction.docChanged &&
-          ([oldNodeName, newNodeName].includes(name) ||
-            newNodes.length !== oldNodes.length ||
-            newNodes.some(
-              (nextNode, idx) =>
-                nextNode.node.attrs.language !==
-                  oldNodes[idx]?.node.attrs.language ||
-                nextNode.node.textContent !== oldNodes[idx]?.node.textContent,
-            ) ||
-            transaction.steps.some((step) => {
-              const rangeStep = step as unknown as {
-                from?: number;
-                to?: number;
-              };
-              return (
-                rangeStep.from !== undefined &&
-                rangeStep.to !== undefined &&
-                oldNodes.some(
-                  (node) =>
-                    node.pos >= rangeStep.from! &&
-                    node.pos + node.node.nodeSize <= rangeStep.to!,
-                )
-              );
-            }))
+          [oldNodeName, newNodeName].includes(name) ||
+          newNodes.length !== oldNodes.length ||
+          newNodes.some(
+            (nextNode, idx) =>
+              nextNode.node.attrs.language !==
+                oldNodes[idx]?.node.attrs.language ||
+              nextNode.node.textContent !== oldNodes[idx]?.node.textContent,
+          ) ||
+          transaction.steps.some((step) => {
+            const rangeStep = step as unknown as {
+              from?: number;
+              to?: number;
+            };
+            return (
+              rangeStep.from !== undefined &&
+              rangeStep.to !== undefined &&
+              oldNodes.some(
+                (node) =>
+                  node.pos >= rangeStep.from! &&
+                  node.pos + node.node.nodeSize <= rangeStep.to!,
+              )
+            );
+          })
         ) {
           return buildDecorations(transaction.doc, name);
         }

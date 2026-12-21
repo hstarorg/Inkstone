@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { LayoutController } from "@/features/workspace/layout-controller";
-import { WorkspaceController } from "@/features/workspace/workspace-controller";
-import type { VaultGateway } from "@/features/workspace/workspace-types";
 import {
   HistoryController,
   type DeletedDocHistoryEntry,
   type HistoryDeps,
   type SnapshotEntry,
-} from "@/lib/history";
+} from "@/features/history/history-controller";
+import { LayoutController } from "@/features/workspace/layout-controller";
+import { WorkspaceController } from "@/features/workspace/workspace-controller";
+import type { VaultGateway } from "@/features/workspace/workspace-types";
 
 function createFakeHistoryDeps() {
   const snapshots: SnapshotEntry[] = [
@@ -362,6 +362,18 @@ describe("HistoryController and WorkspaceController version restoration", () => 
     expect(blockedDeleted).toBe(false);
     expect(history.getState().errorKey).toBe("conflictBeforeRestore");
 
+    const blockedUnsaved = await history.restoreDeletedDoc(
+      targetDeleted,
+      {
+        hasConflict: () => false,
+        flushAllPendingSaves: async () => {},
+        hasUnsavedChanges: () => true,
+      },
+      async () => {},
+    );
+    expect(blockedUnsaved).toBe(false);
+    expect(history.getState().errorKey).toBe("saveBeforeRestoreFailed");
+
     const flushPending = vi.fn(async () => {});
     const restoredOk = await history.restoreDeletedDoc(
       targetDeleted,
@@ -491,6 +503,36 @@ describe("HistoryController and WorkspaceController version restoration", () => 
       "notes/idea.md",
       undefined,
     );
+
+    // Switching context while `restoreSelectedSnapshot` is awaiting ignores late errors/results from the old context.
+    let rejectStaleRestore!: (err: Error) => void;
+    harness.restoreSnapshot.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectStaleRestore = reject;
+        }),
+    );
+    const onApplied = vi.fn(async () => {});
+    const staleRestore = controller.restoreSelectedSnapshot(
+      {
+        hasConflict: () => false,
+        flushAllPendingSaves: async () => {},
+        hasUnsavedChanges: () => false,
+      },
+      onApplied,
+    );
+    await Promise.resolve();
+    await controller.openForContext({
+      vaultPath: "/vault-next",
+      docPath: "notes/other.md",
+      currentContent: "# Other\n",
+      currentContentHash: "hash-other",
+    });
+    rejectStaleRestore(new Error("Stale restore failure"));
+    expect(await staleRestore).toBe(false);
+    expect(onApplied).not.toHaveBeenCalled();
+    expect(controller.getState().vaultPath).toBe("/vault-next");
+    expect(controller.getState().error).toBeNull();
 
     controller.dispose();
   });

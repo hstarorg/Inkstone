@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { SettingsController } from "@/features/settings/settings-controller";
 import {
   areDefaultExcludePatterns,
   BackupController,
@@ -11,7 +10,8 @@ import {
   type BackupDeps,
   type BackupSettings,
   type VaultBackupRecord,
-} from "@/lib/backup";
+} from "@/features/settings/backup-controller";
+import { SettingsController } from "@/features/settings/settings-controller";
 
 function createFakeBackupHarness(overrides: Partial<BackupDeps> = {}) {
   let storedSettings: BackupSettings = {
@@ -292,5 +292,42 @@ describe("Vault backup helpers and BackupController", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("ignores late manual backup results and errors if the active vault switched mid-flight", async () => {
+    let rejectFirstBackup!: (err: Error) => void;
+    const harness = createFakeBackupHarness({
+      openCatchUpDelayMs: null,
+      pollIntervalMs: null,
+    });
+    harness.runBackup.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectFirstBackup = reject;
+        }),
+    );
+    const { backup } = harness;
+    backup.setActiveVault("/vaults/first");
+
+    const onSuccess = vi.fn();
+    const manualPromise = backup.runManualBackup(
+      {
+        hasConflict: () => false,
+        flushAllPendingSaves: async () => {},
+        hasUnsavedChanges: () => false,
+      },
+      onSuccess,
+    );
+    await Promise.resolve();
+
+    backup.setActiveVault("/vaults/second");
+    rejectFirstBackup(new Error("Disk full on first vault"));
+    expect(await manualPromise).toBeNull();
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(backup.getState().activeVaultPath).toBe("/vaults/second");
+    expect(backup.getState().error).toBeNull();
+    expect(backup.getState().running).toBe(false);
+
+    backup.dispose();
   });
 });

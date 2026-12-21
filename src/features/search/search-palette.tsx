@@ -7,11 +7,13 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandShortcut,
 } from "@/components/ui/command";
 import {
   parseSearchCreateTarget,
   resolveHitHighlightTerm,
 } from "@/features/search/search-utils";
+import { hasPrimaryModifier } from "@/lib/platform";
 import { vaultApi, type SearchHit } from "@/lib/vault";
 
 const CREATE_NOTE_ITEM_VALUE = "__create_note__";
@@ -65,7 +67,7 @@ export function SearchPalette({
     debounce.current = setTimeout(() => {
       setSearching(true);
       vaultApi
-        .searchDocs(query, 30)
+        .searchDocs(trimmedQuery, 30)
         .then((results) => {
           if (cancelled || seq !== requestSeqRef.current) return;
           setQueryHits(results);
@@ -83,7 +85,7 @@ export function SearchPalette({
       cancelled = true;
       if (debounce.current) clearTimeout(debounce.current);
     };
-  }, [query, trimmedQuery]);
+  }, [trimmedQuery]);
 
   const openHit = (hit: SearchHit | undefined, newTab = false) => {
     if (!hit) return;
@@ -117,10 +119,10 @@ export function SearchPalette({
         value={effectiveValue}
         onValueChange={setSelectedValue}
         onKeyDownCapture={(event) => {
-          modKeyRef.current = event.metaKey || event.ctrlKey;
+          modKeyRef.current = hasPrimaryModifier(event);
         }}
         onPointerDownCapture={(event) => {
-          modKeyRef.current = event.metaKey || event.ctrlKey;
+          modKeyRef.current = hasPrimaryModifier(event);
         }}
         className="p-0"
       >
@@ -129,8 +131,13 @@ export function SearchPalette({
             autoFocus
             value={query}
             onValueChange={(next) => {
+              const nextTrimmed = next.trim();
               setQuery(next);
-              if (!next.trim()) {
+              if (nextTrimmed === trimmedQuery) {
+                return;
+              }
+              setQueryHits([]);
+              if (!nextTrimmed) {
                 setSearching(false);
                 setSelectedValue("");
               } else {
@@ -161,15 +168,12 @@ export function SearchPalette({
                       })}
                     </span>
                   </span>
-                  <kbd
-                    data-slot="command-shortcut"
-                    className="shrink-0 rounded border bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground"
-                  >
+                  <CommandShortcut className="shrink-0 rounded border bg-background/80 px-1.5 py-0.5 font-sans text-[10px] tracking-normal text-muted-foreground">
                     ↵
-                  </kbd>
+                  </CommandShortcut>
                 </CommandItem>
               </div>
-            ) : (
+            ) : searching ? null : (
               <p className="px-3 py-8 text-center text-sm text-muted-foreground">
                 {trimmedQuery ? t("search.noMatches") : t("search.emptyVault")}
               </p>

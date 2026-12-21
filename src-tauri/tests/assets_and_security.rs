@@ -235,4 +235,17 @@ fn transcodes_tiff_to_cross_platform_png_and_imports_copied_image_files() {
             &[ext_png],
         )
         .is_err());
+
+    #[cfg(unix)]
+    {
+        let disguised = external_dir.path().join("disguised.png");
+        std::os::unix::fs::symlink(external_dir.path().join("notes.txt"), &disguised).unwrap();
+        let skipped = session
+            .import_asset_files(vault, "notes/daily.md", &[disguised])
+            .unwrap();
+        assert!(
+            skipped.is_empty(),
+            "symlink disguised with .png extension pointing to .txt must be skipped"
+        );
+    }
 }
