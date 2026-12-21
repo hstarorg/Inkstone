@@ -1,7 +1,7 @@
-use super::storage::{next_seq, rel_exists_in_vault, VaultHistoryIndex};
+use super::storage::{next_seq, VaultHistoryIndex};
 use crate::paths::{
-    is_ignored_name, is_markdown_file, read_json_or_default, sha256_hex, strip_utf8_bom_bytes,
-    unix_ms_now, write_json_atomic,
+    exact_rel_exists, is_ignored_name, is_markdown_file, read_json_or_default, sha256_hex,
+    strip_utf8_bom_bytes, unix_ms_now, write_json_atomic,
 };
 use file_id::{get_file_id, FileId};
 use serde::{Deserialize, Serialize};
@@ -243,7 +243,7 @@ pub(crate) fn refresh_registry_fingerprints(
     let mut hashes = Vec::new();
 
     for (rel, stream) in &index.streams {
-        let is_live = rel_exists_in_vault(canonical_vault, rel);
+        let is_live = exact_rel_exists(canonical_vault, rel);
         let len = stream.snapshots.len();
         for (idx, snap) in stream.snapshots.iter().enumerate() {
             let h = snap.content_hash.as_str();

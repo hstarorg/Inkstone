@@ -219,13 +219,6 @@ pub fn validate_backup_target_path(
     Ok(resolved)
 }
 
-pub fn validate_backup_dir_outside_vault(
-    canonical_vault: &Path,
-    target_dir: &Path,
-) -> Result<PathBuf, String> {
-    validate_backup_target_path(target_dir, Some(canonical_vault))
-}
-
 pub fn resolve_vault_backup_directory(
     canonical_vault: &Path,
     default_backups_root: &Path,
@@ -238,9 +231,9 @@ pub fn resolve_vault_backup_directory(
 
     if let Some(custom) = custom_directory.map(str::trim).filter(|s| !s.is_empty()) {
         let custom_root = PathBuf::from(custom);
-        let validated_root = validate_backup_dir_outside_vault(canonical_vault, &custom_root)?;
+        let validated_root = validate_backup_target_path(&custom_root, Some(canonical_vault))?;
         let per_vault = validated_root.join(&safe_name);
-        let validated_target = validate_backup_dir_outside_vault(canonical_vault, &per_vault)?;
+        let validated_target = validate_backup_target_path(&per_vault, Some(canonical_vault))?;
         if canonical_vault.starts_with(&validated_target) {
             return Err("backup directory cannot be inside the active vault folder".to_string());
         }
@@ -249,7 +242,7 @@ pub fn resolve_vault_backup_directory(
         let hash8 = vault_path_short_hash(canonical_str);
         let folder_name = format!("{safe_name}-{hash8}");
         let target = default_backups_root.join(folder_name);
-        let validated = validate_backup_dir_outside_vault(canonical_vault, &target)?;
+        let validated = validate_backup_target_path(&target, Some(canonical_vault))?;
         Ok((validated, false))
     }
 }
@@ -803,7 +796,7 @@ pub fn execute_vault_backup(
     fs::create_dir_all(&backup_dir)
         .map_err(|err| format!("failed to create backup directory: {err}"))?;
     // Re-verify canonicalized directory after creation to block symlink tricks on intermediate folders.
-    let verified_backup_dir = validate_backup_dir_outside_vault(&canonical_vault, &backup_dir)?;
+    let verified_backup_dir = validate_backup_target_path(&backup_dir, Some(&canonical_vault))?;
     sweep_stale_zip_temps(&verified_backup_dir);
 
     let safe_name = safe_vault_archive_name(&canonical_vault);

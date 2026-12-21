@@ -391,30 +391,27 @@ fn resolve_config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("config.json"))
 }
 
-pub fn default_backups_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Ok(override_dir) = std::env::var("INKSTONE_DATA_DIR") {
-        let trimmed = override_dir.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed).join("backups"));
-        }
+pub(crate) fn env_data_subdir(sub: &str) -> Option<PathBuf> {
+    let override_dir = std::env::var("INKSTONE_DATA_DIR").ok()?;
+    let trimmed = override_dir.trim();
+    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed).join(sub))
+}
+
+fn default_data_subdir(app: &tauri::AppHandle, sub: &str) -> Result<PathBuf, String> {
+    if let Some(dir) = env_data_subdir(sub) {
+        return Ok(dir);
     }
     let dir = app
         .path()
         .app_data_dir()
         .map_err(|err| format!("failed to resolve app data dir: {err}"))?;
-    Ok(dir.join("backups"))
+    Ok(dir.join(sub))
+}
+
+pub fn default_backups_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    default_data_subdir(app, "backups")
 }
 
 pub fn default_history_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Ok(override_dir) = std::env::var("INKSTONE_DATA_DIR") {
-        let trimmed = override_dir.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed).join("history"));
-        }
-    }
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("failed to resolve app data dir: {err}"))?;
-    Ok(dir.join("history"))
+    default_data_subdir(app, "history")
 }

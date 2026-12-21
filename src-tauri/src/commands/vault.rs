@@ -25,34 +25,65 @@ pub struct RemoveRecentVaultResult {
     pub snapshot: Option<VaultSessionSnapshot>,
 }
 
+type PrefetchJoinHandle = tauri::async_runtime::JoinHandle<Option<VaultSessionSnapshot>>;
+
+struct PrefetchTask {
+    handle: Option<PrefetchJoinHandle>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Default for PrefetchTask {
+    fn default() -> Self {
+        Self {
+            handle: None,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct StartupPrefetch {
-    pub(crate) handle:
-        Mutex<Option<tauri::async_runtime::JoinHandle<Option<VaultSessionSnapshot>>>>,
-    cancelled: Mutex<Arc<AtomicBool>>,
+    task: Mutex<PrefetchTask>,
     initial_load_seen: AtomicBool,
 }
 
 impl StartupPrefetch {
-    pub(crate) fn new_cancel_token(&self) -> Arc<AtomicBool> {
+    pub(crate) fn begin(&self) -> Arc<AtomicBool> {
         let token = Arc::new(AtomicBool::new(false));
-        if let Ok(mut guard) = self.cancelled.lock() {
-            *guard = token.clone();
+        if let Ok(mut guard) = self.task.lock() {
+            guard.cancelled.store(true, Ordering::SeqCst);
+            guard.handle = None;
+            guard.cancelled = token.clone();
         }
         token
     }
 
+    pub(crate) fn attach_handle(&self, token: &Arc<AtomicBool>, handle: PrefetchJoinHandle) {
+        if let Ok(mut guard) = self.task.lock() {
+            if Arc::ptr_eq(&guard.cancelled, token) {
+                guard.handle = Some(handle);
+            }
+        }
+    }
+
+    fn take_handle(&self) -> Option<(PrefetchJoinHandle, Arc<AtomicBool>)> {
+        self.initial_load_seen.store(true, Ordering::SeqCst);
+        let mut guard = self.task.lock().ok()?;
+        let handle = guard.handle.take()?;
+        Some((handle, guard.cancelled.clone()))
+    }
+
     pub(crate) fn cancel(&self) {
-        if let Ok(guard) = self.cancelled.lock() {
-            guard.store(true, Ordering::SeqCst);
+        if let Ok(guard) = self.task.lock() {
+            guard.cancelled.store(true, Ordering::SeqCst);
         }
     }
 
     pub(crate) fn on_page_load_started(&self) {
         if self.initial_load_seen.swap(true, Ordering::SeqCst) {
-            self.cancel();
-            if let Ok(mut slot) = self.handle.lock() {
-                let _ = slot.take();
+            if let Ok(mut guard) = self.task.lock() {
+                guard.cancelled.store(true, Ordering::SeqCst);
+                guard.handle = None;
             }
         }
     }
@@ -199,8 +230,9 @@ pub(crate) fn compute_bootstrap_cancellable(
     config_store: &config::ConfigStore,
     cancelled: Option<&AtomicBool>,
 ) -> Option<VaultSessionSnapshot> {
+    let is_cancelled = || cancelled.is_some_and(|flag| flag.load(Ordering::SeqCst));
     let _lifecycle = session.lock_lifecycle().ok();
-    if cancelled.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+    if is_cancelled() {
         return None;
     }
     let started = Instant::now();
@@ -208,11 +240,17 @@ pub(crate) fn compute_bootstrap_cancellable(
     let recent_vaults = load_existing_recent_vaults(config_store);
 
     if cfg.active_vault_closed {
-        return Some(empty_vault_snapshot(recent_vaults, started));
+        return (!is_cancelled()).then(|| empty_vault_snapshot(recent_vaults, started));
     }
 
     for candidate in &recent_vaults {
+        if is_cancelled() {
+            return None;
+        }
         if let Ok((info, canonical, generation)) = session.open_vault_fast(candidate) {
+            if is_cancelled() {
+                return None;
+            }
             return Some(finalize_activated_vault(
                 app,
                 session,
@@ -225,7 +263,7 @@ pub(crate) fn compute_bootstrap_cancellable(
         }
     }
 
-    Some(empty_vault_snapshot(recent_vaults, started))
+    (!is_cancelled()).then(|| empty_vault_snapshot(recent_vaults, started))
 }
 
 #[tauri::command]
@@ -235,21 +273,21 @@ pub(crate) async fn vault_bootstrap(
     session: tauri::State<'_, WorkspaceSession>,
     prefetch: tauri::State<'_, StartupPrefetch>,
 ) -> Result<VaultSessionSnapshot, String> {
-    let handle = prefetch.handle.lock().ok().and_then(|mut slot| slot.take());
-
-    if let Some(handle) = handle {
+    if let Some((handle, cancelled)) = prefetch.take_handle() {
         return match handle.await {
-            Ok(Some(payload)) => Ok(payload),
-            Ok(None) => Err("bootstrap cancelled".to_string()),
+            Ok(Some(payload)) if !cancelled.load(Ordering::SeqCst) => Ok(payload),
+            Ok(_) => Err("bootstrap cancelled".to_string()),
             Err(err) => Err(err.to_string()),
         };
     }
 
-    let cancelled = prefetch.new_cancel_token();
+    let cancelled = prefetch.begin();
     let store = config_store.inner().clone();
     let session = session.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        compute_bootstrap_cancellable(&app, &session, &store, Some(&cancelled))
+        let token = cancelled;
+        compute_bootstrap_cancellable(&app, &session, &store, Some(&token))
+            .filter(|_| !token.load(Ordering::SeqCst))
             .ok_or_else(|| "bootstrap cancelled".to_string())
     })
     .await
@@ -409,12 +447,11 @@ pub(crate) async fn vault_reveal(
             .get()
             .and_then(|cur| paths::canonicalize_clean(Path::new(&cur)).ok())
             .is_some_and(|cur| cur == canonical);
-        let is_known_recent = store.load().recent_vaults.iter().any(|entry| {
-            entry == &path
-                || paths::canonicalize_clean(Path::new(entry))
-                    .ok()
-                    .is_some_and(|c| c == canonical)
-        });
+        let is_known_recent = store
+            .load()
+            .recent_vaults
+            .iter()
+            .any(|entry| config::matches_vault_entry(entry, &path, Some(&canonical)));
         if !is_active && !is_known_recent {
             return Err("requested path is not a registered vault".to_string());
         }

@@ -11,8 +11,8 @@ pub use storage::{
 };
 
 use crate::paths::{
-    canonicalize_clean, display_name_from_rel, normalize_rel_posix, sha256_hex, strip_utf8_bom_str,
-    unix_ms_now,
+    canonicalize_clean, display_name_from_rel, exact_rel_exists, normalize_rel_posix, sha256_hex,
+    strip_utf8_bom_str, unix_ms_now,
 };
 use diff::DEFAULT_DIFF_CONTEXT_LINES;
 use registry::{refresh_registry_fingerprints, resolve_or_register_vault_id};
@@ -22,9 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use storage::{
     append_snapshot_unlocked, dir_size_bytes, gc_evicted_blobs, load_vault_index, merge_streams,
-    next_snapshot_id, read_blob, rel_exists_in_vault, save_vault_index,
-    stream_tip_matches_bytes_or_bom_stripped, summarize_preview, trim_stream_snapshots,
-    try_reconcile_external_rename, write_blob, VaultHistoryIndex,
+    next_snapshot_id, read_blob, save_vault_index, stream_tip_matches_bytes_or_bom_stripped,
+    summarize_preview, trim_stream_snapshots, try_reconcile_external_rename, write_blob,
+    VaultHistoryIndex,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,11 +65,8 @@ impl HistoryManager {
         if let Some(ref custom) = self.root_override {
             return Some(custom.clone());
         }
-        if let Ok(env_dir) = std::env::var("INKSTONE_DATA_DIR") {
-            let trimmed = env_dir.trim();
-            if !trimmed.is_empty() {
-                return Some(PathBuf::from(trimmed).join("history"));
-            }
+        if let Some(env_dir) = crate::config::env_data_subdir("history") {
+            return Some(env_dir);
         }
         fallback.map(Path::to_path_buf)
     }
@@ -768,7 +765,7 @@ impl HistoryManager {
             let Some(latest) = stream.snapshots.last() else {
                 continue;
             };
-            if rel_exists_in_vault(&canonical, rel_path) {
+            if exact_rel_exists(&canonical, rel_path) {
                 continue;
             }
             let display_name = display_name_from_rel(rel_path);

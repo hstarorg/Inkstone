@@ -99,13 +99,12 @@ pub fn run() {
                 session.set_default_history_root(default_h_root);
             }
             let prefetch_state = app.state::<StartupPrefetch>();
-            let cancelled = prefetch_state.new_cancel_token();
+            let cancelled = prefetch_state.begin();
+            let task_token = cancelled.clone();
             let prefetch_task = tauri::async_runtime::spawn_blocking(move || {
-                compute_bootstrap_cancellable(&handle, &session, &config_store, Some(&cancelled))
+                compute_bootstrap_cancellable(&handle, &session, &config_store, Some(&task_token))
             });
-            if let Ok(mut slot) = prefetch_state.handle.lock() {
-                *slot = Some(prefetch_task);
-            }
+            prefetch_state.attach_handle(&cancelled, prefetch_task);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

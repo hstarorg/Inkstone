@@ -188,10 +188,6 @@ pub(crate) fn merge_streams(
     trim_stream_snapshots(dest)
 }
 
-pub(crate) fn rel_exists_in_vault(canonical_vault: &Path, rel_posix: &str) -> bool {
-    crate::paths::exact_rel_exists(canonical_vault, rel_posix)
-}
-
 // SearchIndex stores UTF-8 BOM-stripped text while disk blobs hash exact raw bytes;
 // treat BOM-only differences as matching the current tip so watcher hooks neither
 // append spurious BOM-less snapshots nor miss external rename reconciliation.
@@ -238,7 +234,7 @@ pub(crate) fn try_reconcile_external_rename(
         ) {
             continue;
         }
-        if rel_exists_in_vault(canonical_vault, old_rel) {
+        if crate::paths::exact_rel_exists(canonical_vault, old_rel) {
             continue;
         }
         let old_filename = old_rel.rsplit('/').next().unwrap_or(old_rel);
