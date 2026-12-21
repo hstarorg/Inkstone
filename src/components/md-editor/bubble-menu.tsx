@@ -4,7 +4,7 @@ import { PluginKey } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
-import { IS_MAC } from "@/lib/platform";
+import { hasPrimaryModifier } from "@/lib/platform";
 import {
   LinkBubbleEditor,
   TableBubbleControls,
@@ -150,11 +150,8 @@ export function MdEditorBubbleMenu({
       ) {
         return;
       }
-      const mod = IS_MAC
-        ? event.metaKey && !event.ctrlKey
-        : event.ctrlKey && !event.metaKey;
       if (
-        mod &&
+        hasPrimaryModifier(event) &&
         event.shiftKey &&
         !event.altKey &&
         event.key.toLowerCase() === "k"

@@ -595,6 +595,17 @@ describe("Document metadata, outline, and vault-relative resource links", () => 
     const stats = computeReadingStats("Hello world 你好世界");
     expect(stats.words).toBe(6);
     expect(stats.readingMinutes).toBe(1);
+
+    expect(
+      computeReadingStats("---\ntitle: Draft\ntags: [a, b]\n---\n"),
+    ).toEqual({
+      words: 0,
+      characters: 0,
+      readingMinutes: 0,
+    });
+    expect(
+      computeReadingStats("---\ntitle: Draft\n---\n\nHello world\n").words,
+    ).toBe(2);
   });
 
   it("resolves local relative Markdown links and rejects traversal or external URLs", () => {

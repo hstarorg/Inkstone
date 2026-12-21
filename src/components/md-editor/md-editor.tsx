@@ -18,7 +18,7 @@ import { LazyOverlayBoundary } from "@/components/error-boundary";
 import type { EditorSessionCache } from "@/features/editor-pane/editor-session-cache";
 import { i18n } from "@/i18n";
 import type { ReadingStats } from "@/lib/markdown";
-import { formatModShortcut } from "@/lib/platform";
+import { formatModShortcut, hasPrimaryModifier } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type {
   PasteNativeClipboardImages,
@@ -193,10 +193,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           if (!target) return false;
 
           const anchor = target.closest("a[href]") as HTMLAnchorElement | null;
-          if (
-            anchor &&
-            (!editableRef.current || event.metaKey || event.ctrlKey)
-          ) {
+          if (anchor && (!editableRef.current || hasPrimaryModifier(event))) {
             event.preventDefault();
             const href = anchor.getAttribute("href")?.trim() ?? "";
             if (!href) {
@@ -339,7 +336,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       editor.commands.setSlashCommandEnabled(enableSlashMenu);
     }, [editor, smartTypography, autoCjkSpacing, enableSlashMenu]);
 
-    // Global keyboard listener so Cmd/Ctrl+F works even when focus is on body in Read mode.
     useEffect(() => {
       const openFindWithSelection = () => {
         let selectedSeed = "";
@@ -368,26 +364,15 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         }));
       };
 
-      const onWindowKeyDown = (event: KeyboardEvent) => {
-        if (event.isComposing) return;
-        if (
-          (event.metaKey || event.ctrlKey) &&
-          !event.altKey &&
-          !event.shiftKey &&
-          event.key.toLowerCase() === "f"
-        ) {
-          event.preventDefault();
-          openFindWithSelection();
-        }
-      };
-      const onOpenFind = () => {
-        openFindWithSelection();
-      };
-      window.addEventListener("keydown", onWindowKeyDown);
-      window.addEventListener("inkstone:open-find-in-note", onOpenFind);
+      window.addEventListener(
+        "inkstone:open-find-in-note",
+        openFindWithSelection,
+      );
       return () => {
-        window.removeEventListener("keydown", onWindowKeyDown);
-        window.removeEventListener("inkstone:open-find-in-note", onOpenFind);
+        window.removeEventListener(
+          "inkstone:open-find-in-note",
+          openFindWithSelection,
+        );
       };
     }, [docKey, editor]);
 
@@ -439,19 +424,17 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         rootEl.classList.toggle("inkstone-mod-pressed", pressed);
       };
       const onKeyDown = (event: KeyboardEvent) => {
-        if (event.metaKey || event.ctrlKey) {
-          syncModifierState(true);
-        }
+        syncModifierState(hasPrimaryModifier(event));
       };
       const onKeyUp = (event: KeyboardEvent) => {
-        syncModifierState(event.metaKey || event.ctrlKey);
+        syncModifierState(hasPrimaryModifier(event));
       };
       const onBlur = () => syncModifierState(false);
       const clearRootTitle = () => {
         rootEl.removeAttribute("title");
       };
       const onPointerOver = (event: PointerEvent) => {
-        syncModifierState(event.metaKey || event.ctrlKey);
+        syncModifierState(hasPrimaryModifier(event));
         const target =
           event.target instanceof Element
             ? (event.target as HTMLElement)

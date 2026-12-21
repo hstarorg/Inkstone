@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { splitFrontmatter } from "./frontmatter";
 
 export interface HeadingItem {
   id: string;
@@ -105,7 +106,7 @@ export function findOutlineHeadingByAnchor(
 }
 
 export function computeReadingStats(markdown: string): ReadingStats {
-  const trimmed = markdown.trim();
+  const trimmed = splitFrontmatter(markdown).body.trim();
   if (!trimmed) {
     return { words: 0, characters: 0, readingMinutes: 0 };
   }

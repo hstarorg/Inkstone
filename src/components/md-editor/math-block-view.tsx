@@ -6,7 +6,7 @@ import {
   type ReactNodeViewProps,
 } from "@tiptap/react";
 import { AlertCircle, Check } from "lucide-react";
-import { IS_MAC } from "@/lib/platform";
+import { hasPrimaryModifier } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { getMountedEditorDom } from "./focus-mode";
 import { getCachedKatexHtml, renderKatexHtml } from "./katex-renderer";
@@ -161,9 +161,7 @@ export function MathBlockView({
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
-              const mod = IS_MAC
-                ? event.metaKey && !event.ctrlKey
-                : event.ctrlKey && !event.metaKey;
+              const mod = hasPrimaryModifier(event);
               if (
                 (event.key === "Escape" || (mod && event.key === "Enter")) &&
                 trimmed.length > 0

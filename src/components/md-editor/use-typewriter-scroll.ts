@@ -1,5 +1,6 @@
 import { useEffect, type RefObject } from "react";
 import type { Editor } from "@tiptap/react";
+import { isPrimaryModifierEvent } from "@/lib/platform";
 
 export function useTypewriterScroll({
   editor,
@@ -126,7 +127,7 @@ export function useTypewriterScroll({
         return;
       }
       if (
-        (event.metaKey || event.ctrlKey) &&
+        isPrimaryModifierEvent(event) &&
         (event.key.toLowerCase() === "a" || event.key.toLowerCase() === "c")
       ) {
         return;

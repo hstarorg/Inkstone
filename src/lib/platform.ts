@@ -22,13 +22,20 @@ export function formatModShortcut(key: string, isMac = IS_MAC): string {
   return isMac ? `⌘${key}` : `Ctrl+${key}`;
 }
 
+export function hasPrimaryModifier(
+  event: Pick<KeyboardEvent | MouseEvent | PointerEvent, "metaKey" | "ctrlKey">,
+  isMac = IS_MAC,
+): boolean {
+  return isMac
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+}
+
 export function isPrimaryModifierEvent(
   event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
   isMac = IS_MAC,
 ): boolean {
-  return isMac
-    ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
-    : event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+  return hasPrimaryModifier(event, isMac) && !event.altKey && !event.shiftKey;
 }
 
 export function revealInFileManagerKey<

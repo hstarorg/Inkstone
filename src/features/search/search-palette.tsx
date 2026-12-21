@@ -13,7 +13,7 @@ import {
   parseSearchCreateTarget,
   resolveHitHighlightTerm,
 } from "@/features/search/search-utils";
-import { IS_MAC } from "@/lib/platform";
+import { hasPrimaryModifier } from "@/lib/platform";
 import { vaultApi, type SearchHit } from "@/lib/vault";
 
 const CREATE_NOTE_ITEM_VALUE = "__create_note__";
@@ -119,10 +119,10 @@ export function SearchPalette({
         value={effectiveValue}
         onValueChange={setSelectedValue}
         onKeyDownCapture={(event) => {
-          modKeyRef.current = IS_MAC ? event.metaKey : event.ctrlKey;
+          modKeyRef.current = hasPrimaryModifier(event);
         }}
         onPointerDownCapture={(event) => {
-          modKeyRef.current = IS_MAC ? event.metaKey : event.ctrlKey;
+          modKeyRef.current = hasPrimaryModifier(event);
         }}
         className="p-0"
       >

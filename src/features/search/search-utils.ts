@@ -8,6 +8,16 @@ export interface SearchCreateTarget {
 
 const INVALID_CREATE_SEGMENT_RE = /[<>:"|?*]/;
 const WINDOWS_RESERVED_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const RESERVED_DIR_SEGMENT_RE = /^(node_modules|target|dist|build)$/i;
+const TEMP_MARKER = ".inkstone-tmp-";
+
+function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 export function parseSearchCreateTarget(
   rawQuery: string,
@@ -19,18 +29,24 @@ export function parseSearchCreateTarget(
   if (!normalized || normalized.length > 160) return null;
 
   const segments = normalized.split("/");
-  for (const seg of segments) {
-    const cleanSeg = seg.trim();
+  for (let idx = 0; idx < segments.length; idx += 1) {
+    const cleanSeg = segments[idx].trim();
     if (
       !cleanSeg ||
       cleanSeg === "." ||
       cleanSeg === ".." ||
       cleanSeg.startsWith(".") ||
-      INVALID_CREATE_SEGMENT_RE.test(cleanSeg)
+      cleanSeg.endsWith(".") ||
+      cleanSeg.includes(TEMP_MARKER) ||
+      INVALID_CREATE_SEGMENT_RE.test(cleanSeg) ||
+      hasAsciiControlChar(cleanSeg)
     ) {
       return null;
     }
-    const stem = cleanSeg.replace(/\.(md|markdown)$/i, "");
+    if (idx + 1 < segments.length && RESERVED_DIR_SEGMENT_RE.test(cleanSeg)) {
+      return null;
+    }
+    const stem = cleanSeg.split(".")[0];
     if (!stem || WINDOWS_RESERVED_STEM_RE.test(stem)) {
       return null;
     }

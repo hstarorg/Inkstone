@@ -28,7 +28,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import type { InlineCreateTarget } from "@/features/workspace/workspace-types";
-import { IS_MAC, revealInFileManagerKey } from "@/lib/platform";
+import { hasPrimaryModifier, revealInFileManagerKey } from "@/lib/platform";
 import {
   collectFolderPaths,
   hasAnyVisibleExpandedFolder,
@@ -499,7 +499,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                     return;
                   }
                   onSelectFile(node.path, {
-                    newTab: IS_MAC ? event.metaKey : event.ctrlKey,
+                    newTab: hasPrimaryModifier(event),
                   });
                 }}
                 onMouseDown={(event) => {
