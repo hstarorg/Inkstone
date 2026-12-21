@@ -1,8 +1,9 @@
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { markdownLanguage } from "@codemirror/lang-markdown";
 import {
   EditorSelection as CmEditorSelection,
   EditorState as CmEditorState,
 } from "@codemirror/state";
+import { highlightTree } from "@lezer/highlight";
 import { getSchema } from "@tiptap/core";
 import { history as pmHistory, undo as pmUndo } from "@tiptap/pm/history";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -79,14 +80,11 @@ import {
   wrapProseMirrorSelectionWithPair,
 } from "@/components/md-editor/smart-input";
 import {
-  buildSourceCodeDecorations,
-  formatSourceImageMarkdown,
-} from "@/components/source-code-decorations";
-import {
   buildSourceSelectionWrapSpec,
   buildSourceUrlPasteLinkSpec,
   extractCodeMirrorSingleLineSelectionSeed,
   extractSourceHeadingLocations,
+  formatSourceImageMarkdown,
   insertSourceLinkCommand,
   resolveActiveSourceHeadingIndex,
   toggleSourceBoldCommand,
@@ -94,6 +92,7 @@ import {
   toggleSourceItalicCommand,
   toggleSourceStrikeCommand,
 } from "@/components/source-editor-commands";
+import { inkstoneHighlightStyle } from "@/components/source-editor-theme";
 import {
   computeScrollRatio,
   EditorSessionCache,
@@ -319,51 +318,38 @@ describe("Markdown-locked ProseMirror schema & editing pipeline", () => {
     );
   });
 
-  it("decorates fenced code blocks with contiguous full-line classes (including blank lines) while keeping inline code as inline pills in Source mode", () => {
+  it("applies pure color-only syntax highlighting in Source mode without font-weight, italic, or pill-padding glyph shifts", () => {
+    for (const spec of inkstoneHighlightStyle.specs) {
+      expect(spec.fontWeight).toBeUndefined();
+      expect(spec.fontStyle).toBeUndefined();
+      expect(spec.textDecoration).toBeUndefined();
+      expect(spec.backgroundColor).toBeUndefined();
+    }
+
     const raw = [
-      "## Heading with `inline` pill",
+      "## Heading with `inline` and **bold** and [link](https://example.com)",
       "",
       "```typescript",
-      "// db: dev01",
-      "",
-      "// redis",
+      "const x = 1;",
       "```",
-      "",
-      "Normal prose line.",
     ].join("\n");
 
-    const cmState = CmEditorState.create({
-      doc: raw,
-      extensions: [markdown({ base: markdownLanguage })],
-    });
-    const decos = buildSourceCodeDecorations(cmState);
-
-    const entries: { from: number; to: number; cls: string }[] = [];
-    decos.between(0, cmState.doc.length, (from, to, value) => {
-      const spec = (value as unknown as { spec?: { class?: string } }).spec;
-      entries.push({ from, to, cls: spec?.class ?? "" });
+    const tree = markdownLanguage.parser.parse(raw);
+    const tokens: { text: string; cls: string }[] = [];
+    highlightTree(tree, inkstoneHighlightStyle, (from, to, cls) => {
+      tokens.push({ text: raw.slice(from, to), cls });
     });
 
-    const inlineEntries = entries.filter((e) =>
-      e.cls.includes("cm-md-inline-code"),
-    );
-    expect(inlineEntries).toHaveLength(1);
-    expect(
-      cmState.doc.sliceString(inlineEntries[0].from, inlineEntries[0].to),
-    ).toBe("`inline`");
-
-    const lineEntries = entries.filter((e) =>
-      e.cls.includes("cm-md-code-line"),
-    );
-    expect(lineEntries.map((e) => cmState.doc.lineAt(e.from).number)).toEqual([
-      3, 4, 5, 6, 7,
-    ]);
-    expect(lineEntries[0].cls).toContain("cm-md-code-line-first");
-    expect(lineEntries[1].cls).toContain("cm-md-code-line-middle");
-    // Blank line 5 inside fenced code block gets seamless middle-line background too.
-    expect(lineEntries[2].cls).toContain("cm-md-code-line-middle");
-    expect(lineEntries[3].cls).toContain("cm-md-code-line-middle");
-    expect(lineEntries[4].cls).toContain("cm-md-code-line-last");
+    const tokenFor = (text: string) =>
+      tokens.find((entry) => entry.text === text)?.cls;
+    expect(tokenFor("##")).toBeTruthy();
+    expect(tokenFor(" Heading with ")).toBeTruthy();
+    expect(tokenFor("inline")).toBeTruthy();
+    expect(tokenFor("typescript")).toBeTruthy();
+    const monoClass = tokenFor("const x = 1;");
+    expect(monoClass).toBeTruthy();
+    expect(tokenFor("inline")).toContain(monoClass!);
+    expect(tokenFor("link")).not.toBe(tokenFor("https://example.com"));
   });
 });
 

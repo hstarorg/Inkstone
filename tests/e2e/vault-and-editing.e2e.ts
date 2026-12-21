@@ -128,8 +128,44 @@ describe("Vault zero-intrusion open, Frontmatter, dual-mode editing, Lock & asse
     await $(cmSelector).waitForDisplayed();
     await typeIntoContentEditable(
       cmSelector,
-      "\n\n## Source Section\n\nAppended in CodeMirror source mode.",
+      "\n\n## Source Section\n\nAppended in CodeMirror source mode.\n\n```ts\nconst x = 1;\n```",
     );
+
+    const sourceGeometry = await browser.execute(() => {
+      const scroller = document.querySelector<HTMLElement>(".cm-scroller");
+      const gutters = document.querySelector<HTMLElement>(".cm-gutters");
+      const content = document.querySelector<HTMLElement>(".cm-content");
+      const lines = Array.from(
+        document.querySelectorAll<HTMLElement>(".cm-line"),
+      );
+      if (!scroller || !gutters || !content || lines.length === 0) {
+        return null;
+      }
+      const scrollerRect = scroller.getBoundingClientRect();
+      const gutterRect = gutters.getBoundingClientRect();
+      const contentRect = content.getBoundingClientRect();
+      const paddings = new Set(
+        lines.map((line) => getComputedStyle(line).paddingLeft),
+      );
+      const nonActiveBgs = lines
+        .filter((line) => !line.classList.contains("cm-activeLine"))
+        .map((line) => getComputedStyle(line).backgroundColor);
+      return {
+        gutterOffsetLeft: Math.abs(gutterRect.left - scrollerRect.left),
+        widthDelta: Math.abs(
+          gutterRect.width + contentRect.width - scroller.clientWidth,
+        ),
+        distinctLinePaddingCount: paddings.size,
+        hasOpaqueLineBg: nonActiveBgs.some(
+          (bg) => bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent",
+        ),
+      };
+    });
+    expect(sourceGeometry).not.toBeNull();
+    expect(sourceGeometry!.gutterOffsetLeft).toBeLessThanOrEqual(1);
+    expect(sourceGeometry!.widthDelta).toBeLessThanOrEqual(2);
+    expect(sourceGeometry!.distinctLinePaddingCount).toBe(1);
+    expect(sourceGeometry!.hasOpaqueLineBg).toBe(false);
 
     await browser.waitUntil(
       () =>

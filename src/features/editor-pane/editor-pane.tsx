@@ -165,7 +165,7 @@ export function EditorPane({
                   docKey={`${vaultPath}:${activeDoc.path}`}
                   value={activeDoc.rawMarkdown}
                   lineEnding={activeDoc.lineEnding}
-                  typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
+                  typographyKey={`${preferences.fontSize}:${preferences.lineHeight}`}
                   editable={!noteLocked}
                   showStats={preferences.showStats}
                   readingStats={readingStats}

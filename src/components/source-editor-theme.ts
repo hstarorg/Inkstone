@@ -1,84 +1,61 @@
-import { HighlightStyle, syntaxTree } from "@codemirror/language";
-import {
-  type DecorationSet,
-  EditorView,
-  ViewPlugin,
-  type ViewUpdate,
-} from "@codemirror/view";
+import { HighlightStyle } from "@codemirror/language";
+import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { buildSourceCodeDecorations } from "@/components/source-code-decorations";
-
-export const markdownCodeBlockDecorations = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet;
-
-    constructor(view: EditorView) {
-      this.decorations = buildSourceCodeDecorations(
-        view.state,
-        view.visibleRanges,
-      );
-    }
-
-    update(update: ViewUpdate) {
-      if (
-        update.docChanged ||
-        update.viewportChanged ||
-        syntaxTree(update.state) !== syntaxTree(update.startState)
-      ) {
-        this.decorations = buildSourceCodeDecorations(
-          update.state,
-          update.view.visibleRanges,
-        );
-      }
-    }
-  },
-  {
-    decorations: (plugin) => plugin.decorations,
-  },
-);
 
 export const inkstoneHighlightStyle = HighlightStyle.define([
   {
     tag: [tags.heading1, tags.heading2, tags.heading3, tags.heading],
-    fontWeight: "650",
-    color: "var(--foreground)",
-  },
-  {
-    tag: [tags.processingInstruction, tags.meta, tags.punctuation],
-    color: "color-mix(in srgb, var(--muted-foreground) 78%, transparent)",
-  },
-  {
-    tag: tags.labelName,
-    color: "var(--ink-accent)",
+    color: "var(--hljs-title)",
   },
   {
     tag: tags.strong,
-    fontWeight: "650",
+    color: "var(--hljs-keyword)",
   },
   {
     tag: tags.emphasis,
-    fontStyle: "italic",
+    color: "var(--hljs-type)",
   },
   {
     tag: tags.strikethrough,
-    textDecoration: "line-through",
     color: "var(--muted-foreground)",
   },
   {
-    tag: [tags.link, tags.url],
+    tag: tags.monospace,
+    color: "var(--hljs-string)",
+  },
+  {
+    tag: tags.link,
     color: "var(--ink-accent)",
   },
   {
-    tag: [tags.quote, tags.comment],
-    color: "var(--muted-foreground)",
+    tag: tags.url,
+    color: "var(--hljs-number)",
+  },
+  {
+    tag: tags.labelName,
+    color: "var(--hljs-type)",
   },
   {
     tag: [tags.keyword, tags.atom, tags.bool],
-    color: "var(--ink-accent)",
+    color: "var(--hljs-keyword)",
   },
   {
-    tag: [tags.string, tags.number],
-    color: "color-mix(in srgb, var(--foreground) 82%, var(--ink-accent))",
+    tag: tags.string,
+    color: "var(--hljs-string)",
+  },
+  {
+    tag: tags.number,
+    color: "var(--hljs-number)",
+  },
+  {
+    tag: [
+      tags.quote,
+      tags.comment,
+      tags.processingInstruction,
+      tags.meta,
+      tags.punctuation,
+    ],
+    color: "var(--hljs-comment)",
   },
 ]);
 
@@ -87,7 +64,7 @@ export const inkstoneSourceTheme = EditorView.theme({
     height: "100%",
     backgroundColor: "transparent",
     color: "var(--foreground)",
-    fontSize: "var(--editor-font-size, 16px)",
+    fontSize: "max(12px, calc(var(--editor-font-size, 16px) - 2px))",
   },
   "&.cm-focused": {
     outline: "none",
@@ -95,88 +72,40 @@ export const inkstoneSourceTheme = EditorView.theme({
   ".cm-scroller": {
     height: "100%",
     overflow: "auto",
-    justifyContent: "center",
     fontFamily:
       'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", monospace',
-    lineHeight: "var(--editor-line-height, 1.75)",
+    lineHeight: "calc(var(--editor-line-height, 1.75) - 0.1)",
+    fontVariantLigatures: "none",
   },
   ".cm-content": {
-    flex: "0 1 var(--editor-max-width, 70ch)",
+    flex: "1 1 auto",
     width: "100%",
-    maxWidth: "var(--editor-max-width, 70ch)",
     minWidth: "0",
-    padding: "2rem 2rem 4rem 1rem",
+    padding: "1rem 0 4rem 0",
     caretColor: "var(--ink-accent)",
   },
   ".cm-line": {
-    padding: "0 0.5rem",
-  },
-  ".cm-line.cm-md-code-line": {
-    backgroundColor: "var(--code-bg)",
-    color: "var(--code-fg)",
-    boxShadow:
-      "inset 1px 0 0 var(--code-border), inset -1px 0 0 var(--code-border)",
-    paddingLeft: "0.85rem",
-    paddingRight: "0.85rem",
-  },
-  ".cm-line.cm-md-code-line-single": {
-    boxShadow: "inset 0 0 0 1px var(--code-border)",
-    borderRadius: "0.5rem",
-  },
-  ".cm-line.cm-md-code-line-first": {
-    backgroundColor: "var(--code-header-bg)",
-    boxShadow:
-      "inset 1px 1px 0 var(--code-border), inset -1px 0 0 var(--code-border), inset 0 -1px 0 color-mix(in srgb, var(--code-border) 75%, transparent)",
-    borderTopLeftRadius: "0.5rem",
-    borderTopRightRadius: "0.5rem",
-  },
-  ".cm-line.cm-md-code-line-last": {
-    boxShadow:
-      "inset 1px 0 0 var(--code-border), inset -1px -1px 0 var(--code-border)",
-    borderBottomLeftRadius: "0.5rem",
-    borderBottomRightRadius: "0.5rem",
-  },
-  ".cm-md-inline-code": {
-    backgroundColor: "var(--inline-code-bg)",
-    borderRadius: "0.28em",
-    padding: "0.1em 0.3em",
+    padding: "0 1.5rem 0 1.25rem",
   },
   ".cm-gutters": {
-    backgroundColor: "transparent",
-    borderRight: "none",
-    color: "color-mix(in srgb, var(--muted-foreground) 55%, transparent)",
-    paddingLeft: "0.75rem",
+    backgroundColor: "color-mix(in srgb, var(--muted) 35%, var(--background))",
+    borderRight: "1px solid color-mix(in srgb, var(--border) 70%, transparent)",
+    color: "color-mix(in srgb, var(--muted-foreground) 65%, transparent)",
+    paddingLeft: "0.25rem",
     userSelect: "none",
   },
   ".cm-lineNumbers .cm-gutterElement": {
-    minWidth: "2.25rem",
-    paddingRight: "0.5rem",
-    fontSize: "0.8em",
+    minWidth: "2.75rem",
+    padding: "0 0.75rem 0 0.5rem",
+    fontSize: "0.85em",
+    fontVariantNumeric: "tabular-nums",
   },
   ".cm-activeLine": {
     backgroundColor: "color-mix(in srgb, currentColor 3.5%, transparent)",
-    borderRadius: "0.25rem",
-  },
-  ".cm-activeLine.cm-md-code-line": {
-    backgroundColor: "color-mix(in srgb, var(--code-fg) 6%, var(--code-bg))",
-    borderRadius: "0",
-  },
-  ".cm-activeLine.cm-md-code-line-single": {
-    borderRadius: "0.5rem",
-  },
-  ".cm-activeLine.cm-md-code-line-first": {
-    backgroundColor:
-      "color-mix(in srgb, var(--code-fg) 5%, var(--code-header-bg))",
-    borderTopLeftRadius: "0.5rem",
-    borderTopRightRadius: "0.5rem",
-  },
-  ".cm-activeLine.cm-md-code-line-last": {
-    borderBottomLeftRadius: "0.5rem",
-    borderBottomRightRadius: "0.5rem",
   },
   ".cm-activeLineGutter": {
-    backgroundColor: "transparent",
-    color: "var(--muted-foreground)",
+    backgroundColor: "color-mix(in srgb, currentColor 3.5%, transparent)",
+    color: "var(--foreground)",
   },
   ".cm-cursor, .cm-dropCursor": {
     borderLeft: "none",
