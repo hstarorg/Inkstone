@@ -1779,6 +1779,70 @@ describe("Platform window close and application quit lifecycle", () => {
       "# Saved Across Rename\n",
     );
 
+    // 4. Deleting `b.md` and renaming `renamed.md` -> `b.md` must never drop saves due to stale destination invalidation state.
+    await ws.openDocument("b.md");
+    ws.requestDeleteEntry("b.md", "b", false);
+    await ws.confirmDeleteEntry();
+    expect(ws.getState().tabs["b.md"]).toBeUndefined();
+    expect(ws.getState().activeTabPath).toBe("renamed.md");
+
+    let notifyReuseRename!: () => void;
+    const reuseRenameEntered = new Promise<void>((resolve) => {
+      notifyReuseRename = resolve;
+    });
+    let releaseReuseRename!: () => void;
+    fake.gateway.renameEntry = async (vault, oldPath, newPath) => {
+      notifyReuseRename();
+      await new Promise<void>((resolve) => {
+        releaseReuseRename = resolve;
+      });
+      return origRename(vault, oldPath, newPath);
+    };
+    const reuseRenamePromise = ws.renameEntry("renamed.md", "b", false);
+    await reuseRenameEntered;
+    ws.handleSourceChange("# Saved Onto Previously Deleted Path\n");
+    const reuseSavePromise = ws.flushTabSave("renamed.md");
+    releaseReuseRename();
+    await Promise.all([reuseRenamePromise, reuseSavePromise]);
+    fake.gateway.renameEntry = origRename;
+    await ws.flushAllPendingSaves();
+    expect(ws.getState().activeTabPath).toBe("b.md");
+    expect(ws.getState().tabs["b.md"]?.dirty).toBe(false);
+    expect(fake.readDiskRaw("/vault", "b.md")).toBe(
+      "# Saved Onto Previously Deleted Path\n",
+    );
+
+    // 5. Case-insensitive external rename (`b.md` -> `B.md`) remaps the open tab key and keeps conflict resolution functional.
+    const origReadDoc = fake.gateway.readDoc;
+    const origWriteDoc = fake.gateway.writeDoc;
+    fake.gateway.readDoc = async (vault, relPath) => {
+      const target = relPath.toLowerCase() === "b.md" ? "B.md" : relPath;
+      return origReadDoc(vault, target);
+    };
+    fake.gateway.writeDoc = async (vault, relPath, content, expectedHash) => {
+      const target = relPath.toLowerCase() === "b.md" ? "B.md" : relPath;
+      return origWriteDoc(vault, target, content, expectedHash);
+    };
+
+    ws.handleSourceChange("# Local Dirty Before Case Rename\n");
+    fake.externalDelete("/vault", "b.md");
+    fake.externalWrite("/vault", "B.md", "# External Case Renamed + Edited\n");
+
+    await vi.waitFor(() => {
+      expect(ws.getState().activeTabPath).toBe("B.md");
+      expect(ws.getState().tabs["b.md"]).toBeUndefined();
+      expect(ws.getState().tabs["B.md"]?.conflict).toBe(true);
+    });
+
+    await ws.overwriteDiskWithLocal();
+    expect(ws.getState().tabs["B.md"]?.conflict).toBe(false);
+    expect(ws.getState().tabs["B.md"]?.dirty).toBe(false);
+    expect(fake.readDiskRaw("/vault", "B.md")).toBe(
+      "# Local Dirty Before Case Rename\n",
+    );
+
+    fake.gateway.readDoc = origReadDoc;
+    fake.gateway.writeDoc = origWriteDoc;
     ws.dispose();
   });
 });

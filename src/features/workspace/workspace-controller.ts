@@ -178,6 +178,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         getCurrentVaultPath: () => this.getState().vaultInfo?.path ?? null,
         getTab: (path) => this.getState().tabs[path],
         getAllTabs: () => this.getState().tabs,
+        remapTabKey: (oldPath, newPath) => {
+          this.#remapOpenTabsPath(oldPath, newPath, false);
+        },
         updateTab: (path, updater) => {
           const current = this.getState().tabs[path];
           if (!current) return;
@@ -677,7 +680,10 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       ) {
         return;
       }
-      const latestTab = this.getState().tabs[current.path] ?? current;
+      if (diskDoc.path !== current.path) {
+        this.#remapOpenTabsPath(current.path, diskDoc.path, false);
+      }
+      const latestTab = this.getState().tabs[diskDoc.path] ?? current;
       const reloaded = buildTabState(
         diskDoc.path,
         diskDoc.content,
@@ -722,9 +728,10 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       fromSource: this.getState().viewMode === "source",
     });
     await this.flushTabSave(current.path, true);
+    const resolvedPath = this.getState().activeTabPath ?? current.path;
     if (
       this.getState().vaultInfo?.path === vault &&
-      !this.getState().tabs[current.path]?.conflict
+      !this.getState().tabs[resolvedPath]?.conflict
     ) {
       await this.refreshTree(vault);
     }
@@ -735,6 +742,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       vault: this.#vault,
       invalidatePendingSave: (path) => {
         this.#saves.invalidate(path);
+      },
+      remapTabPath: (oldPath, newPath) => {
+        this.#remapOpenTabsPath(oldPath, newPath, false);
       },
       isInternalRenamePath: (path) => this.#treeOps.isRenameInFlight(path),
       isDisposed: () => this.#disposed,

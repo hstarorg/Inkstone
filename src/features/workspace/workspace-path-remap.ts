@@ -151,14 +151,19 @@ export function buildRemappedTabState(
 
   const nextTabs: Record<string, OpenTabState> = {};
   for (const [key, tab] of Object.entries(state.tabs)) {
-    if (matches(key)) {
-      const updated = rewrite(key);
-      nextTabs[updated] = { ...tab, path: updated };
-    } else {
+    if (!matches(key)) {
       nextTabs[key] = tab;
     }
   }
-  const nextOrder = state.tabOrder.map((p) => (matches(p) ? rewrite(p) : p));
+  for (const [key, tab] of Object.entries(state.tabs)) {
+    if (matches(key)) {
+      const updated = rewrite(key);
+      nextTabs[updated] = { ...tab, path: updated };
+    }
+  }
+  const nextOrder = Array.from(
+    new Set(state.tabOrder.map((p) => (matches(p) ? rewrite(p) : p))),
+  );
   const currentActive = state.activeTabPath;
   const activeWasRemapped = Boolean(currentActive && matches(currentActive));
   const nextActive =

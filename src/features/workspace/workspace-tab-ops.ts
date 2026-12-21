@@ -301,6 +301,7 @@ export class WorkspaceTabCollaborator {
     const nextOrder = order.filter((p) => p !== path);
     const nextTabs = { ...this.#host.getState().tabs };
     if (!closingDraft) {
+      this.#host.saves.invalidate(path);
       delete nextTabs[path];
     }
 

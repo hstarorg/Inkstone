@@ -3,12 +3,14 @@ import {
   type VaultGateway,
   type WorkspaceState,
 } from "@/features/workspace/workspace-types";
+import { resolvePlatformKind } from "@/lib/platform";
 import { isDraftTabId } from "@/lib/tabs";
 import type { FsChangedEvent, TreeNode } from "@/lib/vault";
 
 export interface WorkspaceFsSyncHost {
   vault: VaultGateway;
   invalidatePendingSave: (path: string) => void;
+  remapTabPath: (oldPath: string, newPath: string) => void;
   isInternalRenamePath?: (path: string) => boolean;
   isDisposed: () => boolean;
   getState: () => WorkspaceState;
@@ -29,17 +31,22 @@ export function reconcileExternalFsChange(
     void host.refreshTree(vaultPath);
   }
 
+  const caseInsensitiveFs = resolvePlatformKind() !== "other";
   const allTabPaths = Array.from(
     new Set([...state.tabOrder, ...Object.keys(state.tabs)]),
   ).filter((p) => !isDraftTabId(p));
   const candidatePaths = new Set<string>();
   for (const changedPath of event.changedPaths) {
     const dirPrefix = `${changedPath}/`;
+    const changedLower = changedPath.toLowerCase();
+    const dirPrefixLower = dirPrefix.toLowerCase();
     for (const tabPath of allTabPaths) {
-      if (tabPath === changedPath || tabPath.startsWith(dirPrefix)) {
-        if (state.tabs[tabPath] || event.structural) {
-          candidatePaths.add(tabPath);
-        }
+      const matched = caseInsensitiveFs
+        ? tabPath.toLowerCase() === changedLower ||
+          tabPath.toLowerCase().startsWith(dirPrefixLower)
+        : tabPath === changedPath || tabPath.startsWith(dirPrefix);
+      if (matched && (state.tabs[tabPath] || event.structural)) {
+        candidatePaths.add(tabPath);
       }
     }
   }
@@ -56,15 +63,31 @@ export function reconcileExternalFsChange(
         ) {
           return;
         }
-        const latestTab = host.getState().tabs[tabPath];
-        if (!latestTab || diskDoc.contentHash === latestTab.contentHash) {
+        let resolvedPath = tabPath;
+        let latestTab = host.getState().tabs[resolvedPath];
+        if (!latestTab) {
+          if (
+            diskDoc.path !== resolvedPath &&
+            host.getState().tabOrder.includes(resolvedPath)
+          ) {
+            host.remapTabPath(resolvedPath, diskDoc.path);
+          }
+          return;
+        }
+        if (diskDoc.path !== resolvedPath) {
+          host.remapTabPath(resolvedPath, diskDoc.path);
+          resolvedPath = diskDoc.path;
+          latestTab = host.getState().tabs[resolvedPath];
+          if (!latestTab) return;
+        }
+        if (diskDoc.contentHash === latestTab.contentHash) {
           return;
         }
 
         if (!latestTab.dirty) {
-          host.invalidatePendingSave(tabPath);
+          host.invalidatePendingSave(resolvedPath);
           const reloaded = buildTabState(
-            diskDoc.path,
+            resolvedPath,
             diskDoc.content,
             diskDoc.contentHash,
             latestTab.externalRevision + 1,
@@ -72,16 +95,17 @@ export function reconcileExternalFsChange(
           host.setState({
             tabs: {
               ...host.getState().tabs,
-              [diskDoc.path]: reloaded,
+              [resolvedPath]: reloaded,
             },
           });
         } else {
-          host.invalidatePendingSave(tabPath);
+          host.invalidatePendingSave(resolvedPath);
           host.setState({
             tabs: {
               ...host.getState().tabs,
-              [diskDoc.path]: {
+              [resolvedPath]: {
                 ...latestTab,
+                path: resolvedPath,
                 conflict: true,
               },
             },
