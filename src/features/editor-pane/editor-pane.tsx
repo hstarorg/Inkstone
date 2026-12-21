@@ -2,7 +2,6 @@ import {
   lazy,
   Suspense,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -76,17 +75,6 @@ export function EditorPane({
   const sourceEditorRef = useRef<SourceEditorHandle>(null);
   const activeDocKey =
     vaultPath && activeDoc ? `${vaultPath}:${activeDoc.path}` : null;
-  const prevViewModeRef = useRef(viewMode);
-
-  // Flag cross-view scroll synchronization whenever the user toggles between Edit and Source on an open note.
-  useLayoutEffect(() => {
-    if (prevViewModeRef.current !== viewMode) {
-      prevViewModeRef.current = viewMode;
-      if (activeDocKey) {
-        sessionCache.notifyViewModeSwitch(activeDocKey, viewMode);
-      }
-    }
-  }, [activeDocKey, sessionCache, viewMode]);
 
   // Evict closed/replaced tab states from cache so memory stays strictly bounded to currently open tabs.
   useEffect(() => {

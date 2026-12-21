@@ -598,9 +598,9 @@ describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
     expect(restoredEdit?.state.selection.from).toBe(5);
     expect(restoredEdit?.scrollTop).toBe(450);
 
-    // 2. Live scroll update in Edit view followed by Edit -> Source view switch transfers proportional scroll ratio once.
+    // 2. Live scroll update in Edit view followed by Edit -> Source view switch transfers proportional scroll ratio once
+    // without requiring any parent useLayoutEffect notification (child mount useLayoutEffect runs first in React).
     cache.updateLiveScroll("/vault:a.md", "edit", 750, 0.75);
-    cache.notifyViewModeSwitch("/vault:a.md", "source");
     expect(
       cache.consumePendingCrossViewRatio("/vault:a.md", "edit"),
     ).toBeNull();
@@ -622,7 +622,6 @@ describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
     expect(
       cache.getSourceSnapshot("/vault:a.md")?.state.selection.main.head,
     ).toBe(12);
-    cache.notifyViewModeSwitch("/vault:a.md", "edit");
     expect(
       cache.consumePendingCrossViewRatio("/vault:a.md", "edit"),
     ).toBeCloseTo(0.4, 5);
