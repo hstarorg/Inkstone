@@ -504,6 +504,36 @@ describe("HistoryController and WorkspaceController version restoration", () => 
       undefined,
     );
 
+    // Switching context while `restoreSelectedSnapshot` is awaiting ignores late errors/results from the old context.
+    let rejectStaleRestore!: (err: Error) => void;
+    harness.restoreSnapshot.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectStaleRestore = reject;
+        }),
+    );
+    const onApplied = vi.fn(async () => {});
+    const staleRestore = controller.restoreSelectedSnapshot(
+      {
+        hasConflict: () => false,
+        flushAllPendingSaves: async () => {},
+        hasUnsavedChanges: () => false,
+      },
+      onApplied,
+    );
+    await Promise.resolve();
+    await controller.openForContext({
+      vaultPath: "/vault-next",
+      docPath: "notes/other.md",
+      currentContent: "# Other\n",
+      currentContentHash: "hash-other",
+    });
+    rejectStaleRestore(new Error("Stale restore failure"));
+    expect(await staleRestore).toBe(false);
+    expect(onApplied).not.toHaveBeenCalled();
+    expect(controller.getState().vaultPath).toBe("/vault-next");
+    expect(controller.getState().error).toBeNull();
+
     controller.dispose();
   });
 });

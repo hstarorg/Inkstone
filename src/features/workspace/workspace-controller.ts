@@ -236,6 +236,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     this.#treeOps = new WorkspaceTreeCollaborator({
       vault: this.#vault,
       saves: this.#saves,
+      isDisposed: () => this.#disposed,
       getState: () => this.getState(),
       setState: (patch) => this.setState(patch),
       setTabOrderAndPersist: (nextOrder, extraPatch) =>

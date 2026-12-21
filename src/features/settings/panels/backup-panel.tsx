@@ -282,7 +282,7 @@ export function BackupSectionPanel({
           aria-label={t("settings.backup.excludesAriaLabel")}
           spellCheck={false}
           rows={6}
-          onFocus={() => setExcludeDraft(committedText)}
+          onFocus={() => setExcludeDraft((curr) => curr ?? committedText)}
           onChange={(event) => {
             const nextText = event.target.value;
             setExcludeDraft(nextText);

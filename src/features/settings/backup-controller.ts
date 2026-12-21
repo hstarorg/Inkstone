@@ -400,19 +400,24 @@ export class BackupController extends ExternalStore<BackupState> {
     if (!this.#deps.isTauriRuntime() || this.getState().running) {
       return null;
     }
+    const targetVault = this.getState().activeVaultPath;
+    if (!targetVault) {
+      this.setState({
+        error: "No active vault is open.",
+        errorKey: "noActiveVault",
+      });
+      return null;
+    }
+    const gen = this.#vaultGen;
+    const isSameVault = () =>
+      gen === this.#vaultGen && this.getState().activeVaultPath === targetVault;
+
     this.setState({ running: true, error: null, errorKey: null });
     try {
       if (this.#scheduledInFlight) {
         await this.#scheduledInFlight;
       }
-      const vault = this.getState().activeVaultPath;
-      if (!vault) {
-        this.setState({
-          error: "No active vault is open.",
-          errorKey: "noActiveVault",
-        });
-        return null;
-      }
+      if (!isSameVault()) return null;
 
       if (safetyGate.hasConflict()) {
         this.setState({
@@ -423,6 +428,7 @@ export class BackupController extends ExternalStore<BackupState> {
       }
 
       await safetyGate.flushAllPendingSaves();
+      if (!isSameVault()) return null;
       if (safetyGate.hasConflict()) {
         this.setState({
           error: "Resolve external document conflicts before backing up.",
@@ -438,15 +444,15 @@ export class BackupController extends ExternalStore<BackupState> {
         return null;
       }
 
-      const result = await this.#deps.runBackup(vault, "manual");
-      await this.refreshVaultStatus(vault);
-      if (result.performed && result.record) {
+      const result = await this.#deps.runBackup(targetVault, "manual");
+      if (!isSameVault()) return null;
+      await this.refreshVaultStatus(targetVault);
+      if (isSameVault() && result.performed && result.record) {
         onSuccess?.(result.record);
       }
       return result;
     } catch (err) {
-      const vault = this.getState().activeVaultPath;
-      if (vault) {
+      if (isSameVault()) {
         const { error, errorKey } = classifyBackupError(err);
         this.setState({ error, errorKey });
       }

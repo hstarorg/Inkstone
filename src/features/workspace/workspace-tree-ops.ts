@@ -17,6 +17,7 @@ import type { TreeNode } from "@/lib/vault";
 export interface WorkspaceTreeOpsHost {
   vault: VaultGateway;
   saves: DocumentSaveCoordinator;
+  isDisposed: () => boolean;
   getState: () => WorkspaceState;
   setState: (patch: Partial<WorkspaceState>) => void;
   setTabOrderAndPersist: (
@@ -45,6 +46,13 @@ export class WorkspaceTreeCollaborator {
 
   constructor(host: WorkspaceTreeOpsHost) {
     this.#host = host;
+  }
+
+  #isActiveVault(vaultPath: string): boolean {
+    return (
+      !this.#host.isDisposed() &&
+      this.#host.getState().vaultInfo?.path === vaultPath
+    );
   }
 
   isRenameInFlight = (tabPath: string): boolean => {
@@ -100,6 +108,7 @@ export class WorkspaceTreeCollaborator {
 
     // Re-check disk tree once in case an external tool just created the linked file before watcher debounce fired.
     const refreshedTree = await this.#host.refreshTree(vaultPath);
+    if (!this.#isActiveVault(vaultPath)) return null;
     const matchedAfterRefresh = findTreeFilePathCaseInsensitive(
       refreshedTree,
       relPath,
@@ -132,6 +141,7 @@ export class WorkspaceTreeCollaborator {
     try {
       if (kind === "folder") {
         await this.#host.vault.createFolder(vault, rel);
+        if (!this.#isActiveVault(vault)) return false;
         await this.#host.refreshTree(vault);
         return false;
       }
@@ -141,12 +151,17 @@ export class WorkspaceTreeCollaborator {
         rel,
         `# ${stem}\n\n`,
       );
+      if (!this.#isActiveVault(vault)) return false;
       await this.#host.refreshTree(vault);
+      if (!this.#isActiveVault(vault)) return false;
       await this.#host.openDocument(created.path);
+      if (!this.#isActiveVault(vault)) return false;
       this.#host.setState({ viewMode: "edit", noteLocked: false });
       return true;
     } catch (createError) {
-      this.#host.setState({ error: String(createError) });
+      if (this.#isActiveVault(vault)) {
+        this.#host.setState({ error: String(createError) });
+      }
       return false;
     }
   };
@@ -168,6 +183,7 @@ export class WorkspaceTreeCollaborator {
 
     this.#host.bumpOpenDocGen();
     await this.#host.flushAllPendingSaves();
+    if (!this.#isActiveVault(vault)) return;
     const token = { path: oldPath, isFolder };
     this.#activeRenames.add(token);
     try {
@@ -176,11 +192,14 @@ export class WorkspaceTreeCollaborator {
         oldPath,
         newPath,
       );
+      if (!this.#isActiveVault(vault)) return;
       this.#host.remapOpenTabsPath(oldPath, renamed, isFolder);
       this.#activeRenames.delete(token);
       await this.#host.refreshTree(vault);
     } catch (renameError) {
-      this.#host.setState({ error: String(renameError) });
+      if (this.#isActiveVault(vault)) {
+        this.#host.setState({ error: String(renameError) });
+      }
     } finally {
       this.#activeRenames.delete(token);
     }
@@ -201,15 +220,19 @@ export class WorkspaceTreeCollaborator {
 
     this.#host.bumpOpenDocGen();
     await this.#host.flushAllPendingSaves();
+    if (!this.#isActiveVault(vault)) return;
     const token = { path: oldPath, isFolder };
     this.#activeRenames.add(token);
     try {
       const moved = await this.#host.vault.renameEntry(vault, oldPath, newPath);
+      if (!this.#isActiveVault(vault)) return;
       this.#host.remapOpenTabsPath(oldPath, moved, isFolder);
       this.#activeRenames.delete(token);
       await this.#host.refreshTree(vault);
     } catch (moveError) {
-      this.#host.setState({ error: String(moveError) });
+      if (this.#isActiveVault(vault)) {
+        this.#host.setState({ error: String(moveError) });
+      }
     } finally {
       this.#activeRenames.delete(token);
     }
@@ -253,9 +276,12 @@ export class WorkspaceTreeCollaborator {
     this.#host.setState({ deletingEntry: true, error: null });
     try {
       await Promise.all(affected.map((p) => this.#host.saves.cancelAndWait(p)));
+      if (!this.#isActiveVault(vault)) return;
       await this.#host.vault.deleteEntry(vault, path);
+      if (!this.#isActiveVault(vault)) return;
       this.#host.setState({ pendingDelete: null });
       await this.#host.refreshTree(vault);
+      if (!this.#isActiveVault(vault)) return;
 
       if (affected.length > 0) {
         const affectedSet = new Set(affected);
@@ -297,12 +323,16 @@ export class WorkspaceTreeCollaborator {
         i18n.t("app.movedToTrashToast", { name: displayName }),
       );
     } catch (deleteError) {
-      this.#host.setState({
-        pendingDelete: null,
-        error: String(deleteError),
-      });
+      if (this.#isActiveVault(vault)) {
+        this.#host.setState({
+          pendingDelete: null,
+          error: String(deleteError),
+        });
+      }
     } finally {
-      this.#host.setState({ deletingEntry: false });
+      if (!this.#host.isDisposed()) {
+        this.#host.setState({ deletingEntry: false });
+      }
     }
   };
 

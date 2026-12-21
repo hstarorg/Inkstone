@@ -421,10 +421,12 @@ export class HistoryController extends ExternalStore<HistoryState> {
     const { vaultPath, docPath } = this.getState();
     if (!vaultPath || !docPath) return null;
 
+    const gen = this.#contextGen;
     const cleanLabel = label?.trim() || undefined;
     this.setState({ creatingSnapshot: true, error: null, errorKey: null });
     try {
       const flushed = await flushSaves();
+      if (gen !== this.#contextGen) return null;
       this.setState({
         currentContent: flushed.content,
         currentContentHash: flushed.contentHash,
@@ -434,9 +436,11 @@ export class HistoryController extends ExternalStore<HistoryState> {
         docPath,
         cleanLabel,
       );
+      if (gen !== this.#contextGen) return null;
       await this.reloadSnapshots(created.id);
       return created;
     } catch (err) {
+      if (gen !== this.#contextGen) return null;
       const message = err instanceof Error ? err.message : String(err);
       this.setState({
         error: message,
@@ -448,7 +452,9 @@ export class HistoryController extends ExternalStore<HistoryState> {
       });
       return null;
     } finally {
-      this.setState({ creatingSnapshot: false });
+      if (this.getState().creatingSnapshot) {
+        this.setState({ creatingSnapshot: false });
+      }
     }
   };
 
@@ -472,9 +478,11 @@ export class HistoryController extends ExternalStore<HistoryState> {
       return false;
     }
 
+    const gen = this.#contextGen;
     this.setState({ restoring: true, error: null, errorKey: null });
     try {
       await safetyGate.flushAllPendingSaves();
+      if (gen !== this.#contextGen) return false;
       if (safetyGate.hasConflict()) {
         this.setState({
           error: "Resolve external document conflicts before restoring.",
@@ -495,15 +503,20 @@ export class HistoryController extends ExternalStore<HistoryState> {
         docPath,
         selectedSnapshotId,
       );
+      if (gen !== this.#contextGen) return false;
       await onApplyRestored(payload);
       return true;
     } catch (err) {
-      this.setState({
-        error: err instanceof Error ? err.message : String(err),
-      });
+      if (gen === this.#contextGen) {
+        this.setState({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       return false;
     } finally {
-      this.setState({ restoring: false });
+      if (this.getState().restoring) {
+        this.setState({ restoring: false });
+      }
     }
   };
 
@@ -583,9 +596,11 @@ export class HistoryController extends ExternalStore<HistoryState> {
       return false;
     }
 
+    const gen = this.#contextGen;
     this.setState({ restoring: true, error: null, errorKey: null });
     try {
       await safetyGate.flushAllPendingSaves();
+      if (gen !== this.#contextGen) return false;
       if (safetyGate.hasConflict()) {
         this.setState({
           error: "Resolve external document conflicts before restoring.",
@@ -606,15 +621,20 @@ export class HistoryController extends ExternalStore<HistoryState> {
         entry.path,
         entry.latestSnapshotId,
       );
+      if (gen !== this.#contextGen) return false;
       await onApplyRestored(payload);
       return true;
     } catch (err) {
-      this.setState({
-        error: err instanceof Error ? err.message : String(err),
-      });
+      if (gen === this.#contextGen) {
+        this.setState({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       return false;
     } finally {
-      this.setState({ restoring: false });
+      if (this.getState().restoring) {
+        this.setState({ restoring: false });
+      }
     }
   };
 
