@@ -35,6 +35,7 @@ pub fn run() {
                 let quit_guard = window.state::<QuitGuardState>();
                 quit_guard.listener_ready.store(false, Ordering::SeqCst);
                 quit_guard.in_flight.store(false, Ordering::SeqCst);
+                window.state::<StartupPrefetch>().on_page_load_started();
             }
         })
         .plugin(tauri_plugin_opener::init())
@@ -98,7 +99,7 @@ pub fn run() {
                 session.set_default_history_root(default_h_root);
             }
             let prefetch_state = app.state::<StartupPrefetch>();
-            let cancelled = prefetch_state.cancelled.clone();
+            let cancelled = prefetch_state.new_cancel_token();
             let prefetch_task = tauri::async_runtime::spawn_blocking(move || {
                 compute_bootstrap_cancellable(&handle, &session, &config_store, Some(&cancelled))
             });

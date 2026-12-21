@@ -29,14 +29,31 @@ pub struct RemoveRecentVaultResult {
 pub(crate) struct StartupPrefetch {
     pub(crate) handle:
         Mutex<Option<tauri::async_runtime::JoinHandle<Option<VaultSessionSnapshot>>>>,
-    pub(crate) cancelled: Arc<AtomicBool>,
+    cancelled: Mutex<Arc<AtomicBool>>,
+    initial_load_seen: AtomicBool,
 }
 
 impl StartupPrefetch {
+    pub(crate) fn new_cancel_token(&self) -> Arc<AtomicBool> {
+        let token = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.cancelled.lock() {
+            *guard = token.clone();
+        }
+        token
+    }
+
     pub(crate) fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        if let Ok(mut slot) = self.handle.lock() {
-            let _ = slot.take();
+        if let Ok(guard) = self.cancelled.lock() {
+            guard.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub(crate) fn on_page_load_started(&self) {
+        if self.initial_load_seen.swap(true, Ordering::SeqCst) {
+            self.cancel();
+            if let Ok(mut slot) = self.handle.lock() {
+                let _ = slot.take();
+            }
         }
     }
 }
@@ -221,15 +238,18 @@ pub(crate) async fn vault_bootstrap(
     let handle = prefetch.handle.lock().ok().and_then(|mut slot| slot.take());
 
     if let Some(handle) = handle {
-        if let Ok(Some(payload)) = handle.await {
-            return Ok(payload);
-        }
+        return match handle.await {
+            Ok(Some(payload)) => Ok(payload),
+            Ok(None) => Err("bootstrap cancelled".to_string()),
+            Err(err) => Err(err.to_string()),
+        };
     }
 
+    let cancelled = prefetch.new_cancel_token();
     let store = config_store.inner().clone();
     let session = session.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        compute_bootstrap_cancellable(&app, &session, &store, None)
+        compute_bootstrap_cancellable(&app, &session, &store, Some(&cancelled))
             .ok_or_else(|| "bootstrap cancelled".to_string())
     })
     .await

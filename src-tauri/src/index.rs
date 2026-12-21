@@ -101,6 +101,9 @@ impl SearchIndex {
 
     /// Builds the full-text index off-lock and commits it only if `generation` is still the latest vault.
     pub fn finish_async_rebuild(&self, vault: &str, generation: u64) -> Result<(), String> {
+        if !self.is_current_gen(generation) {
+            return Ok(());
+        }
         let build_result = canonicalize_clean(Path::new(vault)).map(|root| {
             let mut docs = HashMap::new();
             collect_docs(&root, "", &mut docs);

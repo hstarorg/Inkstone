@@ -85,4 +85,15 @@ fn open_vault_fast_returns_before_indexing_and_guards_against_rapid_vault_switch
     assert_eq!(hits_b.len(), 1);
     assert_eq!(hits_b[0].path, "b-note.md");
     assert!(session.search_docs("alpha-only-token-1", 10).is_empty());
+
+    // Stale-generation `finish_async_rebuild` short-circuits before touching the filesystem.
+    let stale_gen = idx.begin_async_rebuild();
+    let current_gen = idx.begin_async_rebuild();
+    assert!(stale_gen < current_gen);
+    assert!(idx
+        .finish_async_rebuild("/nonexistent/stale-vault-path", stale_gen)
+        .is_ok());
+    idx.finish_async_rebuild(vault_b.path().to_str().unwrap(), current_gen)
+        .unwrap();
+    assert_eq!(idx.search("beta-unique-needle", 10).len(), 1);
 }

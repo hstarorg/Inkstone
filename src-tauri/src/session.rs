@@ -166,13 +166,19 @@ impl WorkspaceSession {
         let history_root = self.resolved_history_root();
 
         std::thread::spawn(move || {
-            if search_index.is_current_gen(generation) {
-                paths::sweep_temp_files(&canonical_for_bg);
-                if let Some(ref h_root) = history_root {
-                    let _ = history.bind_vault(h_root, &vault_path_for_bg);
-                }
+            if !search_index.is_current_gen(generation) {
+                return;
             }
-            let _ = search_index.finish_async_rebuild(&vault_path_for_bg, generation);
+            paths::sweep_temp_files(&canonical_for_bg);
+            if !search_index.is_current_gen(generation) {
+                return;
+            }
+            if let Some(ref h_root) = history_root {
+                let _ = history.bind_vault(h_root, &vault_path_for_bg);
+            }
+            if search_index.is_current_gen(generation) {
+                let _ = search_index.finish_async_rebuild(&vault_path_for_bg, generation);
+            }
         });
 
         Ok((info, canonical, generation))
