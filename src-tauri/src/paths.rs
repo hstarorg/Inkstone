@@ -25,6 +25,14 @@ pub fn is_ignored_dir_segment(segment: &str) -> bool {
         .any(|ignored| segment.eq_ignore_ascii_case(ignored))
 }
 
+pub fn ensure_not_reserved_dir_name(rel_posix: &str) -> Result<(), String> {
+    let leaf = rel_posix.rsplit('/').next().unwrap_or(rel_posix);
+    if is_ignored_dir_segment(leaf) {
+        return Err(format!("folder name '{leaf}' is reserved in vaults"));
+    }
+    Ok(())
+}
+
 pub fn is_ignored_name(name: &str) -> bool {
     if name.starts_with('.') || name.contains(TEMP_MARKER) {
         return true;
@@ -104,8 +112,8 @@ pub fn normalize_rel_posix(rel: &str) -> Result<String, String> {
     let mut parts = Vec::with_capacity(segments.len());
     for (idx, segment) in segments.iter().copied().enumerate() {
         validate_segment(segment)?;
-        if idx + 1 < segments.len() && is_ignored_dir_segment(segment) {
-            return Err(format!("folder name '{segment}' is reserved in vaults"));
+        if idx + 1 < segments.len() {
+            ensure_not_reserved_dir_name(segment)?;
         }
         parts.push(segment);
     }

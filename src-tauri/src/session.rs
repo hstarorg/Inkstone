@@ -355,6 +355,10 @@ impl WorkspaceSession {
     ) -> Result<String, String> {
         let (active, v_gen) = self.active_vault.verify_with_gen(vault)?;
         let old_target = paths::resolve_vault_path(Path::new(&active), old_path).ok();
+        let old_actual = old_target
+            .as_ref()
+            .filter(|p| p.exists())
+            .and_then(|p| paths::to_rel_posix(Path::new(&active), p).ok());
         let was_dir = old_target.as_ref().is_some_and(|p| p.is_dir());
         if let Some(ref t) = old_target {
             if self.active_vault.is_gen(v_gen) {
@@ -377,11 +381,14 @@ impl WorkspaceSession {
                 return Err(err);
             }
         };
-        let old_norm = paths::normalize_rel_posix(old_path)?;
+        let old_rel = match old_actual {
+            Some(rel) => rel,
+            None => paths::normalize_rel_posix(old_path)?,
+        };
         let affects_markdown = was_dir || paths::is_markdown_file(&new_abs);
         if self.active_vault.is_gen(v_gen) {
             if affects_markdown {
-                self.search_index.rename_path(&old_norm, &renamed);
+                self.search_index.rename_path(&old_rel, &renamed);
             }
             if was_dir {
                 self.watcher.expect_self_write_dir_prefix(&old_abs);
@@ -403,7 +410,7 @@ impl WorkspaceSession {
                         }
                     }
                 }
-                self.watcher.expect_self_write(&new_abs, None);
+                self.watcher.expect_self_write_dir_prefix(&new_abs);
             } else {
                 self.watcher.expect_self_write(&old_abs, None);
                 let bytes = std::fs::read(&new_abs).ok();
@@ -425,7 +432,7 @@ impl WorkspaceSession {
             if let Some(h_root) = self.resolved_history_root() {
                 let _ = self
                     .history
-                    .rename_entry(&h_root, &active, &old_norm, &renamed);
+                    .rename_entry(&h_root, &active, &old_rel, &renamed);
             }
         }
         Ok(renamed)
@@ -442,8 +449,16 @@ impl WorkspaceSession {
         let (active, v_gen) = self.active_vault.verify_with_gen(vault)?;
         let norm = paths::normalize_rel_posix(path)?;
         let target_opt = paths::resolve_vault_path(Path::new(&active), &norm).ok();
+        let actual_rel = target_opt
+            .as_ref()
+            .filter(|p| p.exists())
+            .and_then(|p| paths::to_rel_posix(Path::new(&active), p).ok())
+            .unwrap_or_else(|| norm.clone());
         let was_dir = target_opt.as_ref().is_some_and(|p| p.is_dir());
         if let Some(ref target) = target_opt {
+            if was_dir && paths::ensure_not_reserved_dir_name(&actual_rel).is_err() {
+                return vault::delete_entry_with(&active, &norm, remover).map(|_| ());
+            }
             if self.active_vault.is_gen(v_gen) {
                 if was_dir {
                     self.watcher.expect_self_write_dir_prefix(target);
@@ -454,13 +469,17 @@ impl WorkspaceSession {
             if let Some(h_root) = self.resolved_history_root() {
                 if target.is_file() && paths::is_markdown_file(target) {
                     if let Ok(bytes) = std::fs::read(target) {
-                        let _ = self
-                            .history
-                            .record_before_delete(&h_root, &active, &norm, &bytes, None);
+                        let _ = self.history.record_before_delete(
+                            &h_root,
+                            &active,
+                            &actual_rel,
+                            &bytes,
+                            None,
+                        );
                     }
                 } else if was_dir {
                     let mut nested = Vec::new();
-                    paths::collect_dir_markdown_files(target, &norm, &mut nested);
+                    paths::collect_dir_markdown_files(target, &actual_rel, &mut nested);
                     let batch: Vec<(&str, &[u8])> = nested
                         .iter()
                         .map(|(rel, bytes)| (rel.as_str(), bytes.as_slice()))
@@ -488,7 +507,7 @@ impl WorkspaceSession {
             } else {
                 self.watcher.expect_self_write(&abs, None);
             }
-            self.search_index.remove_path(&norm);
+            self.search_index.remove_path(&actual_rel);
         }
         Ok(())
     }

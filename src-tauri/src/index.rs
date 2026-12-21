@@ -256,6 +256,9 @@ impl SearchIndex {
     }
 
     pub fn rename_path(&self, old_rel: &str, new_rel: &str) {
+        if old_rel == new_rel {
+            return;
+        }
         let building = self
             .rebuild_sync
             .0

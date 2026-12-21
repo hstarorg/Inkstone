@@ -1,7 +1,7 @@
 use crate::paths::{
-    atomic_write, canonicalize_clean, display_name_from_rel, is_ignored_name, is_image_file,
-    is_markdown_file, mtime_ms, normalize_rel_posix, resolve_vault_path, sha256_hex,
-    sweep_temp_files, validate_segment,
+    atomic_write, canonicalize_clean, display_name_from_rel, ensure_not_reserved_dir_name,
+    is_ignored_name, is_image_file, is_markdown_file, mtime_ms, normalize_rel_posix,
+    resolve_vault_path, sha256_hex, sweep_temp_files, to_rel_posix, validate_segment,
 };
 use serde::Serialize;
 use std::fs;
@@ -228,9 +228,10 @@ pub fn read_doc_with_bytes(vault: &str, rel_path: &str) -> Result<(DocPayload, V
         .strip_prefix('\u{feff}')
         .unwrap_or(raw_str)
         .to_string();
+    let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
     Ok((
         DocPayload {
-            path: normalized,
+            path: actual_rel,
             content,
             mtime_ms: mtime_ms(&abs),
             content_hash,
@@ -297,6 +298,14 @@ pub fn write_doc_with_bytes(
     } else if expected_hash.is_some() {
         return Err("CONFLICT: file was deleted or moved externally on disk".to_string());
     } else {
+        if let (Some(parent), Some(name)) = (abs.parent(), abs.file_name().and_then(|s| s.to_str()))
+        {
+            if sibling_exists_case_insensitive(parent, name) {
+                return Err(format!(
+                    "a file or folder with a conflicting name already exists: {normalized}"
+                ));
+            }
+        }
         (false, None)
     };
 
@@ -308,8 +317,9 @@ pub fn write_doc_with_bytes(
     let outgoing_bytes = outgoing.into_bytes();
     atomic_write(&abs, &outgoing_bytes)?;
 
+    let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
     let result = WriteResult {
-        path: normalized,
+        path: actual_rel,
         mtime_ms: mtime_ms(&abs),
         content_hash: sha256_hex(&outgoing_bytes),
     };
@@ -363,7 +373,7 @@ pub fn create_file(
 
     let outgoing = apply_line_ending(initial_content, false);
     atomic_write(&abs, outgoing.as_bytes())?;
-    let actual_rel = crate::paths::to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
+    let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
     let payload = DocPayload {
         path: actual_rel,
         content_hash: sha256_hex(outgoing.as_bytes()),
@@ -375,10 +385,7 @@ pub fn create_file(
 
 pub fn create_folder(vault: &str, rel_path: &str) -> Result<(String, PathBuf), String> {
     let normalized = normalize_rel_posix(rel_path)?;
-    let leaf = normalized.rsplit('/').next().unwrap_or(&normalized);
-    if crate::paths::is_ignored_dir_segment(leaf) {
-        return Err(format!("folder name '{leaf}' is reserved in vaults"));
-    }
+    ensure_not_reserved_dir_name(&normalized)?;
     let abs = resolve_vault_path(Path::new(vault), &normalized)?;
     if abs.exists() {
         return Err(format!("folder already exists: {normalized}"));
@@ -394,7 +401,7 @@ pub fn create_folder(vault: &str, rel_path: &str) -> Result<(String, PathBuf), S
         }
     }
     fs::create_dir(&abs).map_err(|err| err.to_string())?;
-    let actual_rel = crate::paths::to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
+    let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
     Ok((actual_rel, abs))
 }
 
@@ -427,15 +434,9 @@ pub fn rename_entry(
     if !old_abs.exists() {
         return Err(format!("source path does not exist: {old_norm}"));
     }
-    if old_norm == new_norm {
-        return Ok((new_norm, old_abs.clone(), old_abs));
-    }
-
     if old_abs.is_dir() {
-        let leaf = new_norm.rsplit('/').next().unwrap_or(&new_norm);
-        if crate::paths::is_ignored_dir_segment(leaf) {
-            return Err(format!("folder name '{leaf}' is reserved in vaults"));
-        }
+        ensure_not_reserved_dir_name(&old_norm)?;
+        ensure_not_reserved_dir_name(&new_norm)?;
     } else {
         let new_check = Path::new(&new_norm);
         let valid_same_kind = (is_markdown_file(&old_abs) && is_markdown_file(new_check))
@@ -445,6 +446,11 @@ pub fn rename_entry(
                 "unsupported file type rename: '{old_norm}' -> '{new_norm}'"
             ));
         }
+    }
+
+    let old_actual = to_rel_posix(Path::new(vault), &old_abs).unwrap_or_else(|_| old_norm.clone());
+    if old_actual == new_norm {
+        return Ok((old_actual, old_abs.clone(), old_abs));
     }
 
     let new_abs = resolve_vault_path(Path::new(vault), &new_norm)?;
@@ -492,7 +498,7 @@ pub fn rename_entry(
         fs::rename(&old_abs, &new_abs).map_err(|err| err.to_string())?;
     }
 
-    let actual_rel = crate::paths::to_rel_posix(Path::new(vault), &new_abs).unwrap_or(new_norm);
+    let actual_rel = to_rel_posix(Path::new(vault), &new_abs).unwrap_or(new_norm);
     Ok((actual_rel, old_abs, new_abs))
 }
 
@@ -524,7 +530,9 @@ where
     if !abs.exists() {
         return Err(format!("path does not exist: {normalized}"));
     }
-    if !abs.is_dir() && !is_markdown_file(&abs) && !is_image_file(&abs) {
+    if abs.is_dir() {
+        ensure_not_reserved_dir_name(&normalized)?;
+    } else if !is_markdown_file(&abs) && !is_image_file(&abs) {
         return Err(format!("unsupported file type for deletion: {normalized}"));
     }
     remover(&abs).map_err(|err| format!("failed to move '{normalized}' to Trash: {err}"))?;
