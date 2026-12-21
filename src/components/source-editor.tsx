@@ -14,6 +14,7 @@ import type {
   PasteNativeClipboardImages,
   UploadImage,
 } from "@/components/md-editor/asset-image";
+import { StatsBadge } from "@/components/md-editor/stats-badge";
 import {
   extractSourceHeadingLocations,
   resolveActiveSourceHeadingIndex,
@@ -500,28 +501,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       <div className="relative flex h-full flex-col overflow-hidden">
         <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden" />
         {showStats && readingStats && (
-          <div
-            data-testid="source-stats-badge"
-            className="print-hide pointer-events-none absolute right-4 bottom-2.5 z-20 flex items-center gap-2 rounded-md bg-background/85 px-2 py-0.5 text-[11px] text-muted-foreground backdrop-blur-xs"
-          >
-            <span>
-              {t("editor.stats.words", { count: readingStats.words })}
-            </span>
-            <span className="opacity-40">·</span>
-            <span>
-              {t("editor.stats.chars", { count: readingStats.characters })}
-            </span>
-            {readingStats.readingMinutes > 0 && (
-              <>
-                <span className="opacity-40">·</span>
-                <span>
-                  {t("editor.stats.minRead", {
-                    count: readingStats.readingMinutes,
-                  })}
-                </span>
-              </>
-            )}
-          </div>
+          <StatsBadge stats={readingStats} testId="source-stats-badge" />
         )}
       </div>
     );

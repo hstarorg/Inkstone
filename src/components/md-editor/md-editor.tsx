@@ -17,6 +17,7 @@ import { GripVertical } from "lucide-react";
 import { LazyOverlayBoundary } from "@/components/error-boundary";
 import type { EditorSessionCache } from "@/features/editor-pane/editor-session-cache";
 import { i18n } from "@/i18n";
+import type { ReadingStats } from "@/lib/markdown";
 import { formatModShortcut } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type {
@@ -70,7 +71,7 @@ export interface MdEditorProps {
   autoCjkSpacing?: boolean;
   enableSlashMenu?: boolean;
   focusMode?: boolean;
-  readingMinutes?: number;
+  readingStats?: ReadingStats;
   uploadImage?: UploadImage;
   pasteNativeClipboardImages?: PasteNativeClipboardImages;
   pickImages?: PickImages;
@@ -101,7 +102,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       autoCjkSpacing = false,
       enableSlashMenu = true,
       focusMode = false,
-      readingMinutes,
+      readingStats,
       uploadImage,
       pasteNativeClipboardImages,
       pickImages,
@@ -579,9 +580,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           {topSlot}
           <EditorContent editor={editor} className="relative" />
         </div>
-        {editor && showStats && (
-          <StatsBadge editor={editor} readingMinutes={readingMinutes} />
-        )}
+        {showStats && readingStats && <StatsBadge stats={readingStats} />}
         {activeLightbox !== null && (
           <LazyOverlayBoundary
             resetKey={activeLightbox.src}

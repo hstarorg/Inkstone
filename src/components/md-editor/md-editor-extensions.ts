@@ -3,7 +3,7 @@ import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import NodeRange from "@tiptap/extension-node-range";
 import Typography from "@tiptap/extension-typography";
-import { CharacterCount, Placeholder } from "@tiptap/extensions";
+import { Placeholder } from "@tiptap/extensions";
 import { ReactNodeViewRenderer } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { i18n } from "@/i18n";
@@ -142,7 +142,6 @@ export function createMdEditorExtensions(options: {
     Placeholder.configure({
       placeholder: () => options.placeholder ?? i18n.t("editor.placeholder"),
     }),
-    CharacterCount,
     Search,
     FocusMode,
     Callout,

@@ -203,7 +203,7 @@ export function EditorPane({
                 autoCjkSpacing={preferences.autoCjkSpacing}
                 enableSlashMenu={preferences.enableSlashMenu}
                 focusMode={preferences.typewriterFocus}
-                readingMinutes={readingStats?.readingMinutes}
+                readingStats={readingStats}
                 onChange={workspace.handleEditorChange}
                 onActiveHeadingChange={workspace.setActiveHeadingIdx}
                 uploadImage={uploadImage}
