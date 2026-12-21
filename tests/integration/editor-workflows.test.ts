@@ -25,7 +25,11 @@ import {
   buildCodeLanguageOptions,
   filterCodeLanguageOptions,
 } from "@/components/md-editor/code-block-languages";
-import { buildFocusDecorations } from "@/components/md-editor/focus-mode";
+import {
+  buildFocusDecorations,
+  getMountedEditorDom,
+  getMountedEditorView,
+} from "@/components/md-editor/focus-mode";
 import {
   flattenBlocksToInline,
   serializeClipboardSliceText,
@@ -52,6 +56,7 @@ import {
 import {
   BLOCK_MATH_INPUT_REGEX,
   INLINE_MATH_INPUT_REGEX,
+  insertEmptyMathBlock,
   updateSelectedMathInlineCommand,
 } from "@/components/md-editor/math";
 import {
@@ -1999,5 +2004,78 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       lineEnding: "\n",
     });
     expect(md2).toBe(md1);
+
+    // 5. `insertEmptyMathBlock` replaces the slash range with a `mathBlock` and places a `NodeSelection` on the newly inserted block (even adjacent to an existing empty `mathBlock`).
+    const slashDoc = ProseMirrorNode.fromJSON(
+      schema,
+      parseMarkdownDocument("$$\n$$\n\n/gs\n\nIntro /gs\n").doc,
+    );
+    let firstSlashFrom = -1;
+    let secondSlashFrom = -1;
+    slashDoc.descendants((node, pos) => {
+      if (node.isText && node.text?.includes("/gs")) {
+        const at = pos + node.text.indexOf("/gs");
+        if (firstSlashFrom < 0) firstSlashFrom = at;
+        else secondSlashFrom = at;
+      }
+    });
+    expect(firstSlashFrom).toBeGreaterThan(0);
+    expect(secondSlashFrom).toBeGreaterThan(firstSlashFrom);
+
+    let slashState = EditorState.create({
+      schema,
+      doc: slashDoc,
+      selection: TextSelection.create(slashDoc, firstSlashFrom + 3),
+    });
+    const tr1 = slashState.tr;
+    expect(
+      insertEmptyMathBlock(tr1, {
+        from: firstSlashFrom,
+        to: firstSlashFrom + 3,
+      }),
+    ).toBe(true);
+    slashState = slashState.apply(tr1);
+    expect(slashState.selection).toBeInstanceOf(NodeSelection);
+    expect((slashState.selection as NodeSelection).node.type.name).toBe(
+      "mathBlock",
+    );
+    expect(slashState.selection.from).toBe(1);
+
+    // Inline trigger after text (`Intro /gs`) preserves `Intro ` and selects the newly inserted mathBlock.
+    let inlineSlashFrom = -1;
+    slashState.doc.descendants((node, pos) => {
+      if (node.isText && node.text?.includes("/gs")) {
+        inlineSlashFrom = pos + node.text.indexOf("/gs");
+      }
+    });
+    slashState = slashState.apply(
+      slashState.tr.setSelection(
+        TextSelection.create(slashState.doc, inlineSlashFrom + 3),
+      ),
+    );
+    const tr2 = slashState.tr;
+    expect(
+      insertEmptyMathBlock(tr2, {
+        from: inlineSlashFrom,
+        to: inlineSlashFrom + 3,
+      }),
+    ).toBe(true);
+    slashState = slashState.apply(tr2);
+    expect(slashState.selection).toBeInstanceOf(NodeSelection);
+    expect((slashState.selection as NodeSelection).node.type.name).toBe(
+      "mathBlock",
+    );
+    expect(slashState.doc.child(2).textContent).toBe("Intro ");
+
+    // 6. `getMountedEditorView` / `getMountedEditorDom` return null when destroyed or unmounted.
+    const fakeDom = {} as HTMLElement;
+    const fakeView = { dom: fakeDom };
+    expect(getMountedEditorView(null)).toBeNull();
+    expect(
+      getMountedEditorView({ isDestroyed: true, editorView: fakeView }),
+    ).toBeNull();
+    expect(
+      getMountedEditorDom({ isDestroyed: false, editorView: fakeView }),
+    ).toBe(fakeDom);
   });
 });

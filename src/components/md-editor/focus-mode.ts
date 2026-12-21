@@ -1,7 +1,7 @@
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
-import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
 interface FocusModeState {
   enabled: boolean;
@@ -74,12 +74,17 @@ export function buildFocusDecorations(state: EditorState): DecorationSet {
   return DecorationSet.create(state.doc, decorations);
 }
 
-function getMountedEditorDom(editor: {
-  isDestroyed?: boolean;
-  editorView?: { dom?: HTMLElement } | null;
-}): HTMLElement | null {
-  if (editor.isDestroyed) return null;
-  return editor.editorView?.dom ?? null;
+export function getMountedEditorView(editor: unknown): EditorView | null {
+  const candidate = editor as {
+    isDestroyed?: boolean;
+    editorView?: EditorView | null;
+  } | null;
+  if (!candidate || candidate.isDestroyed) return null;
+  return candidate.editorView ?? null;
+}
+
+export function getMountedEditorDom(editor: unknown): HTMLElement | null {
+  return getMountedEditorView(editor)?.dom ?? null;
 }
 
 export const FocusMode = Extension.create<
@@ -101,12 +106,7 @@ export const FocusMode = Extension.create<
         ({ tr, editor, dispatch }) => {
           this.storage.enabled = enabled;
           if (dispatch) {
-            const dom = getMountedEditorDom(
-              editor as unknown as {
-                isDestroyed?: boolean;
-                editorView?: { dom?: HTMLElement } | null;
-              },
-            );
+            const dom = getMountedEditorDom(editor);
             const hasDomFocus = Boolean(
               dom &&
               (editor.isFocused ||
@@ -130,12 +130,7 @@ export const FocusMode = Extension.create<
         state: {
           init: (_, state) => {
             const enabled = this.storage.enabled;
-            const dom = getMountedEditorDom(
-              this.editor as unknown as {
-                isDestroyed?: boolean;
-                editorView?: { dom?: HTMLElement } | null;
-              },
-            );
+            const dom = getMountedEditorDom(this.editor);
             const focused = Boolean(
               dom &&
               (this.editor.isFocused ||

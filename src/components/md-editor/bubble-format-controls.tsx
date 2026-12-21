@@ -127,7 +127,6 @@ export function LinkBubbleEditor({
   onApply,
   onRemove,
   onCancel,
-  onBlurOutside,
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   url: string;
@@ -135,19 +134,11 @@ export function LinkBubbleEditor({
   onApply: () => void;
   onRemove: () => void;
   onCancel: () => void;
-  onBlurOutside: () => void;
 }) {
   const { t } = useTranslation();
 
   return (
-    <div
-      className="flex items-center gap-0.5"
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node)) {
-          onBlurOutside();
-        }
-      }}
-    >
+    <div className="flex items-center gap-0.5">
       <CompactInput
         ref={inputRef}
         surface="ghost"

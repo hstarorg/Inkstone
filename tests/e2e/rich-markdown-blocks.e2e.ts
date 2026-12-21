@@ -317,6 +317,22 @@ describe("Rich Markdown editor blocks: Code combobox, regex Find/Replace, Bubble
     ).getAttribute("title");
     expect(editLinkTitle).toContain("K");
 
+    await browser.execute(() => {
+      document.querySelector<HTMLElement>(".ProseMirror")?.blur();
+    });
+    await bubbleTaskBtn.waitForDisplayed({
+      reverse: true,
+      timeout: 3000,
+      timeoutMsg: "expected BubbleMenu to hide when editor loses focus",
+    });
+    await browser.execute(() => {
+      document.querySelector<HTMLElement>(".ProseMirror")?.focus();
+    });
+    await bubbleTaskBtn.waitForDisplayed({
+      timeout: 3000,
+      timeoutMsg: "expected BubbleMenu to reappear when editor regains focus",
+    });
+
     await browser.keys("(");
     await browser.execute(() => {
       const pm = document.querySelector<HTMLElement>(".ProseMirror");
@@ -343,6 +359,28 @@ describe("Rich Markdown editor blocks: Code combobox, regex Find/Replace, Bubble
           "expected '(' pair-wrap + URL paste to produce '([Inkstone](https://inkstone.app))' on disk",
       },
     );
+
+    const linkTooltipStates = await browser.execute(() => {
+      const anchor =
+        document.querySelector<HTMLAnchorElement>(".tiptap a[href]");
+      const root = anchor?.closest<HTMLElement>("div.relative.flex.h-full");
+      if (!anchor || !root) throw new Error("link or editor root missing");
+      anchor.dispatchEvent(
+        new PointerEvent("pointerover", { bubbles: true, cancelable: true }),
+      );
+      const onHover = root.getAttribute("title");
+      anchor.dispatchEvent(
+        new PointerEvent("pointerout", {
+          bubbles: true,
+          cancelable: true,
+          relatedTarget: document.body,
+        }),
+      );
+      const afterLeave = root.getAttribute("title");
+      return { onHover, afterLeave };
+    });
+    expect(linkTooltipStates.onHover).toContain("Click");
+    expect(linkTooltipStates.afterLeave).toBeNull();
 
     // 4. GFM Table upgrade (TSV/HTML paste, quick-add `+` col/row, `Tab` row append, wide table horizontal scroll).
     fs.writeFileSync(targetPath, "# Table Upgrade\n\n\n", "utf8");
@@ -844,6 +882,19 @@ describe("Rich Markdown editor blocks: Code combobox, regex Find/Replace, Bubble
       },
     );
 
+    fs.writeFileSync(
+      targetPath,
+      "# Empty Math Reload\n\n$$\n$$\n\nParagraph after\n",
+      "utf8",
+    );
+    await $("h1*=Empty Math Reload").waitForDisplayed({ timeout: 10000 });
+    const stoleFocusOnReload = await browser.execute(
+      () =>
+        document.activeElement ===
+        document.querySelector('[data-testid="math-block-input"]'),
+    );
+    expect(stoleFocusOnReload).toBe(false);
+
     fs.writeFileSync(targetPath, "# Slash Math\n", "utf8");
     await $("h1*=Slash Math").waitForDisplayed({ timeout: 10000 });
     await browser.execute(() => {
@@ -864,6 +915,19 @@ describe("Rich Markdown editor blocks: Code combobox, regex Find/Replace, Bubble
 
     const mathBlockTextarea = await $('[data-testid="math-block-input"]');
     await mathBlockTextarea.waitForDisplayed({ timeout: 5000 });
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(
+          () =>
+            document.activeElement ===
+            document.querySelector('[data-testid="math-block-input"]'),
+        ),
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected newly inserted /math block to auto-focus math-block-input",
+      },
+    );
     await mathBlockTextarea.setValue("\\sum_{i=1}^n i = \\frac{n(n+1)}{2}");
     await browser.keys("Escape");
 

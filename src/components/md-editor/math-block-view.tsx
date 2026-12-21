@@ -8,6 +8,7 @@ import {
 import { AlertCircle, Check } from "lucide-react";
 import { IS_MAC } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { getMountedEditorDom } from "./focus-mode";
 import { getCachedKatexHtml, renderKatexHtml } from "./katex-renderer";
 
 export function MathBlockView({
@@ -21,18 +22,22 @@ export function MathBlockView({
   const trimmed = latex.trim();
   const [editing, setEditing] = useState(() => trimmed.length === 0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const shouldAutoFocusRef = useRef(
+  const allowInitialAutoFocusRef = useRef(
     trimmed.length === 0 &&
-      !editor.isDestroyed &&
       Boolean(
         editor.isFocused ||
-        (
-          editor as unknown as {
-            editorView?: { dom?: HTMLElement } | null;
-          }
-        ).editorView?.dom?.contains(document.activeElement),
+        getMountedEditorDom(editor)?.contains(document.activeElement),
       ),
   );
+  const pendingFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (!allowInitialAutoFocusRef.current) return;
+    const timer = window.setTimeout(() => {
+      allowInitialAutoFocusRef.current = false;
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const editable = useEditorState({
     editor,
@@ -82,13 +87,18 @@ export function MathBlockView({
   const showSourceEditor = editable && (editing || trimmed.length === 0);
 
   useEffect(() => {
-    if (!showSourceEditor || !shouldAutoFocusRef.current) return;
-    shouldAutoFocusRef.current = false;
+    if (!showSourceEditor) return;
+    const shouldFocus =
+      pendingFocusRef.current ||
+      (allowInitialAutoFocusRef.current && selected && trimmed.length === 0);
+    if (!shouldFocus) return;
+    pendingFocusRef.current = false;
+    allowInitialAutoFocusRef.current = false;
     const el = textareaRef.current;
     if (el && document.activeElement !== el) {
       el.focus();
     }
-  }, [showSourceEditor]);
+  }, [selected, showSourceEditor, trimmed.length]);
 
   const finishEditing = () => {
     if (trimmed.length === 0) return;
@@ -181,7 +191,7 @@ export function MathBlockView({
         }
         onClick={() => {
           if (editable && !showSourceEditor) {
-            shouldAutoFocusRef.current = true;
+            pendingFocusRef.current = true;
             setEditing(true);
           }
         }}

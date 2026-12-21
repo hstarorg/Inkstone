@@ -186,7 +186,10 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           ),
         },
         handleClick: (_view, _pos, event) => {
-          const target = event.target as HTMLElement | null;
+          const target =
+            event.target instanceof Element
+              ? (event.target as HTMLElement)
+              : null;
           if (!target) return false;
 
           const anchor = target.closest("a[href]") as HTMLAnchorElement | null;
@@ -228,7 +231,10 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           return false;
         },
         handleDoubleClick: (_view, _pos, event) => {
-          const target = event.target as HTMLElement | null;
+          const target =
+            event.target instanceof Element
+              ? (event.target as HTMLElement)
+              : null;
           if (!target || !editableRef.current || target.tagName !== "IMG") {
             return false;
           }
@@ -441,12 +447,18 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         syncModifierState(event.metaKey || event.ctrlKey);
       };
       const onBlur = () => syncModifierState(false);
+      const clearRootTitle = () => {
+        rootEl.removeAttribute("title");
+      };
       const onPointerOver = (event: PointerEvent) => {
         syncModifierState(event.metaKey || event.ctrlKey);
-        const target = event.target as HTMLElement | null;
+        const target =
+          event.target instanceof Element
+            ? (event.target as HTMLElement)
+            : null;
         const anchor = target?.closest("a[href]") as HTMLAnchorElement | null;
         if (!anchor || anchor.getAttribute("title")) {
-          rootEl.removeAttribute("title");
+          clearRootTitle();
           return;
         }
         const hint = i18n.t("editor.followLinkHint", {
@@ -456,25 +468,45 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           rootEl.setAttribute("title", hint);
         }
       };
-      const onPointerLeave = () => {
-        rootEl.removeAttribute("title");
+      const onPointerOut = (event: PointerEvent) => {
+        const target =
+          event.target instanceof Element
+            ? (event.target as HTMLElement)
+            : null;
+        const anchor = target?.closest("a[href]") as HTMLAnchorElement | null;
+        if (!anchor) return;
+        const next =
+          event.relatedTarget instanceof Node ? event.relatedTarget : null;
+        if (!next || !anchor.contains(next)) {
+          clearRootTitle();
+        }
       };
 
+      clearRootTitle();
       window.addEventListener("keydown", onKeyDown);
       window.addEventListener("keyup", onKeyUp);
       window.addEventListener("blur", onBlur);
       rootEl.addEventListener("pointerover", onPointerOver);
-      rootEl.addEventListener("pointerleave", onPointerLeave);
+      rootEl.addEventListener("pointerout", onPointerOut);
+      rootEl.addEventListener("pointerleave", clearRootTitle);
+      rootEl.addEventListener("wheel", clearRootTitle, { passive: true });
+      rootEl.addEventListener("scroll", clearRootTitle, {
+        capture: true,
+        passive: true,
+      });
       return () => {
         syncModifierState(false);
-        rootEl.removeAttribute("title");
+        clearRootTitle();
         window.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("keyup", onKeyUp);
         window.removeEventListener("blur", onBlur);
         rootEl.removeEventListener("pointerover", onPointerOver);
-        rootEl.removeEventListener("pointerleave", onPointerLeave);
+        rootEl.removeEventListener("pointerout", onPointerOut);
+        rootEl.removeEventListener("pointerleave", clearRootTitle);
+        rootEl.removeEventListener("wheel", clearRootTitle);
+        rootEl.removeEventListener("scroll", clearRootTitle, true);
       };
-    }, [activeI18n.language, editable]);
+    }, [activeI18n.language, docKey, editable]);
 
     useImperativeHandle(
       ref,

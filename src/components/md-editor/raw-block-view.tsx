@@ -62,6 +62,7 @@ export function RawBlockView({
       </div>
       {editing ? (
         <textarea
+          autoFocus
           contentEditable={false}
           value={markdown}
           onChange={(event) =>

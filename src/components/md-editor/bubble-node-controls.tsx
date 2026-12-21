@@ -8,27 +8,6 @@ import { revealInFileManagerKey } from "@/lib/platform";
 import { updateSelectedImageAltCommand } from "./asset-image";
 import { updateSelectedMathInlineCommand } from "./math";
 
-function hideBubbleMenuWhenFocusLeavesEditor(
-  editor: Editor,
-  container: HTMLElement,
-  relatedTarget: EventTarget | null,
-): void {
-  const next = relatedTarget as Node | null;
-  if (
-    next &&
-    (container.contains(next) ||
-      editor.view.dom === next ||
-      editor.view.dom.contains(next))
-  ) {
-    return;
-  }
-  editor.view.dispatch(
-    editor.state.tr
-      .setMeta("bubbleMenu", "hide")
-      .setMeta("addToHistory", false),
-  );
-}
-
 export function ImageBubbleControls({
   editor,
   imageSrc,
@@ -68,13 +47,6 @@ export function ImageBubbleControls({
     <div
       data-testid="image-bubble-controls"
       className="flex items-center gap-1"
-      onBlur={(event) =>
-        hideBubbleMenuWhenFocusLeavesEditor(
-          editor,
-          event.currentTarget,
-          event.relatedTarget,
-        )
-      }
     >
       <span className="px-1.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase select-none">
         {t("editor.image.altLabel")}
@@ -186,13 +158,6 @@ export function MathInlineBubbleControls({
     <div
       data-testid="math-inline-bubble-controls"
       className="flex items-center gap-1"
-      onBlur={(event) =>
-        hideBubbleMenuWhenFocusLeavesEditor(
-          editor,
-          event.currentTarget,
-          event.relatedTarget,
-        )
-      }
     >
       <span className="px-1 font-mono text-xs font-semibold text-muted-foreground select-none">
         $

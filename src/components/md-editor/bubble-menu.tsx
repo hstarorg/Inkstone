@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isNodeSelection, isTextSelection } from "@tiptap/core";
+import { PluginKey } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
@@ -14,7 +15,10 @@ import {
   ImageBubbleControls,
   MathInlineBubbleControls,
 } from "./bubble-node-controls";
+import { getMountedEditorDom } from "./focus-mode";
 import { getActiveTableColumnAlign } from "./markdown-table";
+
+const BUBBLE_MENU_PLUGIN_KEY = new PluginKey("inkstoneBubbleMenu");
 
 export function MdEditorBubbleMenu({
   editor,
@@ -33,6 +37,8 @@ export function MdEditorBubbleMenu({
   const [url, setUrl] = useState("");
   const linkOpenRef = useRef(false);
   const linkInputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const blurRafRef = useRef<number | null>(null);
 
   const floatingOptions = useMemo(
     () => ({
@@ -52,13 +58,57 @@ export function MdEditorBubbleMenu({
 
   useEffect(() => {
     linkOpenRef.current = linkOpen;
-    if (linkOpen) {
-      requestAnimationFrame(() => {
+    const raf = requestAnimationFrame(() => {
+      if (linkOpen) {
         linkInputRef.current?.focus();
         linkInputRef.current?.select();
-      });
+      }
+      if (!editor.isDestroyed) {
+        editor.view.dispatch(
+          editor.state.tr
+            .setMeta(BUBBLE_MENU_PLUGIN_KEY, "updatePosition")
+            .setMeta("addToHistory", false),
+        );
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [editor, linkOpen]);
+
+  const scheduleHideIfFocusOutside = useCallback(() => {
+    if (blurRafRef.current !== null) {
+      cancelAnimationFrame(blurRafRef.current);
     }
-  }, [linkOpen]);
+    blurRafRef.current = requestAnimationFrame(() => {
+      blurRafRef.current = null;
+      const dom = getMountedEditorDom(editor);
+      if (!dom) return;
+      const activeEl = dom.ownerDocument.activeElement;
+      const inMenu = Boolean(activeEl && menuRef.current?.contains(activeEl));
+      const inEditor = activeEl === dom;
+      if (!inMenu && linkOpenRef.current) {
+        linkOpenRef.current = false;
+        setLinkOpen(false);
+      }
+      if (!inMenu && !inEditor) {
+        editor.view.dispatch(
+          editor.state.tr
+            .setMeta(BUBBLE_MENU_PLUGIN_KEY, "hide")
+            .setMeta("addToHistory", false),
+        );
+      }
+    });
+  }, [editor]);
+
+  useEffect(() => {
+    editor.on("blur", scheduleHideIfFocusOutside);
+    return () => {
+      editor.off("blur", scheduleHideIfFocusOutside);
+      if (blurRafRef.current !== null) {
+        cancelAnimationFrame(blurRafRef.current);
+        blurRafRef.current = null;
+      }
+    };
+  }, [editor, scheduleHideIfFocusOutside]);
 
   // Reset link editor if selection moves outside when opened on an empty non-link cursor.
   useEffect(() => {
@@ -82,10 +132,9 @@ export function MdEditorBubbleMenu({
     setUrl(editor.getAttributes("link").href ?? "");
     linkOpenRef.current = true;
     setLinkOpen(true);
-    // Dispatch a meta-only transaction so TipTap's BubbleMenu re-evaluates `shouldShow` immediately.
     editor.view.dispatch(
       editor.state.tr
-        .setMeta("inkstone:open-link-editor", true)
+        .setMeta(BUBBLE_MENU_PLUGIN_KEY, "show")
         .setMeta("addToHistory", false),
     );
   }, [editor]);
@@ -196,13 +245,26 @@ export function MdEditorBubbleMenu({
 
   return (
     <BubbleMenu
+      ref={menuRef}
+      pluginKey={BUBBLE_MENU_PLUGIN_KEY}
       editor={editor}
       appendTo={() => document.body}
       updateDelay={60}
       resizeDelay={0}
       options={floatingOptions}
-      shouldShow={({ editor, state, from, to }) => {
+      onBlur={scheduleHideIfFocusOutside}
+      shouldShow={({ editor, element, state, from, to }) => {
         if (!editor.isEditable || editor.isActive("codeBlock")) {
+          return false;
+        }
+        const dom = getMountedEditorDom(editor);
+        const activeEl = dom?.ownerDocument.activeElement ?? null;
+        const hasFocusWithin = Boolean(
+          linkOpenRef.current ||
+          editor.isFocused ||
+          (activeEl && (activeEl === dom || element.contains(activeEl))),
+        );
+        if (!hasFocusWithin) {
           return false;
         }
         if (
@@ -249,10 +311,6 @@ export function MdEditorBubbleMenu({
           onApply={applyLink}
           onRemove={removeLink}
           onCancel={closeLinkInput}
-          onBlurOutside={() => {
-            linkOpenRef.current = false;
-            setLinkOpen(false);
-          }}
         />
       ) : (
         <TextFormattingBubbleControls
