@@ -93,6 +93,7 @@ export function VaultManagerView({
   const [openRowMenuPath, setOpenRowMenuPath] = useState<string | null>(null);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const submittingCreateRef = useRef(false);
 
   useEffect(() => {
     if (!escapeInterceptRef) return;
@@ -186,6 +187,7 @@ export function VaultManagerView({
   }, [creating, workspace]);
 
   const handleBrowseLocation = useCallback(async () => {
+    if (creating || submittingCreateRef.current) return;
     const picked = await workspace.pickDirectory();
     if (picked) {
       setParentDir(picked);
@@ -196,7 +198,7 @@ export function VaultManagerView({
         });
       }
     }
-  }, [workspace]);
+  }, [creating, workspace]);
 
   const trimmedName = newVaultName.trim();
   const previewPath = useMemo(
@@ -208,29 +210,30 @@ export function VaultManagerView({
   const handleSubmitCreate = useCallback(
     async (event: FormEvent) => {
       event.preventDefault();
-      if (creating) return;
+      if (creating || submittingCreateRef.current) return;
       if (!trimmedName) {
         setFormError(t("vault.vaultNameRequired"));
         nameInputRef.current?.focus();
         return;
       }
 
-      let targetParent = parentDir;
-      if (!targetParent) {
-        const picked = await workspace.pickDirectory();
-        if (!picked) {
-          if (!workspace.getState().error) {
-            setFormError(t("vault.locationRequired"));
-          }
-          return;
-        }
-        setParentDir(picked);
-        targetParent = picked;
-      }
-
-      setFormError(null);
-      setCreating(true);
+      submittingCreateRef.current = true;
       try {
+        let targetParent = parentDir;
+        if (!targetParent) {
+          const picked = await workspace.pickDirectory();
+          if (!picked) {
+            if (!workspace.getState().error) {
+              setFormError(t("vault.locationRequired"));
+            }
+            return;
+          }
+          setParentDir(picked);
+          targetParent = picked;
+        }
+
+        setFormError(null);
+        setCreating(true);
         const created = await workspace.createVault(targetParent, trimmedName);
         if (created) {
           setNewVaultName("");
@@ -238,6 +241,7 @@ export function VaultManagerView({
           onClose?.();
         }
       } finally {
+        submittingCreateRef.current = false;
         setCreating(false);
       }
     },
@@ -495,6 +499,7 @@ export function VaultManagerView({
                   type="button"
                   variant="ghost"
                   size="xs"
+                  disabled={creating}
                   onClick={handleExitCreate}
                   className="-ml-1.5 gap-1.5 px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground"
                 >
@@ -523,6 +528,7 @@ export function VaultManagerView({
                     ref={nameInputRef}
                     id="inkstone-new-vault-name"
                     type="text"
+                    disabled={creating}
                     value={newVaultName}
                     onChange={(event) => {
                       setNewVaultName(event.target.value);
@@ -558,6 +564,7 @@ export function VaultManagerView({
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={creating}
                     className="min-w-20 shrink-0"
                     onClick={() => void handleBrowseLocation()}
                   >
@@ -577,6 +584,7 @@ export function VaultManagerView({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  disabled={creating}
                   onClick={handleExitCreate}
                 >
                   {t("common.cancel")}

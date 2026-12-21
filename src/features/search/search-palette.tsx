@@ -67,7 +67,7 @@ export function SearchPalette({
     debounce.current = setTimeout(() => {
       setSearching(true);
       vaultApi
-        .searchDocs(query, 30)
+        .searchDocs(trimmedQuery, 30)
         .then((results) => {
           if (cancelled || seq !== requestSeqRef.current) return;
           setQueryHits(results);
@@ -85,7 +85,7 @@ export function SearchPalette({
       cancelled = true;
       if (debounce.current) clearTimeout(debounce.current);
     };
-  }, [query, trimmedQuery]);
+  }, [trimmedQuery]);
 
   const openHit = (hit: SearchHit | undefined, newTab = false) => {
     if (!hit) return;
@@ -133,9 +133,10 @@ export function SearchPalette({
             onValueChange={(next) => {
               const nextTrimmed = next.trim();
               setQuery(next);
-              if (nextTrimmed !== trimmedQuery) {
-                setQueryHits([]);
+              if (nextTrimmed === trimmedQuery) {
+                return;
               }
+              setQueryHits([]);
               if (!nextTrimmed) {
                 setSearching(false);
                 setSelectedValue("");

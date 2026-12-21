@@ -270,6 +270,13 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.clearListeners();
   };
 
+  #refreshBackupSectionIfNeeded(section: SettingsSectionId): void {
+    if (section === "backup") {
+      void this.#backup.refreshVaultStatus();
+      void this.refreshHistoryStats();
+    }
+  }
+
   setSettingsOpen = (open: boolean, section?: SettingsSectionId): void => {
     if (open) {
       const targetSection = section ?? "general";
@@ -277,10 +284,7 @@ export class SettingsController extends ExternalStore<SettingsState> {
         settingsOpen: true,
         settingsSection: targetSection,
       });
-      if (targetSection === "backup") {
-        void this.#backup.refreshVaultStatus();
-        void this.refreshHistoryStats();
-      }
+      this.#refreshBackupSectionIfNeeded(targetSection);
     } else {
       this.setState({ settingsOpen: false });
     }
@@ -288,18 +292,11 @@ export class SettingsController extends ExternalStore<SettingsState> {
 
   setSettingsSection = (section: SettingsSectionId): void => {
     this.setState({ settingsSection: section });
-    if (section === "backup") {
-      void this.#backup.refreshVaultStatus();
-      void this.refreshHistoryStats();
-    }
+    this.#refreshBackupSectionIfNeeded(section);
   };
 
   openSettings = (section: SettingsSectionId = "general"): void => {
-    this.setState({ settingsOpen: true, settingsSection: section });
-    if (section === "backup") {
-      void this.#backup.refreshVaultStatus();
-      void this.refreshHistoryStats();
-    }
+    this.setSettingsOpen(true, section);
   };
 
   toggleSettingsOpen = (): void => {

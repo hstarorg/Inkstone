@@ -246,7 +246,7 @@ export function useWorkspaceShortcuts({
       if (event.key === ",") {
         if (isActionBlockedByOverlay("preferences", overlayCtx)) return;
         event.preventDefault();
-        settings.toggleSettingsOpen();
+        void dispatchWorkspaceMenuAction("preferences", createTarget());
         return;
       }
 
@@ -258,41 +258,27 @@ export function useWorkspaceShortcuts({
         wsState.tabs[wsState.activeTabPath],
       );
 
+      let action: AppMenuActionId | null = null;
       if (key === "k" && hasVault) {
-        if (isActionBlockedByOverlay("search_notes", overlayCtx)) return;
-        event.preventDefault();
-        layout.toggleSearchOpen();
+        action = "search_notes";
       } else if (key === "t" && hasVault) {
-        if (isActionBlockedByOverlay("new_tab", overlayCtx)) return;
-        event.preventDefault();
-        void workspace.openNewBlankTab();
+        action = "new_tab";
       } else if (key === "n" && hasVault) {
-        if (isActionBlockedByOverlay("new_note", overlayCtx)) return;
-        event.preventDefault();
-        const activeParentDir = hasActiveDoc
-          ? resolveParentDirectory(wsState.activeTabPath)
-          : "";
-        layout.startCreateNoteFromShortcut(activeParentDir);
-      } else if (key === "w") {
-        if (isActionBlockedByOverlay("close_tab_or_window", overlayCtx)) return;
-        if (wsState.activeTabPath) {
-          event.preventDefault();
-          void workspace.closeTab(wsState.activeTabPath);
-        } else if (IS_MAC && IS_TAURI) {
-          event.preventDefault();
-          void dispatchWorkspaceMenuAction(
-            "close_tab_or_window",
-            createTarget(),
-          );
-        }
+        action = "new_note";
+      } else if (
+        key === "w" &&
+        (wsState.activeTabPath || (IS_MAC && IS_TAURI))
+      ) {
+        action = "close_tab_or_window";
       } else if (key === "s" && hasActiveDoc) {
-        if (isActionBlockedByOverlay("save", overlayCtx)) return;
-        event.preventDefault();
-        void workspace.flushActiveTabSave();
+        action = "save";
       } else if (key === "f" && hasActiveDoc) {
-        if (isActionBlockedByOverlay("find_in_note", overlayCtx)) return;
+        action = "find_in_note";
+      }
+
+      if (action && !isActionBlockedByOverlay(action, overlayCtx)) {
         event.preventDefault();
-        createTarget().openFindInNote();
+        void dispatchWorkspaceMenuAction(action, createTarget());
       }
     };
 

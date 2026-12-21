@@ -31,6 +31,11 @@ import {
   SidebarTabsTrigger,
 } from "@/components/navigation-tabs";
 import { Button } from "@/components/ui/button";
+import { UpdateBanner } from "@/features/settings/update-banner";
+import {
+  INITIAL_UPDATER_STATE,
+  type AvailableUpdateInfo,
+} from "@/features/settings/updater-controller";
 
 const SRC_ROOT = path.resolve(__dirname, "../../src");
 const ADAPTER_ALLOWLIST = new Set([
@@ -283,5 +288,59 @@ describe("Application UI adapter seam & variant override hygiene", () => {
     expect(fallbackHtml).toContain('role="alertdialog"');
     expect(fallbackHtml).toContain("Close");
     expect(fallbackHtml).toContain("Try again");
+  });
+
+  it("renders UpdateBanner only for actionable available, downloading, or installing states", () => {
+    const sampleAvailable: AvailableUpdateInfo = {
+      version: "0.2.0",
+      currentVersion: "0.1.0",
+      mode: "install",
+      releaseUrl: "https://github.com/hstarorg/Inkstone/releases/latest",
+    };
+
+    const noop = () => {};
+    expect(
+      renderToStaticMarkup(
+        <UpdateBanner
+          state={{
+            ...INITIAL_UPDATER_STATE,
+            status: "checking",
+            available: sampleAvailable,
+          }}
+          onInstall={noop}
+          onDownloadPage={noop}
+          onDismiss={noop}
+        />,
+      ),
+    ).toBe("");
+    expect(
+      renderToStaticMarkup(
+        <UpdateBanner
+          state={{
+            ...INITIAL_UPDATER_STATE,
+            status: "error",
+            available: sampleAvailable,
+            error: "Network unreachable",
+          }}
+          onInstall={noop}
+          onDownloadPage={noop}
+          onDismiss={noop}
+        />,
+      ),
+    ).toBe("");
+    expect(
+      renderToStaticMarkup(
+        <UpdateBanner
+          state={{
+            ...INITIAL_UPDATER_STATE,
+            status: "available",
+            available: sampleAvailable,
+          }}
+          onInstall={noop}
+          onDownloadPage={noop}
+          onDismiss={noop}
+        />,
+      ),
+    ).toContain("0.2.0");
   });
 });

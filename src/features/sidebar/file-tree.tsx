@@ -318,7 +318,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                   if (dragOverFolder !== node.path) {
                     setDragOverFolder(node.path);
                   }
-                } else if (dragOverFolder === node.path) {
+                } else if (dragOverFolder !== null) {
                   setDragOverFolder(null);
                 }
               }}
@@ -547,9 +547,14 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 setMenuTarget({ kind: "root" });
               }}
               onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes("text/inkstone-path")) {
+                  return;
+                }
                 if (canAcceptInternalDrag(event, "")) {
                   event.preventDefault();
                   if (dragOverFolder !== "") setDragOverFolder("");
+                } else if (dragOverFolder !== null) {
+                  setDragOverFolder(null);
                 }
               }}
               onDragLeave={(event) => {
@@ -563,6 +568,9 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 if (dragOverFolder === "") setDragOverFolder(null);
               }}
               onDrop={(event) => {
+                if (!event.dataTransfer.types.includes("text/inkstone-path")) {
+                  return;
+                }
                 event.preventDefault();
                 const dragged = draggingPathRef.current;
                 const payload =

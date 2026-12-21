@@ -1,4 +1,11 @@
-import { lazy, useCallback, useEffect, useRef, type ReactNode } from "react";
+import {
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
 import { useConfirmDialog } from "@/components/confirm-dialog-controller";
 import { LazyOverlayBoundary } from "@/components/error-boundary";
 import type { SettingsController } from "@/features/settings/settings-controller";
@@ -70,22 +77,30 @@ export function SettingsProvider({
     });
   }, [confirm, controller]);
 
-  const modalSlice = useStore(controller, (state) => ({
-    settingsOpen: state.settingsOpen,
-    settingsSection: state.settingsSection,
-    preferences: state.preferences,
-    themePreference: state.themePreference,
-    activeTheme: state.activeTheme,
-    updater: state.updater,
-    backup: state.backup,
-    historyStats: state.historyStats,
-    clearingHistory: state.clearingHistory,
-  }));
+  const contextValue = useMemo(
+    () => ({ controller, installUpdate }),
+    [controller, installUpdate],
+  );
+
+  const modalSlice = useStore(controller, (state) =>
+    state.settingsOpen
+      ? {
+          settingsSection: state.settingsSection,
+          preferences: state.preferences,
+          themePreference: state.themePreference,
+          activeTheme: state.activeTheme,
+          updater: state.updater,
+          backup: state.backup,
+          historyStats: state.historyStats,
+          clearingHistory: state.clearingHistory,
+        }
+      : null,
+  );
 
   return (
-    <SettingsContext.Provider value={{ controller, installUpdate }}>
+    <SettingsContext.Provider value={contextValue}>
       {children}
-      {modalSlice.settingsOpen && (
+      {modalSlice && (
         <LazyOverlayBoundary
           resetKey={modalSlice.settingsSection}
           onClose={() => controller.setSettingsOpen(false)}

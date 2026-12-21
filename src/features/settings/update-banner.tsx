@@ -32,7 +32,14 @@ export function UpdateBanner({
     errorKey,
     fallbackToDownload,
   } = state;
-  if (!available) return null;
+  if (
+    !available ||
+    (status !== "available" &&
+      status !== "downloading" &&
+      status !== "installing")
+  ) {
+    return null;
+  }
 
   const isBusy = status === "downloading" || status === "installing";
   const errorText = errorKey ? t(`updater.errors.${errorKey}`) : error;
