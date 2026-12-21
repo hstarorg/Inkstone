@@ -367,12 +367,22 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
     }
     await toggleSidebarBtn.click();
 
-    // Verify file-tree row breathing gap, zero dead-padding full-pill buttons, and single-click in-place ProseMirror swap.
+    // Verify file-tree row breathing gap, zero native draggable attributes, zero dead-padding full-pill buttons, and inter-row gap hit bridging.
     const treeRowGeometry = await browser.execute(() => {
+      const draggableCount = document.querySelectorAll(
+        'aside [draggable="true"]',
+      ).length;
       const rows = Array.from(
-        document.querySelectorAll<HTMLElement>('aside [draggable="true"]'),
+        document.querySelectorAll<HTMLElement>("aside [data-tree-row]"),
       );
-      if (rows.length < 3) return { minGap: -1, maxButtonEdgeDelta: Infinity };
+      if (rows.length < 3) {
+        return {
+          draggableCount,
+          minGap: -1,
+          maxButtonEdgeDelta: Infinity,
+          gapHitTag: "",
+        };
+      }
       let minGap = Infinity;
       let maxButtonEdgeDelta = 0;
       for (let i = 0; i < rows.length; i += 1) {
@@ -395,10 +405,22 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
           );
         }
       }
-      return { minGap, maxButtonEdgeDelta };
+      const firstRect = rows[0].getBoundingClientRect();
+      const gapHit = document.elementFromPoint(
+        firstRect.left + 20,
+        firstRect.bottom + 0.6,
+      );
+      return {
+        draggableCount,
+        minGap,
+        maxButtonEdgeDelta,
+        gapHitTag: gapHit?.tagName ?? "",
+      };
     });
+    expect(treeRowGeometry.draggableCount).toBe(0);
     expect(treeRowGeometry.minGap).toBeGreaterThanOrEqual(1.5);
     expect(treeRowGeometry.maxButtonEdgeDelta).toBeLessThan(0.5);
+    expect(treeRowGeometry.gapHitTag).toBe("BUTTON");
 
     await browser.execute(() => {
       document
@@ -519,7 +541,7 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
 
     const leftIndentHit = await browser.execute(() => {
       const row = Array.from(
-        document.querySelectorAll<HTMLElement>('aside [draggable="true"]'),
+        document.querySelectorAll<HTMLElement>("aside [data-tree-row]"),
       ).find((el) => el.textContent?.trim() === "search-created");
       if (!row) return null;
       const rect = row.getBoundingClientRect();
@@ -538,15 +560,6 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
       );
       hit.dispatchEvent(
         new PointerEvent("pointerup", {
-          bubbles: true,
-          cancelable: true,
-          button: 0,
-          clientX: x,
-          clientY: y,
-        }),
-      );
-      hit.dispatchEvent(
-        new MouseEvent("click", {
           bubbles: true,
           cancelable: true,
           button: 0,
@@ -574,17 +587,16 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
       },
     );
 
-    // Aborted real drag (>= 8px travel) must NOT falsely open the note.
+    // Aborted pointer drag (>= 8px travel, even returning to source row) shows preview during drag and does NOT open note.
     await browser.execute(() => {
       const row = Array.from(
-        document.querySelectorAll<HTMLElement>('aside [draggable="true"]'),
+        document.querySelectorAll<HTMLElement>("aside [data-tree-row]"),
       ).find((el) => el.textContent?.trim() === "README");
       const btn = row?.querySelector("button");
       if (!row || !btn) throw new Error("README row not found");
       const rect = row.getBoundingClientRect();
       const startX = rect.left + 20;
       const startY = rect.top + rect.height / 2;
-      const dt = new DataTransfer();
       btn.dispatchEvent(
         new PointerEvent("pointerdown", {
           bubbles: true,
@@ -594,29 +606,44 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
           clientY: startY,
         }),
       );
-      row.dispatchEvent(
-        new DragEvent("dragstart", {
-          bubbles: true,
-          cancelable: true,
-          clientX: startX + 4,
-          clientY: startY,
-          dataTransfer: dt,
-        }),
-      );
-      row.dispatchEvent(
-        new DragEvent("dragover", {
+      window.dispatchEvent(
+        new PointerEvent("pointermove", {
           bubbles: true,
           cancelable: true,
           clientX: startX + 32,
           clientY: startY + 20,
-          dataTransfer: dt,
         }),
       );
-      row.dispatchEvent(
-        new DragEvent("dragend", {
+    });
+    const dragPreviewEl = await $('[data-testid="file-tree-drag-preview"]');
+    await dragPreviewEl.waitForDisplayed({ timeout: 2000 });
+    expect(await dragPreviewEl.getText()).toBe("README");
+
+    await browser.execute(() => {
+      const row = Array.from(
+        document.querySelectorAll<HTMLElement>("aside [data-tree-row]"),
+      ).find((el) => el.textContent?.trim() === "README");
+      const btn = row?.querySelector("button");
+      if (!row || !btn) throw new Error("README row not found");
+      const rect = row.getBoundingClientRect();
+      const startX = rect.left + 20;
+      const startY = rect.top + rect.height / 2;
+      btn.dispatchEvent(
+        new PointerEvent("pointerup", {
           bubbles: true,
           cancelable: true,
-          dataTransfer: dt,
+          button: 0,
+          clientX: startX + 1,
+          clientY: startY,
+        }),
+      );
+      btn.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: startX + 1,
+          clientY: startY,
         }),
       );
     });
@@ -628,17 +655,16 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
     );
     expect(activeAfterLargeDrag).toContain("search-created");
 
-    // Micro-drag (< 8px slip that suppresses native click in WKWebView) MUST recover the click.
+    // Cross-edge micro-slip (< 8px drift crossing out of the 28px row box before pointerup, without button click) MUST still switch editor immediately.
     await browser.execute(() => {
       const row = Array.from(
-        document.querySelectorAll<HTMLElement>('aside [draggable="true"]'),
+        document.querySelectorAll<HTMLElement>("aside [data-tree-row]"),
       ).find((el) => el.textContent?.trim() === "README");
       const btn = row?.querySelector("button");
       if (!row || !btn) throw new Error("README row not found");
       const rect = row.getBoundingClientRect();
       const startX = rect.left + 20;
-      const startY = rect.top + rect.height / 2;
-      const dt = new DataTransfer();
+      const startY = rect.bottom - 2;
       btn.dispatchEvent(
         new PointerEvent("pointerdown", {
           bubbles: true,
@@ -648,37 +674,135 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
           clientY: startY,
         }),
       );
-      row.dispatchEvent(
-        new DragEvent("dragstart", {
+      window.dispatchEvent(
+        new PointerEvent("pointermove", {
           bubbles: true,
           cancelable: true,
-          clientX: startX + 4,
-          clientY: startY + 1,
-          dataTransfer: dt,
+          clientX: startX + 2,
+          clientY: startY + 5,
         }),
       );
-      row.dispatchEvent(
-        new DragEvent("dragend", {
+      document.body.dispatchEvent(
+        new PointerEvent("pointerup", {
           bubbles: true,
           cancelable: true,
-          dataTransfer: dt,
+          button: 0,
+          clientX: startX + 2,
+          clientY: startY + 5,
+        }),
+      );
+    });
+    await $("h1*=Welcome to Inkstone").waitForDisplayed({ timeout: 3000 });
+
+    // Real pointer drag-and-drop move: drag README.md into `projects` folder, then back to vault root.
+    await browser.execute(() => {
+      const readmeRow = Array.from(
+        document.querySelectorAll<HTMLElement>("aside [data-tree-row]"),
+      ).find((el) => el.getAttribute("data-tree-row") === "README.md");
+      const projectsRow = Array.from(
+        document.querySelectorAll<HTMLElement>("aside [data-tree-row]"),
+      ).find((el) => el.getAttribute("data-tree-row") === "projects");
+      const readmeBtn = readmeRow?.querySelector("button");
+      if (!readmeRow || !readmeBtn || !projectsRow) {
+        throw new Error("README or projects row not found");
+      }
+      const from = readmeRow.getBoundingClientRect();
+      const to = projectsRow.getBoundingClientRect();
+      readmeBtn.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: from.left + 24,
+          clientY: from.top + from.height / 2,
+        }),
+      );
+      window.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          clientX: to.left + 24,
+          clientY: to.top + to.height / 2,
+        }),
+      );
+      projectsRow.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: to.left + 24,
+          clientY: to.top + to.height / 2,
         }),
       );
     });
     await browser.waitUntil(
-      async () =>
-        await browser.execute(
-          () =>
-            document
-              .querySelector(
-                'header [role="tablist"][aria-label="Open notes"] [role="tab"][aria-selected="true"]',
-              )
-              ?.textContent?.includes("README") ?? false,
-        ),
+      () => fs.existsSync(path.join(vaultDir, "projects", "README.md")),
       {
-        timeout: 3000,
+        timeout: 5000,
         timeoutMsg:
-          "expected a 4px micro-drag without click event to still select README",
+          "expected pointer drag onto projects folder to move README.md into projects/",
+      },
+    );
+
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() =>
+          Boolean(
+            document.querySelector(
+              'aside [data-tree-row="projects/README.md"] button',
+            ),
+          ),
+        ),
+      { timeout: 5000 },
+    );
+
+    await browser.execute(() => {
+      const movedBtn = document.querySelector<HTMLButtonElement>(
+        'aside [data-tree-row="projects/README.md"] button',
+      );
+      const treeRoot = document.querySelector<HTMLElement>(
+        "aside [data-folder-branch]",
+      )?.parentElement;
+      if (!movedBtn || !treeRoot) {
+        throw new Error("moved README button or treeRoot not found");
+      }
+      const from = movedBtn.getBoundingClientRect();
+      const rootRect = treeRoot.getBoundingClientRect();
+      const dropX = rootRect.left + 24;
+      const dropY = rootRect.bottom - 12;
+      movedBtn.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: from.left + 24,
+          clientY: from.top + from.height / 2,
+        }),
+      );
+      window.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          clientX: dropX,
+          clientY: dropY,
+        }),
+      );
+      treeRoot.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: dropX,
+          clientY: dropY,
+        }),
+      );
+    });
+    await browser.waitUntil(
+      () => fs.existsSync(path.join(vaultDir, "README.md")),
+      {
+        timeout: 5000,
+        timeoutMsg:
+          "expected pointer drag onto tree root background to move projects/README.md back to root",
       },
     );
 

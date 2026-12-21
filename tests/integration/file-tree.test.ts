@@ -4,11 +4,7 @@ import { I18nextProvider } from "react-i18next";
 import { describe, expect, it } from "vitest";
 import { FileTree } from "@/features/sidebar/file-tree";
 import { i18n } from "@/i18n";
-import {
-  MICRO_DRAG_CLICK_MAX_MS,
-  MICRO_DRAG_CLICK_SLOP_PX,
-  shouldRecoverMicroDragClick,
-} from "@/lib/tree-utils";
+import { TREE_DRAG_THRESHOLD_PX, canAcceptTreeDrop } from "@/lib/tree-utils";
 import {
   collectFolderPaths,
   hasAnyVisibleExpandedFolder,
@@ -87,48 +83,23 @@ describe("file tree expand/collapse helpers", () => {
   });
 });
 
-describe("file tree full-row click hit area & micro-drag recovery", () => {
-  it("Recovers click only when an aborted drag stays within slop distance and click duration", () => {
-    expect(
-      shouldRecoverMicroDragClick(
-        { path: "README.md", startedAt: 100, maxDistance: 4.5 },
-        "README.md",
-        100 + MICRO_DRAG_CLICK_MAX_MS,
-      ),
-    ).toBe(true);
+describe("file tree pointer drag guards & full-row hit area", () => {
+  it("Validates valid and invalid folder drop destinations across root, self, parent, and descendants", () => {
+    expect(TREE_DRAG_THRESHOLD_PX).toBe(8);
+    expect(canAcceptTreeDrop("README.md", "notes")).toBe(true);
+    expect(canAcceptTreeDrop("README.md", "notes/2026")).toBe(true);
+    expect(canAcceptTreeDrop("notes/2026/jan.md", "")).toBe(true);
+    expect(canAcceptTreeDrop("notes/2026/jan.md", "notes")).toBe(true);
 
-    expect(
-      shouldRecoverMicroDragClick(
-        {
-          path: "README.md",
-          startedAt: 100,
-          maxDistance: MICRO_DRAG_CLICK_SLOP_PX,
-        },
-        "README.md",
-        180,
-      ),
-    ).toBe(false);
-
-    expect(
-      shouldRecoverMicroDragClick(
-        { path: "README.md", startedAt: 100, maxDistance: 3 },
-        "README.md",
-        100 + MICRO_DRAG_CLICK_MAX_MS + 1,
-      ),
-    ).toBe(false);
-
-    expect(
-      shouldRecoverMicroDragClick(
-        { path: "README.md", startedAt: 100, maxDistance: 2 },
-        "archive",
-        140,
-      ),
-    ).toBe(false);
-
-    expect(shouldRecoverMicroDragClick(null, "README.md", 140)).toBe(false);
+    expect(canAcceptTreeDrop("README.md", "")).toBe(false);
+    expect(canAcceptTreeDrop("notes/2026/jan.md", "notes/2026")).toBe(false);
+    expect(canAcceptTreeDrop("notes", "notes")).toBe(false);
+    expect(canAcceptTreeDrop("notes", "notes/2026")).toBe(false);
+    expect(canAcceptTreeDrop(null, "notes")).toBe(false);
+    expect(canAcceptTreeDrop("README.md", null)).toBe(false);
   });
 
-  it("Places full horizontal padding on row buttons instead of outer draggable wrappers so highlighted pills have zero dead zones", () => {
+  it("Omits native HTML5 draggable attributes and places full padding plus 1px vertical gap bridges on row buttons", () => {
     const treeWithAsset: TreeNode[] = [
       ...SAMPLE_TREE,
       {
@@ -160,11 +131,13 @@ describe("file tree full-row click hit area & micro-drag recovery", () => {
       ),
     );
 
-    const draggableClassMatches = [
-      ...html.matchAll(/<div draggable="true" class="([^"]+)"/g),
+    expect(html).not.toContain('draggable="true"');
+
+    const rowClassMatches = [
+      ...html.matchAll(/<div data-tree-row="[^"]+" class="([^"]+)"/g),
     ].map((match) => match[1]);
-    expect(draggableClassMatches.length).toBeGreaterThanOrEqual(4);
-    for (const rowClass of draggableClassMatches) {
+    expect(rowClassMatches.length).toBeGreaterThanOrEqual(4);
+    for (const rowClass of rowClassMatches) {
       expect(rowClass).not.toMatch(/\b(px-1\.5|pl-\[26px\]|pl-1\.5|pr-2)\b/);
     }
 
@@ -172,6 +145,9 @@ describe("file tree full-row click hit area & micro-drag recovery", () => {
       ...html.matchAll(/<button[^>]*class="([^"]+)"/g),
     ].map((match) => match[1].split(/\s+/));
 
+    expect(
+      buttonTokenLists.every((tokens) => tokens.includes("after:-inset-y-px")),
+    ).toBe(true);
     expect(buttonTokenLists.some((tokens) => tokens.includes("px-1.5"))).toBe(
       true,
     );

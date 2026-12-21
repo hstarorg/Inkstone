@@ -301,22 +301,15 @@ export function hasAnyVisibleExpandedFolder(
   return nodes.some((node) => node.kind === "folder" && isOpen(node.path));
 }
 
-export const MICRO_DRAG_CLICK_SLOP_PX = 8;
-export const MICRO_DRAG_CLICK_MAX_MS = 350;
+export const TREE_DRAG_THRESHOLD_PX = 8;
 
-export interface TreeClickGestureSample {
-  path: string;
-  startedAt: number;
-  maxDistance: number;
-}
-
-export function shouldRecoverMicroDragClick(
-  gesture: TreeClickGestureSample | null,
-  finishedPath: string,
-  nowMs: number,
-): boolean {
-  if (!gesture || gesture.path !== finishedPath) return false;
-  if (gesture.maxDistance >= MICRO_DRAG_CLICK_SLOP_PX) return false;
-  if (nowMs - gesture.startedAt > MICRO_DRAG_CLICK_MAX_MS) return false;
+export function canAcceptTreeDrop(
+  draggedPath: string | null,
+  targetFolder: string | null,
+): targetFolder is string {
+  if (!draggedPath || targetFolder === null) return false;
+  if (draggedPath === targetFolder) return false;
+  if (targetFolder && targetFolder.startsWith(`${draggedPath}/`)) return false;
+  if (resolveParentDirectory(draggedPath) === targetFolder) return false;
   return true;
 }
