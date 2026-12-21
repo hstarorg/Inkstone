@@ -28,20 +28,42 @@ struct HistoryRegistry {
 }
 
 fn format_dir_fs_id(path: &Path) -> Option<String> {
-    match get_file_id(path).ok()? {
+    let base = match get_file_id(path).ok()? {
         FileId::Inode {
             device_id,
             inode_number,
-        } => Some(format!("inode:{device_id:x}:{inode_number:x}")),
+        } => format!("inode:{device_id:x}:{inode_number:x}"),
         FileId::LowRes {
             volume_serial_number,
             file_index,
-        } => Some(format!("lowres:{volume_serial_number:x}:{file_index:x}")),
+        } => format!("lowres:{volume_serial_number:x}:{file_index:x}"),
         FileId::HighRes {
             volume_serial_number,
             file_id,
-        } => Some(format!("highres:{volume_serial_number:x}:{file_id:x}")),
+        } => format!("highres:{volume_serial_number:x}:{file_id:x}"),
+    };
+    let btime_ns = fs::metadata(path)
+        .ok()
+        .and_then(|m| m.created().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos());
+    match btime_ns {
+        Some(ns) => Some(format!("{base}:{ns:x}")),
+        None => Some(base),
     }
+}
+
+fn fs_id_matches(stored: Option<&str>, current: &str) -> bool {
+    let Some(stored) = stored else {
+        return false;
+    };
+    if stored == current {
+        return true;
+    }
+    stored.split(':').count() == 3
+        && current
+            .strip_prefix(stored)
+            .is_some_and(|rest| rest.starts_with(':'))
 }
 
 fn sample_vault_markdown_hashes(vault_root: &Path) -> Vec<String> {
@@ -149,13 +171,17 @@ pub(crate) fn resolve_or_register_vault_id(
     // when the vault folder was renamed or moved on the same volume.
     if let Some(ref fs_id) = current_fs_id {
         if let Some(entry) = registry.entries.iter_mut().find(|e| {
-            if e.fs_id.as_deref() != Some(fs_id.as_str()) {
+            if !fs_id_matches(e.fs_id.as_deref(), fs_id) {
                 return false;
             }
             let old_path = Path::new(&e.canonical_path);
-            !old_path.exists() || format_dir_fs_id(old_path).as_deref() == Some(fs_id.as_str())
+            !old_path.exists()
+                || format_dir_fs_id(old_path)
+                    .as_deref()
+                    .is_some_and(|old_id| fs_id_matches(Some(old_id), fs_id))
         }) {
             entry.canonical_path = canonical_str;
+            entry.fs_id = Some(fs_id.clone());
             entry.updated_at_ms = now_ms;
             if refresh_disk_fingerprints {
                 let sampled = sample_vault_markdown_hashes(canonical_vault);

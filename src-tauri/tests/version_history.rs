@@ -669,8 +669,8 @@ fn detects_mixed_line_ending_normalization_and_guards_cross_volume_vault_fingerp
         )
         .unwrap();
 
-    // Simulate cross-volume removal of the original vault before opening a 1-file unrelated vault
-    // that happens to share `shared.md`'s content hash.
+    // Create both target directories while `orig_vault` is still alive so Linux `ext4` cannot
+    // recycle `orig_vault`'s freed directory inode onto `single_file_vault`.
     let copied_tree = tmp.path().join("CopiedMultiNoteVault");
     fs::create_dir_all(&copied_tree).unwrap();
     for name in ["shared.md", "untouched-a.md", "untouched-b.md"] {
@@ -680,7 +680,6 @@ fn detects_mixed_line_ending_normalization_and_guards_cross_volume_vault_fingerp
         )
         .unwrap();
     }
-    fs::remove_dir_all(&orig_vault).unwrap();
 
     let single_file_vault = tmp.path().join("UnrelatedSingleFileVault");
     fs::create_dir_all(&single_file_vault).unwrap();
@@ -689,6 +688,8 @@ fn detects_mixed_line_ending_normalization_and_guards_cross_volume_vault_fingerp
         "# Shared Boilerplate v2\n",
     )
     .unwrap();
+
+    fs::remove_dir_all(&orig_vault).unwrap();
 
     let unrelated_open = session
         .open_vault(single_file_vault.to_str().unwrap())
