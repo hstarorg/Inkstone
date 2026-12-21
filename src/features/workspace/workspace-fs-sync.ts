@@ -9,6 +9,7 @@ import type { FsChangedEvent, TreeNode } from "@/lib/vault";
 export interface WorkspaceFsSyncHost {
   vault: VaultGateway;
   invalidatePendingSave: (path: string) => void;
+  isInternalRenamePath?: (path: string) => boolean;
   isDisposed: () => boolean;
   getState: () => WorkspaceState;
   setState: (patch: Partial<WorkspaceState>) => void;
@@ -44,12 +45,14 @@ export function reconcileExternalFsChange(
   }
 
   for (const tabPath of candidatePaths) {
+    if (host.isInternalRenamePath?.(tabPath)) continue;
     void host.vault
       .readDoc(vaultPath, tabPath)
       .then((diskDoc) => {
         if (
           host.isDisposed() ||
-          host.getState().vaultInfo?.path !== vaultPath
+          host.getState().vaultInfo?.path !== vaultPath ||
+          host.isInternalRenamePath?.(tabPath)
         ) {
           return;
         }
@@ -88,7 +91,8 @@ export function reconcileExternalFsChange(
       .catch(() => {
         if (
           host.isDisposed() ||
-          host.getState().vaultInfo?.path !== vaultPath
+          host.getState().vaultInfo?.path !== vaultPath ||
+          host.isInternalRenamePath?.(tabPath)
         ) {
           return;
         }

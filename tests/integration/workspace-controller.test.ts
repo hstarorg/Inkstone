@@ -273,8 +273,13 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
       if (!fileMap) throw new Error("Unknown vault");
       const current = fileMap.get(path);
       if (expectedHash !== null && expectedHash !== undefined) {
-        if (!current || hashOf(current) !== expectedHash) {
-          throw new Error("CONFLICT: disk hash diverged");
+        if (!current) {
+          throw new Error(
+            "CONFLICT: file was deleted or moved externally on disk",
+          );
+        }
+        if (hashOf(current) !== expectedHash) {
+          throw new Error("CONFLICT: file was modified externally on disk");
         }
       }
       const next = { content, rev: (current?.rev ?? 0) + 1 };
@@ -1670,5 +1675,110 @@ describe("Platform window close and application quit lifecycle", () => {
 
     ws.dispose();
     layout.dispose();
+  });
+
+  it("isolates Edit-mode externalRevision across mode switches, blocks stale in-flight writes after restore/reload, and retries saves remapped mid-flight", async () => {
+    const fake = createFakeVault({
+      "/vault": {
+        "a.md": "# Alpha\n",
+        "b.md": "# Beta\n",
+      },
+    });
+    const ws = new WorkspaceController({
+      vault: fake.gateway,
+      saveDebounceMs: 5000,
+    });
+    ws.start();
+    await vi.waitFor(() => expect(ws.getState().bootstrapping).toBe(false));
+    await ws.openDocument("b.md", { newTab: true });
+    await ws.activateTab("a.md");
+
+    // 1. Edit-mode save scheduled on Tab A must not bump Tab A's externalRevision if user switches to Tab B and enters Source mode before Tab A flushes.
+    const parsedEdit = parseMarkdownDocument("# Alpha Edited\n");
+    ws.handleEditorChange(parsedEdit.doc);
+    expect(ws.getState().tabs["a.md"]?.externalRevision).toBe(0);
+    await ws.activateTab("b.md");
+    ws.switchViewMode("source");
+    await ws.flushAllPendingSaves();
+    expect(ws.getState().tabs["a.md"]?.dirty).toBe(false);
+    expect(ws.getState().tabs["a.md"]?.externalRevision).toBe(0);
+
+    // 2. Stale in-flight write completing after `applyRestoredDocument` must never clobber restored contentHash / savedMarkdown.
+    await ws.activateTab("a.md");
+    let releaseStaleWrite!: () => void;
+    fake.setWriteDelay(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseStaleWrite = resolve;
+        }),
+    );
+    ws.handleSourceChange("# Stale In-Flight\n");
+    const staleFlush = ws.flushTabSave("a.md");
+    await Promise.resolve();
+
+    fake.externalDelete("/vault", "a.md");
+    fake.externalWrite("/vault", "A.md", "# Restored Snapshot\n");
+    const restoredFromDisk = await fake.gateway.readDoc("/vault", "A.md");
+    const restorePromise = ws.applyRestoredDocument(restoredFromDisk);
+    releaseStaleWrite();
+    await Promise.all([staleFlush, restorePromise]);
+    fake.setWriteDelay(null);
+
+    expect(ws.getState().tabs["a.md"]).toBeUndefined();
+    expect(ws.getState().activeTabPath).toBe("A.md");
+    expect(ws.getState().tabs["A.md"]?.savedMarkdown).toBe(
+      "# Restored Snapshot\n",
+    );
+    expect(ws.getState().tabs["A.md"]?.contentHash).toBe(
+      restoredFromDisk.contentHash,
+    );
+
+    // 3. In-flight write starting while `vault.renameEntry` is in flight re-schedules under the remapped path instead of raising a false conflict.
+    let notifyRenameEntered!: () => void;
+    const renameEntered = new Promise<void>((resolve) => {
+      notifyRenameEntered = resolve;
+    });
+    let releaseRenameIpc!: () => void;
+    const origRename = fake.gateway.renameEntry;
+    fake.gateway.renameEntry = async (vault, oldPath, newPath) => {
+      notifyRenameEntered();
+      await new Promise<void>((resolve) => {
+        releaseRenameIpc = resolve;
+      });
+      return origRename(vault, oldPath, newPath);
+    };
+
+    const renamePromise = ws.renameEntry("A.md", "renamed", false);
+    await renameEntered;
+
+    let releaseRenameRaceWrite!: () => void;
+    fake.setWriteDelay(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseRenameRaceWrite = resolve;
+        }),
+    );
+    ws.handleSourceChange("# Saved Across Rename\n");
+    const inFlightDuringRename = ws.flushTabSave("A.md");
+    await Promise.resolve();
+
+    releaseRenameIpc();
+    await renamePromise;
+    fake.gateway.renameEntry = origRename;
+    expect(ws.getState().activeTabPath).toBe("renamed.md");
+
+    fake.setWriteDelay(null);
+    releaseRenameRaceWrite();
+    await inFlightDuringRename;
+    expect(ws.getState().tabs["renamed.md"]?.conflict).toBe(false);
+
+    await ws.flushAllPendingSaves();
+    expect(ws.getState().tabs["renamed.md"]?.dirty).toBe(false);
+    expect(ws.getState().tabs["renamed.md"]?.conflict).toBe(false);
+    expect(fake.readDiskRaw("/vault", "renamed.md")).toBe(
+      "# Saved Across Rename\n",
+    );
+
+    ws.dispose();
   });
 });

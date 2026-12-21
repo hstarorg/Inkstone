@@ -41,10 +41,23 @@ export interface WorkspaceTreeOpsHost {
 
 export class WorkspaceTreeCollaborator {
   readonly #host: WorkspaceTreeOpsHost;
+  readonly #activeRenames = new Set<{ path: string; isFolder: boolean }>();
 
   constructor(host: WorkspaceTreeOpsHost) {
     this.#host = host;
   }
+
+  isRenameInFlight = (tabPath: string): boolean => {
+    for (const entry of this.#activeRenames) {
+      if (
+        tabPath === entry.path ||
+        (entry.isFolder && tabPath.startsWith(`${entry.path}/`))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   clearMissingLinkTarget = (): void => {
     if (this.#host.getState().missingLinkTarget) {
@@ -155,6 +168,8 @@ export class WorkspaceTreeCollaborator {
 
     this.#host.bumpOpenDocGen();
     await this.#host.flushAllPendingSaves();
+    const token = { path: oldPath, isFolder };
+    this.#activeRenames.add(token);
     try {
       const renamed = await this.#host.vault.renameEntry(
         vault,
@@ -162,9 +177,12 @@ export class WorkspaceTreeCollaborator {
         newPath,
       );
       this.#host.remapOpenTabsPath(oldPath, renamed, isFolder);
+      this.#activeRenames.delete(token);
       await this.#host.refreshTree(vault);
     } catch (renameError) {
       this.#host.setState({ error: String(renameError) });
+    } finally {
+      this.#activeRenames.delete(token);
     }
   };
 
@@ -183,12 +201,17 @@ export class WorkspaceTreeCollaborator {
 
     this.#host.bumpOpenDocGen();
     await this.#host.flushAllPendingSaves();
+    const token = { path: oldPath, isFolder };
+    this.#activeRenames.add(token);
     try {
       const moved = await this.#host.vault.renameEntry(vault, oldPath, newPath);
       this.#host.remapOpenTabsPath(oldPath, moved, isFolder);
+      this.#activeRenames.delete(token);
       await this.#host.refreshTree(vault);
     } catch (moveError) {
       this.#host.setState({ error: String(moveError) });
+    } finally {
+      this.#activeRenames.delete(token);
     }
   };
 

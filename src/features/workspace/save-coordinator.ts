@@ -2,7 +2,6 @@ import { parseMarkdownDocument } from "@/lib/markdown";
 import type {
   OpenTabState,
   VaultGateway,
-  ViewMode,
 } from "@/features/workspace/workspace-types";
 
 export interface SaveScheduleInput {
@@ -11,6 +10,7 @@ export interface SaveScheduleInput {
   markdown: string;
   expectedHash: string;
   seq: number;
+  fromSource?: boolean;
 }
 
 interface PendingSaveEntry extends SaveScheduleInput {
@@ -20,7 +20,6 @@ interface PendingSaveEntry extends SaveScheduleInput {
 export interface SaveCoordinatorHost {
   writeDoc: VaultGateway["writeDoc"];
   getCurrentVaultPath: () => string | null;
-  getCurrentViewMode: () => ViewMode;
   getTab: (path: string) => OpenTabState | undefined;
   getAllTabs: () => Record<string, OpenTabState>;
   updateTab: (
@@ -37,6 +36,8 @@ export class DocumentSaveCoordinator {
   readonly #inFlightSaves = new Map<string, Promise<void>>();
   readonly #inFlightRemap = new Map<string, string>();
   readonly #editSeq = new Map<string, number>();
+  readonly #invalidateSeq = new Map<string, number>();
+  readonly #lastEditFromSource = new Set<string>();
 
   constructor(host: SaveCoordinatorHost, debounceMs = 500) {
     this.#host = host;
@@ -55,7 +56,15 @@ export class DocumentSaveCoordinator {
 
   clearSeq(): void {
     this.#editSeq.clear();
+    this.#invalidateSeq.clear();
+    this.#lastEditFromSource.clear();
     this.#inFlightRemap.clear();
+  }
+
+  invalidate(path: string): void {
+    this.bumpSeq(path);
+    this.#invalidateSeq.set(path, (this.#invalidateSeq.get(path) ?? 0) + 1);
+    this.cancel(path);
   }
 
   remapPath(
@@ -78,6 +87,18 @@ export class DocumentSaveCoordinator {
       if (matches(key)) {
         this.#editSeq.delete(key);
         this.#editSeq.set(rewrite(key), seq);
+      }
+    }
+    for (const [key, inv] of Array.from(this.#invalidateSeq.entries())) {
+      if (matches(key)) {
+        this.#invalidateSeq.delete(key);
+        this.#invalidateSeq.set(rewrite(key), inv);
+      }
+    }
+    for (const key of Array.from(this.#lastEditFromSource)) {
+      if (matches(key)) {
+        this.#lastEditFromSource.delete(key);
+        this.#lastEditFromSource.add(rewrite(key));
       }
     }
 
@@ -136,15 +157,23 @@ export class DocumentSaveCoordinator {
   }
 
   async cancelAndWait(path: string): Promise<void> {
-    this.bumpSeq(path);
-    this.cancel(path);
+    this.invalidate(path);
     const inflight = this.#getInFlightForPath(path);
     if (inflight) {
       await inflight.catch(() => {});
     }
   }
 
+  #recordEditOrigin(path: string, fromSource?: boolean): void {
+    if (fromSource) {
+      this.#lastEditFromSource.add(path);
+    } else {
+      this.#lastEditFromSource.delete(path);
+    }
+  }
+
   schedule(input: SaveScheduleInput): void {
+    this.#recordEditOrigin(input.path, input.fromSource);
     this.cancel(input.path);
     const timer = setTimeout(() => {
       void this.flush(input.path);
@@ -153,6 +182,7 @@ export class DocumentSaveCoordinator {
   }
 
   primeImmediate(input: SaveScheduleInput): void {
+    this.#recordEditOrigin(input.path, input.fromSource);
     this.cancel(input.path);
     this.#pendingSaves.set(input.path, { ...input, timer: null });
   }
@@ -186,6 +216,7 @@ export class DocumentSaveCoordinator {
           markdown: dirtyTab.rawMarkdown,
           expectedHash: dirtyTab.contentHash,
           seq: this.getSeq(dirtyTab.path),
+          fromSource: this.#lastEditFromSource.has(dirtyTab.path),
         };
       }
     }
@@ -197,6 +228,7 @@ export class DocumentSaveCoordinator {
     if (pending.timer !== null) clearTimeout(pending.timer);
     this.#pendingSaves.delete(path);
     const savePayload = pending;
+    const startInvalidateSeq = this.#invalidateSeq.get(path) ?? 0;
 
     const runSave = async () => {
       const expectedHash = forceOverwrite
@@ -214,8 +246,11 @@ export class DocumentSaveCoordinator {
         if (this.#host.getCurrentVaultPath() !== vault) return;
 
         const targetPath = this.#inFlightRemap.get(path) ?? result.path;
+        if ((this.#invalidateSeq.get(targetPath) ?? 0) !== startInvalidateSeq) {
+          return;
+        }
         const stillLatest = this.getSeq(targetPath) === savePayload.seq;
-        const wasSourceMode = this.#host.getCurrentViewMode() === "source";
+        const wasSourceMode = Boolean(savePayload.fromSource);
 
         if (!stillLatest) {
           this.#host.updateTab(targetPath, (current) =>
@@ -254,9 +289,28 @@ export class DocumentSaveCoordinator {
         }));
       } catch (writeError) {
         if (this.#host.getCurrentVaultPath() !== vault) return;
-        const targetPath = this.#inFlightRemap.get(path) ?? savePayload.path;
-        if (this.getSeq(targetPath) !== savePayload.seq) return;
+        const remappedPath = this.#inFlightRemap.get(path);
+        const targetPath = remappedPath ?? savePayload.path;
+        if ((this.#invalidateSeq.get(targetPath) ?? 0) !== startInvalidateSeq) {
+          return;
+        }
         const message = String(writeError);
+        if (
+          remappedPath &&
+          remappedPath !== savePayload.path &&
+          message.includes("deleted or moved externally")
+        ) {
+          if (
+            !this.#pendingSaves.has(remappedPath) &&
+            this.getSeq(remappedPath) === savePayload.seq
+          ) {
+            this.schedule({
+              ...savePayload,
+              path: remappedPath,
+            });
+          }
+          return;
+        }
         if (message.includes("CONFLICT:")) {
           this.#host.updateTab(targetPath, (current) => ({
             ...current,

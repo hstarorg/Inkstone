@@ -19,6 +19,7 @@ import {
 import { WorkspaceVaultCollaborator } from "@/features/workspace/workspace-vault-ops";
 import { i18n } from "@/i18n";
 import { serializeMarkdownDocument } from "@/lib/markdown";
+import { resolvePlatformKind } from "@/lib/platform";
 import { ExternalStore } from "@/lib/store";
 import {
   filterPersistedTabPaths,
@@ -28,6 +29,7 @@ import {
 import {
   findTreeFilePathCaseInsensitive,
   noteDisplayName,
+  treeContainsFile,
 } from "@/lib/tree-utils";
 import type { InstallSafetyGate } from "@/lib/workspace-safety";
 import {
@@ -174,7 +176,6 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         writeDoc: (vault, path, content, expectedHash) =>
           this.#vault.writeDoc(vault, path, content, expectedHash),
         getCurrentVaultPath: () => this.getState().vaultInfo?.path ?? null,
-        getCurrentViewMode: () => this.getState().viewMode,
         getTab: (path) => this.getState().tabs[path],
         getAllTabs: () => this.getState().tabs,
         updateTab: (path, updater) => {
@@ -392,15 +393,32 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     if (!vaultPath) return;
 
     this.#tabOps.bumpOpenDocGen();
-    this.#saves.bumpSeq(payload.path);
-    this.#saves.cancel(payload.path);
-    await this.refreshTree(vaultPath);
+    await this.#saves.cancelAndWait(payload.path);
+    if (this.#disposed || this.getState().vaultInfo?.path !== vaultPath) {
+      return;
+    }
+    const nextTree = await this.refreshTree(vaultPath);
     if (this.#disposed || this.getState().vaultInfo?.path !== vaultPath) {
       return;
     }
 
+    const staleCaseKey = Object.keys(this.getState().tabs).find(
+      (p) =>
+        p !== payload.path &&
+        p.toLowerCase() === payload.path.toLowerCase() &&
+        !treeContainsFile(nextTree, p),
+    );
+    if (staleCaseKey) {
+      await this.#saves.cancelAndWait(staleCaseKey);
+      if (this.#disposed || this.getState().vaultInfo?.path !== vaultPath) {
+        return;
+      }
+    }
+
     const currentTabs = this.getState().tabs;
-    const existing = currentTabs[payload.path];
+    const existing =
+      currentTabs[payload.path] ??
+      (staleCaseKey ? currentTabs[staleCaseKey] : undefined);
     const nextRevision = existing ? existing.externalRevision + 1 : 0;
     const rebuiltTab = buildTabState(
       payload.path,
@@ -409,13 +427,30 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       nextRevision,
     );
 
-    if (existing && this.getState().tabOrder.includes(payload.path)) {
-      this.setState({
-        tabs: {
-          ...this.getState().tabs,
-          [payload.path]: rebuiltTab,
-        },
+    const currentOrder = this.getState().tabOrder;
+    if (
+      existing &&
+      (currentOrder.includes(payload.path) ||
+        (staleCaseKey !== undefined && currentOrder.includes(staleCaseKey)))
+    ) {
+      const nextTabs = {
+        ...currentTabs,
+        [payload.path]: rebuiltTab,
+      };
+      if (staleCaseKey) {
+        delete nextTabs[staleCaseKey];
+      }
+      const nextOrder = staleCaseKey
+        ? Array.from(
+            new Set(
+              currentOrder.map((p) => (p === staleCaseKey ? payload.path : p)),
+            ),
+          )
+        : currentOrder;
+      this.#setTabOrderAndPersist(nextOrder, {
+        tabs: nextTabs,
         activeTabPath: payload.path,
+        missingLinkTarget: null,
         activeHeadingIdx: 0,
       });
     } else {
@@ -423,6 +458,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       if (currentActive && !isDraftTabId(currentActive)) {
         this.#syncSourceTabBeforeLeaving(currentActive);
         await this.flushTabSave(currentActive);
+        if (this.#disposed || this.getState().vaultInfo?.path !== vaultPath) {
+          return;
+        }
       }
       const activePath = this.getState().activeTabPath;
       const activeState = activePath ? this.getState().tabs[activePath] : null;
@@ -439,6 +477,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         ...this.getState().tabs,
         [payload.path]: rebuiltTab,
       };
+      if (staleCaseKey) {
+        delete nextTabs[staleCaseKey];
+      }
       if (evictedPath && evictedPath !== payload.path) {
         this.#saves.cancel(evictedPath);
         delete nextTabs[evictedPath];
@@ -448,6 +489,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
         activeTabPath: payload.path,
         pendingOpenPath: null,
         pendingSearchHighlight: null,
+        missingLinkTarget: null,
         activeHeadingIdx: 0,
       });
     }
@@ -607,6 +649,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       markdown: nextRaw,
       expectedHash: current.contentHash,
       seq,
+      fromSource: true,
     });
   };
 
@@ -616,21 +659,29 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     const current = path ? this.getState().tabs[path] : null;
     if (!vault || !current) return;
 
-    this.#saves.bumpSeq(current.path);
-    this.#saves.cancel(current.path);
+    await this.#saves.cancelAndWait(current.path);
+    if (
+      this.#disposed ||
+      this.getState().vaultInfo?.path !== vault ||
+      !this.getState().tabOrder.includes(current.path)
+    ) {
+      return;
+    }
     try {
       const diskDoc = await this.#vault.readDoc(vault, current.path);
       if (
+        this.#disposed ||
         this.getState().vaultInfo?.path !== vault ||
         !this.getState().tabOrder.includes(current.path)
       ) {
         return;
       }
+      const latestTab = this.getState().tabs[current.path] ?? current;
       const reloaded = buildTabState(
         diskDoc.path,
         diskDoc.content,
         diskDoc.contentHash,
-        current.externalRevision + 1,
+        latestTab.externalRevision + 1,
       );
       this.setState({
         tabs: {
@@ -641,7 +692,11 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     } catch (readError) {
       if (this.getState().vaultInfo?.path === vault) {
         const nextTree = await this.refreshTree(vault);
-        if (!findTreeFilePathCaseInsensitive(nextTree, current.path)) {
+        const stillInTree =
+          resolvePlatformKind() === "other"
+            ? treeContainsFile(nextTree, current.path)
+            : Boolean(findTreeFilePathCaseInsensitive(nextTree, current.path));
+        if (!stillInTree) {
           await this.closeTab(current.path, true);
           return;
         }
@@ -663,12 +718,12 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       markdown: current.rawMarkdown,
       expectedHash: current.contentHash,
       seq,
+      fromSource: this.getState().viewMode === "source",
     });
     await this.flushTabSave(current.path, true);
     if (
       this.getState().vaultInfo?.path === vault &&
-      !this.getState().tabs[current.path]?.conflict &&
-      !findTreeFilePathCaseInsensitive(this.getState().tree, current.path)
+      !this.getState().tabs[current.path]?.conflict
     ) {
       await this.refreshTree(vault);
     }
@@ -678,9 +733,9 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     reconcileExternalFsChange(event, {
       vault: this.#vault,
       invalidatePendingSave: (path) => {
-        this.#saves.bumpSeq(path);
-        this.#saves.cancel(path);
+        this.#saves.invalidate(path);
       },
+      isInternalRenamePath: (path) => this.#treeOps.isRenameInFlight(path),
       isDisposed: () => this.#disposed,
       getState: () => this.getState(),
       setState: (patch) => this.setState(patch),
