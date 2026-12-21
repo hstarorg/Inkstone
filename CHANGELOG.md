@@ -10,6 +10,31 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ---
 
+## [0.3.0] - 2026-12-21
+
+聚焦全栈模块化架构重构、首屏包体积与输入性能精简、Markdown 往返保真边界加固以及多标签异步保存/文件监听/版本历史并发可靠性的架构与质量里程碑版本（`v0.3.0`）。
+Architecture, performance, and reliability milestone release (`v0.3.0`) delivering full-stack domain modularization, smaller initial bundle size & leaner typing updates, hardened Markdown round-trip fidelity, and end-to-end concurrency safety across autosave, filesystem watching, version history, and `.zip` backups.
+
+### 优化与调整 · Changed
+
+- **全栈领域模块化分层重构**：将前端 `remark`（`mdast`）双向转换器与 LCS 块级保真、工作区控制器（库切换、标签页、目录树、外部文件同步协作器）、多态选区气泡菜单、编辑器会话与打字机滚动、CodeMirror 源码状态/主题以及双栏偏好设置各子面板拆分为高内聚独立模块；Rust 端同步将单体命令与本地版本历史拆分为 `commands/*` 与 `history/{registry,storage,diff}` 领域模块，并将全局静态配置缓存收口为实例化的 `ConfigStore`。
+  **Full-stack domain modularization**: Decomposed the frontend bidirectional `remark` (`mdast`) converter & LCS block preservation, workspace collaborators (vault, tabs, tree, external FS sync), polymorphic selection bubble menu, editor session & typewriter hooks, CodeMirror state/theme modules, and Preferences panels into focused domain modules; split monolithic Rust command handlers and version history into `commands/*` and `history/{registry,storage,diff}` modules and replaced static config caching with an instance-owned `ConfigStore`.
+- **首屏包体积瘦身、按需错误边界与高频输入渲染减负**：将偏好设置、版本历史、知识库管理器、页内查找面板与图片灯箱统一改为按需懒加载并包裹 `LazyOverlayBoundary` 独立错误恢复边界；消除 CodeMirror 预加载体积泄漏、隔离未使用的 `yjs` CRDT 运行时并复用 `computeReadingStats` 移除冗余 `CharacterCount` 扩展；减少逐键输入时的多余组件重渲染与高亮重算，为文件树补齐 WAI-ARIA 树形语义，并将阻塞式原生 `window.confirm` 全面升级为非阻塞 `AlertDialog` 确认流。
+  **Initial bundle trimming, lazy overlay boundaries & typing render efficiency**: Lazy-loaded non-initial modals (Preferences, Version History, Vault Manager, Find/Replace, Image Lightbox) inside `LazyOverlayBoundary` recovery wrappers; eliminated CodeMirror preload leaks, stubbed unused `yjs` CRDT runtime code, and dropped the redundant `CharacterCount` extension in favor of shared `computeReadingStats`; reduced per-keystroke re-render/highlight overhead, added WAI-ARIA tree semantics to `FileTree`, and replaced blocking native `window.confirm` calls with non-blocking `AlertDialog` flows.
+- **分域桌面 E2E 套件与三平台 CI 严格门禁**：将原生桌面 WebDriver E2E 拆分为 7 套正交领域测试规格（支持确定性工作区状态重置），并在 GitHub Actions 三平台矩阵 CI 中新增跨平台 Rust 集成测试、官方网站构建校验、前端包体积预算守卫与 ESLint `--max-warnings 0` 零警告门禁。
+  **Domain-split native E2E suite & stricter CI gates**: Split the native desktop WebDriver E2E suite into 7 orthogonal domain specs with deterministic workspace resets, and added cross-platform Rust integration tests, VitePress docs build verification, bundle-size budget guards, and zero-warning ESLint (`--max-warnings 0`) checks to CI.
+
+### 修复 · Fixed
+
+- **Markdown 双向保真、剪贴板序列化与编辑器交互细节加固**：修复表格单元格 `<br>` 硬换行与管道符保真、转义引用块 `> \[!NOTE]` 防误转提示块、首项为空的相邻同标记列表防合并以及行内数学公式紧邻反斜杠/数字的往返幂等（`md1 === md2`）；修复多列表项/多表格行复制结构丢失、纯文件名（如 `README.md`）被误自动转链接、图文混合粘贴优先级与 TSV 粘贴误触发块级输入规则；使用原生 `DOMParser` 解析 HTML 表格粘贴并加固 Mermaid SVG 危险属性/URI 消毒；隔离 `computeReadingStats` 中的 YAML Frontmatter 元数据，统一跨平台 `Cmd/Ctrl` 修饰键抽象（移除重复全局快捷键监听），并修复气泡菜单外部失焦残留、链接悬停粘滞提示、空公式块抢焦点及 `Edit ↔ Source` 跨视图滚动比例同步失效问题。
+  **Markdown round-trip fidelity, clipboard serialization & editor UX fixes**: Preserved `<br>` breaks and pipes inside GFM table cells, escaped `> \[!NOTE]` blockquotes, empty-first adjacent lists, and Pandoc inline-math boundary round-trips (`md1 === md2`); fixed multi-item list/table clipboard serialization, bare-filename (`README.md`) auto-link false positives, rich-HTML vs image paste priority, and TSV block input-rule triggers; switched HTML table paste to native `DOMParser` and hardened Mermaid SVG attribute/URI sanitization; isolated YAML Frontmatter from `computeReadingStats`, unified cross-platform `Cmd/Ctrl` modifier handling, and fixed outside-blur `BubbleMenu` dismissal, sticky link tooltips, empty math-block autofocus, and `Edit ↔ Source` proportional scroll sync.
+- **异步防抖保存、外部大小写重命名与切库竞态闭环**：将 `DocumentSaveCoordinator` 多张在途状态表收敛为单飞行记录，彻底消除应用内重命名与在途保存交错、复用曾删除文件路径及 macOS/Windows 外部仅改大小写重命名时的标签键分裂与冲突解除失效问题；编辑撤回至已保存内容时自动复位 `dirty: false` 零写盘，并在切换知识库、历史恢复与手动/自动备份全链路补齐单调代数（generation）守卫与草稿刷盘保护。
+  **Autosave flight consolidation, case-only rename sync & async generation guards**: Collapsed `DocumentSaveCoordinator` in-flight tracking maps into single per-flight records, closing race windows across in-flight renames, reused deleted paths, and external case-only renames on macOS/Windows; automatically reset `dirty: false` with zero disk writes when edits revert to `savedMarkdown`, and enforced generation guards and pre-backup dirty flushes across vault, history, and backup transitions.
+- **Rust 启动预取取消、文件监听自写抑制与历史/备份健壮性**：统一 `StartupPrefetch` 单锁取消闭环并在快速切库/关库时短路过期后台索引构建；拦截保留构建目录（`node_modules`、`target`、`dist`、`build`）的创建/重命名并对齐前端搜索新建路径校验，原子写盘保留 Unix 原文件权限位，目录重命名时对子树注册自写抑制；版本历史采用固定 5 分钟自动保存合并窗口、严格保证 `BeforeRestore` 快照采集顺序、保留跨卷重绑定的未改动存活文档指纹并推迟外部重命名认亲的淘汰 blob GC 至索引落盘之后，修复混合 `CRLF+LF` 行尾 Diff 判定，同时加固活跃 PID 临时文件清扫豁免、同秒多次 `.zip` 备份排序及非 ASCII Unicode 排除规则匹配。
+  **Rust startup prefetch cancellation, watcher self-write suppression & history/backup hardening**: Unified `StartupPrefetch` cancellation under a single lock and short-circuited stale background index rebuilds on rapid vault switches; blocked reserved folder mutations (`node_modules`, `target`, `dist`, `build`) with matching search-create validation, preserved Unix file permissions on atomic writes, and suppressed subtree self-writes on folder renames; enforced fixed 5-minute autosave coalescing windows, strict `BeforeRestore` disk capture ordering, live-note cross-volume history fingerprints, post-index-save blob GC on external renames, and mixed-`CRLF+LF` Diff detection, alongside active-PID temp-sweep exclusions, same-second `.zip` archive sorting, and case-insensitive Unicode backup exclusions.
+
+---
+
 ## [0.2.0] - 2026-12-20
 
 聚焦知识库管理工作台、Mermaid 图表与 KaTeX 数学公式按需渲染、深度表格/图片/查找替换写作体验及全量 `shadcn/ui` 组件架构升级的重要特性版本（`v0.2.0`）。
@@ -197,7 +222,8 @@ First official milestone release (`v0.1.0`), delivering the complete zero-intrus
 - **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
   **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
 
-[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.3.0
 [0.2.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.2.0
 [0.1.1]: https://github.com/hstarorg/Inkstone/releases/tag/v0.1.1
 [0.1.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.1.0
