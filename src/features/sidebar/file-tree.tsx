@@ -34,11 +34,23 @@ import {
   hasAnyVisibleExpandedFolder,
   isImagePath,
   resolveParentDirectory,
+  shouldRecoverMicroDragClick,
 } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 import type { TreeNode } from "@/lib/vault";
 
 const DRAG_AUTO_EXPAND_DELAY_MS = 500;
+
+interface PendingClickGesture {
+  kind: "folder" | "file";
+  path: string;
+  isImage: boolean;
+  newTab: boolean;
+  startX: number;
+  startY: number;
+  startedAt: number;
+  maxDistance: number;
+}
 
 export type InlineCreateState = InlineCreateTarget;
 
@@ -119,11 +131,29 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       kind: "root",
     });
     const draggingPathRef = useRef<string | null>(null);
+    const pendingClickRef = useRef<PendingClickGesture | null>(null);
+    const pendingClickCleanupRef = useRef<(() => void) | null>(null);
+    const dragOverCleanupRef = useRef<(() => void) | null>(null);
+    const deferredCancelCleanupRef = useRef<(() => void) | null>(null);
+    const onCancelCreateRef = useRef(onCancelCreate);
     const nodesRef = useRef(nodes);
 
     useEffect(() => {
       nodesRef.current = nodes;
     }, [nodes]);
+
+    useEffect(() => {
+      onCancelCreateRef.current = onCancelCreate;
+    }, [onCancelCreate]);
+
+    useEffect(
+      () => () => {
+        pendingClickCleanupRef.current?.();
+        dragOverCleanupRef.current?.();
+        deferredCancelCleanupRef.current?.();
+      },
+      [],
+    );
 
     useImperativeHandle(
       ref,
@@ -228,15 +258,123 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       const trimmed = createValue.trim();
       setCreateValue("");
       if (!trimmed) {
+        // Defer removing the empty create row until button release when the user
+        // pressed directly onto a tree item below it; removing the 28px row during
+        // mousedown would shift sibling rows upward before mouseup and drop click.
+        if (pendingClickRef.current) {
+          deferredCancelCleanupRef.current?.();
+          let timeoutId: number | null = null;
+          const onRelease = () => {
+            window.removeEventListener("pointerup", onRelease, true);
+            window.removeEventListener("dragend", onRelease, true);
+            timeoutId = window.setTimeout(() => {
+              deferredCancelCleanupRef.current = null;
+              onCancelCreateRef.current();
+            }, 0);
+          };
+          window.addEventListener("pointerup", onRelease, true);
+          window.addEventListener("dragend", onRelease, true);
+          deferredCancelCleanupRef.current = () => {
+            window.removeEventListener("pointerup", onRelease, true);
+            window.removeEventListener("dragend", onRelease, true);
+            if (timeoutId !== null) window.clearTimeout(timeoutId);
+            deferredCancelCleanupRef.current = null;
+          };
+          return;
+        }
         onCancelCreate();
         return;
       }
       onCommitCreate(inlineCreate.parentDir, inlineCreate.kind, trimmed);
     };
 
+    const clearPendingClick = () => {
+      pendingClickCleanupRef.current?.();
+      pendingClickCleanupRef.current = null;
+      pendingClickRef.current = null;
+    };
+
+    const armPendingClick = (gesture: PendingClickGesture) => {
+      clearPendingClick();
+      pendingClickRef.current = gesture;
+      let timeoutId: number | null = null;
+      const onPointerEnd = () => {
+        window.removeEventListener("pointerup", onPointerEnd, true);
+        window.removeEventListener("pointercancel", onPointerEnd, true);
+        timeoutId = window.setTimeout(() => {
+          if (
+            pendingClickRef.current === gesture &&
+            draggingPathRef.current === null
+          ) {
+            pendingClickRef.current = null;
+          }
+          if (pendingClickCleanupRef.current === cleanup) {
+            pendingClickCleanupRef.current = null;
+          }
+        }, 0);
+      };
+      const cleanup = () => {
+        window.removeEventListener("pointerup", onPointerEnd, true);
+        window.removeEventListener("pointercancel", onPointerEnd, true);
+        if (timeoutId !== null) window.clearTimeout(timeoutId);
+      };
+      window.addEventListener("pointerup", onPointerEnd, true);
+      window.addEventListener("pointercancel", onPointerEnd, true);
+      pendingClickCleanupRef.current = cleanup;
+    };
+
+    const stopTrackingDragPointer = () => {
+      dragOverCleanupRef.current?.();
+      dragOverCleanupRef.current = null;
+    };
+
+    const startTrackingDragPointer = (initialX: number, initialY: number) => {
+      const updateDistance = (clientX: number, clientY: number) => {
+        const pending = pendingClickRef.current;
+        if (!pending) return;
+        if (clientX === 0 && clientY === 0) return;
+        const distance = Math.hypot(
+          clientX - pending.startX,
+          clientY - pending.startY,
+        );
+        if (distance > pending.maxDistance) {
+          pending.maxDistance = distance;
+        }
+      };
+      updateDistance(initialX, initialY);
+      stopTrackingDragPointer();
+      const onDocDragOver = (event: DragEvent) => {
+        updateDistance(event.clientX, event.clientY);
+      };
+      document.addEventListener("dragover", onDocDragOver, true);
+      dragOverCleanupRef.current = () => {
+        document.removeEventListener("dragover", onDocDragOver, true);
+      };
+    };
+
     const clearDragState = () => {
+      stopTrackingDragPointer();
       draggingPathRef.current = null;
       setDragOverFolder(null);
+    };
+
+    const finishDragWithMicroClickRecovery = (path: string) => {
+      const pending = pendingClickRef.current;
+      clearPendingClick();
+      clearDragState();
+      if (
+        !pending ||
+        !shouldRecoverMicroDragClick(pending, path, performance.now())
+      ) {
+        return;
+      }
+      if (pending.kind === "folder") {
+        toggleFolder(pending.path);
+      } else if (pending.isImage) {
+        onPreviewImage?.(pending.path);
+      } else {
+        onSelectFile(pending.path, { newTab: pending.newTab });
+      }
     };
 
     const runAfterMenuClose = (action: () => void) => {
@@ -341,6 +479,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 const dragged = draggingPathRef.current;
                 const payload =
                   event.dataTransfer.getData("text/inkstone-path");
+                clearPendingClick();
                 clearDragState();
                 if (
                   dragged &&
@@ -355,27 +494,29 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
             >
               <div
                 draggable={!isRenaming}
-                onContextMenuCapture={() =>
+                onContextMenuCapture={() => {
+                  clearPendingClick();
                   setMenuTarget({
                     kind: "folder",
                     path: node.path,
                     name: node.name,
-                  })
-                }
+                  });
+                }}
                 onDragStart={(event) => {
                   draggingPathRef.current = node.path;
                   event.dataTransfer.setData("text/inkstone-path", node.path);
                   event.dataTransfer.effectAllowed = "move";
+                  startTrackingDragPointer(event.clientX, event.clientY);
                 }}
-                onDragEnd={clearDragState}
+                onDragEnd={() => finishDragWithMicroClickRecovery(node.path)}
                 className={cn(
-                  "flex h-7 items-center rounded-md px-1.5 text-sidebar-foreground transition-colors duration-100 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
+                  "flex h-7 items-center rounded-md text-sidebar-foreground transition-colors duration-100 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
                   isDropTarget &&
                     "bg-sidebar-accent ring-1 ring-ring/70 ring-inset",
                 )}
               >
                 {isRenaming ? (
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
                     <ChevronRight
                       className={cn(
                         "size-3.5 shrink-0 text-muted-foreground/75 transition-transform duration-150",
@@ -407,8 +548,24 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                   <button
                     type="button"
                     aria-expanded={isOpen}
-                    onClick={() => toggleFolder(node.path)}
-                    className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left focus:outline-none"
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return;
+                      armPendingClick({
+                        kind: "folder",
+                        path: node.path,
+                        isImage: false,
+                        newTab: false,
+                        startX: event.clientX,
+                        startY: event.clientY,
+                        startedAt: performance.now(),
+                        maxDistance: 0,
+                      });
+                    }}
+                    onClick={() => {
+                      clearPendingClick();
+                      toggleFolder(node.path);
+                    }}
+                    className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left focus:outline-none"
                   >
                     <ChevronRight
                       className={cn(
@@ -435,36 +592,43 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
         const isImage = isImagePath(node.path);
         const active = !isImage && node.path === activePath;
         const isRenaming = renamingPath === node.path;
+        const filePaddingClass = cn("pr-2", isImage ? "pl-1.5" : "pl-[26px]");
 
         return (
           <div
             key={node.path}
             draggable={!isRenaming}
-            onContextMenuCapture={() =>
+            onContextMenuCapture={() => {
+              clearPendingClick();
               setMenuTarget({
                 kind: "file",
                 path: node.path,
                 displayName: node.displayName,
                 name: baseName(node.path),
                 isImage,
-              })
-            }
+              });
+            }}
             onDragStart={(event) => {
               draggingPathRef.current = node.path;
               event.dataTransfer.setData("text/inkstone-path", node.path);
               event.dataTransfer.effectAllowed = "move";
+              startTrackingDragPointer(event.clientX, event.clientY);
             }}
-            onDragEnd={clearDragState}
+            onDragEnd={() => finishDragWithMicroClickRecovery(node.path)}
             className={cn(
-              "flex h-7 items-center rounded-md pr-2 transition-colors duration-100",
-              isImage ? "pl-1.5" : "pl-[26px]",
+              "flex h-7 items-center rounded-md transition-colors duration-100",
               active
                 ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                 : "text-sidebar-foreground/85 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
             )}
           >
             {isRenaming ? (
-              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <div
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-1.5",
+                  filePaddingClass,
+                )}
+              >
                 {isImage && (
                   <ImageIcon className="size-3.5 shrink-0 text-muted-foreground/75" />
                 )}
@@ -493,7 +657,21 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
               <button
                 type="button"
                 aria-current={active ? "page" : undefined}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  armPendingClick({
+                    kind: "file",
+                    path: node.path,
+                    isImage,
+                    newTab: hasPrimaryModifier(event),
+                    startX: event.clientX,
+                    startY: event.clientY,
+                    startedAt: performance.now(),
+                    maxDistance: 0,
+                  });
+                }}
                 onClick={(event) => {
+                  clearPendingClick();
                   if (isImage) {
                     onPreviewImage?.(node.path);
                     return;
@@ -514,7 +692,8 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                   }
                 }}
                 className={cn(
-                  "flex h-full min-w-0 flex-1 items-center text-left focus:outline-none",
+                  "flex h-full min-w-0 flex-1 items-center rounded-md text-left focus:outline-none",
+                  filePaddingClass,
                   isImage && "gap-1.5",
                 )}
               >
@@ -575,6 +754,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 const dragged = draggingPathRef.current;
                 const payload =
                   event.dataTransfer.getData("text/inkstone-path");
+                clearPendingClick();
                 clearDragState();
                 if (
                   dragged &&

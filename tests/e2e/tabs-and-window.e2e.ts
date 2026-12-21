@@ -367,21 +367,38 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
     }
     await toggleSidebarBtn.click();
 
-    // Verify file-tree row breathing gap and single-click in-place ProseMirror swap.
-    const minTreeRowGapPx = await browser.execute(() => {
+    // Verify file-tree row breathing gap, zero dead-padding full-pill buttons, and single-click in-place ProseMirror swap.
+    const treeRowGeometry = await browser.execute(() => {
       const rows = Array.from(
         document.querySelectorAll<HTMLElement>('aside [draggable="true"]'),
       );
-      if (rows.length < 3) return -1;
+      if (rows.length < 3) return { minGap: -1, maxButtonEdgeDelta: Infinity };
       let minGap = Infinity;
-      for (let i = 0; i < rows.length - 1; i += 1) {
+      let maxButtonEdgeDelta = 0;
+      for (let i = 0; i < rows.length; i += 1) {
         const current = rows[i].getBoundingClientRect();
-        const next = rows[i + 1].getBoundingClientRect();
-        minGap = Math.min(minGap, next.top - current.bottom);
+        if (i < rows.length - 1) {
+          const next = rows[i + 1].getBoundingClientRect();
+          minGap = Math.min(minGap, next.top - current.bottom);
+        }
+        const btn = rows[i].querySelector<HTMLButtonElement>("button");
+        if (!btn) {
+          maxButtonEdgeDelta = Infinity;
+        } else {
+          const btnRect = btn.getBoundingClientRect();
+          maxButtonEdgeDelta = Math.max(
+            maxButtonEdgeDelta,
+            Math.abs(btnRect.left - current.left),
+            Math.abs(btnRect.right - current.right),
+            Math.abs(btnRect.top - current.top),
+            Math.abs(btnRect.bottom - current.bottom),
+          );
+        }
       }
-      return minGap;
+      return { minGap, maxButtonEdgeDelta };
     });
-    expect(minTreeRowGapPx).toBeGreaterThanOrEqual(1.5);
+    expect(treeRowGeometry.minGap).toBeGreaterThanOrEqual(1.5);
+    expect(treeRowGeometry.maxButtonEdgeDelta).toBeLessThan(0.5);
 
     await browser.execute(() => {
       document
@@ -490,5 +507,263 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
     );
     expect(remainingTabs).toHaveLength(1);
     expect(remainingTabs[0]).toContain("README");
+
+    // Verify FileTree full-pill left-indent click, micro-drag click recovery, and empty inline-create blur stability.
+    const expandAllAfterClose = await $(
+      'aside button[aria-label="Expand all folders"]',
+    );
+    if (await expandAllAfterClose.isExisting()) {
+      await expandAllAfterClose.click();
+    }
+    await $("aside").$("button=search-created").waitForDisplayed();
+
+    const leftIndentHit = await browser.execute(() => {
+      const row = Array.from(
+        document.querySelectorAll<HTMLElement>('aside [draggable="true"]'),
+      ).find((el) => el.textContent?.trim() === "search-created");
+      if (!row) return null;
+      const rect = row.getBoundingClientRect();
+      const x = rect.left + 6;
+      const y = rect.top + rect.height / 2;
+      const hit = document.elementFromPoint(x, y) as HTMLElement | null;
+      if (!hit) return null;
+      hit.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      hit.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      hit.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      return hit.tagName;
+    });
+    expect(leftIndentHit).toBe("BUTTON");
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(
+          () =>
+            document
+              .querySelector(
+                'header [role="tablist"][aria-label="Open notes"] [role="tab"][aria-selected="true"]',
+              )
+              ?.textContent?.includes("search-created") ?? false,
+        ),
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected clicking inside the left 26px indent zone of a FileTree row to open the note",
+      },
+    );
+
+    // Aborted real drag (>= 8px travel) must NOT falsely open the note.
+    await browser.execute(() => {
+      const row = Array.from(
+        document.querySelectorAll<HTMLElement>('aside [draggable="true"]'),
+      ).find((el) => el.textContent?.trim() === "README");
+      const btn = row?.querySelector("button");
+      if (!row || !btn) throw new Error("README row not found");
+      const rect = row.getBoundingClientRect();
+      const startX = rect.left + 20;
+      const startY = rect.top + rect.height / 2;
+      const dt = new DataTransfer();
+      btn.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: startX,
+          clientY: startY,
+        }),
+      );
+      row.dispatchEvent(
+        new DragEvent("dragstart", {
+          bubbles: true,
+          cancelable: true,
+          clientX: startX + 4,
+          clientY: startY,
+          dataTransfer: dt,
+        }),
+      );
+      row.dispatchEvent(
+        new DragEvent("dragover", {
+          bubbles: true,
+          cancelable: true,
+          clientX: startX + 32,
+          clientY: startY + 20,
+          dataTransfer: dt,
+        }),
+      );
+      row.dispatchEvent(
+        new DragEvent("dragend", {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: dt,
+        }),
+      );
+    });
+    const activeAfterLargeDrag = await browser.execute(
+      () =>
+        document.querySelector(
+          'header [role="tablist"][aria-label="Open notes"] [role="tab"][aria-selected="true"]',
+        )?.textContent ?? "",
+    );
+    expect(activeAfterLargeDrag).toContain("search-created");
+
+    // Micro-drag (< 8px slip that suppresses native click in WKWebView) MUST recover the click.
+    await browser.execute(() => {
+      const row = Array.from(
+        document.querySelectorAll<HTMLElement>('aside [draggable="true"]'),
+      ).find((el) => el.textContent?.trim() === "README");
+      const btn = row?.querySelector("button");
+      if (!row || !btn) throw new Error("README row not found");
+      const rect = row.getBoundingClientRect();
+      const startX = rect.left + 20;
+      const startY = rect.top + rect.height / 2;
+      const dt = new DataTransfer();
+      btn.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: startX,
+          clientY: startY,
+        }),
+      );
+      row.dispatchEvent(
+        new DragEvent("dragstart", {
+          bubbles: true,
+          cancelable: true,
+          clientX: startX + 4,
+          clientY: startY + 1,
+          dataTransfer: dt,
+        }),
+      );
+      row.dispatchEvent(
+        new DragEvent("dragend", {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: dt,
+        }),
+      );
+    });
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(
+          () =>
+            document
+              .querySelector(
+                'header [role="tablist"][aria-label="Open notes"] [role="tab"][aria-selected="true"]',
+              )
+              ?.textContent?.includes("README") ?? false,
+        ),
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected a 4px micro-drag without click event to still select README",
+      },
+    );
+
+    // Clicking a sibling row while an empty inline-create input is open at the top must not shift rows before mouseup.
+    await $('aside button[aria-label="New note"]').click();
+    const createInput = await $("aside input");
+    await createInput.waitForDisplayed();
+
+    const shiftDeltaBeforeRelease = await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("aside input");
+      const targetBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      ).find((b) => b.textContent?.trim() === "search-created");
+      if (!input || !targetBtn) throw new Error("inline create or row missing");
+      const rectBefore = targetBtn.getBoundingClientRect();
+      const x = rectBefore.left + 12;
+      const y = rectBefore.top + rectBefore.height / 2;
+      targetBtn.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      targetBtn.dispatchEvent(
+        new MouseEvent("mousedown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      input.blur();
+      const deltaDuringPress = Math.abs(
+        targetBtn.getBoundingClientRect().top - rectBefore.top,
+      );
+      targetBtn.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      targetBtn.dispatchEvent(
+        new MouseEvent("mouseup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      targetBtn.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      return deltaDuringPress;
+    });
+    expect(shiftDeltaBeforeRelease).toBeLessThan(0.5);
+
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() => {
+          const activeTab =
+            document.querySelector(
+              'header [role="tablist"][aria-label="Open notes"] [role="tab"][aria-selected="true"]',
+            )?.textContent ?? "";
+          const hasInput = Boolean(document.querySelector("aside input"));
+          return activeTab.includes("search-created") && !hasInput;
+        }),
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected clicking a row below an empty create input to open the row and then dismiss the empty input",
+      },
+    );
   });
 });

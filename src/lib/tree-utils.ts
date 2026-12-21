@@ -300,3 +300,23 @@ export function hasAnyVisibleExpandedFolder(
 ): boolean {
   return nodes.some((node) => node.kind === "folder" && isOpen(node.path));
 }
+
+export const MICRO_DRAG_CLICK_SLOP_PX = 8;
+export const MICRO_DRAG_CLICK_MAX_MS = 350;
+
+export interface TreeClickGestureSample {
+  path: string;
+  startedAt: number;
+  maxDistance: number;
+}
+
+export function shouldRecoverMicroDragClick(
+  gesture: TreeClickGestureSample | null,
+  finishedPath: string,
+  nowMs: number,
+): boolean {
+  if (!gesture || gesture.path !== finishedPath) return false;
+  if (gesture.maxDistance >= MICRO_DRAG_CLICK_SLOP_PX) return false;
+  if (nowMs - gesture.startedAt > MICRO_DRAG_CLICK_MAX_MS) return false;
+  return true;
+}
