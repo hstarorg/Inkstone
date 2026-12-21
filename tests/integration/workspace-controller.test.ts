@@ -1812,7 +1812,11 @@ describe("Platform window close and application quit lifecycle", () => {
       "# Saved Onto Previously Deleted Path\n",
     );
 
-    // 5. Case-insensitive external rename (`b.md` -> `B.md`) remaps the open tab key and keeps conflict resolution functional.
+    // 5. Case-insensitive external rename (`b.md` -> `B.md`) remaps the open tab key and keeps conflict resolution functional
+    // regardless of host OS `navigator.platform` (including Linux CI runners or case-insensitive mounted volumes).
+    const platformSpy = vi
+      .spyOn(navigator, "platform", "get")
+      .mockReturnValue("Linux x86_64");
     const origReadDoc = fake.gateway.readDoc;
     const origWriteDoc = fake.gateway.writeDoc;
     fake.gateway.readDoc = async (vault, relPath) => {
@@ -1825,8 +1829,8 @@ describe("Platform window close and application quit lifecycle", () => {
     };
 
     ws.handleSourceChange("# Local Dirty Before Case Rename\n");
-    fake.externalDelete("/vault", "b.md");
     fake.externalWrite("/vault", "B.md", "# External Case Renamed + Edited\n");
+    fake.externalDelete("/vault", "b.md");
 
     await vi.waitFor(() => {
       expect(ws.getState().activeTabPath).toBe("B.md");
@@ -1841,6 +1845,7 @@ describe("Platform window close and application quit lifecycle", () => {
       "# Local Dirty Before Case Rename\n",
     );
 
+    platformSpy.mockRestore();
     fake.gateway.readDoc = origReadDoc;
     fake.gateway.writeDoc = origWriteDoc;
     ws.dispose();

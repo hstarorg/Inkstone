@@ -3,7 +3,6 @@ import {
   type VaultGateway,
   type WorkspaceState,
 } from "@/features/workspace/workspace-types";
-import { resolvePlatformKind } from "@/lib/platform";
 import { isDraftTabId } from "@/lib/tabs";
 import type { FsChangedEvent, TreeNode } from "@/lib/vault";
 
@@ -31,20 +30,17 @@ export function reconcileExternalFsChange(
     void host.refreshTree(vaultPath);
   }
 
-  const caseInsensitiveFs = resolvePlatformKind() !== "other";
   const allTabPaths = Array.from(
     new Set([...state.tabOrder, ...Object.keys(state.tabs)]),
   ).filter((p) => !isDraftTabId(p));
   const candidatePaths = new Set<string>();
   for (const changedPath of event.changedPaths) {
-    const dirPrefix = `${changedPath}/`;
     const changedLower = changedPath.toLowerCase();
-    const dirPrefixLower = dirPrefix.toLowerCase();
+    const dirPrefixLower = `${changedLower}/`;
     for (const tabPath of allTabPaths) {
-      const matched = caseInsensitiveFs
-        ? tabPath.toLowerCase() === changedLower ||
-          tabPath.toLowerCase().startsWith(dirPrefixLower)
-        : tabPath === changedPath || tabPath.startsWith(dirPrefix);
+      const tabLower = tabPath.toLowerCase();
+      const matched =
+        tabLower === changedLower || tabLower.startsWith(dirPrefixLower);
       if (matched && (state.tabs[tabPath] || event.structural)) {
         candidatePaths.add(tabPath);
       }
