@@ -1,3 +1,5 @@
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -265,6 +267,41 @@ pub fn relative_markdown_path(from_doc_rel: &str, to_asset_rel: &str) -> String 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn strip_utf8_bom_str(s: &str) -> &str {
+    s.strip_prefix('\u{feff}').unwrap_or(s)
+}
+
+pub fn strip_utf8_bom_bytes(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
+pub fn read_json_or_default<T: DeserializeOwned + Default>(
+    path: &Path,
+    label: &str,
+) -> Result<T, String> {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(err) => return Err(format!("failed to read {label}: {err}")),
+    };
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(T::default());
+    }
+    serde_json::from_slice(&bytes).map_err(|err| format!("failed to parse {label}: {err}"))
+}
+
+pub fn write_json_atomic<T: Serialize>(
+    path: &Path,
+    value: &T,
+    dir_label: &str,
+) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("failed to create {dir_label}: {err}"))?;
+    }
+    let bytes = serde_json::to_vec_pretty(value).map_err(|err| err.to_string())?;
+    atomic_write(path, &bytes)
 }
 
 pub fn unix_ms_now() -> u64 {

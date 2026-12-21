@@ -1,7 +1,8 @@
 use crate::paths::{
     atomic_write, canonicalize_clean, display_name_from_rel, ensure_not_reserved_dir_name,
     is_ignored_name, is_image_file, is_markdown_file, mtime_ms, normalize_rel_posix,
-    resolve_vault_path, sha256_hex, sweep_temp_files, to_rel_posix, validate_segment,
+    resolve_vault_path, sha256_hex, strip_utf8_bom_str, sweep_temp_files, to_rel_posix,
+    validate_segment,
 };
 use serde::Serialize;
 use std::fs;
@@ -224,10 +225,7 @@ pub fn read_doc_with_bytes(vault: &str, rel_path: &str) -> Result<(DocPayload, V
     let content_hash = sha256_hex(&bytes);
     let raw_str = std::str::from_utf8(&bytes)
         .map_err(|_| format!("file '{normalized}' is not valid UTF-8"))?;
-    let content = raw_str
-        .strip_prefix('\u{feff}')
-        .unwrap_or(raw_str)
-        .to_string();
+    let content = strip_utf8_bom_str(raw_str).to_string();
     let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
     Ok((
         DocPayload {
@@ -256,7 +254,7 @@ pub(crate) fn detect_crlf(existing_bytes: &[u8]) -> bool {
 }
 
 fn apply_line_ending(content: &str, use_crlf: bool) -> String {
-    let clean = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let clean = strip_utf8_bom_str(content);
     let normalized = clean.replace("\r\n", "\n");
     if use_crlf {
         normalized.replace('\n', "\r\n")

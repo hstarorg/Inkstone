@@ -249,7 +249,7 @@ impl WorkspaceSession {
             self.watcher
                 .expect_self_write(&outcome.abs_path, Some(outcome.result.content_hash.clone()));
             let indexed_text = std::str::from_utf8(&outcome.outgoing_bytes)
-                .map(|s| s.strip_prefix('\u{feff}').unwrap_or(s).to_string())
+                .map(|s| paths::strip_utf8_bom_str(s).to_string())
                 .unwrap_or_else(|_| content.to_string());
             self.search_index.upsert_doc(
                 outcome.result.path.clone(),
@@ -400,10 +400,9 @@ impl WorkspaceSession {
                             .expect_self_write(&child_abs, Some(paths::sha256_hex(&bytes)));
                         if self.search_index.get_doc_content(&doc_rel).is_none() {
                             if let Ok(raw) = std::str::from_utf8(&bytes) {
-                                let text = raw.strip_prefix('\u{feff}').unwrap_or(raw).to_string();
                                 self.search_index.upsert_doc(
                                     doc_rel,
-                                    text,
+                                    paths::strip_utf8_bom_str(raw).to_string(),
                                     paths::mtime_ms(&child_abs),
                                 );
                             }
@@ -418,10 +417,9 @@ impl WorkspaceSession {
                 self.watcher.expect_self_write(&new_abs, hash);
                 if affects_markdown && self.search_index.get_doc_content(&renamed).is_none() {
                     if let Some(raw) = bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
-                        let text = raw.strip_prefix('\u{feff}').unwrap_or(raw).to_string();
                         self.search_index.upsert_doc(
                             renamed.clone(),
-                            text,
+                            paths::strip_utf8_bom_str(raw).to_string(),
                             paths::mtime_ms(&new_abs),
                         );
                     }
@@ -605,12 +603,7 @@ impl WorkspaceSession {
             Ok(_) => {
                 let actual_existing = paths::to_rel_posix(Path::new(&active), &target)
                     .unwrap_or_else(|_| norm.clone());
-                let existing_name = actual_existing
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&actual_existing);
-                let requested_name = norm.rsplit('/').next().unwrap_or(&norm);
-                if existing_name != requested_name {
+                if actual_existing != norm {
                     return Err(format!(
                         "a file or folder with a conflicting name already exists: {norm}"
                     ));
@@ -646,10 +639,7 @@ impl WorkspaceSession {
         )?;
         let raw_str = std::str::from_utf8(&snapshot_bytes)
             .map_err(|_| "historical snapshot contains invalid UTF-8".to_string())?;
-        let content = raw_str
-            .strip_prefix('\u{feff}')
-            .unwrap_or(raw_str)
-            .to_string();
+        let content = paths::strip_utf8_bom_str(raw_str).to_string();
 
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;

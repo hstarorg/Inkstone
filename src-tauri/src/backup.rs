@@ -193,9 +193,9 @@ pub fn vault_path_short_hash(canonical_vault_str: &str) -> String {
     full[..8].to_string()
 }
 
-pub fn validate_backup_dir_outside_vault(
-    canonical_vault: &Path,
+pub fn validate_backup_target_path(
     target_dir: &Path,
+    canonical_vault: Option<&Path>,
 ) -> Result<PathBuf, String> {
     if !target_dir.is_absolute() {
         return Err("backup directory must be an absolute path".to_string());
@@ -211,10 +211,19 @@ pub fn validate_backup_dir_outside_vault(
             target_dir.display()
         )
     })?;
-    if resolved == canonical_vault || resolved.starts_with(canonical_vault) {
-        return Err("backup directory cannot be inside the active vault folder".to_string());
+    if let Some(vault) = canonical_vault {
+        if resolved == vault || resolved.starts_with(vault) {
+            return Err("backup directory cannot be inside the active vault folder".to_string());
+        }
     }
     Ok(resolved)
+}
+
+pub fn validate_backup_dir_outside_vault(
+    canonical_vault: &Path,
+    target_dir: &Path,
+) -> Result<PathBuf, String> {
+    validate_backup_target_path(target_dir, Some(canonical_vault))
 }
 
 pub fn resolve_vault_backup_directory(

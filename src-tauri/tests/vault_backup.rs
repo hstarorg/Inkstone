@@ -1,6 +1,7 @@
 use inkstone_lib::backup::{
     default_exclude_patterns, execute_vault_backup, inspect_vault_backup_status,
-    list_vault_archives, safe_vault_archive_name, BackupInterval, BackupSettings, BackupTrigger,
+    list_vault_archives, safe_vault_archive_name, validate_backup_target_path, BackupInterval,
+    BackupSettings, BackupTrigger,
 };
 use inkstone_lib::config::ConfigStore;
 use std::collections::BTreeMap;
@@ -427,4 +428,13 @@ fn switching_to_new_custom_directory_ignores_old_dir_baseline_and_sanitizes_wind
             "expected non-ASCII folder 'Ébauches' to be excluded, found {name}"
         );
     }
+
+    assert!(
+        validate_backup_target_path(Path::new("relative/backups"), None).is_err(),
+        "relative backup directories must be rejected even without an active vault"
+    );
+    assert!(
+        validate_backup_target_path(&tmp.path().join("usb-backups/../escaped"), None).is_err(),
+        "backup directories containing '..' segments must be rejected even without an active vault"
+    );
 }

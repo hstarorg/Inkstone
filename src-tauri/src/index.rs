@@ -1,5 +1,6 @@
 use crate::paths::{
     canonicalize_clean, display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms,
+    strip_utf8_bom_str,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -414,7 +415,7 @@ fn collect_docs(dir: &Path, prefix: &str, out: &mut HashMap<String, IndexedDoc>)
             collect_docs(&abs, &rel, out);
         } else if file_type.is_file() && is_markdown_file(&abs) {
             if let Ok(content) = fs::read_to_string(&abs) {
-                let clean = content.strip_prefix('\u{feff}').unwrap_or(&content);
+                let clean = strip_utf8_bom_str(&content);
                 out.insert(
                     rel.clone(),
                     build_indexed_doc(rel, clean.to_string(), mtime_ms(&abs)),

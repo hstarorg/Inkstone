@@ -11,7 +11,8 @@ pub use storage::{
 };
 
 use crate::paths::{
-    canonicalize_clean, display_name_from_rel, normalize_rel_posix, sha256_hex, unix_ms_now,
+    canonicalize_clean, display_name_from_rel, normalize_rel_posix, sha256_hex, strip_utf8_bom_str,
+    unix_ms_now,
 };
 use diff::DEFAULT_DIFF_CONTEXT_LINES;
 use registry::{refresh_registry_fingerprints, resolve_or_register_vault_id};
@@ -102,7 +103,7 @@ impl HistoryManager {
             save_vault_index(&vault_dir, &index)?;
             gc_evicted_blobs(&vault_dir, &index, &evicted);
             if created.is_some() {
-                refresh_registry_fingerprints(history_root, &vault_id, &index);
+                refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
             }
         }
         Ok(created)
@@ -146,7 +147,7 @@ impl HistoryManager {
             save_vault_index(&vault_dir, &index)?;
             gc_evicted_blobs(&vault_dir, &index, &evicted_all);
             if created_count > 0 {
-                refresh_registry_fingerprints(history_root, &vault_id, &index);
+                refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
             }
         }
         Ok(created_count)
@@ -162,15 +163,17 @@ impl HistoryManager {
     ) -> Result<(Option<SnapshotEntry>, bool, Vec<String>), String> {
         let hash = sha256_hex(raw_bytes);
         let mut index_mutated = false;
+        let mut evicted = Vec::new();
         let tip_matches = index.streams.get(norm_rel).is_some_and(|stream| {
             stream_tip_matches_bytes_or_bom_stripped(vault_dir, stream, raw_bytes, &hash)
         });
-        if !tip_matches
-            && try_reconcile_external_rename(
+        if !tip_matches {
+            if let Some(reconcile_evicted) = try_reconcile_external_rename(
                 canonical, vault_dir, index, norm_rel, raw_bytes, &hash,
-            )
-        {
-            index_mutated = true;
+            ) {
+                evicted.extend(reconcile_evicted);
+                index_mutated = true;
+            }
         }
 
         let source = match index.streams.get(norm_rel) {
@@ -187,12 +190,13 @@ impl HistoryManager {
         };
 
         let Some(src) = source else {
-            return Ok((None, index_mutated, Vec::new()));
+            return Ok((None, index_mutated, evicted));
         };
 
-        let (created, evicted) = append_snapshot_unlocked(
+        let (created, ev) = append_snapshot_unlocked(
             vault_dir, index, norm_rel, raw_bytes, &hash, src, None, now_ms,
         )?;
+        evicted.extend(ev);
         Ok((created.clone(), index_mutated || created.is_some(), evicted))
     }
 
@@ -277,7 +281,7 @@ impl HistoryManager {
         if mutated || created.is_some() {
             save_vault_index(&vault_dir, &index)?;
             gc_evicted_blobs(&vault_dir, &index, &evicted);
-            refresh_registry_fingerprints(history_root, &vault_id, &index);
+            refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
         }
         Ok(created)
     }
@@ -334,7 +338,7 @@ impl HistoryManager {
         let evicted = trim_stream_snapshots(stream);
         save_vault_index(&vault_dir, &index)?;
         gc_evicted_blobs(&vault_dir, &index, &evicted);
-        refresh_registry_fingerprints(history_root, &vault_id, &index);
+        refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
         Ok(entry)
     }
 
@@ -386,15 +390,18 @@ impl HistoryManager {
             }
         } else if !index.streams.get(&norm_rel).is_some_and(|stream| {
             stream_tip_matches_bytes_or_bom_stripped(&vault_dir, stream, new_disk_bytes, &new_hash)
-        }) && try_reconcile_external_rename(
-            &canonical,
-            &vault_dir,
-            &mut index,
-            &norm_rel,
-            new_disk_bytes,
-            &new_hash,
-        ) {
-            mutated = true;
+        }) {
+            if let Some(reconcile_evicted) = try_reconcile_external_rename(
+                &canonical,
+                &vault_dir,
+                &mut index,
+                &norm_rel,
+                new_disk_bytes,
+                &new_hash,
+            ) {
+                evicted.extend(reconcile_evicted);
+                mutated = true;
+            }
         }
 
         let (ext_snap, ev) = append_snapshot_unlocked(
@@ -415,7 +422,7 @@ impl HistoryManager {
         if mutated {
             save_vault_index(&vault_dir, &index)?;
             gc_evicted_blobs(&vault_dir, &index, &evicted);
-            refresh_registry_fingerprints(history_root, &vault_id, &index);
+            refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
         }
         Ok(())
     }
@@ -487,7 +494,7 @@ impl HistoryManager {
         if mutated {
             save_vault_index(&vault_dir, &index)?;
             gc_evicted_blobs(&vault_dir, &index, &evicted_all);
-            refresh_registry_fingerprints(history_root, &vault_id, &index);
+            refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
         }
         Ok(())
     }
@@ -582,7 +589,7 @@ impl HistoryManager {
         let bytes = self.read_snapshot_bytes(history_root, vault_path, rel_path, snapshot_id)?;
         let raw = String::from_utf8(bytes)
             .map_err(|_| "historical snapshot contains invalid UTF-8".to_string())?;
-        Ok(raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string())
+        Ok(strip_utf8_bom_str(&raw).to_string())
     }
 
     pub fn read_snapshot_bytes(
@@ -700,7 +707,7 @@ impl HistoryManager {
         if mutated {
             save_vault_index(&vault_dir, &index)?;
             gc_evicted_blobs(&vault_dir, &index, &evicted);
-            refresh_registry_fingerprints(history_root, &vault_id, &index);
+            refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
         }
 
         Ok(target_bytes)
@@ -736,7 +743,7 @@ impl HistoryManager {
         if restored_snap.is_some() {
             save_vault_index(&vault_dir, &index)?;
             gc_evicted_blobs(&vault_dir, &index, &evicted);
-            refresh_registry_fingerprints(history_root, &vault_id, &index);
+            refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
         }
         Ok(())
     }

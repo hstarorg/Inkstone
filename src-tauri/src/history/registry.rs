@@ -1,5 +1,8 @@
-use super::storage::{next_seq, VaultHistoryIndex};
-use crate::paths::{atomic_write, is_ignored_name, is_markdown_file, sha256_hex, unix_ms_now};
+use super::storage::{next_seq, rel_exists_in_vault, VaultHistoryIndex};
+use crate::paths::{
+    is_ignored_name, is_markdown_file, read_json_or_default, sha256_hex, strip_utf8_bom_bytes,
+    unix_ms_now, write_json_atomic,
+};
 use file_id::{get_file_id, FileId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -79,6 +82,9 @@ fn collect_sample_hashes(dir: &Path, out: &mut Vec<String>) {
             collect_sample_hashes(&path, out);
         } else if ft.is_file() && is_markdown_file(&path) {
             if let Ok(bytes) = fs::read(&path) {
+                if strip_utf8_bom_bytes(&bytes).is_empty() {
+                    continue;
+                }
                 let h = sha256_hex(&bytes);
                 if !out.contains(&h) {
                     out.push(h);
@@ -93,25 +99,11 @@ fn registry_path(history_root: &Path) -> PathBuf {
 }
 
 fn load_registry(history_root: &Path) -> Result<HistoryRegistry, String> {
-    let path = registry_path(history_root);
-    let bytes = match fs::read(&path) {
-        Ok(b) => b,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(HistoryRegistry::default());
-        }
-        Err(err) => return Err(format!("failed to read history registry: {err}")),
-    };
-    if bytes.iter().all(u8::is_ascii_whitespace) {
-        return Ok(HistoryRegistry::default());
-    }
-    serde_json::from_slice(&bytes).map_err(|err| format!("failed to parse history registry: {err}"))
+    read_json_or_default(&registry_path(history_root), "history registry")
 }
 
 fn save_registry(history_root: &Path, registry: &HistoryRegistry) -> Result<(), String> {
-    fs::create_dir_all(history_root)
-        .map_err(|err| format!("failed to create history root: {err}"))?;
-    let bytes = serde_json::to_vec_pretty(registry).map_err(|err| err.to_string())?;
-    atomic_write(&registry_path(history_root), &bytes)
+    write_json_atomic(&registry_path(history_root), registry, "history root")
 }
 
 pub(crate) fn resolve_or_register_vault_id(
@@ -192,12 +184,13 @@ pub(crate) fn resolve_or_register_vault_id(
                 .iter()
                 .filter(|h| sampled_set.contains(h.as_str()))
                 .count();
-            let min_denom = sampled_hashes
+            let max_denom = sampled_hashes
                 .len()
-                .min(entry.fingerprint_hashes.len())
+                .max(entry.fingerprint_hashes.len())
                 .max(1);
-            if overlap >= 1
-                && overlap * 2 >= min_denom
+            let min_overlap = if max_denom == 1 { 1 } else { 2 };
+            if overlap >= min_overlap
+                && overlap * 2 >= max_denom
                 && best_idx.is_none_or(|(_, best_overlap)| overlap > best_overlap)
             {
                 best_idx = Some((idx, overlap));
@@ -233,6 +226,7 @@ pub(crate) fn resolve_or_register_vault_id(
 
 pub(crate) fn refresh_registry_fingerprints(
     history_root: &Path,
+    canonical_vault: &Path,
     vault_id: &str,
     index: &VaultHistoryIndex,
 ) {
@@ -242,17 +236,43 @@ pub(crate) fn refresh_registry_fingerprints(
     let Some(entry) = registry.entries.iter_mut().find(|e| e.vault_id == vault_id) else {
         return;
     };
+
+    let empty_hash = sha256_hex(b"");
+    let bom_empty_hash = sha256_hex(b"\xEF\xBB\xBF");
+    let mut stale_hashes: HashSet<&str> = HashSet::new();
     let mut hashes = Vec::new();
-    for stream in index.streams.values() {
-        if let Some(h) = stream.latest_hash() {
-            if !hashes.iter().any(|existing: &String| existing == h) {
+
+    for (rel, stream) in &index.streams {
+        let is_live = rel_exists_in_vault(canonical_vault, rel);
+        let len = stream.snapshots.len();
+        for (idx, snap) in stream.snapshots.iter().enumerate() {
+            let h = snap.content_hash.as_str();
+            if !is_live || idx + 1 < len {
+                stale_hashes.insert(h);
+            } else if snap.byte_size > 0
+                && h != empty_hash
+                && h != bom_empty_hash
+                && hashes.len() < MAX_VAULT_FINGERPRINT_HASHES
+                && !hashes.iter().any(|existing: &String| existing == h)
+            {
                 hashes.push(h.to_string());
             }
         }
+    }
+
+    for existing in &entry.fingerprint_hashes {
         if hashes.len() >= MAX_VAULT_FINGERPRINT_HASHES {
             break;
         }
+        if existing != &empty_hash
+            && existing != &bom_empty_hash
+            && !stale_hashes.contains(existing.as_str())
+            && !hashes.contains(existing)
+        {
+            hashes.push(existing.clone());
+        }
     }
+
     if !hashes.is_empty() && entry.fingerprint_hashes != hashes {
         entry.fingerprint_hashes = hashes;
         entry.updated_at_ms = unix_ms_now();

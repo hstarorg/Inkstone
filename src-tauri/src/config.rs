@@ -1,5 +1,5 @@
 use crate::backup::{BackupSettings, VaultBackupRecord};
-use crate::paths::{atomic_write, canonicalize_clean};
+use crate::paths::{canonicalize_clean, read_json_or_default, write_json_atomic};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -60,7 +60,11 @@ pub fn theme_background_rgb(theme_id: Option<&str>, system_dark: bool) -> (u8, u
     }
 }
 
-fn matches_vault_entry(entry: &str, target: &str, target_canonical: Option<&Path>) -> bool {
+pub(crate) fn matches_vault_entry(
+    entry: &str,
+    target: &str,
+    target_canonical: Option<&Path>,
+) -> bool {
     if entry == target
         || entry.trim_end_matches(['/', '\\']) == target.trim_end_matches(['/', '\\'])
     {
@@ -74,13 +78,36 @@ fn matches_vault_entry(entry: &str, target: &str, target_canonical: Option<&Path
     false
 }
 
+fn rekey_vault_map<V>(
+    map: &mut HashMap<String, V>,
+    vault_path: &str,
+    target_canonical: Option<&Path>,
+) {
+    let stale_keys: Vec<String> = map
+        .keys()
+        .filter(|k| {
+            k.as_str() != vault_path && matches_vault_entry(k, vault_path, target_canonical)
+        })
+        .cloned()
+        .collect();
+    for old_key in stale_keys {
+        if let Some(val) = map.remove(&old_key) {
+            map.entry(vault_path.to_string()).or_insert(val);
+        }
+    }
+}
+
 fn record_vault_in_config(config: &mut AppConfig, vault_path: &str) {
     let target_canonical = canonicalize_clean(Path::new(vault_path)).ok();
+    let canon_ref = target_canonical.as_deref();
     config
         .recent_vaults
-        .retain(|p| !matches_vault_entry(p, vault_path, target_canonical.as_deref()));
+        .retain(|p| !matches_vault_entry(p, vault_path, canon_ref));
     config.recent_vaults.insert(0, vault_path.to_string());
     config.recent_vaults.truncate(MAX_RECENT_VAULTS);
+    rekey_vault_map(&mut config.last_docs, vault_path, canon_ref);
+    rekey_vault_map(&mut config.open_tabs, vault_path, canon_ref);
+    rekey_vault_map(&mut config.vault_backups, vault_path, canon_ref);
     config.active_vault_closed = false;
 }
 
@@ -317,14 +344,7 @@ impl ConfigStore {
         let Some(ref path) = self.0.path else {
             return Err("config file path unavailable".to_string());
         };
-        if !path.exists() {
-            return Ok(AppConfig::default());
-        }
-        let bytes = fs::read(path).map_err(|err| err.to_string())?;
-        if bytes.iter().all(u8::is_ascii_whitespace) {
-            return Ok(AppConfig::default());
-        }
-        serde_json::from_slice(&bytes).map_err(|err| err.to_string())
+        read_json_or_default(path, "config")
     }
 
     fn ensure_loaded<'a>(&self, cache: &'a mut ConfigCache) -> &'a mut AppConfig {
@@ -348,16 +368,8 @@ impl ConfigStore {
         if unreadable {
             return;
         }
-        let Some(ref path) = self.0.path else {
-            return;
-        };
-        if let Some(parent) = path.parent() {
-            if fs::create_dir_all(parent).is_err() {
-                return;
-            }
-        }
-        if let Ok(bytes) = serde_json::to_vec_pretty(config) {
-            let _ = atomic_write(path, &bytes);
+        if let Some(ref path) = self.0.path {
+            let _ = write_json_atomic(path, config, "config dir");
         }
     }
 }

@@ -3,7 +3,7 @@ use crate::index::SearchIndex;
 use crate::paths::{
     canonicalize_allowing_missing, canonicalize_clean, collect_dir_markdown_files,
     exact_rel_exists, is_ignored_name, is_image_file, is_markdown_file, mtime_ms, sha256_hex,
-    to_rel_posix,
+    strip_utf8_bom_str, to_rel_posix,
 };
 use notify_debouncer_mini::notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebouncedEvent, Debouncer};
@@ -375,7 +375,7 @@ fn collect_fs_changes(
                     );
                 }
                 if let Ok(raw_str) = std::str::from_utf8(&raw_bytes) {
-                    let clean = raw_str.strip_prefix('\u{feff}').unwrap_or(raw_str);
+                    let clean = strip_utf8_bom_str(raw_str);
                     was_new = index.upsert_doc(rel.clone(), clean.to_string(), mtime_ms(&path));
                 }
             }

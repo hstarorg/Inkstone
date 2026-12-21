@@ -635,3 +635,79 @@ fn fixed_autosave_window_bounds_continuous_typing_and_merges_deleted_streams() {
         "live uppercase\n"
     );
 }
+
+#[test]
+fn detects_mixed_line_ending_normalization_and_guards_cross_volume_vault_fingerprint_rebinding() {
+    let mixed_to_crlf = compute_text_diff("a\r\nb\n", "a\r\nb\r\n", 3);
+    assert!(
+        !mixed_to_crlf.identical && mixed_to_crlf.line_ending_changed,
+        "normalizing mixed CRLF+LF to pure CRLF must report line_ending_changed"
+    );
+    assert!(mixed_to_crlf.hunks.is_empty());
+
+    let tmp = TempDir::new().unwrap();
+    let history_root = tmp.path().join("history");
+    let orig_vault = tmp.path().join("MultiNoteVault");
+    fs::create_dir_all(&orig_vault).unwrap();
+    fs::write(orig_vault.join("shared.md"), "# Shared Boilerplate\n").unwrap();
+    fs::write(orig_vault.join("untouched-a.md"), "# Untouched Note A\n").unwrap();
+    fs::write(orig_vault.join("untouched-b.md"), "# Untouched Note B\n").unwrap();
+    fs::write(orig_vault.join("empty.md"), "").unwrap();
+
+    let session = WorkspaceSession::with_history_root(history_root);
+    let info = session.open_vault(orig_vault.to_str().unwrap()).unwrap();
+    let orig_path = info.path.clone();
+
+    // Edit only `shared.md`; `refresh_registry_fingerprints` must preserve untouched live notes' hashes.
+    let shared_doc = session.read_doc(&orig_path, "shared.md").unwrap();
+    let _ = session
+        .write_doc(
+            &orig_path,
+            "shared.md",
+            "# Shared Boilerplate v2\n",
+            Some(&shared_doc.content_hash),
+        )
+        .unwrap();
+
+    // Simulate cross-volume removal of the original vault before opening a 1-file unrelated vault
+    // that happens to share `shared.md`'s content hash.
+    let copied_tree = tmp.path().join("CopiedMultiNoteVault");
+    fs::create_dir_all(&copied_tree).unwrap();
+    for name in ["shared.md", "untouched-a.md", "untouched-b.md"] {
+        fs::write(
+            copied_tree.join(name),
+            fs::read(orig_vault.join(name)).unwrap(),
+        )
+        .unwrap();
+    }
+    fs::remove_dir_all(&orig_vault).unwrap();
+
+    let single_file_vault = tmp.path().join("UnrelatedSingleFileVault");
+    fs::create_dir_all(&single_file_vault).unwrap();
+    fs::write(
+        single_file_vault.join("readme.md"),
+        "# Shared Boilerplate v2\n",
+    )
+    .unwrap();
+
+    let unrelated_open = session
+        .open_vault(single_file_vault.to_str().unwrap())
+        .unwrap();
+    assert!(
+        session
+            .list_snapshots(&unrelated_open.path, "shared.md")
+            .unwrap()
+            .is_empty(),
+        "a 1-note vault matching a single hash must not steal a multi-note vault's history"
+    );
+
+    // Opening the genuine cross-volume copy (matching 3/3 non-empty hashes) must still rebind cleanly.
+    let rebound = session.open_vault(copied_tree.to_str().unwrap()).unwrap();
+    assert_eq!(
+        session
+            .list_snapshots(&rebound.path, "shared.md")
+            .unwrap()
+            .len(),
+        2
+    );
+}

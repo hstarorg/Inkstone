@@ -341,17 +341,15 @@ pub(crate) async fn vault_remove_recent(
         let _lifecycle = session.lock_lifecycle()?;
         let started = Instant::now();
         let target_canonical = paths::canonicalize_clean(Path::new(&path)).ok();
-        if let Some(ref canon) = target_canonical {
-            if let Some(s) = canon.to_str() {
-                session.active_vault.clear_previous_matching(s);
+        let clear_removed_previous = |sess: &WorkspaceSession| {
+            if let Some(s) = target_canonical.as_ref().and_then(|c| c.to_str()) {
+                sess.active_vault.clear_previous_matching(s);
             }
-        }
-        session.active_vault.clear_previous_matching(&path);
+            sess.active_vault.clear_previous_matching(&path);
+        };
+        clear_removed_previous(&session);
         let was_active = session.active_vault.get().is_some_and(|cur| {
-            cur == path
-                || cur.trim_end_matches(['/', '\\']) == path.trim_end_matches(['/', '\\'])
-                || (target_canonical.is_some()
-                    && paths::canonicalize_clean(Path::new(&cur)).ok() == target_canonical)
+            config::matches_vault_entry(&cur, &path, target_canonical.as_deref())
         });
 
         let _ = store.remove_recent_vault(&path);
@@ -367,12 +365,7 @@ pub(crate) async fn vault_remove_recent(
 
         for candidate in &recent_vaults {
             if let Ok((info, canonical, generation)) = session.open_vault_fast(candidate) {
-                if let Some(ref canon) = target_canonical {
-                    if let Some(s) = canon.to_str() {
-                        session.active_vault.clear_previous_matching(s);
-                    }
-                }
-                session.active_vault.clear_previous_matching(&path);
+                clear_removed_previous(&session);
                 let snap = finalize_activated_vault(
                     &app, &session, &store, info, canonical, generation, started,
                 );
@@ -385,12 +378,7 @@ pub(crate) async fn vault_remove_recent(
         }
 
         session.close_vault();
-        if let Some(ref canon) = target_canonical {
-            if let Some(s) = canon.to_str() {
-                session.active_vault.clear_previous_matching(s);
-            }
-        }
-        session.active_vault.clear_previous_matching(&path);
+        clear_removed_previous(&session);
         store.set_active_vault_closed(true);
         let snap = empty_vault_snapshot(recent_vaults.clone(), started);
         Ok(RemoveRecentVaultResult {

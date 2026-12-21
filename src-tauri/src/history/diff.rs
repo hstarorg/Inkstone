@@ -50,7 +50,6 @@ pub struct TextDiffResult {
 pub fn compute_text_diff(old_text: &str, new_text: &str, context_lines: usize) -> TextDiffResult {
     let old_has_crlf = old_text.contains("\r\n");
     let new_has_crlf = new_text.contains("\r\n");
-    let line_ending_changed = old_has_crlf != new_has_crlf;
 
     let norm_old = if old_has_crlf {
         old_text.replace("\r\n", "\n")
@@ -61,6 +60,11 @@ pub fn compute_text_diff(old_text: &str, new_text: &str, context_lines: usize) -
         new_text.replace("\r\n", "\n")
     } else {
         new_text.to_string()
+    };
+    let line_ending_changed = if norm_old == norm_new {
+        old_text != new_text
+    } else {
+        old_has_crlf != new_has_crlf
     };
 
     if norm_old == norm_new {

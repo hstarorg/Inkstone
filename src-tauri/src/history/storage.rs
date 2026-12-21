@@ -1,4 +1,4 @@
-use crate::paths::atomic_write;
+use crate::paths::{atomic_write, read_json_or_default, strip_utf8_bom_bytes, write_json_atomic};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -86,28 +86,18 @@ fn blobs_dir_path(vault_history_dir: &Path) -> PathBuf {
 }
 
 pub(crate) fn load_vault_index(vault_history_dir: &Path) -> Result<VaultHistoryIndex, String> {
-    let path = index_file_path(vault_history_dir);
-    let bytes = match fs::read(&path) {
-        Ok(b) => b,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(VaultHistoryIndex::default());
-        }
-        Err(err) => return Err(format!("failed to read history index: {err}")),
-    };
-    if bytes.iter().all(u8::is_ascii_whitespace) {
-        return Ok(VaultHistoryIndex::default());
-    }
-    serde_json::from_slice(&bytes).map_err(|err| format!("failed to parse history index: {err}"))
+    read_json_or_default(&index_file_path(vault_history_dir), "history index")
 }
 
 pub(crate) fn save_vault_index(
     vault_history_dir: &Path,
     index: &VaultHistoryIndex,
 ) -> Result<(), String> {
-    fs::create_dir_all(vault_history_dir)
-        .map_err(|err| format!("failed to create vault history dir: {err}"))?;
-    let bytes = serde_json::to_vec_pretty(index).map_err(|err| err.to_string())?;
-    atomic_write(&index_file_path(vault_history_dir), &bytes)
+    write_json_atomic(
+        &index_file_path(vault_history_dir),
+        index,
+        "vault history dir",
+    )
 }
 
 pub(crate) fn write_blob(vault_history_dir: &Path, hash: &str, bytes: &[u8]) -> Result<(), String> {
@@ -202,10 +192,6 @@ pub(crate) fn rel_exists_in_vault(canonical_vault: &Path, rel_posix: &str) -> bo
     crate::paths::exact_rel_exists(canonical_vault, rel_posix)
 }
 
-fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
-}
-
 // SearchIndex stores UTF-8 BOM-stripped text while disk blobs hash exact raw bytes;
 // treat BOM-only differences as matching the current tip so watcher hooks neither
 // append spurious BOM-less snapshots nor miss external rename reconciliation.
@@ -221,8 +207,9 @@ pub(crate) fn stream_tip_matches_bytes_or_bom_stripped(
     if tip_hash == candidate_hash {
         return true;
     }
-    read_blob(vault_history_dir, tip_hash)
-        .is_ok_and(|tip_bytes| strip_utf8_bom(&tip_bytes) == strip_utf8_bom(candidate_bytes))
+    read_blob(vault_history_dir, tip_hash).is_ok_and(|tip_bytes| {
+        strip_utf8_bom_bytes(&tip_bytes) == strip_utf8_bom_bytes(candidate_bytes)
+    })
 }
 
 pub(crate) fn try_reconcile_external_rename(
@@ -232,9 +219,9 @@ pub(crate) fn try_reconcile_external_rename(
     new_rel: &str,
     content_bytes: &[u8],
     content_hash: &str,
-) -> bool {
-    if strip_utf8_bom(content_bytes).is_empty() {
-        return false;
+) -> Option<Vec<String>> {
+    if strip_utf8_bom_bytes(content_bytes).is_empty() {
+        return None;
     }
     let new_filename = new_rel.rsplit('/').next().unwrap_or(new_rel);
     let mut candidate_key: Option<(String, bool, u64)> = None;
@@ -271,19 +258,17 @@ pub(crate) fn try_reconcile_external_rename(
 
     if let Some((old_key, _, _)) = candidate_key {
         if let Some(moved_stream) = index.streams.remove(&old_key) {
-            match index.streams.get_mut(new_rel) {
-                Some(existing_dest) => {
-                    let evicted = merge_streams(existing_dest, moved_stream);
-                    gc_evicted_blobs(vault_history_dir, index, &evicted);
-                }
+            let evicted = match index.streams.get_mut(new_rel) {
+                Some(existing_dest) => merge_streams(existing_dest, moved_stream),
                 None => {
                     index.streams.insert(new_rel.to_string(), moved_stream);
+                    Vec::new()
                 }
-            }
-            return true;
+            };
+            return Some(evicted);
         }
     }
-    false
+    None
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -28,19 +28,14 @@ pub(crate) async fn backup_set_settings(
     tauri::async_runtime::spawn_blocking(move || {
         let sanitized = settings.sanitized();
         if let Some(custom) = sanitized.custom_directory.as_deref() {
-            let custom_path = Path::new(custom);
-            if !custom_path.is_absolute() {
-                return Err("backup directory must be an absolute path".to_string());
-            }
-            if let Some(current_vault) = active_vault.get() {
-                if let Ok(canonical_vault) = paths::canonicalize_clean(Path::new(&current_vault)) {
-                    let default_root = config::default_backups_root(&app)?;
-                    backup::resolve_vault_backup_directory(
-                        &canonical_vault,
-                        &default_root,
-                        Some(custom),
-                    )?;
-                }
+            let canonical_vault = active_vault
+                .get()
+                .and_then(|cur| paths::canonicalize_clean(Path::new(&cur)).ok());
+            if let Some(ref vault_root) = canonical_vault {
+                let default_root = config::default_backups_root(&app)?;
+                backup::resolve_vault_backup_directory(vault_root, &default_root, Some(custom))?;
+            } else {
+                backup::validate_backup_target_path(Path::new(custom), None)?;
             }
         }
         Ok(store.set_backup_settings(sanitized))
@@ -147,20 +142,10 @@ pub(crate) async fn backup_reveal_dir(
             )?;
             dir
         } else if let Some(custom) = settings.custom_directory.as_deref() {
-            let custom_path = PathBuf::from(custom);
-            if !custom_path.is_absolute()
-                || custom_path
-                    .components()
-                    .any(|c| matches!(c, std::path::Component::ParentDir))
-            {
-                return Err("backup directory must be a clean absolute path".to_string());
-            }
-            if let Some(current_vault) = active_vault.get() {
-                if let Ok(canonical_vault) = paths::canonicalize_clean(Path::new(&current_vault)) {
-                    backup::validate_backup_dir_outside_vault(&canonical_vault, &custom_path)?;
-                }
-            }
-            custom_path
+            let canonical_vault = active_vault
+                .get()
+                .and_then(|cur| paths::canonicalize_clean(Path::new(&cur)).ok());
+            backup::validate_backup_target_path(&PathBuf::from(custom), canonical_vault.as_deref())?
         } else {
             default_root
         };
