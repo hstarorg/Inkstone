@@ -55,6 +55,12 @@ function sortMarks(marks: MarkSpec[] | undefined): MarkSpec[] {
   });
 }
 
+function isBoundaryBreakNode(node: PhrasingContent): boolean {
+  return (
+    node.type === "break" || (node.type === "html" && node.value === "<br>")
+  );
+}
+
 function wrapWithBoundarySpaces(
   children: PhrasingContent[],
   wrap: (inner: PhrasingContent[]) => PhrasingContent,
@@ -66,7 +72,7 @@ function wrapWithBoundarySpaces(
 
   while (cloned.length > 0) {
     const first = cloned[0];
-    if (first.type === "break") {
+    if (isBoundaryBreakNode(first)) {
       leadingNodes.push(cloned.shift()!);
       continue;
     }
@@ -86,7 +92,7 @@ function wrapWithBoundarySpaces(
 
   while (cloned.length > 0) {
     const last = cloned[cloned.length - 1];
-    if (last.type === "break") {
+    if (isBoundaryBreakNode(last)) {
       trailingNodes.unshift(cloned.pop()!);
       continue;
     }
@@ -501,7 +507,7 @@ export function serializeBlockNode(node: JSONContent): RootContent | null {
     }
 
     case "rawBlock": {
-      const value = String(node.attrs?.markdown ?? "");
+      const value = String(node.attrs?.markdown ?? "").trimEnd();
       if (!value) return null;
       return { type: "html", value };
     }

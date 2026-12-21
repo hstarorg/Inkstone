@@ -12,13 +12,13 @@ function isUnorderedListType(type?: string): boolean {
 }
 
 function detectUnorderedListMarker(markdown: string): "-" | "*" | "+" | null {
-  const match = /^[ \t]*([-*+])[ \t]/.exec(markdown);
+  const match = /^[ \t]*([-*+])(?:[ \t]|\r?\n|$)/.exec(markdown);
   if (!match) return null;
   return match[1] as "-" | "*" | "+";
 }
 
 function detectOrderedListMarker(markdown: string): "." | ")" | null {
-  const match = /^[ \t]*\d+([.)])[ \t]/.exec(markdown);
+  const match = /^[ \t]*\d+([.)])(?:[ \t]|\r?\n|$)/.exec(markdown);
   if (!match) return null;
   return match[1] as "." | ")";
 }

@@ -1004,5 +1004,69 @@ describe("Markdown converter & frontmatter edge-case workflows", () => {
         (n) => n.type === "mathInline" && n.attrs?.latex === "a\\",
       ),
     ).toBe(true);
+
+    // Escaped `> \[!NOTE]` must remain a literal blockquote rather than converting into a Callout.
+    const escapedAlert = "> \\[!NOTE]\n> Literal body\n";
+    expect(parseMarkdownDocument(escapedAlert).doc.content?.[0]?.type).toBe(
+      "blockquote",
+    );
+    const escapedMd1 = roundTrip(escapedAlert);
+    expect(roundTrip(escapedMd1)).toBe(escapedMd1);
+
+    // Bold spanning a trailing `hardBreak` inside a GFM table cell hoists `<br>` outside `**` without hex-entity escapes.
+    const cellBreakDoc = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "text", text: "H" }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    { type: "text", text: "Hello", marks: [{ type: "bold" }] },
+                    { type: "hardBreak", marks: [{ type: "bold" }] },
+                    { type: "text", text: "World" },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const cellBreakMd = serializeMarkdownDocument({
+      doc: cellBreakDoc,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(cellBreakMd).toContain("**Hello**<br>World");
+    expect(cellBreakMd).not.toContain("&#x");
+
+    // Adjacent lists whose first list starts with an empty item remain distinct lists on preserved save.
+    const emptyFirstLists = "1.\n2. First list\n\n1) Second list\n";
+    const parsedLists = parseMarkdownDocument(emptyFirstLists);
+    const editedLists = structuredClone(parsedLists.doc);
+    editedLists.content![1].content![0].content![0].content = [
+      { type: "text", text: "Second list edited" },
+    ];
+    const preservedLists = serializeMarkdownDocument({
+      doc: editedLists,
+      rawFrontmatter: null,
+      lineEnding: "\n",
+      blockMap: parsedLists.blockMap,
+    });
+    expect(parseMarkdownDocument(preservedLists).doc.content).toHaveLength(2);
   });
 });

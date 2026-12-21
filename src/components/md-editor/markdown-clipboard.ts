@@ -341,15 +341,17 @@ export const MarkdownClipboard = Extension.create({
             } else if (html && !("$anchorCell" in editor.state.selection)) {
               const sliceJson =
                 (slice.content.toJSON() as JSONContent[] | null) ?? [];
-              const hasTableGridNode = sliceJson.some((n) =>
-                ["table", "tableRow", "tableCell", "tableHeader"].includes(
-                  n.type ?? "",
-                ),
+              const isPureTableGridSlice =
+                sliceJson.length > 0 &&
+                sliceJson.every((n) =>
+                  ["table", "tableRow", "tableCell", "tableHeader"].includes(
+                    n.type ?? "",
+                  ),
+                );
+              const hasNonInlineBlocks = sliceJson.some(
+                (n) => !INLINE_TYPES.has(n.type ?? ""),
               );
-              const hasNonInlineBlocks =
-                sliceJson.length > 1 ||
-                sliceJson.some((n) => !INLINE_TYPES.has(n.type ?? ""));
-              if (!hasTableGridNode && hasNonInlineBlocks) {
+              if (!isPureTableGridSlice && hasNonInlineBlocks) {
                 const inline = flattenBlocksToInline(sliceJson);
                 event.preventDefault();
                 if (inline.length > 0) {

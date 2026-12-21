@@ -56,6 +56,16 @@ function parseAlertFromBlockquote(
   if (!match) return null;
 
   const rawVariant = match[1].toLowerCase();
+  const startOffset = firstInline.position?.start?.offset;
+  if (
+    sourceText &&
+    typeof startOffset === "number" &&
+    sourceText
+      .slice(startOffset, startOffset + match[1].length + 3)
+      .toLowerCase() !== `[!${rawVariant}]`
+  ) {
+    return null;
+  }
   const variant: CalloutVariant = isCalloutVariant(rawVariant)
     ? rawVariant
     : "note";
