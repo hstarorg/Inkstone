@@ -405,6 +405,7 @@ export function createImageDropPaste(
 ) {
   return Extension.create<Record<string, never>, ImageDropPasteStorage>({
     name: "imageDropPaste",
+    priority: 1100,
 
     addStorage() {
       return {

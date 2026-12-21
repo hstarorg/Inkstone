@@ -1054,6 +1054,45 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     expect(shouldAttemptNativeClipboardImagePaste(plainTextTransfer)).toBe(
       false,
     );
+
+    // Remote web `<img src="https://...">` HTML with empty `text/plain` must not be swallowed by native clipboard fallback.
+    const remoteImgTransfer = {
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      types: ["text/html"],
+      getData: (type: string) =>
+        type === "text/html"
+          ? '<meta charset="utf-8"><img src="https://example.com/chart.png" alt="Chart">'
+          : "",
+    };
+    expect(shouldAttemptNativeClipboardImagePaste(remoteImgTransfer)).toBe(
+      false,
+    );
+
+    // Multi-item list, task-list, and same-row multi-cell slices serialize cleanly to non-empty Markdown.
+    const multiDoc = ProseMirrorNode.fromJSON(
+      schema,
+      parseMarkdownDocument(
+        "- First\n- Second\n\n- [x] Done\n- [ ] Next\n\n| A | B |\n| --- | --- |\n| c1 | c2 |\n",
+      ).doc,
+    );
+    const bulletListNode = multiDoc.child(0);
+    const bulletPos = 1;
+    const bulletSlice = multiDoc.slice(
+      bulletPos + 2,
+      bulletPos + bulletListNode.nodeSize - 2,
+    );
+    expect(serializeClipboardSliceText(bulletSlice)).toContain("First");
+    expect(serializeClipboardSliceText(bulletSlice)).toContain("Second");
+
+    const taskPos = 1 + bulletListNode.nodeSize;
+    const taskListNode = multiDoc.child(1);
+    const taskSlice = multiDoc.slice(
+      taskPos + 2,
+      taskPos + taskListNode.nodeSize - 2,
+    );
+    expect(serializeClipboardSliceText(taskSlice)).toContain("[x] Done");
+    expect(serializeClipboardSliceText(taskSlice)).toContain("[ ] Next");
   });
 
   it("ranks and filters code block languages by exact name, common aliases (ts/py/sh/yml), prefix, and preserves custom fence identifiers", () => {

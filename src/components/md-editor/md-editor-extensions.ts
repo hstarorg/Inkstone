@@ -27,6 +27,7 @@ import { CodeBlockView } from "./code-block-view";
 import { FocusMode } from "./focus-mode";
 import { MarkdownClipboard } from "./markdown-clipboard";
 import { MarkdownCode } from "./markdown-code";
+import { MARKDOWN_LINK_OPTIONS } from "./markdown-schema";
 import {
   MarkdownTable,
   MarkdownTableCell,
@@ -126,7 +127,7 @@ export function createMdEditorExtensions(options: {
       codeBlock: false,
       code: false,
       underline: false,
-      link: { openOnClick: false },
+      link: MARKDOWN_LINK_OPTIONS,
     }),
     MarkdownCode,
     CodeBlock,

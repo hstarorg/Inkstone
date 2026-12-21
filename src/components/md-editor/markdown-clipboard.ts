@@ -45,6 +45,53 @@ function isOpenSingleCodeBlockSlice(slice: Slice): boolean {
   );
 }
 
+function wrapOrphanClipboardNodes(rawContent: JSONContent[]): JSONContent[] {
+  const out: JSONContent[] = [];
+  let i = 0;
+  while (i < rawContent.length) {
+    const type = rawContent[i].type ?? "";
+    if (INLINE_TYPES.has(type)) {
+      const run: JSONContent[] = [];
+      while (
+        i < rawContent.length &&
+        INLINE_TYPES.has(rawContent[i].type ?? "")
+      ) {
+        run.push(rawContent[i++]);
+      }
+      out.push({ type: "paragraph", content: run });
+    } else if (type === "listItem" || type === "taskItem") {
+      const containerType = type === "taskItem" ? "taskList" : "bulletList";
+      const run: JSONContent[] = [];
+      while (i < rawContent.length && rawContent[i].type === type) {
+        run.push(rawContent[i++]);
+      }
+      out.push({ type: containerType, content: run });
+    } else if (type === "tableCell" || type === "tableHeader") {
+      const run: JSONContent[] = [];
+      while (
+        i < rawContent.length &&
+        (rawContent[i].type === "tableCell" ||
+          rawContent[i].type === "tableHeader")
+      ) {
+        run.push(rawContent[i++]);
+      }
+      out.push({
+        type: "table",
+        content: [{ type: "tableRow", content: run }],
+      });
+    } else if (type === "tableRow") {
+      const run: JSONContent[] = [];
+      while (i < rawContent.length && rawContent[i].type === "tableRow") {
+        run.push(rawContent[i++]);
+      }
+      out.push({ type: "table", content: run });
+    } else {
+      out.push(rawContent[i++]);
+    }
+  }
+  return out;
+}
+
 export function serializeClipboardSliceText(slice: Slice): string {
   if (isOpenSingleCodeBlockSlice(slice)) {
     return slice.content.firstChild?.textContent ?? "";
@@ -55,25 +102,23 @@ export function serializeClipboardSliceText(slice: Slice): string {
     return slice.content.textBetween(0, slice.content.size, "\n\n");
   }
 
-  let normalizedContent: JSONContent[] = rawContent;
-  if (rawContent.every((node) => INLINE_TYPES.has(node.type ?? ""))) {
-    normalizedContent = [{ type: "paragraph", content: rawContent }];
-  } else if (
+  const normalizedContent: JSONContent[] =
     slice.openStart > 0 &&
     slice.openEnd > 0 &&
     rawContent.length === 1 &&
     rawContent[0].type === "heading"
-  ) {
-    normalizedContent = [
-      { type: "paragraph", content: rawContent[0].content ?? [] },
-    ];
-  }
+      ? [{ type: "paragraph", content: rawContent[0].content ?? [] }]
+      : wrapOrphanClipboardNodes(rawContent);
 
   try {
-    return serializeMarkdownBody({
+    const serialized = serializeMarkdownBody({
       type: "doc",
       content: normalizedContent,
     }).trimEnd();
+    if (!serialized && slice.content.size > 0) {
+      return slice.content.textBetween(0, slice.content.size, "\n\n");
+    }
+    return serialized;
   } catch {
     return slice.content.textBetween(0, slice.content.size, "\n\n");
   }
