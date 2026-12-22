@@ -512,16 +512,62 @@
   "wechatExport": {
     "title": "Export for WeChat",
     "closeAriaLabel": "Close WeChat export preview",
-    "themeLabel": "WeChat theme",
+    "themeLabel": "Theme",
+    "accentLabel": "Accent ink",
+    "fontSizeLabel": "Font size",
     "copyAction": "Copy for WeChat",
     "copiedAction": "Copied",
     "copiedToast": "Copied WeChat-ready article to clipboard",
     "copyFailedToast": "Could not copy formatted article to clipboard",
     "footnotesToggle": "External links as footnotes",
+    "footnotesDesc": "Append numbered reference URLs at the end of the article",
     "hideH1Toggle": "Hide leading H1",
+    "hideH1Desc": "Avoid repeating the WeChat editor's standalone title field",
     "viewportLabel": "375px mobile preview",
-    "localAssetsHint": "{{count}} local image/diagram placeholder(s)",
+    "localAssetsHint": "Contains {{count}} local image/diagram placeholder(s) to paste separately in WeChat.",
     "emptyNote": "This note has no body content yet.",
+    "themes": {
+      "focused": {
+        "badge": "Focused",
+        "name": "Focused",
+        "subtitle": "Viewfinder & key highlights"
+      },
+      "pure": {
+        "badge": "Pure",
+        "name": "Pure",
+        "subtitle": "Warm Xuan paper & calm ink"
+      },
+      "digest": {
+        "badge": "Digest",
+        "name": "Digest",
+        "subtitle": "Tinted section banner"
+      },
+      "gorgeous": {
+        "badge": "Gorgeous",
+        "name": "Gorgeous",
+        "subtitle": "Marker highlight & lively bold"
+      },
+      "letterpress": {
+        "badge": "Letterpress",
+        "name": "Letterpress",
+        "subtitle": "Editorial serif & fine rules"
+      },
+      "report": {
+        "badge": "Report",
+        "name": "Report",
+        "subtitle": "Numbered capsule headers"
+      }
+    },
+    "accents": {
+      "vermilion": "Vermilion",
+      "ochre": "Ochre",
+      "gold": "Antique Gold",
+      "jade": "Jade Green",
+      "teal": "Peacock Teal",
+      "indigo": "Mineral Indigo",
+      "violet": "Sandalwood Violet",
+      "charcoal": "Sumi Slate"
+    },
     "output": {
       "referencesHeading": "References",
       "localImagePlaceholder": "[Image {{index}}: {{fileName}} — paste local image here]",

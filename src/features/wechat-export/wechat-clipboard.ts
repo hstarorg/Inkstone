@@ -1,16 +1,28 @@
 import { defuseWeChatMarkdownTriggers } from "./wechat-compiler";
-import type { WeChatThemeId } from "./wechat-themes";
+import {
+  isWeChatAccentId,
+  isWeChatFontSize,
+  normalizeLegacyThemeId,
+  WECHAT_THEME_PRESETS,
+  type WeChatAccentId,
+  type WeChatFontSize,
+  type WeChatThemeId,
+} from "./wechat-themes";
 
 export const WECHAT_EXPORT_PREFS_KEY = "inkstone:wechat-export-prefs";
 
 export interface WeChatExportPrefs {
   theme: WeChatThemeId;
+  accent: WeChatAccentId;
+  fontSize: WeChatFontSize;
   footnotesEnabled: boolean;
   hideLeadingH1: boolean;
 }
 
 export const DEFAULT_WECHAT_EXPORT_PREFS: WeChatExportPrefs = {
-  theme: "xuan",
+  theme: "focused",
+  accent: "jade",
+  fontSize: 15,
   footnotesEnabled: true,
   hideLeadingH1: true,
 };
@@ -23,9 +35,18 @@ export function loadWeChatExportPrefs(
       storage ?? (typeof localStorage !== "undefined" ? localStorage : null);
     const raw = target?.getItem(WECHAT_EXPORT_PREFS_KEY);
     if (!raw) return DEFAULT_WECHAT_EXPORT_PREFS;
-    const parsed = JSON.parse(raw) as Partial<WeChatExportPrefs>;
+    const parsed = JSON.parse(raw) as Partial<WeChatExportPrefs> & {
+      theme?: unknown;
+    };
+    const theme = normalizeLegacyThemeId(parsed.theme);
+    const accent = isWeChatAccentId(parsed.accent)
+      ? parsed.accent
+      : WECHAT_THEME_PRESETS[theme].defaultAccent;
+    const fontSize = isWeChatFontSize(parsed.fontSize) ? parsed.fontSize : 15;
     return {
-      theme: parsed.theme === "porcelain" ? "porcelain" : "xuan",
+      theme,
+      accent,
+      fontSize,
       footnotesEnabled:
         typeof parsed.footnotesEnabled === "boolean"
           ? parsed.footnotesEnabled
@@ -76,7 +97,6 @@ function tryExecCommandHtmlCopy(html: string, plainText: string): boolean {
   probe.style.opacity = "0";
   probe.style.pointerEvents = "none";
 
-  // Mount inside any active modal dialog popup so focus-trap selection guards never block `execCommand("copy")`.
   const host =
     (document.activeElement instanceof Element
       ? document.activeElement.closest('[role="dialog"]')

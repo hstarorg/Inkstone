@@ -10,12 +10,18 @@ import { SettingsController } from "@/features/settings/settings-controller";
 import {
   loadWeChatExportPrefs,
   saveWeChatExportPrefs,
+  WECHAT_EXPORT_PREFS_KEY,
 } from "@/features/wechat-export/wechat-clipboard";
 import {
   compileMarkdownToWeChat,
   defuseWeChatMarkdownTriggers,
   type WeChatExportLabels,
 } from "@/features/wechat-export/wechat-compiler";
+import {
+  WECHAT_ACCENT_IDS,
+  WECHAT_FONT_SIZES,
+  WECHAT_THEME_IDS,
+} from "@/features/wechat-export/wechat-themes";
 import { LayoutController } from "@/features/workspace/layout-controller";
 import { isActionBlockedByOverlay } from "@/features/workspace/use-workspace-shortcuts";
 import { WorkspaceContext } from "@/features/workspace/use-workspace";
@@ -52,6 +58,24 @@ function decodeHtmlVisibleText(html: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");
+}
+
+function assertWeChatHtmlCompliance(html: string): void {
+  expect(html).not.toContain("\n");
+  expect(html).not.toMatch(/<style\b/i);
+  expect(html).not.toMatch(/\bclass=/i);
+  expect(html).not.toMatch(/\bid=/i);
+  expect(html).not.toMatch(/<blockquote\b/i);
+  expect(html).not.toMatch(/display:\s*(?:flex|grid)\b/i);
+  expect(html).not.toMatch(/position:\s*absolute\b/i);
+  expect(html).not.toMatch(/color-mix\(/i);
+  expect(html).not.toMatch(/var\(--/i);
+  expect(html).not.toMatch(/!important/i);
+  expect(html).not.toMatch(/line-height:\s*0(?:\b|px)/i);
+  expect(html).not.toMatch(/<li\b[^>]*>(?:(?!<\/li>)[\s\S])*<(?:ul|ol)\b/i);
+
+  const htmlWithoutPre = html.replace(/<pre\b[\s\S]*?<\/pre>/gi, "");
+  expect(htmlWithoutPre).not.toMatch(/<code\b/i);
 }
 
 function assertNoMarkdownDetectorMatches(text: string): void {
@@ -177,7 +201,9 @@ describe("WeChat Official Account inline-CSS compiler", () => {
 
     const result = compileMarkdownToWeChat({
       markdown,
-      theme: "porcelain",
+      theme: "focused",
+      accent: "jade",
+      fontSize: 15,
       footnotesEnabled: true,
       hideLeadingH1: true,
       labels: TEST_LABELS,
@@ -189,26 +215,20 @@ describe("WeChat Official Account inline-CSS compiler", () => {
     expect(html).not.toContain("<h1");
     expect(html).not.toContain("internal draft comment");
     expect(html).not.toContain("tags: [markdown");
-    expect(html).not.toContain("\n");
+    assertWeChatHtmlCompliance(html);
 
-    // Forbidden tags / CSS properties that WeChat strips, duplicates, or rejects:
-    expect(html).not.toMatch(/<style\b/i);
-    expect(html).not.toMatch(/\bclass=/i);
-    expect(html).not.toMatch(/\bid=/i);
-    expect(html).not.toMatch(/<blockquote\b/i);
-    expect(html).not.toMatch(/display:\s*(?:flex|grid)\b/i);
-    expect(html).not.toMatch(/var\(--/i);
-    expect(html).not.toMatch(/!important/i);
-    expect(html).not.toMatch(/line-height:\s*0(?:\b|px)/i);
+    // Focused theme: viewfinder corner brackets (`border-top`/`border-left` & `border-bottom`/`border-right`) and jade accent bold
+    expect(html).toContain(
+      "border-top: 2px solid #1b7f5a; border-left: 2px solid #1b7f5a;",
+    );
+    expect(html).toContain(
+      "border-bottom: 2px solid #1b7f5a; border-right: 2px solid #1b7f5a;",
+    );
+    expect(html).toContain(
+      '<strong style="display: inline; font-weight: 600; color: #1b7f5a;">bold</strong>',
+    );
 
-    // Inline code must use `<span style="...">` rather than `<code>` (<code> only appears inside `<pre>`).
-    const htmlWithoutPre = html.replace(/<pre\b[\s\S]*?<\/pre>/gi, "");
-    expect(htmlWithoutPre).not.toMatch(/<code\b/i);
-    expect(htmlWithoutPre).toContain("background-color: #ebf0ed");
-    expect(htmlWithoutPre).toContain("assets/");
-
-    // Lists: no `<ul>` or `<ol>` nested inside `<li>`, and `<li>` wraps text inside `<section><p>` so bold+colon never splits.
-    expect(html).not.toMatch(/<li\b[^>]*>(?:(?!<\/li>)[\s\S])*<(?:ul|ol)\b/i);
+    // Lists: `<li>` wraps text inside `<section><p>` so bold+colon never splits.
     expect(html).toMatch(
       /<li style="[^"]*"><section style="margin: 0;"><p style="[^"]*"><strong style="display: inline;[^"]*">Top-level item<\/strong>：keeps colon on same line<\/p>/,
     );
@@ -216,16 +236,63 @@ describe("WeChat Official Account inline-CSS compiler", () => {
       /<p style="[^"]*"><span style="[^"]*">•<\/span><strong style="display: inline;[^"]*">一步到位的表格与图片直粘<\/strong>：从 Excel 粘贴并支持 /,
     );
 
-    // Soft newline inside ordered list item becomes `<br />` matching WYSIWYG editor rendering.
     expect(html).toContain(
       "Ordered item</strong><br />Soft-wrapped second line",
     );
-
-    // Horizontal-scroll containers carry WeChat width-validator exemptions and `-webkit-box` code wrapper.
     expect(html).toContain('<pre data-ignore-width=""');
     expect(html).toContain('<table data-ignore-width=""');
     expect(html).toContain("display: -webkit-box;");
     expect(html).toContain("&nbsp;&nbsp;<span");
+  });
+
+  it("validates all 6 themes, 8 mineral accents, and 3 font sizes against WeChat HTML compliance rules", () => {
+    const sample = [
+      "# Main Heading",
+      "",
+      "## 一、当本地 `.md` 重新成为共同语言",
+      "",
+      "## Core Architecture",
+      "",
+      "### Subheading Detail",
+      "",
+      "Body with **highlighted bold**, `AGENTS.md`, and [GitHub](https://github.com/hstarorg/Inkstone).",
+      "",
+      "> Quoted insight.",
+    ].join("\n");
+
+    for (const theme of WECHAT_THEME_IDS) {
+      for (const accent of WECHAT_ACCENT_IDS) {
+        const res = compileMarkdownToWeChat({
+          markdown: sample,
+          theme,
+          accent,
+          fontSize: 16,
+          footnotesEnabled: true,
+          hideLeadingH1: false,
+          labels: TEST_LABELS,
+        });
+        assertWeChatHtmlCompliance(res.clipboardHtml);
+        expect(res.clipboardHtml).toContain("font-size: 16px;");
+      }
+    }
+
+    for (const size of WECHAT_FONT_SIZES) {
+      const res = compileMarkdownToWeChat({
+        markdown: sample,
+        theme: "report",
+        accent: "teal",
+        fontSize: size,
+        footnotesEnabled: true,
+        hideLeadingH1: true,
+        labels: TEST_LABELS,
+      });
+      assertWeChatHtmlCompliance(res.clipboardHtml);
+      expect(res.clipboardHtml).toContain(`font-size: ${size}px;`);
+      // Report theme extracts leading Chinese ordinal `一` into the badge without double-numbering `[01] 一、...`
+      expect(res.clipboardHtml).toContain(">一</span>");
+      expect(res.clipboardHtml).not.toContain("一、当本地");
+      expect(res.clipboardHtml).toContain(">02</span>");
+    }
   });
 
   it("defuses literal Markdown syntax across introducing-inkstone.md so WeChat never prompts '检测到Markdown语法'", async () => {
@@ -239,17 +306,18 @@ describe("WeChat Official Account inline-CSS compiler", () => {
 
     const result = compileMarkdownToWeChat({
       markdown: blogMarkdown,
-      theme: "porcelain",
+      theme: "focused",
+      accent: "jade",
       footnotesEnabled: true,
       hideLeadingH1: true,
       labels: TEST_LABELS,
     });
 
+    assertWeChatHtmlCompliance(result.clipboardHtml);
     assertNoMarkdownDetectorMatches(result.plainText);
     const pastedVisibleText = decodeHtmlVisibleText(result.clipboardHtml);
     assertNoMarkdownDetectorMatches(pastedVisibleText);
 
-    // Removing 0px zero-width spaces yields exact human-readable literals.
     const cleanVisible = pastedVisibleText.replace(/\u200B/g, "");
     expect(cleanVisible).toContain(
       "一步到位的表格与图片直粘：从 Excel / Numbers",
@@ -264,31 +332,6 @@ describe("WeChat Official Account inline-CSS compiler", () => {
     ).not.toMatch(/```|\]\(|\*\*/);
   });
 
-  it("preserves leading H1 when hideLeadingH1 is disabled and switches visual tokens between Xuan and Porcelain", () => {
-    const markdown = "# Main Title\n\n## Section Two\n\nParagraph.";
-
-    const xuan = compileMarkdownToWeChat({
-      markdown,
-      theme: "xuan",
-      footnotesEnabled: true,
-      hideLeadingH1: false,
-      labels: TEST_LABELS,
-    });
-    const porcelain = compileMarkdownToWeChat({
-      markdown,
-      theme: "porcelain",
-      footnotesEnabled: true,
-      hideLeadingH1: false,
-      labels: TEST_LABELS,
-    });
-
-    expect(xuan.clipboardHtml).toContain("<h1 ");
-    expect(xuan.clipboardHtml).toContain("Main Title</h1>");
-    expect(xuan.clipboardHtml).toContain("#2f5577");
-    expect(porcelain.clipboardHtml).toContain("#1d5b4c");
-    expect(porcelain.clipboardHtml).toContain("background-color: #f2f6f4");
-  });
-
   it("converts external links into deduplicated footnotes while keeping WeChat MP links clickable and raw URLs un-duplicated", () => {
     const markdown = [
       "Visit [**Inkstone** GitHub](https://github.com/hstarorg/Inkstone) and again [here](https://github.com/hstarorg/Inkstone).",
@@ -298,7 +341,7 @@ describe("WeChat Official Account inline-CSS compiler", () => {
 
     const withFootnotes = compileMarkdownToWeChat({
       markdown,
-      theme: "xuan",
+      theme: "pure",
       footnotesEnabled: true,
       hideLeadingH1: true,
       labels: TEST_LABELS,
@@ -322,7 +365,7 @@ describe("WeChat Official Account inline-CSS compiler", () => {
 
     const withoutFootnotes = compileMarkdownToWeChat({
       markdown,
-      theme: "xuan",
+      theme: "pure",
       footnotesEnabled: false,
       hideLeadingH1: true,
       labels: TEST_LABELS,
@@ -345,7 +388,7 @@ describe("WeChat Official Account inline-CSS compiler", () => {
 
     const result = compileMarkdownToWeChat({
       markdown,
-      theme: "porcelain",
+      theme: "digest",
       footnotesEnabled: true,
       hideLeadingH1: true,
       labels: TEST_LABELS,
@@ -379,7 +422,7 @@ describe("WeChat Official Account inline-CSS compiler", () => {
 
     const result = compileMarkdownToWeChat({
       markdown,
-      theme: "xuan",
+      theme: "pure",
       footnotesEnabled: true,
       hideLeadingH1: true,
       labels: TEST_LABELS,
@@ -391,8 +434,8 @@ describe("WeChat Official Account inline-CSS compiler", () => {
   });
 });
 
-describe("WeChat export UI state, prefs, and header integration", () => {
-  it("persists export preferences and blocks background shortcuts while the modal is open", () => {
+describe("WeChat export UI state, prefs migration, and header integration", () => {
+  it("persists export preferences, migrates legacy xuan/porcelain IDs, and blocks background shortcuts while open", () => {
     const bag = new Map<string, string>();
     const storage = {
       getItem: (key: string) => bag.get(key) ?? null,
@@ -402,21 +445,40 @@ describe("WeChat export UI state, prefs, and header integration", () => {
     };
 
     expect(loadWeChatExportPrefs(storage)).toEqual({
-      theme: "xuan",
+      theme: "focused",
+      accent: "jade",
+      fontSize: 15,
       footnotesEnabled: true,
+      hideLeadingH1: true,
+    });
+
+    // Legacy theme migration ("porcelain" -> "digest" with its default "teal" accent)
+    storage.setItem(
+      WECHAT_EXPORT_PREFS_KEY,
+      JSON.stringify({ theme: "porcelain", footnotesEnabled: false }),
+    );
+    expect(loadWeChatExportPrefs(storage)).toEqual({
+      theme: "digest",
+      accent: "teal",
+      fontSize: 15,
+      footnotesEnabled: false,
       hideLeadingH1: true,
     });
 
     saveWeChatExportPrefs(
       {
-        theme: "porcelain",
+        theme: "letterpress",
+        accent: "vermilion",
+        fontSize: 16,
         footnotesEnabled: false,
         hideLeadingH1: false,
       },
       storage,
     );
     expect(loadWeChatExportPrefs(storage)).toEqual({
-      theme: "porcelain",
+      theme: "letterpress",
+      accent: "vermilion",
+      fontSize: 16,
       footnotesEnabled: false,
       hideLeadingH1: false,
     });
