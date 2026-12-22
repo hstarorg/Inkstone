@@ -10,6 +10,7 @@ import {
   PanelLeft,
   Pencil,
   Plus,
+  Share,
 } from "lucide-react";
 import { ActionTooltip } from "@/components/action-tooltip";
 import {
@@ -74,14 +75,14 @@ export function WorkspaceHeader({
 }) {
   const { t } = useTranslation();
   const layout = useLayoutController();
-  const { zenMode, sidebarOpen, outlineOpen, historyOpen } = useLayoutSelector(
-    (s) => ({
+  const { zenMode, sidebarOpen, outlineOpen, historyOpen, wechatExportOpen } =
+    useLayoutSelector((s) => ({
       zenMode: s.zenMode,
       sidebarOpen: s.sidebarOpen,
       outlineOpen: s.outlineOpen,
       historyOpen: s.historyOpen,
-    }),
-  );
+      wechatExportOpen: s.wechatExportOpen,
+    }));
 
   const workspace = useWorkspaceController();
   const {
@@ -259,6 +260,23 @@ export function WorkspaceHeader({
 
         {hasActiveDoc && (
           <>
+            <ActionTooltip label={t("app.wechatExport")}>
+              <Button
+                variant={wechatExportOpen ? "secondary" : "ghost"}
+                size="icon"
+                data-testid="header-wechat-export-btn"
+                className={cn(
+                  "size-7 transition-colors",
+                  wechatExportOpen
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12] dark:hover:bg-foreground/[0.10] dark:active:bg-foreground/[0.14]",
+                )}
+                aria-label={t("app.wechatExport")}
+                onClick={layout.toggleWeChatExport}
+              >
+                <Share className="size-3.5" />
+              </Button>
+            </ActionTooltip>
             <ActionTooltip
               label={
                 noteLocked

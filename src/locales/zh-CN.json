@@ -53,6 +53,7 @@
     "locked": "已锁定",
     "unlocked": "锁定",
     "versionHistory": "版本历史",
+    "wechatExport": "导出公众号",
     "recoverDeletedNotes": "恢复已删笔记",
     "toggleOutline": "切换大纲",
     "expandEditor": "展开编辑区",
@@ -511,6 +512,27 @@
     "errors": {
       "conflictBeforeRestore": "请先解决外部文档冲突，再恢复历史版本。",
       "saveBeforeRestoreFailed": "无法在恢复历史版本前保存所有已打开的笔记。"
+    }
+  },
+  "wechatExport": {
+    "title": "导出公众号",
+    "closeAriaLabel": "关闭公众号导出预览",
+    "themeLabel": "公众号排版主题",
+    "copyAction": "复制公众号格式",
+    "copiedAction": "已复制",
+    "copiedToast": "已复制公众号排版格式到剪贴板",
+    "copyFailedToast": "无法复制公众号排版格式到剪贴板",
+    "footnotesToggle": "外链转文末脚注",
+    "hideH1Toggle": "隐藏首行一级标题",
+    "viewportLabel": "375px 手机阅读预览",
+    "localAssetsHint": "含 {{count}} 处本地图片/图表占位，粘贴正文后需单独补传",
+    "emptyNote": "当前笔记暂无可导出的正文内容。",
+    "output": {
+      "referencesHeading": "参考链接",
+      "localImagePlaceholder": "【配图 {{index}}：{{fileName}} — 请在此处粘贴本地图片】",
+      "localImagePreviewCaption": "本地配图 #{{index}}（{{fileName}}）· 公众号内需单独粘贴",
+      "mermaidPlaceholder": "【图表 {{index}}：Mermaid 图表 — 请在此处粘贴图表图片】",
+      "mermaidPreviewCaption": "Mermaid 图表 #{{index}} · 公众号内需作为图片粘贴"
     }
   }
 }

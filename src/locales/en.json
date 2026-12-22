@@ -53,6 +53,7 @@
     "locked": "Locked",
     "unlocked": "Lock",
     "versionHistory": "Version history",
+    "wechatExport": "Export for WeChat",
     "recoverDeletedNotes": "Recover deleted notes",
     "toggleOutline": "Toggle outline",
     "expandEditor": "Expand editor",
@@ -511,6 +512,27 @@
     "errors": {
       "conflictBeforeRestore": "Resolve external document conflicts before restoring a historical version.",
       "saveBeforeRestoreFailed": "Could not save all open notes before restoring a historical version."
+    }
+  },
+  "wechatExport": {
+    "title": "Export for WeChat",
+    "closeAriaLabel": "Close WeChat export preview",
+    "themeLabel": "WeChat theme",
+    "copyAction": "Copy for WeChat",
+    "copiedAction": "Copied",
+    "copiedToast": "Copied WeChat-ready article to clipboard",
+    "copyFailedToast": "Could not copy formatted article to clipboard",
+    "footnotesToggle": "External links as footnotes",
+    "hideH1Toggle": "Hide leading H1",
+    "viewportLabel": "375px mobile preview",
+    "localAssetsHint": "{{count}} local image/diagram placeholder(s)",
+    "emptyNote": "This note has no body content yet.",
+    "output": {
+      "referencesHeading": "References",
+      "localImagePlaceholder": "[Image {{index}}: {{fileName}} — paste local image here]",
+      "localImagePreviewCaption": "Local image #{{index}} ({{fileName}}) · paste separately in WeChat",
+      "mermaidPlaceholder": "[Diagram {{index}}: Mermaid diagram — paste diagram image here]",
+      "mermaidPreviewCaption": "Mermaid diagram #{{index}} · paste as image in WeChat"
     }
   }
 }

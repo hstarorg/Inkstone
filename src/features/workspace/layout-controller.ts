@@ -18,6 +18,7 @@ export interface LayoutState {
   searchOpen: boolean;
   historyOpen: boolean;
   historyInitialTab: HistoryModalTab;
+  wechatExportOpen: boolean;
   vaultManagerOpen: boolean;
   anyFolderExpanded: boolean;
   fileTreeSort: FileTreeSortOrder;
@@ -84,6 +85,7 @@ export class LayoutController extends ExternalStore<LayoutState> {
       searchOpen: false,
       historyOpen: false,
       historyInitialTab: "document",
+      wechatExportOpen: false,
       vaultManagerOpen: false,
       anyFolderExpanded: false,
       fileTreeSort: loadFileTreeSort(deps.storage),
@@ -187,6 +189,18 @@ export class LayoutController extends ExternalStore<LayoutState> {
       historyOpen: !currentlyOpen,
       ...(!currentlyOpen ? { historyInitialTab: defaultTab } : {}),
     });
+  };
+
+  openWeChatExport = (): void => {
+    this.setState({ wechatExportOpen: true });
+  };
+
+  closeWeChatExport = (): void => {
+    this.setState({ wechatExportOpen: false });
+  };
+
+  toggleWeChatExport = (): void => {
+    this.setState({ wechatExportOpen: !this.getState().wechatExportOpen });
   };
 
   openVaultManager = (): void => {

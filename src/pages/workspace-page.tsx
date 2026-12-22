@@ -41,6 +41,11 @@ const VaultManagerModal = lazy(() =>
     default: mod.VaultManagerModal,
   })),
 );
+const WeChatExportModal = lazy(() =>
+  import("@/features/wechat-export/wechat-export-modal").then((mod) => ({
+    default: mod.WeChatExportModal,
+  })),
+);
 
 export function WorkspacePage({
   toastMessage,
@@ -59,13 +64,19 @@ export function WorkspacePage({
   const hasTrafficLightInset = useTrafficLightInset();
 
   const layout = useLayoutController();
-  const { searchOpen, historyOpen, historyInitialTab, vaultManagerOpen } =
-    useLayoutSelector((s) => ({
-      searchOpen: s.searchOpen,
-      historyOpen: s.historyOpen,
-      historyInitialTab: s.historyInitialTab,
-      vaultManagerOpen: s.vaultManagerOpen,
-    }));
+  const {
+    searchOpen,
+    historyOpen,
+    historyInitialTab,
+    wechatExportOpen,
+    vaultManagerOpen,
+  } = useLayoutSelector((s) => ({
+    searchOpen: s.searchOpen,
+    historyOpen: s.historyOpen,
+    historyInitialTab: s.historyInitialTab,
+    wechatExportOpen: s.wechatExportOpen,
+    vaultManagerOpen: s.vaultManagerOpen,
+  }));
 
   const workspace = useWorkspaceController();
   const {
@@ -87,7 +98,8 @@ export function WorkspacePage({
       pendingDelete: s.pendingDelete,
       deletingEntry: s.deletingEntry,
       activeDocPath: activeTab?.path ?? null,
-      activeDocContent: historyOpen ? (activeTab?.rawMarkdown ?? "") : "",
+      activeDocContent:
+        historyOpen || wechatExportOpen ? (activeTab?.rawMarkdown ?? "") : "",
       activeDocHash:
         historyOpen && activeTab && !activeTab.dirty
           ? activeTab.contentHash
@@ -163,6 +175,21 @@ export function WorkspacePage({
       {vaultManagerOpen && (
         <LazyOverlayBoundary onClose={layout.closeVaultManager}>
           <VaultManagerModal onClose={layout.closeVaultManager} />
+        </LazyOverlayBoundary>
+      )}
+
+      {wechatExportOpen && vaultPath && activeDocPath && (
+        <LazyOverlayBoundary
+          resetKey={`${vaultPath}:${activeDocPath}`}
+          onClose={layout.closeWeChatExport}
+        >
+          <WeChatExportModal
+            vaultPath={vaultPath}
+            docPath={activeDocPath}
+            markdown={activeDocContent}
+            onToast={onToast}
+            onClose={layout.closeWeChatExport}
+          />
         </LazyOverlayBoundary>
       )}
 
