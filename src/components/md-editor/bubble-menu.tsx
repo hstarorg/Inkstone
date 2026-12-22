@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isNodeSelection, isTextSelection } from "@tiptap/core";
+import { isNodeSelection } from "@tiptap/core";
 import { PluginKey } from "@tiptap/pm/state";
+import { CellSelection } from "@tiptap/pm/tables";
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
@@ -10,7 +11,12 @@ import {
   TableBubbleControls,
   TextFormattingBubbleControls,
 } from "./bubble-format-controls";
-import { MARK_ACTIONS } from "./bubble-menu-actions";
+import {
+  BUBBLE_MENU_UPDATE_DELAY_MS,
+  formatBubbleSelectionKey,
+  MARK_ACTIONS,
+  shouldShowEditorBubbleMenu,
+} from "./bubble-menu-actions";
 import {
   ImageBubbleControls,
   MathInlineBubbleControls,
@@ -22,12 +28,14 @@ const BUBBLE_MENU_PLUGIN_KEY = new PluginKey("inkstoneBubbleMenu");
 
 export function MdEditorBubbleMenu({
   editor,
+  enableTextBubble = true,
   scrollTarget,
   onPreviewImage,
   canRevealImage,
   onRevealImage,
 }: {
   editor: Editor;
+  enableTextBubble?: boolean;
   scrollTarget?: HTMLElement | null;
   onPreviewImage?: (canonicalSrc: string, alt: string) => void;
   canRevealImage?: (canonicalSrc: string) => boolean;
@@ -36,6 +44,11 @@ export function MdEditorBubbleMenu({
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState("");
   const linkOpenRef = useRef(false);
+  const enableTextBubbleRef = useRef(enableTextBubble);
+  const pointerSelectingRef = useRef(false);
+  const selectAllPendingRef = useRef(false);
+  const suppressedSelectionKeyRef = useRef<string | null>(null);
+  const pointerReleaseTimerRef = useRef<number | null>(null);
   const linkInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const blurRafRef = useRef<number | null>(null);
@@ -55,6 +68,48 @@ export function MdEditorBubbleMenu({
     }),
     [scrollTarget],
   );
+
+  const evaluateVisibilityNow = useCallback(
+    (targetState = editor.state) => {
+      if (editor.isDestroyed) return false;
+      const dom = getMountedEditorDom(editor);
+      const activeEl = dom?.ownerDocument.activeElement ?? null;
+      const menuEl = menuRef.current;
+      const hasFocusWithin = Boolean(
+        linkOpenRef.current ||
+        editor.isFocused ||
+        (activeEl &&
+          (activeEl === dom || (menuEl && menuEl.contains(activeEl)))),
+      );
+      return shouldShowEditorBubbleMenu({
+        state: targetState,
+        isEditable: editor.isEditable,
+        isCodeBlockActive: editor.isActive("codeBlock"),
+        isTableActive: editor.isActive("table"),
+        hasFocusWithin,
+        linkOpen: linkOpenRef.current,
+        enableTextBubble: enableTextBubbleRef.current,
+        pointerSelecting: pointerSelectingRef.current,
+        suppressedSelectionKey: suppressedSelectionKeyRef.current,
+      });
+    },
+    [editor],
+  );
+
+  const syncMenuVisibility = useCallback(() => {
+    if (editor.isDestroyed) return;
+    const nextVisible = evaluateVisibilityNow();
+    editor.view.dispatch(
+      editor.state.tr
+        .setMeta(BUBBLE_MENU_PLUGIN_KEY, nextVisible ? "show" : "hide")
+        .setMeta("addToHistory", false),
+    );
+  }, [editor, evaluateVisibilityNow]);
+
+  useEffect(() => {
+    enableTextBubbleRef.current = enableTextBubble;
+    syncMenuVisibility();
+  }, [enableTextBubble, syncMenuVisibility]);
 
   useEffect(() => {
     linkOpenRef.current = linkOpen;
@@ -110,6 +165,77 @@ export function MdEditorBubbleMenu({
     };
   }, [editor, scheduleHideIfFocusOutside]);
 
+  // Track pointer drag selection so the toolbar stays hidden until pointer release,
+  // and clear stale Escape / Select-All suppression when the selection range moves.
+  useEffect(() => {
+    const dom = editor.view.dom;
+    const clearReleaseTimer = () => {
+      if (pointerReleaseTimerRef.current !== null) {
+        window.clearTimeout(pointerReleaseTimerRef.current);
+        pointerReleaseTimerRef.current = null;
+      }
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      clearReleaseTimer();
+      pointerSelectingRef.current = true;
+      suppressedSelectionKeyRef.current = null;
+    };
+
+    const finishPointerSelection = () => {
+      if (!pointerSelectingRef.current) return;
+      pointerSelectingRef.current = false;
+      clearReleaseTimer();
+      if (editor.isDestroyed) return;
+      if (editor.state.selection.empty) {
+        syncMenuVisibility();
+        return;
+      }
+      pointerReleaseTimerRef.current = window.setTimeout(() => {
+        pointerReleaseTimerRef.current = null;
+        syncMenuVisibility();
+      }, BUBBLE_MENU_UPDATE_DELAY_MS);
+    };
+
+    const handleSelectionUpdate = () => {
+      const currentKey = formatBubbleSelectionKey(editor.state.selection);
+      if (selectAllPendingRef.current) {
+        selectAllPendingRef.current = false;
+        if (!editor.state.selection.empty) {
+          suppressedSelectionKeyRef.current = currentKey;
+        }
+        return;
+      }
+      if (
+        suppressedSelectionKeyRef.current !== null &&
+        suppressedSelectionKeyRef.current !== currentKey
+      ) {
+        suppressedSelectionKeyRef.current = null;
+      }
+    };
+
+    dom.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerup", finishPointerSelection);
+    window.addEventListener("pointercancel", finishPointerSelection);
+    window.addEventListener("mouseup", finishPointerSelection);
+    window.addEventListener("dragend", finishPointerSelection);
+    window.addEventListener("blur", finishPointerSelection);
+    editor.on("selectionUpdate", handleSelectionUpdate);
+
+    return () => {
+      clearReleaseTimer();
+      pointerSelectingRef.current = false;
+      dom.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", finishPointerSelection);
+      window.removeEventListener("pointercancel", finishPointerSelection);
+      window.removeEventListener("mouseup", finishPointerSelection);
+      window.removeEventListener("dragend", finishPointerSelection);
+      window.removeEventListener("blur", finishPointerSelection);
+      editor.off("selectionUpdate", handleSelectionUpdate);
+    };
+  }, [editor, syncMenuVisibility]);
+
   // Reset link editor if selection moves outside when opened on an empty non-link cursor.
   useEffect(() => {
     if (!linkOpen) return;
@@ -139,15 +265,67 @@ export function MdEditorBubbleMenu({
     );
   }, [editor]);
 
-  // Allow `Mod+Shift+K` inside the editor to open the link editor popup directly.
+  // Handle `Mod+Shift+K` (open link editor), `Mod+A` (suppress toolbar on Select All),
+  // and `Escape` (dismiss visible toolbar while preserving text selection).
   useEffect(() => {
     const dom = editor.view.dom;
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.isComposing || !editor.isEditable) return;
       if (
-        event.isComposing ||
-        !editor.isEditable ||
-        editor.isActive("codeBlock")
+        hasPrimaryModifier(event) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "a"
       ) {
+        selectAllPendingRef.current = true;
+        queueMicrotask(() => {
+          if (!selectAllPendingRef.current) return;
+          selectAllPendingRef.current = false;
+          if (!editor.isDestroyed && !editor.state.selection.empty) {
+            suppressedSelectionKeyRef.current = formatBubbleSelectionKey(
+              editor.state.selection,
+            );
+            syncMenuVisibility();
+          }
+        });
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || !editor.isEditable) {
+        return;
+      }
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !linkOpenRef.current
+      ) {
+        const menuEl = menuRef.current;
+        const menuVisible = Boolean(
+          menuEl?.isConnected && menuEl.style.visibility === "visible",
+        );
+        if (menuVisible) {
+          event.preventDefault();
+          suppressedSelectionKeyRef.current = formatBubbleSelectionKey(
+            editor.state.selection,
+          );
+          if (pointerReleaseTimerRef.current !== null) {
+            window.clearTimeout(pointerReleaseTimerRef.current);
+            pointerReleaseTimerRef.current = null;
+          }
+          editor.view.dispatch(
+            editor.state.tr
+              .setMeta(BUBBLE_MENU_PLUGIN_KEY, "hide")
+              .setMeta("addToHistory", false),
+          );
+          return;
+        }
+      }
+      if (editor.isActive("codeBlock")) {
         return;
       }
       if (
@@ -163,18 +341,22 @@ export function MdEditorBubbleMenu({
         }
       }
     };
+
     const onCustomOpen = () => {
       if (!editor.state.selection.empty || editor.isActive("link")) {
         openLinkInput();
       }
     };
+
+    dom.addEventListener("keydown", onKeyDownCapture, true);
     dom.addEventListener("keydown", onKeyDown);
     window.addEventListener("inkstone:open-link-editor", onCustomOpen);
     return () => {
+      dom.removeEventListener("keydown", onKeyDownCapture, true);
       dom.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("inkstone:open-link-editor", onCustomOpen);
     };
-  }, [editor, openLinkInput]);
+  }, [editor, openLinkInput, syncMenuVisibility]);
 
   const state = useEditorState({
     editor,
@@ -199,6 +381,7 @@ export function MdEditorBubbleMenu({
           ? getActiveTableColumnAlign(editor.state)
           : null,
         selectionEmpty: sel.empty,
+        cellSelection: sel instanceof CellSelection,
         imageSelected: imageNode !== null,
         imagePos: imageNode ? sel.from : -1,
         imageSrc: imageNode ? String(imageNode.attrs.src ?? "") : "",
@@ -245,14 +428,11 @@ export function MdEditorBubbleMenu({
       pluginKey={BUBBLE_MENU_PLUGIN_KEY}
       editor={editor}
       appendTo={() => document.body}
-      updateDelay={60}
+      updateDelay={BUBBLE_MENU_UPDATE_DELAY_MS}
       resizeDelay={0}
       options={floatingOptions}
       onBlur={scheduleHideIfFocusOutside}
-      shouldShow={({ editor, element, state, from, to }) => {
-        if (!editor.isEditable || editor.isActive("codeBlock")) {
-          return false;
-        }
+      shouldShow={({ editor, element, state }) => {
         const dom = getMountedEditorDom(editor);
         const activeEl = dom?.ownerDocument.activeElement ?? null;
         const hasFocusWithin = Boolean(
@@ -260,23 +440,17 @@ export function MdEditorBubbleMenu({
           editor.isFocused ||
           (activeEl && (activeEl === dom || element.contains(activeEl))),
         );
-        if (!hasFocusWithin) {
-          return false;
-        }
-        if (
-          isNodeSelection(state.selection) &&
-          (state.selection.node.type.name === "image" ||
-            state.selection.node.type.name === "mathInline")
-        ) {
-          return true;
-        }
-        if (linkOpenRef.current || editor.isActive("table")) {
-          return true;
-        }
-        if (!isTextSelection(state.selection) || state.selection.empty) {
-          return false;
-        }
-        return state.doc.textBetween(from, to).trim().length > 0;
+        return shouldShowEditorBubbleMenu({
+          state,
+          isEditable: editor.isEditable,
+          isCodeBlockActive: editor.isActive("codeBlock"),
+          isTableActive: editor.isActive("table"),
+          hasFocusWithin,
+          linkOpen: linkOpenRef.current,
+          enableTextBubble: enableTextBubbleRef.current,
+          pointerSelecting: pointerSelectingRef.current,
+          suppressedSelectionKey: suppressedSelectionKeyRef.current,
+        });
       }}
       className="print-hide z-50 flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
     >
@@ -297,7 +471,9 @@ export function MdEditorBubbleMenu({
           canRevealImage={canRevealImage}
           onRevealImage={onRevealImage}
         />
-      ) : state.table && state.selectionEmpty && !linkOpen ? (
+      ) : state.table &&
+        (state.selectionEmpty || state.cellSelection) &&
+        !linkOpen ? (
         <TableBubbleControls editor={editor} tableAlign={state.tableAlign} />
       ) : linkOpen ? (
         <LinkBubbleEditor

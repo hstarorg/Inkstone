@@ -1,3 +1,10 @@
+import { isNodeSelection, isTextSelection } from "@tiptap/core";
+import {
+  AllSelection,
+  type EditorState,
+  type Selection,
+} from "@tiptap/pm/state";
+import { CellSelection } from "@tiptap/pm/tables";
 import type { Editor } from "@tiptap/react";
 import {
   AlignCenter,
@@ -27,6 +34,91 @@ export function formatBubbleShortcut(
 }
 
 export const EDIT_LINK_SHORTCUT = formatBubbleShortcut("K", { shift: true });
+
+export const BUBBLE_MENU_UPDATE_DELAY_MS = 180;
+
+export function formatBubbleSelectionKey(selection: Selection): string {
+  return `${selection.from}:${selection.to}`;
+}
+
+export function isEligibleInlineTextSelection(state: EditorState): boolean {
+  const { selection, doc } = state;
+  if (selection instanceof AllSelection) {
+    return false;
+  }
+  if (!isTextSelection(selection) || selection.empty) {
+    return false;
+  }
+  if (
+    !selection.$from.parent.isTextblock ||
+    !selection.$from.sameParent(selection.$to)
+  ) {
+    return false;
+  }
+  return doc.textBetween(selection.from, selection.to).trim().length > 0;
+}
+
+export interface BubbleMenuVisibilityContext {
+  state: EditorState;
+  isEditable: boolean;
+  isCodeBlockActive: boolean;
+  isTableActive: boolean;
+  hasFocusWithin: boolean;
+  linkOpen: boolean;
+  enableTextBubble: boolean;
+  pointerSelecting: boolean;
+  suppressedSelectionKey: string | null;
+}
+
+export function shouldShowEditorBubbleMenu({
+  state,
+  isEditable,
+  isCodeBlockActive,
+  isTableActive,
+  hasFocusWithin,
+  linkOpen,
+  enableTextBubble,
+  pointerSelecting,
+  suppressedSelectionKey,
+}: BubbleMenuVisibilityContext): boolean {
+  if (!isEditable || isCodeBlockActive || !hasFocusWithin) {
+    return false;
+  }
+  const { selection } = state;
+  if (selection instanceof AllSelection) {
+    return false;
+  }
+  if (
+    isNodeSelection(selection) &&
+    (selection.node.type.name === "image" ||
+      selection.node.type.name === "mathInline")
+  ) {
+    return true;
+  }
+  if (linkOpen) {
+    return true;
+  }
+  if (pointerSelecting) {
+    return false;
+  }
+  const selectionKey = formatBubbleSelectionKey(selection);
+  if (
+    suppressedSelectionKey !== null &&
+    selectionKey === suppressedSelectionKey
+  ) {
+    return false;
+  }
+  if (
+    isTableActive &&
+    (selection.empty || selection instanceof CellSelection)
+  ) {
+    return true;
+  }
+  if (!enableTextBubble) {
+    return false;
+  }
+  return isEligibleInlineTextSelection(state);
+}
 
 export interface EditorAction {
   key: BubbleActionKey;
