@@ -346,6 +346,12 @@
     },
     "closeImagePreview": "关闭图片预览",
     "followLinkHint": "按 {{shortcut}} 打开链接",
+    "blockMenu": {
+      "menuLabel": "块操作",
+      "copy": "复制",
+      "insertBelow": "在下方插入空行",
+      "delete": "删除"
+    },
     "bubbleMenu": {
       "h1": "一级标题",
       "h2": "二级标题",

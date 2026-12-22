@@ -10,10 +10,8 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import type { EditorState } from "@tiptap/pm/state";
 import { EditorContent, useEditor, type JSONContent } from "@tiptap/react";
-import { GripVertical } from "lucide-react";
 import { LazyOverlayBoundary } from "@/components/error-boundary";
 import type { EditorSessionCache } from "@/features/editor-pane/editor-session-cache";
 import { i18n } from "@/i18n";
@@ -26,6 +24,7 @@ import type {
   ResolveAssetSrc,
   UploadImage,
 } from "./asset-image";
+import { BlockHandleMenu } from "./block-handle-menu";
 import { MdEditorBubbleMenu } from "./bubble-menu";
 import { createMdEditorExtensions } from "./md-editor-extensions";
 import { extractSingleLineSelectionSearchSeed } from "./search";
@@ -560,13 +559,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             onRevealImage={onRevealImage}
           />
         )}
-        {editor && editable && (
-          <DragHandle editor={editor}>
-            <div className="print-hide mr-1 cursor-grab rounded-md p-0.5 text-popover-foreground/40 hover:bg-accent hover:text-accent-foreground">
-              <GripVertical className="size-4" />
-            </div>
-          </DragHandle>
-        )}
+        {editor && editable && <BlockHandleMenu editor={editor} />}
         {editor && searchOpen && searchPanelState && (
           <LazyOverlayBoundary
             resetKey={`${searchPanelState.docKey}:${searchPanelState.seedSeq}`}

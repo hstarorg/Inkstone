@@ -346,6 +346,12 @@
     },
     "closeImagePreview": "Close image preview",
     "followLinkHint": "{{shortcut}} to follow link",
+    "blockMenu": {
+      "menuLabel": "Block actions",
+      "copy": "Copy",
+      "insertBelow": "Insert line below",
+      "delete": "Delete"
+    },
     "bubbleMenu": {
       "h1": "Heading 1",
       "h2": "Heading 2",
