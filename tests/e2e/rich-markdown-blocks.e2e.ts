@@ -289,6 +289,27 @@ describe("Rich Markdown editor blocks: Code combobox, regex Find/Replace, Bubble
     });
 
     const bubbleBoldBtn = await $('button[aria-label="Bold"]');
+    await browser.pause(260);
+    expect(await bubbleBoldBtn.isDisplayed()).toBe(false);
+
+    const prefsBtn = await $('button[aria-label="Preferences"]');
+    await prefsBtn.click();
+    const writingTab = await $('[role="dialog"]').$('[role="tab"]*=Writing');
+    await writingTab.waitForDisplayed();
+    await writingTab.click();
+    const bubbleSwitch = await $(
+      '[role="switch"][aria-label="Floating formatting toolbar"]',
+    );
+    await bubbleSwitch.waitForDisplayed();
+    expect(await bubbleSwitch.getAttribute("aria-checked")).toBe("false");
+    await bubbleSwitch.click();
+    expect(await bubbleSwitch.getAttribute("aria-checked")).toBe("true");
+    await $('button[aria-label="Close preferences"]').click();
+
+    await browser.execute(() => {
+      document.querySelector<HTMLElement>(".ProseMirror")?.focus();
+    });
+
     await bubbleBoldBtn.waitForDisplayed();
     await assertHorizontalRowLayout(
       'div.print-hide:has(> button[aria-label="Bold"])',
@@ -331,6 +352,15 @@ describe("Rich Markdown editor blocks: Code combobox, regex Find/Replace, Bubble
     await bubbleBoldBtn.waitForDisplayed({
       timeout: 3000,
       timeoutMsg: "expected BubbleMenu to reappear when editor regains focus",
+    });
+
+    // Escape dismisses the floating toolbar while keeping the text selection intact.
+    await browser.keys("Escape");
+    await bubbleBoldBtn.waitForDisplayed({
+      reverse: true,
+      timeout: 3000,
+      timeoutMsg:
+        "expected Escape to dismiss BubbleMenu while preserving selection",
     });
 
     await browser.keys("(");

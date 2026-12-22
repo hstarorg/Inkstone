@@ -20,8 +20,10 @@ import {
   type BubbleMenuVisibilityContext,
 } from "@/components/md-editor/bubble-menu-actions";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
+import { WritingSectionPanel } from "@/features/settings/panels/typography-writing-panels";
 import { i18n } from "@/i18n";
 import { parseMarkdownBody } from "@/lib/markdown";
+import { DEFAULT_PREFERENCES } from "@/lib/preferences";
 
 const schema = getSchema(createHeadlessMarkdownExtensions());
 
@@ -322,5 +324,32 @@ describe("BubbleMenu trigger timing, anti-distraction filtering, and Escape supp
         }),
       ),
     ).toBe(true);
+  });
+
+  it("renders the Floating formatting toolbar switch unchecked by default in Writing settings", () => {
+    const defaultHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <WritingSectionPanel
+          preferences={DEFAULT_PREFERENCES}
+          onUpdate={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(defaultHtml).toContain('aria-label="Floating formatting toolbar"');
+    expect(defaultHtml).toMatch(
+      /aria-label="Floating formatting toolbar"[^>]*aria-checked="false"|aria-checked="false"[^>]*aria-label="Floating formatting toolbar"/,
+    );
+
+    const enabledHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <WritingSectionPanel
+          preferences={{ ...DEFAULT_PREFERENCES, enableBubbleMenu: true }}
+          onUpdate={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(enabledHtml).toMatch(
+      /aria-label="Floating formatting toolbar"[^>]*aria-checked="true"|aria-checked="true"[^>]*aria-label="Floating formatting toolbar"/,
+    );
   });
 });

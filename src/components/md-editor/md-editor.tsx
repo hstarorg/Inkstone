@@ -69,6 +69,7 @@ export interface MdEditorProps {
   smartTypography?: boolean;
   autoCjkSpacing?: boolean;
   enableSlashMenu?: boolean;
+  enableBubbleMenu?: boolean;
   focusMode?: boolean;
   readingStats?: ReadingStats;
   uploadImage?: UploadImage;
@@ -100,6 +101,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       smartTypography = true,
       autoCjkSpacing = false,
       enableSlashMenu = true,
+      enableBubbleMenu = false,
       focusMode = false,
       readingStats,
       uploadImage,
@@ -545,6 +547,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         {editor && editable && (
           <MdEditorBubbleMenu
             editor={editor}
+            enableTextBubble={enableBubbleMenu}
             scrollTarget={scrollContainer}
             onPreviewImage={(canonicalSrc, alt) => {
               const resolved = resolveAssetSrc(canonicalSrc);

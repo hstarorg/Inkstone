@@ -204,6 +204,8 @@
       "autoCjkSpacingDesc": "Insert spaces between Chinese characters and Latin/digits",
       "slashMenu": "Slash command menu",
       "slashMenuDesc": "Open the block insertion picker when typing /",
+      "bubbleMenu": "Floating formatting toolbar",
+      "bubbleMenuDesc": "Show inline formatting actions when selecting text",
       "typewriterFocus": "Typewriter & focus mode",
       "typewriterFocusDesc": "Dim surrounding paragraphs and keep the active line centered",
       "showStats": "Word count & reading time",

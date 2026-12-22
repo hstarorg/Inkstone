@@ -204,6 +204,8 @@
       "autoCjkSpacingDesc": "在中文与英文/数字之间自动插入空格",
       "slashMenu": "斜杠命令菜单",
       "slashMenuDesc": "输入 / 时打开内容块插入面板",
+      "bubbleMenu": "浮动格式工具栏",
+      "bubbleMenuDesc": "选中文字时弹出紧凑的行内格式操作栏",
       "typewriterFocus": "打字机与专注模式",
       "typewriterFocusDesc": "淡化周围段落并保持当前行居中",
       "showStats": "字数与阅读时长",

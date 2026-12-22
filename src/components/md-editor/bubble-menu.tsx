@@ -28,7 +28,7 @@ const BUBBLE_MENU_PLUGIN_KEY = new PluginKey("inkstoneBubbleMenu");
 
 export function MdEditorBubbleMenu({
   editor,
-  enableTextBubble = true,
+  enableTextBubble = false,
   scrollTarget,
   onPreviewImage,
   canRevealImage,

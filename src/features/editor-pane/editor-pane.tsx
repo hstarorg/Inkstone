@@ -190,6 +190,7 @@ export function EditorPane({
                 smartTypography={preferences.smartTypography}
                 autoCjkSpacing={preferences.autoCjkSpacing}
                 enableSlashMenu={preferences.enableSlashMenu}
+                enableBubbleMenu={preferences.enableBubbleMenu}
                 focusMode={preferences.typewriterFocus}
                 readingStats={readingStats}
                 onChange={workspace.handleEditorChange}

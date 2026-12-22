@@ -302,7 +302,7 @@ describe("SearchPalette, Preferences panels, localization & external disk sync/c
     await writingTab.click();
     await assertSwitchesGeometry('[role="dialog"]', {
       label: "SettingsModal Writing switches before toggle",
-      minCount: 5,
+      minCount: 6,
     });
 
     const focusSwitch = await $(
@@ -313,7 +313,7 @@ describe("SearchPalette, Preferences panels, localization & external disk sync/c
     }
     await assertSwitchesGeometry('[role="dialog"]', {
       label: "SettingsModal Writing switches after toggle",
-      minCount: 5,
+      minCount: 6,
     });
 
     const archPath = path.join(vaultDir, "projects", "architecture.md");

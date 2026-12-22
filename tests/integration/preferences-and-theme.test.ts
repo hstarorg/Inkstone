@@ -196,6 +196,7 @@ describe("Paper-and-ink theme workflow", () => {
 describe("Editor preferences persistence & typography application", () => {
   it("loads defaults when storage is empty or corrupted and clamps out-of-range values", () => {
     const storage = createMemoryStorage();
+    expect(DEFAULT_PREFERENCES.enableBubbleMenu).toBe(false);
     expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);
 
     storage.setItem("inkstone:preferences-v1", "{ malformed json");
@@ -208,6 +209,7 @@ describe("Editor preferences persistence & typography application", () => {
         lineHeight: "invalid",
         pageWidth: "unknown",
         autoCjkSpacing: true,
+        enableBubbleMenu: "invalid",
         showCodeLineNumbers: false,
       }),
     );
@@ -217,6 +219,7 @@ describe("Editor preferences persistence & typography application", () => {
     expect(loaded.lineHeight).toBe("comfortable");
     expect(loaded.pageWidth).toBe("standard");
     expect(loaded.autoCjkSpacing).toBe(true);
+    expect(loaded.enableBubbleMenu).toBe(false);
     expect(loaded.showCodeLineNumbers).toBe(false);
 
     storage.setItem("inkstone:preferences-v1", JSON.stringify({ fontSize: 4 }));
@@ -237,6 +240,7 @@ describe("Editor preferences persistence & typography application", () => {
       pageWidth: "wide" as const,
       smartTypography: false,
       autoCjkSpacing: true,
+      enableBubbleMenu: true,
       typewriterFocus: true,
       showCodeLineNumbers: false,
       collapsibleCodeBlocks: false,
