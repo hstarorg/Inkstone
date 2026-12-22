@@ -11,7 +11,6 @@ import { CompactInput, ToolbarSeparator } from "@/components/form-controls";
 import { Button } from "@/components/ui/button";
 import { Toggle } from "@/components/ui/toggle";
 import {
-  BLOCK_ACTIONS,
   EDIT_LINK_SHORTCUT,
   MARK_ACTIONS,
   TABLE_ACTIONS,
@@ -190,7 +189,6 @@ export function LinkBubbleEditor({
 
 export function TextFormattingBubbleControls({
   editor,
-  activeBlocks,
   activeMarks,
   linkActive,
   inTable,
@@ -198,7 +196,6 @@ export function TextFormattingBubbleControls({
   onOpenLink,
 }: {
   editor: Editor;
-  activeBlocks: boolean[];
   activeMarks: boolean[];
   linkActive: boolean;
   inTable: boolean;
@@ -211,20 +208,6 @@ export function TextFormattingBubbleControls({
 
   return (
     <>
-      {!inTable && (
-        <>
-          {BLOCK_ACTIONS.map((action, index) => (
-            <ActionButton
-              key={action.key}
-              action={action}
-              label={t(`editor.bubbleMenu.${action.key}`)}
-              active={activeBlocks[index]}
-              editor={editor}
-            />
-          ))}
-          <ToolbarSeparator />
-        </>
-      )}
       {MARK_ACTIONS.map((action, index) => (
         <ActionButton
           key={action.key}

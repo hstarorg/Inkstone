@@ -354,13 +354,6 @@
       "delete": "删除"
     },
     "bubbleMenu": {
-      "h1": "一级标题",
-      "h2": "二级标题",
-      "h3": "三级标题",
-      "bulletList": "无序列表",
-      "orderedList": "有序列表",
-      "taskList": "任务列表",
-      "blockquote": "引用",
       "bold": "加粗",
       "italic": "斜体",
       "strike": "删除线",

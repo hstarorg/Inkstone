@@ -5,32 +5,14 @@ import {
   AlignRight,
   Bold,
   Code,
-  Heading1,
-  Heading2,
-  Heading3,
   Italic,
-  List,
-  ListOrdered,
-  ListTodo,
   Strikethrough,
-  TextQuote,
   type LucideIcon,
 } from "lucide-react";
 import { IS_MAC } from "@/lib/platform";
 import type { TableColumnAlign } from "./markdown-table";
 
-export type BubbleActionKey =
-  | "h1"
-  | "h2"
-  | "h3"
-  | "bulletList"
-  | "orderedList"
-  | "taskList"
-  | "blockquote"
-  | "bold"
-  | "italic"
-  | "strike"
-  | "code";
+export type BubbleActionKey = "bold" | "italic" | "strike" | "code";
 
 export type TableActionKey = "addRow" | "delRow" | "addCol" | "delCol";
 
@@ -53,61 +35,6 @@ export interface EditorAction {
   isActive: (editor: Editor) => boolean;
   toggle: (editor: Editor) => void;
 }
-
-export const BLOCK_ACTIONS: EditorAction[] = [
-  {
-    key: "h1",
-    icon: Heading1,
-    shortcut: formatBubbleShortcut("1", { alt: true }),
-    isActive: (editor) => editor.isActive("heading", { level: 1 }),
-    toggle: (editor) =>
-      editor.chain().focus().toggleHeading({ level: 1 }).run(),
-  },
-  {
-    key: "h2",
-    icon: Heading2,
-    shortcut: formatBubbleShortcut("2", { alt: true }),
-    isActive: (editor) => editor.isActive("heading", { level: 2 }),
-    toggle: (editor) =>
-      editor.chain().focus().toggleHeading({ level: 2 }).run(),
-  },
-  {
-    key: "h3",
-    icon: Heading3,
-    shortcut: formatBubbleShortcut("3", { alt: true }),
-    isActive: (editor) => editor.isActive("heading", { level: 3 }),
-    toggle: (editor) =>
-      editor.chain().focus().toggleHeading({ level: 3 }).run(),
-  },
-  {
-    key: "bulletList",
-    icon: List,
-    shortcut: formatBubbleShortcut("8", { shift: true }),
-    isActive: (editor) => editor.isActive("bulletList"),
-    toggle: (editor) => editor.chain().focus().toggleBulletList().run(),
-  },
-  {
-    key: "orderedList",
-    icon: ListOrdered,
-    shortcut: formatBubbleShortcut("7", { shift: true }),
-    isActive: (editor) => editor.isActive("orderedList"),
-    toggle: (editor) => editor.chain().focus().toggleOrderedList().run(),
-  },
-  {
-    key: "taskList",
-    icon: ListTodo,
-    shortcut: formatBubbleShortcut("9", { shift: true }),
-    isActive: (editor) => editor.isActive("taskList"),
-    toggle: (editor) => editor.chain().focus().toggleTaskList().run(),
-  },
-  {
-    key: "blockquote",
-    icon: TextQuote,
-    shortcut: formatBubbleShortcut("B", { shift: true }),
-    isActive: (editor) => editor.isActive("blockquote"),
-    toggle: (editor) => editor.chain().focus().toggleBlockquote().run(),
-  },
-];
 
 export const MARK_ACTIONS: EditorAction[] = [
   {

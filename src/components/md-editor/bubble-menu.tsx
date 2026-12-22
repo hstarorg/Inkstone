@@ -10,7 +10,7 @@ import {
   TableBubbleControls,
   TextFormattingBubbleControls,
 } from "./bubble-format-controls";
-import { BLOCK_ACTIONS, MARK_ACTIONS } from "./bubble-menu-actions";
+import { MARK_ACTIONS } from "./bubble-menu-actions";
 import {
   ImageBubbleControls,
   MathInlineBubbleControls,
@@ -192,7 +192,6 @@ export function MdEditorBubbleMenu({
         ? (editor.view.nodeDOM(sel.from) as HTMLElement | null)
         : null;
       return {
-        blocks: BLOCK_ACTIONS.map((action) => action.isActive(editor)),
         marks: MARK_ACTIONS.map((action) => action.isActive(editor)),
         link: editor.isActive("link"),
         table: editor.isActive("table"),
@@ -312,7 +311,6 @@ export function MdEditorBubbleMenu({
       ) : (
         <TextFormattingBubbleControls
           editor={editor}
-          activeBlocks={state.blocks}
           activeMarks={state.marks}
           linkActive={state.link}
           inTable={state.table}
