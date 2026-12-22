@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { describe, expect, it } from "vitest";
@@ -11,6 +13,7 @@ import {
 } from "@/features/wechat-export/wechat-clipboard";
 import {
   compileMarkdownToWeChat,
+  defuseWeChatMarkdownTriggers,
   type WeChatExportLabels,
 } from "@/features/wechat-export/wechat-compiler";
 import { LayoutController } from "@/features/workspace/layout-controller";
@@ -36,6 +39,33 @@ const TEST_LABELS: WeChatExportLabels = {
   formatMermaidPlaceholder: (index) => `[Diagram ${index}: Mermaid]`,
   formatMermaidPreviewCaption: (index) => `Mermaid diagram #${index}`,
 };
+
+function decodeHtmlVisibleText(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|h[1-6]|li|tr|section|figure)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#10003;/g, "✓")
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function assertNoMarkdownDetectorMatches(text: string): void {
+  expect(text).not.toMatch(/```/);
+  expect(text).not.toMatch(/~~~/);
+  expect(text).not.toMatch(/(?:^|\n)\s*#{1,6}[ \t\u00A0]/);
+  expect(text).not.toMatch(/(?:^|\n)\s*[-*+][ \t\u00A0]/);
+  expect(text).not.toMatch(/(?:^|\n)\s*\d+\.[ \t\u00A0]/);
+  expect(text).not.toMatch(/(?:^|\n)\s*>[ \t\u00A0]/);
+  expect(text).not.toMatch(/(?:^|\n)\s*(?:---|___|\*\*\*)\s*(?:\n|$)/);
+  expect(text).not.toMatch(/!?\[[^[\]\n]*\]\([^()\n]+\)/);
+  expect(text).not.toMatch(/\*\*[^*\n]+\*\*/);
+  expect(text).not.toMatch(/\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i);
+}
 
 function createHeaderVaultGateway(withActiveNote: boolean): VaultGateway {
   const vaultPath = "/tmp/inkstone-wechat-test";
@@ -101,7 +131,7 @@ function createHeaderVaultGateway(withActiveNote: boolean): VaultGateway {
 }
 
 describe("WeChat Official Account inline-CSS compiler", () => {
-  it("outputs class-free, style-tag-free inline HTML across complex GFM blocks and strips frontmatter/comments", async () => {
+  it("enforces all WeChat ProseMirror sanitizer rules across GFM blocks, inline code, lists, quotes, and code blocks", async () => {
     await loadCodeBlockGrammars();
 
     const markdown = [
@@ -114,6 +144,10 @@ describe("WeChat Official Account inline-CSS compiler", () => {
       "",
       "<!-- internal draft comment -->",
       "",
+      "> Quoted intro with `inline.md`",
+      ">",
+      "> - Nested quote item",
+      "",
       "## Why local-first",
       "",
       "Pure `.md` files with **bold**, *italic*, ~~strike~~, and inline math $E = mc^2$.",
@@ -121,8 +155,11 @@ describe("WeChat Official Account inline-CSS compiler", () => {
       "> [!TIP]",
       "> Zero hidden files inside your folder.",
       "",
-      "- Bullet one",
-      "- Bullet two",
+      "- **Top-level item**：keeps colon on same line",
+      "  - **一步到位的表格与图片直粘**：从 Excel 粘贴并支持 `+` 与 `assets/`",
+      "",
+      "1. **Ordered item**",
+      "   Soft-wrapped second line",
       "",
       "- [x] Done task",
       "- [ ] Open task",
@@ -140,31 +177,91 @@ describe("WeChat Official Account inline-CSS compiler", () => {
 
     const result = compileMarkdownToWeChat({
       markdown,
-      theme: "xuan",
+      theme: "porcelain",
       footnotesEnabled: true,
       hideLeadingH1: true,
       labels: TEST_LABELS,
     });
 
+    const html = result.clipboardHtml;
+
     expect(result.extractedTitle).toBe("Introducing Inkstone");
-    expect(result.clipboardHtml).not.toContain("<h1");
-    expect(result.clipboardHtml).not.toContain("internal draft comment");
-    expect(result.clipboardHtml).not.toContain("tags: [markdown");
-    expect(result.clipboardHtml).not.toMatch(/<style\b/i);
-    expect(result.clipboardHtml).not.toMatch(/\bclass=/i);
+    expect(html).not.toContain("<h1");
+    expect(html).not.toContain("internal draft comment");
+    expect(html).not.toContain("tags: [markdown");
+    expect(html).not.toContain("\n");
 
-    expect(result.clipboardHtml).toContain("Why local-first");
-    expect(result.clipboardHtml).toContain("border-left: 3.5px solid #2f5577");
-    expect(result.clipboardHtml).toContain(
-      "Zero hidden files inside your folder.",
+    // Forbidden tags / CSS properties that WeChat strips, duplicates, or rejects:
+    expect(html).not.toMatch(/<style\b/i);
+    expect(html).not.toMatch(/\bclass=/i);
+    expect(html).not.toMatch(/\bid=/i);
+    expect(html).not.toMatch(/<blockquote\b/i);
+    expect(html).not.toMatch(/display:\s*(?:flex|grid)\b/i);
+    expect(html).not.toMatch(/var\(--/i);
+    expect(html).not.toMatch(/!important/i);
+    expect(html).not.toMatch(/line-height:\s*0(?:\b|px)/i);
+
+    // Inline code must use `<span style="...">` rather than `<code>` (<code> only appears inside `<pre>`).
+    const htmlWithoutPre = html.replace(/<pre\b[\s\S]*?<\/pre>/gi, "");
+    expect(htmlWithoutPre).not.toMatch(/<code\b/i);
+    expect(htmlWithoutPre).toContain("background-color: #ebf0ed");
+    expect(htmlWithoutPre).toContain("assets/");
+
+    // Lists: no `<ul>` or `<ol>` nested inside `<li>`, and `<li>` wraps text inside `<section><p>` so bold+colon never splits.
+    expect(html).not.toMatch(/<li\b[^>]*>(?:(?!<\/li>)[\s\S])*<(?:ul|ol)\b/i);
+    expect(html).toMatch(
+      /<li style="[^"]*"><section style="margin: 0;"><p style="[^"]*"><strong style="display: inline;[^"]*">Top-level item<\/strong>：keeps colon on same line<\/p>/,
     );
-    expect(result.clipboardHtml).toContain("&#10003;");
-    expect(result.clipboardHtml).toContain("text-align: center;");
+    expect(html).toMatch(
+      /<p style="[^"]*"><span style="[^"]*">•<\/span><strong style="display: inline;[^"]*">一步到位的表格与图片直粘<\/strong>：从 Excel 粘贴并支持 /,
+    );
 
-    // Code block indentation and line breaks must survive WeChat's secondary Save sanitizer.
-    expect(result.clipboardHtml).toContain("&nbsp;&nbsp;<span");
-    expect(result.clipboardHtml).toContain("<br />");
-    expect(result.clipboardHtml).toContain("white-space: nowrap;");
+    // Soft newline inside ordered list item becomes `<br />` matching WYSIWYG editor rendering.
+    expect(html).toContain(
+      "Ordered item</strong><br />Soft-wrapped second line",
+    );
+
+    // Horizontal-scroll containers carry WeChat width-validator exemptions and `-webkit-box` code wrapper.
+    expect(html).toContain('<pre data-ignore-width=""');
+    expect(html).toContain('<table data-ignore-width=""');
+    expect(html).toContain("display: -webkit-box;");
+    expect(html).toContain("&nbsp;&nbsp;<span");
+  });
+
+  it("defuses literal Markdown syntax across introducing-inkstone.md so WeChat never prompts '检测到Markdown语法'", async () => {
+    await loadCodeBlockGrammars();
+
+    const blogPath = path.resolve(
+      __dirname,
+      "../../docs/blog/introducing-inkstone.md",
+    );
+    const blogMarkdown = fs.readFileSync(blogPath, "utf8");
+
+    const result = compileMarkdownToWeChat({
+      markdown: blogMarkdown,
+      theme: "porcelain",
+      footnotesEnabled: true,
+      hideLeadingH1: true,
+      labels: TEST_LABELS,
+    });
+
+    assertNoMarkdownDetectorMatches(result.plainText);
+    const pastedVisibleText = decodeHtmlVisibleText(result.clipboardHtml);
+    assertNoMarkdownDetectorMatches(pastedVisibleText);
+
+    // Removing 0px zero-width spaces yields exact human-readable literals.
+    const cleanVisible = pastedVisibleText.replace(/\u200B/g, "");
+    expect(cleanVisible).toContain(
+      "一步到位的表格与图片直粘：从 Excel / Numbers",
+    );
+    expect(cleanVisible).toContain("```lang");
+    expect(cleanVisible).toContain("[文本](url)");
+    expect(cleanVisible).toContain("[!NOTE]");
+    expect(cleanVisible).toContain("assets/");
+
+    expect(
+      defuseWeChatMarkdownTriggers("Use ```ts and [link](url) or **bold**"),
+    ).not.toMatch(/```|\]\(|\*\*/);
   });
 
   it("preserves leading H1 when hideLeadingH1 is disabled and switches visual tokens between Xuan and Porcelain", () => {
@@ -217,6 +314,7 @@ describe("WeChat Official Account inline-CSS compiler", () => {
     expect(
       withFootnotes.clipboardHtml.match(/\[1\]<\/sup>/g)?.length ?? 0,
     ).toBe(2);
+    expect(withFootnotes.clipboardHtml).toContain("line-height: 1;");
     expect(withFootnotes.clipboardHtml).toContain(
       '<a href="https://mp.weixin.qq.com/s/example123"',
     );

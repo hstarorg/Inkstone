@@ -95,6 +95,29 @@ export function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/**
+ * Insert 0px zero-width spaces into literal Markdown meta-syntax so WeChat's
+ * paste-time Markdown sniffer never prompts "检测到Markdown语法 / 转换格式".
+ */
+export function defuseWeChatMarkdownTriggers(raw: string): string {
+  if (!raw) return raw;
+  return raw
+    .replace(/`/g, "`\u200B")
+    .replace(/([*_~#=-])(?=\1)/g, "$1\u200B")
+    .replace(/([#\-*+>])(?=[ \t\u00A0])/g, "$1\u200B")
+    .replace(/(\d+)\.(?=[ \t\u00A0])/g, "$1.\u200B")
+    .replace(/!\[/g, "!\u200B[")
+    .replace(/\]\(/g, "]\u200B(")
+    .replace(/\[!/g, "[\u200B!")
+    .replace(/\[\[/g, "[\u200B[")
+    .replace(/\]\]/g, "]\u200B]")
+    .replace(/\|/g, "|\u200B");
+}
+
+function escapeClipboardText(raw: string): string {
+  return escapeHtml(defuseWeChatMarkdownTriggers(raw));
+}
+
 function isPublicHttpUrl(rawUrl: string): boolean {
   return /^https?:\/\/\S+/i.test(rawUrl.trim());
 }
@@ -243,15 +266,20 @@ function flattenHastTokens(
   return tokens;
 }
 
-function formatWeChatCodeSegment(text: string): string {
-  // Expand tabs and encode spaces as &nbsp; so WeChat's secondary Save sanitizer cannot collapse indentation.
-  return escapeHtml(text.replace(/\t/g, "  ")).replace(/ /g, "&nbsp;");
+function formatWeChatCodeSegment(text: string, forClipboard: boolean): string {
+  const expanded = text.replace(/\t/g, "  ");
+  const safeText = forClipboard
+    ? defuseWeChatMarkdownTriggers(expanded)
+    : expanded;
+  // Encode spaces as &nbsp; so WeChat's secondary Save sanitizer cannot collapse indentation.
+  return escapeHtml(safeText).replace(/ /g, "&nbsp;");
 }
 
 function renderCodeLinesHtml(
   rawCode: string,
   rawLanguage: string | null | undefined,
   theme: WeChatThemeTokens,
+  forClipboard: boolean,
 ): string {
   const normalizedCode = rawCode.replace(/\r\n?/g, "\n").replace(/\n$/, "");
   const resolvedLang = resolveLowlightLanguage(rawLanguage);
@@ -274,7 +302,7 @@ function renderCodeLinesHtml(
       }
       const part = parts[i];
       if (!part) continue;
-      const formatted = formatWeChatCodeSegment(part);
+      const formatted = formatWeChatCodeSegment(part, forClipboard);
       if (token.color) {
         lines[lines.length - 1].push(
           `<span style="color: ${token.color};">${formatted}</span>`,
@@ -339,34 +367,62 @@ export function compileMarkdownToWeChat(
     return nextIndex;
   };
 
+  const applyInlineMarks = (
+    escapedHtml: string,
+    marks: NonNullable<JSONContent["marks"]>,
+  ): string => {
+    let html = escapedHtml;
+    const hasCode = marks.some((m) => m.type === "code");
+    if (hasCode) {
+      // WeChat ProseMirror strips background/border/padding from inline `<code>`; use `<span style="...">` instead.
+      html = `<span style="font-family: ${WECHAT_FONT_MONO}; font-size: 13.5px; padding: 2px 5px; margin: 0 2px; border-radius: 4px; background-color: ${theme.inlineCodeBg}; color: ${theme.inlineCodeFg}; border: 1px solid ${theme.inlineCodeBorder}; word-break: break-word;">${html}</span>`;
+    }
+    for (const mark of marks) {
+      if (mark.type === "bold") {
+        html = `<strong style="display: inline; font-weight: 600; color: ${theme.headingInk};">${html}</strong>`;
+      } else if (mark.type === "italic") {
+        html = `<em style="display: inline; font-style: italic;">${html}</em>`;
+      } else if (mark.type === "strike") {
+        // Wrap color/line-through on `<span>` so WeChat's `strike` mark parser does not discard muted text color.
+        html = `<span style="text-decoration: line-through; color: ${theme.mutedInk};"><del style="text-decoration: line-through; color: ${theme.mutedInk};">${html}</del></span>`;
+      }
+    }
+    return html;
+  };
+
   const renderNonLinkInlineNode = (node: JSONContent): DualHtml => {
     switch (node.type) {
       case "text": {
-        let html = escapeHtml(node.text ?? "");
+        const rawText = (node.text ?? "").replace(/\r\n?/g, "\n");
         const marks = node.marks ?? [];
-        const hasCode = marks.some((m) => m.type === "code");
-        if (hasCode) {
-          html = `<code style="font-family: ${WECHAT_FONT_MONO}; font-size: 13.5px; padding: 2px 5px; margin: 0 2px; border-radius: 4px; background-color: ${theme.inlineCodeBg}; color: ${theme.inlineCodeFg}; border: 1px solid ${theme.inlineCodeBorder}; word-break: break-word;">${html}</code>`;
-        }
-        for (const mark of marks) {
-          if (mark.type === "bold") {
-            html = `<strong style="font-weight: 600; color: ${theme.headingInk};">${html}</strong>`;
-          } else if (mark.type === "italic") {
-            html = `<em style="font-style: italic;">${html}</em>`;
-          } else if (mark.type === "strike") {
-            html = `<del style="text-decoration: line-through; color: ${theme.mutedInk};">${html}</del>`;
-          }
-        }
-        return { preview: html, clipboard: html };
+        const previewHtml = rawText
+          .split("\n")
+          .map((part) =>
+            part ? applyInlineMarks(escapeHtml(part), marks) : "",
+          )
+          .join("<br />");
+        const clipboardHtml = rawText
+          .split("\n")
+          .map((part) =>
+            part ? applyInlineMarks(escapeClipboardText(part), marks) : "",
+          )
+          .join("<br />");
+        return {
+          preview: previewHtml,
+          clipboard: clipboardHtml,
+        };
       }
 
       case "hardBreak":
         return { preview: "<br />", clipboard: "<br />" };
 
       case "mathInline": {
-        const latex = escapeHtml(String(node.attrs?.latex ?? "").trim());
-        const html = `<span style="font-family: 'Cambria Math', 'Times New Roman', Georgia, serif; font-style: italic; padding: 0 2px; color: ${theme.headingInk};">${latex}</span>`;
-        return { preview: html, clipboard: html };
+        const rawLatex = String(node.attrs?.latex ?? "").trim();
+        const style = `font-family: 'Cambria Math', 'Times New Roman', Georgia, serif; font-style: italic; padding: 0 2px; color: ${theme.headingInk};`;
+        return {
+          preview: `<span style="${style}">${escapeHtml(rawLatex)}</span>`,
+          clipboard: `<span style="${style}">${escapeClipboardText(rawLatex)}</span>`,
+        };
       }
 
       case "rawInline": {
@@ -377,8 +433,10 @@ export function compileMarkdownToWeChat(
         if (/^\s*<br\s*\/?>\s*$/i.test(raw)) {
           return { preview: "<br />", clipboard: "<br />" };
         }
-        const escaped = escapeHtml(raw);
-        return { preview: escaped, clipboard: escaped };
+        return {
+          preview: escapeHtml(raw),
+          clipboard: escapeClipboardText(raw),
+        };
       }
 
       case "image":
@@ -389,6 +447,15 @@ export function compileMarkdownToWeChat(
     }
   };
 
+  const renderPlaceholderCard = (text: string): DualHtml => {
+    const boxStyle = `margin: 16px 0; padding: 12px 14px; border: 1px dashed ${theme.placeholderBorder}; border-radius: 6px; background-color: ${theme.placeholderBg}; text-align: center;`;
+    const pStyle = `margin: 0; font-size: 13px; line-height: 1.6; color: ${theme.mutedInk}; text-align: center;`;
+    return {
+      preview: `<section style="${boxStyle}"><p style="${pStyle}">${escapeHtml(text)}</p></section>`,
+      clipboard: `<section style="${boxStyle}"><p style="${pStyle}">${escapeClipboardText(text)}</p></section>`,
+    };
+  };
+
   const renderImageNode = (node: JSONContent): DualHtml => {
     const rawSrc = String(node.attrs?.src ?? "").trim();
     const alt = String(node.attrs?.alt ?? "").trim();
@@ -397,12 +464,18 @@ export function compileMarkdownToWeChat(
     const resolved = resolveImage(rawSrc);
     if (!resolved.isLocal && isPublicHttpUrl(rawSrc)) {
       const escapedSrc = escapeHtml(rawSrc);
-      const escapedAlt = escapeHtml(alt);
-      const captionHtml = alt
-        ? `<figcaption style="margin-top: 8px; text-align: center; font-size: 12.5px; line-height: 1.5; color: ${theme.mutedInk};">${escapedAlt}</figcaption>`
-        : "";
-      const figHtml = `<figure style="margin: 18px 0; text-align: center;"><img src="${escapedSrc}" alt="${escapedAlt}" style="display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 6px;" />${captionHtml}</figure>`;
-      return { preview: figHtml, clipboard: figHtml };
+      const previewAlt = escapeHtml(alt);
+      const clipAlt = escapeClipboardText(alt);
+      const makeFig = (captionText: string) => {
+        const captionHtml = alt
+          ? `<figcaption style="margin-top: 8px; text-align: center; font-size: 12.5px; line-height: 1.5; color: ${theme.mutedInk};">${captionText}</figcaption>`
+          : "";
+        return `<figure style="margin: 18px 0; text-align: center;"><img src="${escapedSrc}" alt="${previewAlt}" style="display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 6px;" />${captionHtml}</figure>`;
+      };
+      return {
+        preview: makeFig(previewAlt),
+        clipboard: makeFig(clipAlt),
+      };
     }
 
     localImageCounter += 1;
@@ -421,20 +494,19 @@ export function compileMarkdownToWeChat(
       previewSrc: safePreviewSrc,
     });
 
-    const placeholderText = escapeHtml(
+    const placeholder = renderPlaceholderCard(
       options.labels.formatLocalImagePlaceholder(index, resolved.fileName),
     );
-    const clipboardBox = `<section style="margin: 16px 0; padding: 12px 14px; border: 1px dashed ${theme.placeholderBorder}; border-radius: 6px; background-color: ${theme.placeholderBg}; text-align: center; font-size: 13px; line-height: 1.6; color: ${theme.mutedInk};">${placeholderText}</section>`;
 
     if (!safePreviewSrc) {
-      return { preview: clipboardBox, clipboard: clipboardBox };
+      return placeholder;
     }
 
     const previewCaption = escapeHtml(
       options.labels.formatLocalImagePreviewCaption(index, resolved.fileName),
     );
     const previewBox = `<figure style="margin: 18px 0; text-align: center;"><img src="${escapeHtml(safePreviewSrc)}" alt="${escapeHtml(alt)}" style="display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 6px;" /><figcaption style="margin-top: 8px; display: inline-block; padding: 2px 8px; border-radius: 999px; background-color: ${theme.placeholderBg}; border: 1px solid ${theme.placeholderBorder}; font-size: 11.5px; line-height: 1.5; color: ${theme.mutedInk};">${previewCaption}</figcaption></figure>`;
-    return { preview: previewBox, clipboard: clipboardBox };
+    return { preview: previewBox, clipboard: placeholder.clipboard };
   };
 
   const renderInlines = (
@@ -493,7 +565,8 @@ export function compileMarkdownToWeChat(
         if (options.footnotesEnabled && !isLiteralUrl) {
           const fnIdx = registerFootnote(href, linkLabel);
           const spanStyle = `color: ${theme.accent}; border-bottom: 1px solid ${theme.accentSoftBorder};`;
-          const supHtml = `<sup style="font-size: 11px; line-height: 0; color: ${theme.accent}; margin-left: 2px; font-weight: 600;">[${fnIdx}]</sup>`;
+          // Avoid `line-height: 0` on text-bearing elements (flagged as overlapping lines by WeChat's structure checker).
+          const supHtml = `<sup style="font-size: 11px; line-height: 1; vertical-align: super; color: ${theme.accent}; margin-left: 2px; font-weight: 600;">[${fnIdx}]</sup>`;
           previewParts.push(
             `<span style="${spanStyle}">${innerPreviewHtml}</span>${supHtml}`,
           );
@@ -529,6 +602,7 @@ export function compileMarkdownToWeChat(
   const renderBlocks = (
     blocks: readonly JSONContent[] | undefined,
     context: "root" | "quote" | "callout" | "list" = "root",
+    listDepth = 0,
   ): DualHtml => {
     if (!blocks || blocks.length === 0) {
       return { preview: "", clipboard: "" };
@@ -538,7 +612,7 @@ export function compileMarkdownToWeChat(
 
     blocks.forEach((block, idx) => {
       const isLast = idx === blocks.length - 1;
-      const rendered = renderBlock(block, context, isLast);
+      const rendered = renderBlock(block, context, isLast, listDepth);
       if (rendered.preview) previewParts.push(rendered.preview);
       if (rendered.clipboard) clipboardParts.push(rendered.clipboard);
     });
@@ -561,76 +635,154 @@ export function compileMarkdownToWeChat(
     if (level === 1) {
       return wrap(
         "h1",
-        `margin: 6px 0 22px; padding-bottom: 12px; border-bottom: 1px solid ${theme.dividerColor}; font-size: 21px; font-weight: 700; line-height: 1.4; letter-spacing: 0.01em; color: ${theme.headingInk};`,
+        `margin: 6px 0 22px; padding-bottom: 12px; border-bottom: 1px solid ${theme.dividerColor}; font-size: 21px; font-weight: 700; line-height: 1.4; letter-spacing: 0.01em; color: ${theme.headingInk}; text-align: left; box-sizing: border-box;`,
       );
     }
     if (level === 2) {
       const h2Style =
         theme.h2Style === "celadon-band"
-          ? `margin: 28px 0 14px; padding: 6px 12px; border-left: 3.5px solid ${theme.accent}; background-color: ${theme.h2BandBg}; border-radius: 0 6px 6px 0; font-size: 17.5px; font-weight: 700; line-height: 1.45; letter-spacing: 0.01em; color: ${theme.headingInk};`
-          : `margin: 28px 0 14px; padding-left: 11px; border-left: 3.5px solid ${theme.accent}; font-size: 18px; font-weight: 700; line-height: 1.45; letter-spacing: 0.01em; color: ${theme.headingInk};`;
+          ? `margin: 28px 0 14px; padding: 6px 12px; border-left: 3.5px solid ${theme.accent}; background-color: ${theme.h2BandBg}; border-radius: 0 6px 6px 0; font-size: 17.5px; font-weight: 700; line-height: 1.45; letter-spacing: 0.01em; color: ${theme.headingInk}; text-align: left; box-sizing: border-box;`
+          : `margin: 28px 0 14px; padding-left: 11px; border-left: 3.5px solid ${theme.accent}; font-size: 18px; font-weight: 700; line-height: 1.45; letter-spacing: 0.01em; color: ${theme.headingInk}; text-align: left; box-sizing: border-box;`;
       return wrap("h2", h2Style);
     }
     if (level === 3) {
       return wrap(
         "h3",
-        `margin: 22px 0 10px; font-size: 16px; font-weight: 600; line-height: 1.5; color: ${theme.headingInk};`,
+        `margin: 22px 0 10px; font-size: 16px; font-weight: 600; line-height: 1.5; color: ${theme.headingInk}; text-align: left; box-sizing: border-box;`,
       );
     }
     return wrap(
       `h${level}`,
-      `margin: 18px 0 8px; font-size: 15px; font-weight: 600; line-height: 1.55; color: ${theme.headingInk};`,
+      `margin: 18px 0 8px; font-size: 15px; font-weight: 600; line-height: 1.55; color: ${theme.headingInk}; text-align: left; box-sizing: border-box;`,
     );
   };
 
-  const renderListItems = (
-    items: readonly JSONContent[] | undefined,
+  /**
+   * Top-level lists emit `<ul>/<ol>` where every `<li>` contains explicit `<p>`
+   * textblocks (so WeChat's ProseMirror `list_item` never splits leading `<strong>`
+   * from following punctuation). Nested lists (`listDepth >= 1`) flatten into
+   * indented `<section><p>` rows because WeChat mangles `<ul>/<ol>` inside `<li>`.
+   */
+  const renderList = (
+    node: JSONContent,
+    ordered: boolean,
+    listDepth: number,
+    inCard: boolean,
+    isLast: boolean,
   ): DualHtml => {
-    if (!items || items.length === 0) return { preview: "", clipboard: "" };
-    const previewParts: string[] = [];
-    const clipboardParts: string[] = [];
+    const items = node.content ?? [];
+    if (items.length === 0) return { preview: "", clipboard: "" };
+    const start = ordered ? Number(node.attrs?.start ?? 1) : 1;
 
-    for (const item of items) {
+    if (listDepth === 0) {
+      const previewItems: string[] = [];
+      const clipboardItems: string[] = [];
+
+      for (const item of items) {
+        const children = item.content ?? [];
+        const itemPreview: string[] = [];
+        const itemClipboard: string[] = [];
+
+        children.forEach((child, childIdx) => {
+          if (child.type === "paragraph") {
+            const inlines = renderInlines(child.content);
+            const pStyle =
+              childIdx === 0
+                ? `margin: 0; padding: 0; font-size: 15px; line-height: 1.8; letter-spacing: 0.02em; color: ${theme.ink}; word-break: break-word;`
+                : `margin: 6px 0 0; padding: 0; font-size: 15px; line-height: 1.8; letter-spacing: 0.02em; color: ${theme.ink}; word-break: break-word;`;
+            itemPreview.push(`<p style="${pStyle}">${inlines.preview}</p>`);
+            itemClipboard.push(`<p style="${pStyle}">${inlines.clipboard}</p>`);
+          } else {
+            const sub = renderBlock(
+              child,
+              "list",
+              childIdx === children.length - 1,
+              listDepth + 1,
+            );
+            if (sub.preview) itemPreview.push(sub.preview);
+            if (sub.clipboard) itemClipboard.push(sub.clipboard);
+          }
+        });
+
+        const liStyle = `margin: 6px 0; font-size: 15px; line-height: 1.8; color: ${theme.ink};`;
+        previewItems.push(
+          `<li style="${liStyle}"><section style="margin: 0;">${itemPreview.join("")}</section></li>`,
+        );
+        clipboardItems.push(
+          `<li style="${liStyle}"><section style="margin: 0;">${itemClipboard.join("")}</section></li>`,
+        );
+      }
+
+      const outerMargin = inCard ? `8px 0 ${isLast ? "0" : "8px"}` : "14px 0";
+
+      if (ordered) {
+        const startAttr = start !== 1 ? ` start="${start}"` : "";
+        const olStyle = `margin: ${outerMargin}; padding-left: 1.55em; list-style-type: decimal; color: ${theme.ink};`;
+        return {
+          preview: `<ol${startAttr} style="${olStyle}">${previewItems.join("")}</ol>`,
+          clipboard: `<ol${startAttr} style="${olStyle}">${clipboardItems.join("")}</ol>`,
+        };
+      }
+
+      const ulStyle = `margin: ${outerMargin}; padding-left: 1.45em; list-style-type: disc; color: ${theme.ink};`;
+      return {
+        preview: `<ul style="${ulStyle}">${previewItems.join("")}</ul>`,
+        clipboard: `<ul style="${ulStyle}">${clipboardItems.join("")}</ul>`,
+      };
+    }
+
+    const nestedPreviewRows: string[] = [];
+    const nestedClipboardRows: string[] = [];
+    const bulletChar = listDepth === 1 ? "•" : "▪";
+
+    items.forEach((item, itemIdx) => {
+      const markerPreview = ordered
+        ? `<span style="color: ${theme.mutedInk}; margin-right: 6px; font-weight: 500;">${start + itemIdx}.</span>`
+        : `<span style="color: ${theme.mutedInk}; margin-right: 6px;">${bulletChar}</span>`;
+      const markerClipboard = ordered
+        ? `<span style="color: ${theme.mutedInk}; margin-right: 6px; font-weight: 500;">${start + itemIdx}.\u200B</span>`
+        : `<span style="color: ${theme.mutedInk}; margin-right: 6px;">${bulletChar}</span>`;
+
       const children = item.content ?? [];
-      const itemPreview: string[] = [];
-      const itemClipboard: string[] = [];
+      const rowPreview: string[] = [];
+      const rowClipboard: string[] = [];
 
       children.forEach((child, childIdx) => {
         if (child.type === "paragraph") {
           const inlines = renderInlines(child.content);
           if (childIdx === 0) {
-            itemPreview.push(`<span>${inlines.preview}</span>`);
-            itemClipboard.push(`<span>${inlines.clipboard}</span>`);
+            const pStyle = `margin: 5px 0; padding: 0; font-size: 14.5px; line-height: 1.78; letter-spacing: 0.02em; color: ${theme.ink}; word-break: break-word;`;
+            rowPreview.push(
+              `<p style="${pStyle}">${markerPreview}${inlines.preview}</p>`,
+            );
+            rowClipboard.push(
+              `<p style="${pStyle}">${markerClipboard}${inlines.clipboard}</p>`,
+            );
           } else {
-            const pStyle = `margin: 6px 0 0; line-height: 1.75;`;
-            itemPreview.push(
-              `<section style="${pStyle}">${inlines.preview}</section>`,
-            );
-            itemClipboard.push(
-              `<section style="${pStyle}">${inlines.clipboard}</section>`,
-            );
+            const pStyle = `margin: 4px 0 4px 1.1em; padding: 0; font-size: 14.5px; line-height: 1.78; letter-spacing: 0.02em; color: ${theme.ink}; word-break: break-word;`;
+            rowPreview.push(`<p style="${pStyle}">${inlines.preview}</p>`);
+            rowClipboard.push(`<p style="${pStyle}">${inlines.clipboard}</p>`);
           }
         } else {
           const sub = renderBlock(
             child,
             "list",
             childIdx === children.length - 1,
+            listDepth + 1,
           );
-          itemPreview.push(sub.preview);
-          itemClipboard.push(sub.clipboard);
+          if (sub.preview) rowPreview.push(sub.preview);
+          if (sub.clipboard) rowClipboard.push(sub.clipboard);
         }
       });
 
-      const liStyle = `margin: 6px 0; font-size: 15px; line-height: 1.75; color: ${theme.ink};`;
-      previewParts.push(`<li style="${liStyle}">${itemPreview.join("")}</li>`);
-      clipboardParts.push(
-        `<li style="${liStyle}">${itemClipboard.join("")}</li>`,
-      );
-    }
+      nestedPreviewRows.push(rowPreview.join(""));
+      nestedClipboardRows.push(rowClipboard.join(""));
+    });
 
+    const wrapperStyle = `margin: 6px 0 4px 1.1em;`;
     return {
-      preview: previewParts.join(""),
-      clipboard: clipboardParts.join(""),
+      preview: `<section style="${wrapperStyle}">${nestedPreviewRows.join("")}</section>`,
+      clipboard: `<section style="${wrapperStyle}">${nestedClipboardRows.join("")}</section>`,
     };
   };
 
@@ -659,19 +811,18 @@ export function compileMarkdownToWeChat(
             ? `color: ${theme.mutedInk}; text-decoration: line-through;`
             : `color: ${theme.ink};`;
           if (idx === 0) {
+            const pStyle = `margin: 6px 0; padding: 0; font-size: 15px; line-height: 1.78; color: ${theme.ink}; word-break: break-word;`;
             rowPreview.push(
-              `${badgeHtml}<span style="${textStyle}">${inlines.preview}</span>`,
+              `<p style="${pStyle}">${badgeHtml}<span style="${textStyle}">${inlines.preview}</span></p>`,
             );
             rowClipboard.push(
-              `${badgeHtml}<span style="${textStyle}">${inlines.clipboard}</span>`,
+              `<p style="${pStyle}">${badgeHtml}<span style="${textStyle}">${inlines.clipboard}</span></p>`,
             );
           } else {
-            const subStyle = `margin: 4px 0 0 23px; ${textStyle}`;
-            rowPreview.push(
-              `<section style="${subStyle}">${inlines.preview}</section>`,
-            );
+            const subPStyle = `margin: 4px 0 4px 23px; padding: 0; font-size: 15px; line-height: 1.78; ${textStyle} word-break: break-word;`;
+            rowPreview.push(`<p style="${subPStyle}">${inlines.preview}</p>`);
             rowClipboard.push(
-              `<section style="${subStyle}">${inlines.clipboard}</section>`,
+              `<p style="${subPStyle}">${inlines.clipboard}</p>`,
             );
           }
         } else if (child.type === "taskList") {
@@ -679,7 +830,12 @@ export function compileMarkdownToWeChat(
           rowPreview.push(nestedRendered.preview);
           rowClipboard.push(nestedRendered.clipboard);
         } else {
-          const sub = renderBlock(child, "list", idx === children.length - 1);
+          const sub = renderBlock(
+            child,
+            "list",
+            idx === children.length - 1,
+            1,
+          );
           rowPreview.push(
             `<section style="margin-left: 23px;">${sub.preview}</section>`,
           );
@@ -689,13 +845,8 @@ export function compileMarkdownToWeChat(
         }
       });
 
-      const rowStyle = `margin: 6px 0; font-size: 15px; line-height: 1.75;`;
-      previewRows.push(
-        `<section style="${rowStyle}">${rowPreview.join("")}</section>`,
-      );
-      clipboardRows.push(
-        `<section style="${rowStyle}">${rowClipboard.join("")}</section>`,
-      );
+      previewRows.push(rowPreview.join(""));
+      clipboardRows.push(rowClipboard.join(""));
     }
 
     const containerStyle = nested
@@ -717,27 +868,41 @@ export function compileMarkdownToWeChat(
       mermaidBlocks.push({ index, code: rawCode });
       localAssets.push({ kind: "mermaid", index, code: rawCode });
 
-      const placeholderText = escapeHtml(
+      const placeholder = renderPlaceholderCard(
         options.labels.formatMermaidPlaceholder(index),
       );
-      const clipboardBox = `<section style="margin: 16px 0; padding: 12px 14px; border: 1px dashed ${theme.placeholderBorder}; border-radius: 6px; background-color: ${theme.placeholderBg}; text-align: center; font-size: 13px; line-height: 1.6; color: ${theme.mutedInk};">${placeholderText}</section>`;
 
       const previewCaption = escapeHtml(
         options.labels.formatMermaidPreviewCaption(index),
       );
-      const fallbackCode = renderCodeLinesHtml(rawCode, null, theme);
+      const fallbackCode = renderCodeLinesHtml(rawCode, null, theme, false);
       const previewBox = `<figure data-wechat-mermaid-index="${index}" style="margin: 18px 0; padding: 14px 12px; border-radius: 8px; border: 1px solid ${theme.codeBorder}; background-color: ${theme.codeBg}; text-align: center;"><div data-wechat-mermaid-slot="${index}" style="overflow-x: auto; text-align: left; font-family: ${WECHAT_FONT_MONO}; font-size: 12.5px; line-height: 1.6; color: ${theme.codeFg}; white-space: nowrap;">${fallbackCode}</div><figcaption style="margin-top: 10px; display: inline-block; padding: 2px 8px; border-radius: 999px; background-color: ${theme.placeholderBg}; border: 1px solid ${theme.placeholderBorder}; font-size: 11.5px; line-height: 1.5; color: ${theme.mutedInk};">${previewCaption}</figcaption></figure>`;
-      return { preview: previewBox, clipboard: clipboardBox };
+      return { preview: previewBox, clipboard: placeholder.clipboard };
     }
 
     const langLabel = (rawLanguage ?? "").trim();
-    const headerHtml =
-      langLabel && langLabel.toLowerCase() !== "plaintext"
-        ? `<section style="padding: 6px 14px; background-color: ${theme.codeHeaderBg}; border-bottom: 1px solid ${theme.codeBorder}; border-radius: 7px 7px 0 0; font-family: ${WECHAT_FONT_MONO}; font-size: 11.5px; line-height: 1.4; color: ${theme.codeMuted}; text-align: right;">${escapeHtml(langLabel)}</section>`
-        : "";
-    const codeLinesHtml = renderCodeLinesHtml(rawCode, rawLanguage, theme);
-    const blockHtml = `<section style="margin: 16px 0; border: 1px solid ${theme.codeBorder}; border-radius: 8px; background-color: ${theme.codeBg}; overflow: hidden;">${headerHtml}<pre style="margin: 0; padding: 13px 15px; overflow-x: auto; -webkit-overflow-scrolling: touch; background-color: ${theme.codeBg}; color: ${theme.codeFg}; font-family: ${WECHAT_FONT_MONO}; font-size: 13px; line-height: 1.65;"><code style="display: inline-block; min-width: 100%; font-family: ${WECHAT_FONT_MONO}; font-size: 13px; line-height: 1.65; color: ${theme.codeFg}; white-space: nowrap; word-break: normal; word-wrap: normal;">${codeLinesHtml}</code></pre></section>`;
-    return { preview: blockHtml, clipboard: blockHtml };
+    const buildBlock = (forClipboard: boolean) => {
+      const headerText = forClipboard
+        ? escapeClipboardText(langLabel)
+        : escapeHtml(langLabel);
+      const headerHtml =
+        langLabel && langLabel.toLowerCase() !== "plaintext"
+          ? `<section style="padding: 6px 14px; background-color: ${theme.codeHeaderBg}; border-bottom: 1px solid ${theme.codeBorder}; border-radius: 7px 7px 0 0; text-align: right;"><p style="margin: 0; font-family: ${WECHAT_FONT_MONO}; font-size: 11.5px; line-height: 1.4; color: ${theme.codeMuted}; text-align: right;">${headerText}</p></section>`
+          : "";
+      const codeLinesHtml = renderCodeLinesHtml(
+        rawCode,
+        rawLanguage,
+        theme,
+        forClipboard,
+      );
+      // Single `<span style="display: block">` inside `display: -webkit-box` keeps horizontal scrolling intact in iOS/Android WeChat without soft-wrapping lines.
+      return `<section data-ignore-width="" style="margin: 16px 0; border: 1px solid ${theme.codeBorder}; border-radius: 8px; background-color: ${theme.codeBg}; overflow: hidden;">${headerHtml}<pre data-ignore-width="" style="margin: 0; padding: 13px 15px; overflow-x: auto; -webkit-overflow-scrolling: touch; background-color: ${theme.codeBg}; color: ${theme.codeFg}; font-family: ${WECHAT_FONT_MONO}; font-size: 13px; line-height: 1.65;"><code style="display: -webkit-box; padding: 0; margin: 0; overflow-x: auto; font-family: ${WECHAT_FONT_MONO}; font-size: 13px; line-height: 1.65; color: ${theme.codeFg}; background: none; white-space: nowrap; word-break: normal; word-wrap: normal;"><span style="display: block;">${codeLinesHtml}</span></code></pre></section>`;
+    };
+
+    return {
+      preview: buildBlock(false),
+      clipboard: buildBlock(true),
+    };
   };
 
   const renderTable = (node: JSONContent): DualHtml => {
@@ -778,7 +943,7 @@ export function compileMarkdownToWeChat(
             ? theme.tableStripeBg
             : "transparent";
         const weight = isHeader ? "font-weight: 600;" : "font-weight: 400;";
-        const cellStyle = `padding: 8px 12px; border: 1px solid ${theme.tableBorder}; text-align: ${align}; ${weight} font-size: 13.5px; line-height: 1.6; color: ${isHeader ? theme.headingInk : theme.ink}; background-color: ${bg};`;
+        const cellStyle = `padding: 8px 12px; border: 1px solid ${theme.tableBorder}; text-align: ${align}; vertical-align: top; ${weight} font-size: 13.5px; line-height: 1.6; color: ${isHeader ? theme.headingInk : theme.ink}; background-color: ${bg}; box-sizing: border-box;`;
         previewCells.push(
           `<${tag} style="${cellStyle}">${inlines.preview || "&nbsp;"}</${tag}>`,
         );
@@ -809,7 +974,7 @@ export function compileMarkdownToWeChat(
         bodyRendered.length > 0
           ? `<tbody>${bodyRendered.map((r) => r[key]).join("")}</tbody>`
           : "";
-      return `<section style="margin: 18px 0; overflow-x: auto; -webkit-overflow-scrolling: touch;"><table style="width: 100%; border-collapse: collapse; border-spacing: 0; font-size: 13.5px; line-height: 1.6;">${thead}${tbody}</table></section>`;
+      return `<section data-ignore-width="" style="margin: 18px 0; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;"><table data-ignore-width="" style="min-width: 100%; border-collapse: collapse; border-spacing: 0; font-size: 13.5px; line-height: 1.6;">${thead}${tbody}</table></section>`;
     };
 
     return {
@@ -822,6 +987,7 @@ export function compileMarkdownToWeChat(
     node: JSONContent,
     context: "root" | "quote" | "callout" | "list",
     isLast: boolean,
+    listDepth = 0,
   ): DualHtml => {
     switch (node.type) {
       case "heading":
@@ -853,41 +1019,34 @@ export function compileMarkdownToWeChat(
         };
       }
 
-      case "bulletList": {
-        const items = renderListItems(node.content);
-        const ulStyle =
-          context === "list"
-            ? `margin: 6px 0; padding-left: 1.35em; list-style-type: circle;`
-            : `margin: 14px 0; padding-left: 1.45em; list-style-type: disc;`;
-        return {
-          preview: `<ul style="${ulStyle}">${items.preview}</ul>`,
-          clipboard: `<ul style="${ulStyle}">${items.clipboard}</ul>`,
-        };
-      }
+      case "bulletList":
+        return renderList(
+          node,
+          false,
+          listDepth,
+          context === "quote" || context === "callout",
+          isLast,
+        );
 
-      case "orderedList": {
-        const start = Number(node.attrs?.start ?? 1);
-        const startAttr = start !== 1 ? ` start="${start}"` : "";
-        const items = renderListItems(node.content);
-        const olStyle =
-          context === "list"
-            ? `margin: 6px 0; padding-left: 1.45em; list-style-type: decimal;`
-            : `margin: 14px 0; padding-left: 1.55em; list-style-type: decimal;`;
-        return {
-          preview: `<ol${startAttr} style="${olStyle}">${items.preview}</ol>`,
-          clipboard: `<ol${startAttr} style="${olStyle}">${items.clipboard}</ol>`,
-        };
-      }
+      case "orderedList":
+        return renderList(
+          node,
+          true,
+          listDepth,
+          context === "quote" || context === "callout",
+          isLast,
+        );
 
       case "taskList":
         return renderTaskList(node.content, context === "list");
 
       case "blockquote": {
-        const inner = renderBlocks(node.content, "quote");
+        const inner = renderBlocks(node.content, "quote", listDepth);
+        // Use `<section>` instead of `<blockquote>` so WeChat does not draw a duplicate default gray left border.
         const quoteStyle = `margin: 18px 0; padding: 12px 16px; background-color: ${theme.quoteBg}; border-left: 3px solid ${theme.quoteBorder}; border-radius: 0 6px 6px 0; color: ${theme.quoteInk};`;
         return {
-          preview: `<blockquote style="${quoteStyle}">${inner.preview}</blockquote>`,
-          clipboard: `<blockquote style="${quoteStyle}">${inner.clipboard}</blockquote>`,
+          preview: `<section style="${quoteStyle}">${inner.preview}</section>`,
+          clipboard: `<section style="${quoteStyle}">${inner.clipboard}</section>`,
         };
       }
 
@@ -897,13 +1056,13 @@ export function compileMarkdownToWeChat(
           ? rawVariant
           : "note";
         const cStyle = theme.callouts[variant];
-        const title = escapeHtml(options.labels.calloutTitles[variant]);
-        const inner = renderBlocks(node.content, "callout");
+        const rawTitle = options.labels.calloutTitles[variant];
+        const inner = renderBlocks(node.content, "callout", listDepth);
         const boxStyle = `margin: 18px 0; padding: 13px 16px; background-color: ${cStyle.bg}; border-left: 3.5px solid ${cStyle.border}; border-radius: 0 8px 8px 0;`;
-        const headerHtml = `<p style="margin: 0 0 8px; font-size: 13.5px; font-weight: 700; line-height: 1.4; color: ${cStyle.titleColor};">${title}</p>`;
+        const titleStyle = `margin: 0 0 8px; font-size: 13.5px; font-weight: 700; line-height: 1.4; color: ${cStyle.titleColor};`;
         return {
-          preview: `<section style="${boxStyle}">${headerHtml}${inner.preview}</section>`,
-          clipboard: `<section style="${boxStyle}">${headerHtml}${inner.clipboard}</section>`,
+          preview: `<section style="${boxStyle}"><p style="${titleStyle}">${escapeHtml(rawTitle)}</p>${inner.preview}</section>`,
+          clipboard: `<section style="${boxStyle}"><p style="${titleStyle}">${escapeClipboardText(rawTitle)}</p>${inner.clipboard}</section>`,
         };
       }
 
@@ -919,9 +1078,13 @@ export function compileMarkdownToWeChat(
       }
 
       case "mathBlock": {
-        const latex = escapeHtml(String(node.attrs?.latex ?? "").trim());
-        const mathHtml = `<section style="margin: 16px 0; padding: 12px 16px; border-radius: 6px; background-color: ${theme.quoteBg}; text-align: center; overflow-x: auto; font-family: 'Cambria Math', 'Times New Roman', Georgia, serif; font-style: italic; font-size: 15px; line-height: 1.65; color: ${theme.headingInk};">${latex}</section>`;
-        return { preview: mathHtml, clipboard: mathHtml };
+        const rawLatex = String(node.attrs?.latex ?? "").trim();
+        const boxStyle = `margin: 16px 0; padding: 12px 16px; border-radius: 6px; background-color: ${theme.quoteBg}; text-align: center; overflow-x: auto;`;
+        const pStyle = `margin: 0; font-family: 'Cambria Math', 'Times New Roman', Georgia, serif; font-style: italic; font-size: 15px; line-height: 1.65; color: ${theme.headingInk}; text-align: center;`;
+        return {
+          preview: `<section style="${boxStyle}"><p style="${pStyle}">${escapeHtml(rawLatex)}</p></section>`,
+          clipboard: `<section style="${boxStyle}"><p style="${pStyle}">${escapeClipboardText(rawLatex)}</p></section>`,
+        };
       }
 
       case "rawBlock": {
@@ -929,9 +1092,12 @@ export function compileMarkdownToWeChat(
         if (/^\s*<!--[\s\S]*?-->\s*$/.test(raw)) {
           return { preview: "", clipboard: "" };
         }
-        const linesHtml = renderCodeLinesHtml(raw, null, theme);
-        const rawHtml = `<section style="margin: 14px 0; padding: 10px 14px; border-radius: 6px; background-color: ${theme.codeBg}; font-family: ${WECHAT_FONT_MONO}; font-size: 12.5px; line-height: 1.6; color: ${theme.codeMuted}; overflow-x: auto; white-space: nowrap;">${linesHtml}</section>`;
-        return { preview: rawHtml, clipboard: rawHtml };
+        const wrapRaw = (linesHtml: string) =>
+          `<section data-ignore-width="" style="margin: 14px 0; padding: 10px 14px; border-radius: 6px; background-color: ${theme.codeBg}; overflow-x: auto;"><p style="margin: 0; font-family: ${WECHAT_FONT_MONO}; font-size: 12.5px; line-height: 1.6; color: ${theme.codeMuted}; white-space: nowrap;">${linesHtml}</p></section>`;
+        return {
+          preview: wrapRaw(renderCodeLinesHtml(raw, null, theme, false)),
+          clipboard: wrapRaw(renderCodeLinesHtml(raw, null, theme, true)),
+        };
       }
 
       case "image":
@@ -942,24 +1108,35 @@ export function compileMarkdownToWeChat(
     }
   };
 
-  const bodyRendered = renderBlocks(rawBlocks, "root");
+  const bodyRendered = renderBlocks(rawBlocks, "root", 0);
 
-  let footnotesHtml = "";
+  let footnotesPreviewHtml = "";
+  let footnotesClipboardHtml = "";
   if (options.footnotesEnabled && footnotes.length > 0) {
-    const heading = escapeHtml(options.labels.referencesHeading);
-    const itemsHtml = footnotes
-      .map(
-        (fn) =>
-          `<p style="margin: 0 0 6px; font-size: 12.5px; line-height: 1.6; color: ${theme.mutedInk}; word-break: break-all;"><span style="color: ${theme.accent}; font-weight: 600;">[${fn.index}]</span> ${escapeHtml(fn.label)}: <span>${escapeHtml(fn.url)}</span></p>`,
-      )
-      .join("");
-    footnotesHtml = `<section style="margin-top: 30px; padding-top: 16px; border-top: 1px solid ${theme.dividerColor};"><h4 style="margin: 0 0 10px; font-size: 13.5px; font-weight: 600; line-height: 1.4; color: ${theme.headingInk};">${heading}</h4>${itemsHtml}</section>`;
+    const buildFootnotesSection = (forClipboard: boolean) => {
+      const encode = forClipboard ? escapeClipboardText : escapeHtml;
+      const heading = encode(options.labels.referencesHeading);
+      const itemsHtml = footnotes
+        .map(
+          (fn) =>
+            `<p style="margin: 0 0 6px; font-size: 12.5px; line-height: 1.6; color: ${theme.mutedInk}; word-break: break-all;"><span style="color: ${theme.accent}; font-weight: 600;">[${fn.index}]</span> ${encode(fn.label)}: <span>${encode(fn.url)}</span></p>`,
+        )
+        .join("");
+      return `<section style="margin-top: 30px; padding-top: 16px; border-top: 1px solid ${theme.dividerColor};"><h4 style="margin: 0 0 10px; font-size: 13.5px; font-weight: 600; line-height: 1.4; color: ${theme.headingInk}; text-align: left;">${heading}</h4>${itemsHtml}</section>`;
+    };
+    footnotesPreviewHtml = buildFootnotesSection(false);
+    footnotesClipboardHtml = buildFootnotesSection(true);
   }
 
-  const rootStyle = `font-family: ${WECHAT_FONT_SANS}; font-size: 15px; line-height: 1.8; letter-spacing: 0.02em; color: ${theme.ink}; word-break: break-word;`;
+  const rootStyle = `font-family: ${WECHAT_FONT_SANS}; font-size: 15px; line-height: 1.8; letter-spacing: 0.02em; color: ${theme.ink}; text-align: left; word-break: break-word;`;
+  // Trailing empty paragraph prevents the WeChat editor cursor from getting trapped inside a final card/code/footnote section.
+  const trailingCursorGuard =
+    bodyRendered.clipboard || footnotesClipboardHtml
+      ? `<p style="margin: 0; font-size: 15px; line-height: 1.8;">&nbsp;</p>`
+      : "";
 
-  const previewHtml = `<section style="${rootStyle}">${bodyRendered.preview}${footnotesHtml}</section>`;
-  const clipboardHtml = `<section style="${rootStyle}">${bodyRendered.clipboard}${footnotesHtml}</section>`;
+  const previewHtml = `<section style="${rootStyle}">${bodyRendered.preview}${footnotesPreviewHtml}</section>`;
+  const clipboardHtml = `<section style="${rootStyle}">${bodyRendered.clipboard}${footnotesClipboardHtml}${trailingCursorGuard}</section>`;
 
   const plainTextBlocks = rawBlocks
     .map((block) => collectPlainText(block).trim())
@@ -972,11 +1149,12 @@ export function compileMarkdownToWeChat(
       ].join("\n"),
     );
   }
+  const plainText = defuseWeChatMarkdownTriggers(plainTextBlocks.join("\n\n"));
 
   return {
     previewHtml,
     clipboardHtml,
-    plainText: plainTextBlocks.join("\n\n"),
+    plainText,
     extractedTitle,
     footnotes,
     localAssets,

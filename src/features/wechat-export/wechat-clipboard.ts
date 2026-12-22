@@ -1,3 +1,4 @@
+import { defuseWeChatMarkdownTriggers } from "./wechat-compiler";
 import type { WeChatThemeId } from "./wechat-themes";
 
 export const WECHAT_EXPORT_PREFS_KEY = "inkstone:wechat-export-prefs";
@@ -75,6 +76,12 @@ function tryExecCommandHtmlCopy(html: string, plainText: string): boolean {
   probe.style.opacity = "0";
   probe.style.pointerEvents = "none";
 
+  // Mount inside any active modal dialog popup so focus-trap selection guards never block `execCommand("copy")`.
+  const host =
+    (document.activeElement instanceof Element
+      ? document.activeElement.closest('[role="dialog"]')
+      : null) ?? document.body;
+
   const selection = window.getSelection();
   const savedRanges: Range[] = [];
   if (selection) {
@@ -83,7 +90,7 @@ function tryExecCommandHtmlCopy(html: string, plainText: string): boolean {
     }
   }
 
-  document.body.appendChild(probe);
+  host.appendChild(probe);
   document.addEventListener("copy", listener, { capture: true });
   try {
     if (selection) {
@@ -113,7 +120,9 @@ export async function copyWeChatHtmlToClipboard(
   html: string,
   plainText: string,
 ): Promise<void> {
-  if (tryExecCommandHtmlCopy(html, plainText)) {
+  const safePlain = defuseWeChatMarkdownTriggers(plainText);
+
+  if (tryExecCommandHtmlCopy(html, safePlain)) {
     return;
   }
 
@@ -126,7 +135,7 @@ export async function copyWeChatHtmlToClipboard(
       await navigator.clipboard.write([
         new ClipboardItem({
           "text/html": new Blob([html], { type: "text/html" }),
-          "text/plain": new Blob([plainText], { type: "text/plain" }),
+          "text/plain": new Blob([safePlain], { type: "text/plain" }),
         }),
       ]);
       return;
@@ -139,7 +148,7 @@ export async function copyWeChatHtmlToClipboard(
     typeof navigator !== "undefined" &&
     typeof navigator.clipboard?.writeText === "function"
   ) {
-    await navigator.clipboard.writeText(plainText || html);
+    await navigator.clipboard.writeText(safePlain || html);
     return;
   }
 
