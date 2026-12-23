@@ -117,6 +117,7 @@
     "newFolder": "新建文件夹",
     "newSubfolder": "新建子文件夹",
     "copyRelativePath": "复制相对路径",
+    "copyFullPath": "复制完整路径",
     "revealInFinder": "在访达中显示",
     "revealInExplorer": "在资源管理器中显示",
     "revealInFileManager": "在文件管理器中显示"

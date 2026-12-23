@@ -47,6 +47,7 @@ export interface WorkspaceControllerDeps {
   onExitZenMode?: () => void;
   onBeforeSwitchVault?: (previousVaultPath: string) => Promise<void>;
   onToast?: (message: string) => void;
+  writeClipboardText?: (text: string) => Promise<void>;
   saveDebounceMs?: number;
   nowMs?: () => number;
 }
@@ -143,6 +144,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
   readonly cancelDeleteEntry: () => void;
   readonly confirmDeleteEntry: () => Promise<void>;
   readonly revealEntry: (path?: string) => void;
+  readonly copyFullPath: (path?: string) => Promise<string | null>;
   readonly saveImageAsset: (
     base64Data: string,
     ext: string,
@@ -253,6 +255,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
       bumpOpenDocGen: () => this.#tabOps.bumpOpenDocGen(),
       onExitZenMode: deps.onExitZenMode,
       onToast: this.#onToast,
+      writeClipboardText: deps.writeClipboardText,
     });
 
     this.bootstrap = this.#vaultOps.bootstrap;
@@ -283,6 +286,7 @@ export class WorkspaceController extends ExternalStore<WorkspaceState> {
     this.cancelDeleteEntry = this.#treeOps.cancelDeleteEntry;
     this.confirmDeleteEntry = this.#treeOps.confirmDeleteEntry;
     this.revealEntry = this.#treeOps.revealEntry;
+    this.copyFullPath = this.#treeOps.copyFullPath;
     this.saveImageAsset = this.#treeOps.saveImageAsset;
     this.pasteNativeClipboardImages = this.#treeOps.pasteNativeClipboardImages;
     this.importImageAssets = this.#treeOps.importImageAssets;

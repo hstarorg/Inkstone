@@ -112,6 +112,7 @@ export interface VaultGateway {
   renameEntry(vault: string, oldPath: string, newPath: string): Promise<string>;
   deleteEntry(vault: string, path: string): Promise<void>;
   revealEntry(vault: string, path?: string | null): Promise<void>;
+  resolveEntryPath?(vault: string, path?: string | null): Promise<string>;
   saveAsset(
     vault: string,
     docPath: string,

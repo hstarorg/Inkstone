@@ -249,3 +249,35 @@ fn transcodes_tiff_to_cross_platform_png_and_imports_copied_image_files() {
         );
     }
 }
+
+#[test]
+fn resolves_canonical_entry_full_paths_within_active_vault_only() {
+    let vault_dir = tempfile::tempdir().unwrap();
+    let other_dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(vault_dir.path().join("docs")).unwrap();
+    fs::write(vault_dir.path().join("docs/guide.md"), "# Guide\n").unwrap();
+
+    let session = WorkspaceSession::default();
+    let info = session
+        .open_vault(vault_dir.path().to_str().unwrap())
+        .unwrap();
+
+    let resolved_root = session.resolve_entry_path(&info.path, None).unwrap();
+    assert_eq!(resolved_root.to_str().unwrap(), info.path);
+    assert_eq!(
+        session.resolve_entry_path(&info.path, Some("")).unwrap(),
+        resolved_root
+    );
+
+    let resolved_doc = session
+        .resolve_entry_path(&info.path, Some("docs/guide.md"))
+        .unwrap();
+    assert_eq!(resolved_doc, resolved_root.join("docs").join("guide.md"));
+
+    assert!(session
+        .resolve_entry_path(&info.path, Some("../outside.md"))
+        .is_err());
+    assert!(session
+        .resolve_entry_path(other_dir.path().to_str().unwrap(), Some("docs/guide.md"))
+        .is_err());
+}

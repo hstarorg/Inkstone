@@ -112,6 +112,7 @@ export interface FileTreeProps {
   onMove: (oldPath: string, targetFolder: string) => void;
   onDelete: (path: string, displayName: string, isFolder: boolean) => void;
   onReveal: (path?: string) => void;
+  onCopyFullPath?: (path?: string) => void;
 }
 
 export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
@@ -130,6 +131,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       onMove,
       onDelete,
       onReveal,
+      onCopyFullPath,
     },
     ref,
   ) {
@@ -900,6 +902,22 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                   </span>
                 </ContextMenuItem>
               </>
+            )}
+
+            {onCopyFullPath && (
+              <ContextMenuItem
+                className="gap-2 rounded-lg px-2.5 py-2 text-xs"
+                onClick={() => {
+                  onCopyFullPath(
+                    menuTarget.kind === "root" ? undefined : menuTarget.path,
+                  );
+                }}
+              >
+                <Copy className="size-3.5 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">
+                  {t("fileTree.copyFullPath")}
+                </span>
+              </ContextMenuItem>
             )}
 
             <ContextMenuItem

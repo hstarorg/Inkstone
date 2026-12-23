@@ -127,6 +127,7 @@ pub fn run() {
             commands::document::entry_rename,
             commands::document::entry_delete,
             commands::document::entry_reveal,
+            commands::document::entry_resolve_path,
             commands::document::asset_save,
             commands::document::asset_paste_clipboard,
             commands::document::asset_import_files,

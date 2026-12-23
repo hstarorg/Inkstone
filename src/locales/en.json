@@ -117,6 +117,7 @@
     "newFolder": "New folder",
     "newSubfolder": "New subfolder",
     "copyRelativePath": "Copy relative path",
+    "copyFullPath": "Copy full path",
     "revealInFinder": "Reveal in Finder",
     "revealInExplorer": "Show in Explorer",
     "revealInFileManager": "Show in file manager"

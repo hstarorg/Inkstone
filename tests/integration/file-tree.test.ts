@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { describe, expect, it } from "vitest";
 import { FileTree } from "@/features/sidebar/file-tree";
+import { WorkspaceController } from "@/features/workspace/workspace-controller";
+import type { VaultGateway } from "@/features/workspace/workspace-types";
 import { i18n } from "@/i18n";
 import { TREE_DRAG_THRESHOLD_PX, canAcceptTreeDrop } from "@/lib/tree-utils";
 import {
@@ -161,5 +163,81 @@ describe("file tree pointer drag guards & full-row hit area", () => {
         (tokens) => tokens.includes("pr-2") && tokens.includes("pl-1.5"),
       ),
     ).toBe(true);
+  });
+
+  it("resolves canonical full paths via VaultGateway and copies them to clipboard for files, folders, and vault root", async () => {
+    const copied: string[] = [];
+    const resolvedCalls: Array<{ vault: string; path: string | null }> = [];
+    const vaultRoot = "/Users/test/MyVault";
+
+    const gateway: VaultGateway = {
+      bootstrap: async () => ({
+        recentVaults: [vaultRoot],
+        vault: { path: vaultRoot, name: "MyVault" },
+        tree: SAMPLE_TREE,
+        openTabs: [],
+        activeDoc: null,
+        rustElapsedMs: 1,
+      }),
+      open: async () => {
+        throw new Error("unused");
+      },
+      recent: async () => [vaultRoot],
+      getLastDoc: async () => null,
+      setLastDoc: async () => {},
+      getOpenTabs: async () => [],
+      setOpenTabs: async () => {},
+      listTree: async () => SAMPLE_TREE,
+      readDoc: async (_v, path) => ({
+        path,
+        content: "",
+        mtimeMs: 1,
+        contentHash: "h",
+      }),
+      writeDoc: async (_v, path) => ({ path, mtimeMs: 1, contentHash: "h" }),
+      createDoc: async (_v, path) => ({
+        path,
+        content: "",
+        mtimeMs: 1,
+        contentHash: "h",
+      }),
+      createFolder: async (_v, path) => path,
+      renameEntry: async (_v, _old, next) => next,
+      deleteEntry: async () => {},
+      revealEntry: async () => {},
+      resolveEntryPath: async (vault, relPath) => {
+        resolvedCalls.push({ vault, path: relPath ?? null });
+        return relPath ? `${vault}/${relPath}` : vault;
+      },
+      saveAsset: async () => "assets/a.png",
+      onFsChanged: async () => () => {},
+    };
+
+    const controller = new WorkspaceController({
+      vault: gateway,
+      writeClipboardText: async (text) => {
+        copied.push(text);
+      },
+    });
+    await controller.bootstrap();
+
+    expect(await controller.copyFullPath("notes/2026/jan.md")).toBe(
+      "/Users/test/MyVault/notes/2026/jan.md",
+    );
+    expect(await controller.copyFullPath("notes")).toBe(
+      "/Users/test/MyVault/notes",
+    );
+    expect(await controller.copyFullPath()).toBe("/Users/test/MyVault");
+
+    expect(copied).toEqual([
+      "/Users/test/MyVault/notes/2026/jan.md",
+      "/Users/test/MyVault/notes",
+      "/Users/test/MyVault",
+    ]);
+    expect(resolvedCalls).toEqual([
+      { vault: vaultRoot, path: "notes/2026/jan.md" },
+      { vault: vaultRoot, path: "notes" },
+      { vault: vaultRoot, path: null },
+    ]);
   });
 });
