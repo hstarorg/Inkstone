@@ -10,6 +10,25 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ---
 
+## [0.4.1] - 2026-12-23
+
+聚焦代码块 Info String 单行标题/备注内联编辑、两段式 `Cmd/Ctrl+A` 代码块全选修复以及右键菜单复制完整路径的小幅体验增强与修复版本（`v0.4.1`）。
+Editing ergonomics and bug-fix patch release (`v0.4.1`) adding inline code block `title="..."` metadata editing, restoring two-stage `Cmd/Ctrl+A` Select All inside code blocks across all platforms, and adding "Copy full path" to file tree and tab context menus.
+
+### 新增 · Added
+
+- **代码块单行标题 / 备注（Info String `title="..."`）**：围栏代码块顶栏新增悬停渐显的单行标题/备注入口（落盘为标准 CommonMark/GFM Info String ` ```<lang> title="..." `，兼容读取 `title='...'` 与无空格 `title=...`）；修改或清空标题时仅原地更新 `title` 片段并原样保留 `{1,3-5}`、`showLineNumbers` 等其余未知 `meta` 参数，无语言纯文本块带非空 `meta` 时自动补为 `text` 语言标识以保证往返幂等（`md1 === md2`），支持严格脏检查、折叠/只读态展示及微信公众号导出顶栏同步渲染。
+  **Inline code block `title` metadata (`title="..."`)**: Added a quiet, hover-discoverable single-line title/note editor in fenced code block headers backed by standard CommonMark/GFM Info String `meta` (` ```<lang> title="..." `, compatible with `title='...'` and unquoted `title=...`); updates or clears only the `title` token while preserving extra `meta` flags (`{1,3-5}`, `showLineNumbers`, etc.) verbatim, promotes untyped blocks with non-empty `meta` to `text` fence language for strict round-trip idempotency (`md1 === md2`), enforces strict dirty checks, and mirrors titles in collapsed/read-only views and WeChat export code headers.
+- **目录树与标签页右键复制完整路径**：在侧栏文件树（文件与文件夹）及编辑器标签栏右键菜单中新增「复制完整路径」（位于「复制相对路径」下方），由 Rust 端做相对路径边界校验后返回平台原生绝对磁盘路径。
+  **Copy full path in file tree & tab context menus**: Added a "Copy full path" action alongside "Copy relative path" in both `FileTree` (files & folders) and `TabBar` context menus, resolving containment-validated native OS absolute paths via Rust.
+
+### 修复 · Fixed
+
+- **代码块两段式 `Cmd/Ctrl+A` 全选与 macOS `⌘A` 菜单分发**：移除覆盖 `CodeBlock` 快捷键优先级的 `NodeRange` 扩展挂载（同时恢复被劫持的 `Shift+↑/↓` 文本扩选），并将 macOS 原生菜单 `Select All`（`⌘A`）接管为按焦点上下文路由（所见即所得代码块内第一次全选代码框内容、第二次全选整篇笔记并抑制浮动工具栏，`<input>`/`<textarea>`、源码模式与弹窗输入框内各自原生全选）。
+  **Two-stage code block `Cmd/Ctrl+A` Select All & macOS `⌘A` menu routing**: Removed the `NodeRange` extension mount that overrode `CodeBlock`'s `Mod-a` shortcut (also restoring standard `Shift+ArrowUp/Down` text selection) and routed macOS native `Select All` (`⌘A`) contextually so code blocks select their interior on first press and the full note on second press (with `BubbleMenu` suppression) while preserving native selection in `<input>`/`<textarea>`, Source mode, and open modal dialogs.
+
+---
+
 ## [0.4.0] - 2026-12-22
 
 聚焦微信公众号纸墨排版预览与富文本一键导出工作台、块级拖拽手柄快捷菜单、克制化浮动格式工具栏以及侧栏文件树瞬时指针响应的特性与体验版本（`v0.4.0`）。
@@ -250,7 +269,8 @@ First official milestone release (`v0.1.0`), delivering the complete zero-intrus
 - **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
   **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
 
-[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/hstarorg/Inkstone/releases/tag/v0.4.1
 [0.4.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.4.0
 [0.3.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.3.0
 [0.2.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.2.0
