@@ -477,9 +477,11 @@ export function serializeBlockNode(node: JSONContent): RootContent | null {
         node.attrs.meta.trim().length > 0
           ? node.attrs.meta.trim()
           : null;
+      // CommonMark parses the first info-string token as `lang`, so `meta` requires a non-empty `lang`.
+      const effectiveLang = lang ?? (meta ? "text" : null);
       const code: Code = {
         type: "code",
-        lang,
+        lang: effectiveLang,
         ...(meta ? { meta } : {}),
         value: text,
       };

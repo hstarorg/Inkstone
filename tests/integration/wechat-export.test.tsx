@@ -528,4 +528,28 @@ describe("WeChat export UI state, prefs migration, and header integration", () =
     const emptyHtml = await renderHeader(false);
     expect(emptyHtml).not.toContain('data-testid="header-wechat-export-btn"');
   });
+
+  it('renders code block title="..." in WeChat header and hides synthetic `text` lang badge on plain titled blocks', () => {
+    const compiled = compileMarkdownToWeChat({
+      markdown: [
+        '```ts title="src/config.ts"',
+        "export const port = 1420;",
+        "```",
+        "",
+        '```text title="首次初始化命令"',
+        "pnpm install",
+        "```",
+        "",
+      ].join("\n"),
+      theme: "focused",
+      footnotesEnabled: true,
+      hideLeadingH1: false,
+      labels: TEST_LABELS,
+    });
+
+    expect(compiled.previewHtml).toContain("src/config.ts");
+    expect(compiled.previewHtml).toContain(">ts</span>");
+    expect(compiled.previewHtml).toContain("首次初始化命令");
+    expect(compiled.previewHtml).not.toContain(">text</span>");
+  });
 });

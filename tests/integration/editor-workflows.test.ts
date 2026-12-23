@@ -4,10 +4,19 @@ import {
   EditorState as CmEditorState,
 } from "@codemirror/state";
 import { highlightTree } from "@lezer/highlight";
-import { getSchema } from "@tiptap/core";
+import {
+  extensions as tiptapCoreExtensions,
+  getExtensionField,
+  getSchema,
+  resolveExtensions,
+  sortExtensions,
+  type AnyConfig,
+  type Editor,
+} from "@tiptap/core";
 import { history as pmHistory, undo as pmUndo } from "@tiptap/pm/history";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import {
+  AllSelection,
   EditorState,
   NodeSelection,
   Plugin,
@@ -25,13 +34,20 @@ import {
 import { computeInsertedSpaceOffsets } from "@/components/md-editor/cjk-spacing-extension";
 import {
   indentCodeBlockCommand,
+  INKSTONE_SELECT_ALL_META,
   outdentCodeBlockCommand,
   selectAllInCodeBlockCommand,
+  selectAllTwoStageCommand,
 } from "@/components/md-editor/code-block-keymap";
 import {
   buildCodeLanguageOptions,
   filterCodeLanguageOptions,
 } from "@/components/md-editor/code-block-languages";
+import {
+  extractCodeBlockTitle,
+  sanitizeCodeBlockTitleInput,
+  updateCodeBlockMetaTitle,
+} from "@/components/md-editor/code-block-meta";
 import {
   buildFocusDecorations,
   getMountedEditorDom,
@@ -46,6 +62,7 @@ import {
   CODE_PASTE_REGEX,
 } from "@/components/md-editor/markdown-code";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
+import { createMdEditorExtensions } from "@/components/md-editor/md-editor-extensions";
 import {
   appendTableColumnAtCommand,
   appendTableRowAtCommand,
@@ -861,6 +878,150 @@ describe("Code block Tab indentation, Shift+Tab outdent, and 2-stage Mod+A selec
 
     // Second Mod+A while the whole codeBlock is already selected returns false so ProseMirror's default selectAll selects the entire note.
     expect(selectAllInCodeBlockCommand(state)).toBe(false);
+  });
+
+  it("keeps CodeBlock `Mod-a` ahead of global selectAll in `createMdEditorExtensions` and supports two-stage menu Select All", () => {
+    const resolved = resolveExtensions([
+      tiptapCoreExtensions.Keymap,
+      ...createMdEditorExtensions({
+        resolveAssetSrc: (src) => src,
+        autoCjkSpacing: false,
+        enableSlashMenu: true,
+      }),
+    ]);
+    // Match `ExtensionManager.plugins`: Tiptap reverses extensions before sorting by priority.
+    const ordered = sortExtensions([...resolved].reverse());
+    expect(ordered.some((ext) => ext.name === "nodeRange")).toBe(false);
+
+    const parsed = parseMarkdownDocument(
+      [
+        "# Intro",
+        "",
+        "```ts",
+        "const a = 1;",
+        "const b = 2;",
+        "```",
+        "",
+        "Outro",
+        "",
+      ].join("\n"),
+    );
+
+    let state = EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(schema, parsed.doc),
+    });
+
+    let codeStart = -1;
+    let codeEnd = -1;
+    state.doc.descendants((node, pos) => {
+      if (node.type.name === "codeBlock" && codeStart < 0) {
+        codeStart = pos + 1;
+        codeEnd = pos + node.nodeSize - 1;
+      }
+    });
+
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, codeStart + 3)),
+    );
+
+    let sawSelectAllMeta = false;
+    const fakeEditor = {
+      get state() {
+        return state;
+      },
+      view: {
+        dispatch: (tr: Parameters<EditorState["apply"]>[0]) => {
+          if (tr.getMeta(INKSTONE_SELECT_ALL_META)) {
+            sawSelectAllMeta = true;
+          }
+          state = state.apply(tr);
+        },
+      },
+      commands: {
+        selectAll: () => {
+          state = state.apply(
+            state.tr.setSelection(new AllSelection(state.doc)),
+          );
+          return true;
+        },
+      },
+    } as unknown as Editor;
+
+    const modAHandlers: Array<{
+      name: string;
+      run: () => boolean;
+    }> = [];
+    for (const ext of ordered) {
+      const addKeyboardShortcuts = getExtensionField<
+        AnyConfig["addKeyboardShortcuts"]
+      >(ext, "addKeyboardShortcuts", {
+        name: ext.name,
+        options: ext.options,
+        storage: {},
+        editor: fakeEditor,
+        type: null,
+      });
+      const bindings = addKeyboardShortcuts?.();
+      if (bindings?.["Mod-a"]) {
+        const handler = bindings["Mod-a"];
+        modAHandlers.push({
+          name: ext.name,
+          run: () => handler({ editor: fakeEditor }),
+        });
+      }
+    }
+
+    expect(modAHandlers.map((item) => item.name)).toEqual([
+      "codeBlock",
+      "keymap",
+    ]);
+
+    const pressModA = () => {
+      for (const item of modAHandlers) {
+        if (item.run()) return item.name;
+      }
+      return null;
+    };
+
+    // 1st Mod+A inside codeBlock is handled by `codeBlock` and selects only the code block body.
+    expect(pressModA()).toBe("codeBlock");
+    expect(sawSelectAllMeta).toBe(true);
+    expect(state.selection.from).toBe(codeStart);
+    expect(state.selection.to).toBe(codeEnd);
+
+    // 2nd Mod+A falls through `codeBlock` to `keymap` and selects the entire document.
+    expect(pressModA()).toBe("keymap");
+    expect(state.selection instanceof AllSelection).toBe(true);
+
+    // macOS native menu `Select All` (`selectAllTwoStageCommand`) follows the exact same two-stage transition.
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, codeStart + 2)),
+    );
+    sawSelectAllMeta = false;
+    expect(
+      selectAllTwoStageCommand(state, (tr) => {
+        if (tr.getMeta(INKSTONE_SELECT_ALL_META)) {
+          sawSelectAllMeta = true;
+        }
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(sawSelectAllMeta).toBe(true);
+    expect(state.selection.from).toBe(codeStart);
+    expect(state.selection.to).toBe(codeEnd);
+
+    sawSelectAllMeta = false;
+    expect(
+      selectAllTwoStageCommand(state, (tr) => {
+        if (tr.getMeta(INKSTONE_SELECT_ALL_META)) {
+          sawSelectAllMeta = true;
+        }
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(sawSelectAllMeta).toBe(true);
+    expect(state.selection instanceof AllSelection).toBe(true);
   });
 });
 
@@ -2171,5 +2332,49 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     expect(singleState.doc.firstChild?.type.name).toBe("paragraph");
     expect(singleState.doc.firstChild?.textContent).toBe("");
     expect(singleState.selection.from).toBe(1);
+  });
+
+  it("parses and updates code block `title` in info-string `meta` without losing extra flags", () => {
+    expect(extractCodeBlockTitle(null)).toBe("");
+    expect(extractCodeBlockTitle('{1,3-5} subtitle="ignored"')).toBe("");
+    expect(
+      extractCodeBlockTitle('{1,3-5} title="src/main.ts" showLineNumbers'),
+    ).toBe("src/main.ts");
+    expect(extractCodeBlockTitle("title='config/app.yaml'")).toBe(
+      "config/app.yaml",
+    );
+    expect(extractCodeBlockTitle("title=scripts/dev.sh {2}")).toBe(
+      "scripts/dev.sh",
+    );
+    expect(extractCodeBlockTitle('title="say \\"hi\\" \\\\ path"')).toBe(
+      'say "hi" \\ path',
+    );
+
+    // Strips newlines and backticks so fenced backtick info strings stay strictly valid CommonMark.
+    expect(sanitizeCodeBlockTitleInput("  line1\n`line2`  ")).toBe(
+      "line1 line2",
+    );
+
+    // Adds title to empty meta or prepends before existing non-title flags.
+    expect(updateCodeBlockMetaTitle(null, "src/index.ts")).toBe(
+      'title="src/index.ts"',
+    );
+    expect(updateCodeBlockMetaTitle("{1-3}", "备注：初始化")).toBe(
+      'title="备注：初始化" {1-3}',
+    );
+
+    // Updates existing title in-place while preserving surrounding unknown meta flags verbatim.
+    expect(
+      updateCodeBlockMetaTitle(
+        '{1,3-5} title="old.ts" showLineNumbers',
+        'new "quoted"\\file.ts',
+      ),
+    ).toBe('{1,3-5} title="new \\"quoted\\"\\\\file.ts" showLineNumbers');
+
+    // Clearing title removes only the title token and preserves remaining meta or returns null when empty.
+    expect(
+      updateCodeBlockMetaTitle('{1,3-5} title="old.ts" showLineNumbers', "   "),
+    ).toBe("{1,3-5} showLineNumbers");
+    expect(updateCodeBlockMetaTitle('title="only.ts"', "")).toBeNull();
   });
 });

@@ -47,6 +47,11 @@ import {
   filterCodeLanguageOptions,
 } from "./code-block-languages";
 import {
+  extractCodeBlockTitle,
+  sanitizeCodeBlockTitleInput,
+  updateCodeBlockMetaTitle,
+} from "./code-block-meta";
+import {
   getCachedMermaidDiagram,
   isMermaidLanguage,
   renderMermaidDiagram,
@@ -106,10 +111,15 @@ export function CodeBlockView({
   const [query, setQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState(PLAIN_OPTION_KEY);
   const [pinnedMode, setPinnedMode] = useState<MermaidPinnedMode>(null);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
 
   const language = (node.attrs.language as string | null) ?? "";
+  const rawMeta = (node.attrs.meta as string | null) ?? null;
+  const codeTitle = useMemo(() => extractCodeBlockTitle(rawMeta), [rawMeta]);
   const isMermaid = isMermaidLanguage(language);
   const codeText = node.textContent;
   const trimmedCode = codeText.trim();
@@ -340,6 +350,51 @@ export function CodeBlockView({
     [collapsed, focusCodeInterior, updateAttributes],
   );
 
+  const showTitleInput = editingTitle && selectionSnapshot.editable;
+
+  useEffect(() => {
+    if (!showTitleInput) return;
+    const raf = requestAnimationFrame(() => {
+      titleInputRef.current?.focus();
+      titleInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [showTitleInput]);
+
+  const openTitleEditor = useCallback(() => {
+    if (!selectionSnapshot.editable) return;
+    setTitleDraft(codeTitle);
+    setEditingTitle(true);
+  }, [codeTitle, selectionSnapshot.editable]);
+
+  const commitTitle = useCallback(
+    (nextRaw: string, restoreCodeFocus: boolean) => {
+      const sanitized = sanitizeCodeBlockTitleInput(nextRaw);
+      setEditingTitle(false);
+      if (sanitized !== codeTitle) {
+        updateAttributes({
+          meta: updateCodeBlockMetaTitle(rawMeta, sanitized),
+        });
+      }
+      if (restoreCodeFocus && !collapsed) {
+        setTimeout(() => {
+          focusCodeInterior();
+        }, 0);
+      }
+    },
+    [codeTitle, collapsed, focusCodeInterior, rawMeta, updateAttributes],
+  );
+
+  const cancelTitleEdit = useCallback(() => {
+    setEditingTitle(false);
+    setTitleDraft(codeTitle);
+    if (!collapsed) {
+      setTimeout(() => {
+        focusCodeInterior();
+      }, 0);
+    }
+  }, [codeTitle, collapsed, focusCodeInterior]);
+
   const lineCount = useMemo(() => {
     if (!codeText) return 1;
     return codeText.split("\n").length;
@@ -502,6 +557,60 @@ export function CodeBlockView({
           ) : (
             <span className="code-block-lang">{language || plainLabel}</span>
           )}
+          {showTitleInput ? (
+            <input
+              ref={titleInputRef}
+              type="text"
+              data-testid="code-block-title-input"
+              value={titleDraft}
+              maxLength={120}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label={t("editor.codeBlock.titleAriaLabel")}
+              placeholder={t("editor.codeBlock.titlePlaceholder")}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => setTitleDraft(event.target.value)}
+              onBlur={() => commitTitle(titleDraft, false)}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitTitle(titleDraft, true);
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  cancelTitleEdit();
+                }
+              }}
+              className="code-block-title-input"
+            />
+          ) : selectionSnapshot.editable ? (
+            <button
+              type="button"
+              data-testid="code-block-title-trigger"
+              aria-label={t("editor.codeBlock.titleAriaLabel")}
+              title={codeTitle || t("editor.codeBlock.addTitle")}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={openTitleEditor}
+              className={cn(
+                "code-block-title-btn",
+                !codeTitle && "code-block-title-btn-empty",
+              )}
+            >
+              <span className="truncate">
+                {codeTitle || t("editor.codeBlock.addTitle")}
+              </span>
+            </button>
+          ) : codeTitle ? (
+            <span
+              data-testid="code-block-title"
+              title={codeTitle}
+              className="code-block-title-text"
+            >
+              {codeTitle}
+            </span>
+          ) : null}
           {collapsed && (
             <span className="code-block-line-count">
               {lineCount === 1
@@ -511,7 +620,7 @@ export function CodeBlockView({
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {isMermaid && !collapsed && selectionSnapshot.editable && (
             <ToggleGroup
               data-testid="mermaid-mode-bar"
