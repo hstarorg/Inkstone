@@ -83,7 +83,9 @@ pub(crate) fn build_macos_menu(
             &PredefinedMenuItem::cut(app, None)?,
             &PredefinedMenuItem::copy(app, None)?,
             &PredefinedMenuItem::paste(app, None)?,
-            &PredefinedMenuItem::select_all(app, None)?,
+            // Route `Cmd+A` to the frontend so code blocks run two-stage Select All instead of
+            // AppKit invoking WebKit's root `selectAll:` across the entire ProseMirror document.
+            &MenuItem::with_id(app, "select_all", "Select All", true, Some("CmdOrCtrl+A"))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(
                 app,

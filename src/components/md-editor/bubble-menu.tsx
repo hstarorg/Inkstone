@@ -21,6 +21,7 @@ import {
   ImageBubbleControls,
   MathInlineBubbleControls,
 } from "./bubble-node-controls";
+import { INKSTONE_SELECT_ALL_META } from "./code-block-keymap";
 import { getMountedEditorDom } from "./focus-mode";
 import { getActiveTableColumnAlign } from "./markdown-table";
 
@@ -215,12 +216,30 @@ export function MdEditorBubbleMenu({
       }
     };
 
+    const handleTransaction = ({
+      transaction,
+    }: {
+      transaction: { getMeta: (key: string) => unknown };
+    }) => {
+      if (!transaction.getMeta(INKSTONE_SELECT_ALL_META)) return;
+      selectAllPendingRef.current = false;
+      if (!editor.state.selection.empty) {
+        suppressedSelectionKeyRef.current = formatBubbleSelectionKey(
+          editor.state.selection,
+        );
+        queueMicrotask(() => {
+          syncMenuVisibility();
+        });
+      }
+    };
+
     dom.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("pointerup", finishPointerSelection);
     window.addEventListener("pointercancel", finishPointerSelection);
     window.addEventListener("mouseup", finishPointerSelection);
     window.addEventListener("dragend", finishPointerSelection);
     window.addEventListener("blur", finishPointerSelection);
+    editor.on("transaction", handleTransaction);
     editor.on("selectionUpdate", handleSelectionUpdate);
 
     return () => {
@@ -232,6 +251,7 @@ export function MdEditorBubbleMenu({
       window.removeEventListener("mouseup", finishPointerSelection);
       window.removeEventListener("dragend", finishPointerSelection);
       window.removeEventListener("blur", finishPointerSelection);
+      editor.off("transaction", handleTransaction);
       editor.off("selectionUpdate", handleSelectionUpdate);
     };
   }, [editor, syncMenuVisibility]);

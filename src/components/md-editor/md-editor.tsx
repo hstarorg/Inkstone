@@ -26,6 +26,7 @@ import type {
 } from "./asset-image";
 import { BlockHandleMenu } from "./block-handle-menu";
 import { MdEditorBubbleMenu } from "./bubble-menu";
+import { selectAllTwoStageCommand } from "./code-block-keymap";
 import { createMdEditorExtensions } from "./md-editor-extensions";
 import { extractSingleLineSelectionSearchSeed } from "./search";
 import { StatsBadge } from "./stats-badge";
@@ -365,15 +366,33 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         }));
       };
 
+      const handleSelectAll = (event: Event) => {
+        if (!editor || editor.isDestroyed) return;
+        event.preventDefault();
+        if (editor.isEditable) {
+          selectAllTwoStageCommand(editor.state, (tr) =>
+            editor.view.dispatch(tr),
+          );
+          if (!editor.view.hasFocus()) {
+            editor.view.dom.focus({ preventScroll: true });
+            editor.view.focus();
+          }
+        } else {
+          window.getSelection()?.selectAllChildren(editor.view.dom);
+        }
+      };
+
       window.addEventListener(
         "inkstone:open-find-in-note",
         openFindWithSelection,
       );
+      window.addEventListener("inkstone:select-all", handleSelectAll);
       return () => {
         window.removeEventListener(
           "inkstone:open-find-in-note",
           openFindWithSelection,
         );
+        window.removeEventListener("inkstone:select-all", handleSelectAll);
       };
     }, [docKey, editor]);
 

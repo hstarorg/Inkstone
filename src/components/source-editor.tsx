@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { selectAll } from "@codemirror/commands";
 import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import { EditorState } from "@codemirror/state";
 import { EditorView, placeholder } from "@codemirror/view";
@@ -263,12 +264,19 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       const onOpenFind = () => {
         openCodeMirrorSearchWithSelection(view);
       };
+      const onSelectAll = (event: Event) => {
+        event.preventDefault();
+        selectAll(view);
+        view.focus();
+      };
       window.addEventListener("inkstone:open-find-in-note", onOpenFind);
+      window.addEventListener("inkstone:select-all", onSelectAll);
 
       return () => {
         cancelAnimationFrame(rafId);
         view.scrollDOM.removeEventListener("scroll", onScroll);
         window.removeEventListener("inkstone:open-find-in-note", onOpenFind);
+        window.removeEventListener("inkstone:select-all", onSelectAll);
 
         const activeCache = sessionCacheRef.current;
         if (activeCache) {

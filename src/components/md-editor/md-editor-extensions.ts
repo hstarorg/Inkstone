@@ -1,7 +1,6 @@
 import { InputRule, type AnyExtension } from "@tiptap/core";
 import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
-import NodeRange from "@tiptap/extension-node-range";
 import Typography from "@tiptap/extension-typography";
 import { Placeholder } from "@tiptap/extensions";
 import { ReactNodeViewRenderer } from "@tiptap/react";
@@ -52,7 +51,12 @@ const CodeBlock = CodeBlockLowlight.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
-      meta: { default: null },
+      meta: {
+        default: null,
+        parseHTML: (element) => element.getAttribute("data-meta") || null,
+        renderHTML: (attributes) =>
+          attributes.meta ? { "data-meta": String(attributes.meta) } : {},
+      },
     };
   },
   addKeyboardShortcuts() {
@@ -150,7 +154,6 @@ export function createMdEditorExtensions(options: {
     RawBlock,
     RawInline,
     SlashCommand.configure({ enabled: options.enableSlashMenu }),
-    NodeRange,
     SmartInputPairs,
     MarkdownClipboard,
   ];
