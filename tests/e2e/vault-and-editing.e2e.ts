@@ -8,7 +8,10 @@ import {
   typeIntoContentEditable,
   waitForVisibleTooltipText,
 } from "./support/e2e-harness";
-import { assertHorizontalRowLayout } from "./support/layout-invariants";
+import {
+  assertHorizontalRowLayout,
+  assertVerticalStackLayout,
+} from "./support/layout-invariants";
 
 describe("Vault zero-intrusion open, Frontmatter, dual-mode editing, Lock & asset paste", () => {
   beforeEach(async () => {
@@ -77,6 +80,208 @@ describe("Vault zero-intrusion open, Frontmatter, dual-mode editing, Lock & asse
       "utf8",
     );
     expect(readmeBefore).toContain("title: Inkstone E2E Vault");
+
+    // Hover a block in Edit view to reveal the DragHandle, open the 3-item BlockHandleMenu,
+    // exercise Insert line below, Copy + paste block reproduction, and Delete.
+    await browser.execute(() => {
+      const win = window as unknown as {
+        __origRafForDragHandle?: typeof window.requestAnimationFrame;
+      };
+      if (
+        document.visibilityState === "hidden" &&
+        !win.__origRafForDragHandle
+      ) {
+        win.__origRafForDragHandle = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = (cb: FrameRequestCallback) =>
+          window.setTimeout(() => cb(performance.now()), 0);
+      }
+    });
+    try {
+      const hoverFirstHeading = async () => {
+        await browser.execute(() => {
+          const heading =
+            document.querySelector<HTMLElement>(".ProseMirror h1");
+          const pm = document.querySelector<HTMLElement>(".ProseMirror");
+          if (!heading || !pm) throw new Error("ProseMirror heading not found");
+          const rect = heading.getBoundingClientRect();
+          pm.dispatchEvent(
+            new MouseEvent("mousemove", {
+              bubbles: true,
+              cancelable: true,
+              clientX: rect.left + 16,
+              clientY: rect.top + rect.height / 2,
+            }),
+          );
+        });
+      };
+
+      await hoverFirstHeading();
+      const dragHandleBtn = await $('[data-testid="block-drag-handle"]');
+      await dragHandleBtn.waitForDisplayed({ timeout: 3000 });
+      await dragHandleBtn.click();
+
+      await $('[role="menu"]').waitForDisplayed({ timeout: 3000 });
+      await assertVerticalStackLayout('[role="menu"]', '[role="menuitem"]', {
+        label: "BlockHandleMenu",
+        exactCount: 3,
+        minItemWidth: 130,
+        minItemHeight: 24,
+        maxItemHeight: 38,
+      });
+
+      const blockMenuLabels = await browser.execute(() =>
+        Array.from(
+          document.querySelectorAll('[role="menu"] [role="menuitem"]'),
+        ).map((el) => el.textContent?.trim() ?? ""),
+      );
+      expect(blockMenuLabels).toEqual(["Copy", "Insert line below", "Delete"]);
+
+      // Click "Insert line below" -> inserts an empty paragraph right after `<h1>` and keeps focus in ProseMirror.
+      const insertBelowItem = await $('[role="menu"]').$(
+        '[role="menuitem"]*=Insert line below',
+      );
+      await insertBelowItem.click();
+
+      await browser.waitUntil(
+        async () =>
+          (
+            await browser.execute(() => {
+              const pm = document.querySelector<HTMLElement>(".ProseMirror");
+              const secondBlock = pm?.children[1];
+              return {
+                secondTag: secondBlock?.tagName ?? "",
+                secondText: secondBlock?.textContent ?? "",
+                pmHasFocus: Boolean(pm && pm.contains(document.activeElement)),
+              };
+            })
+          ).pmHasFocus,
+        {
+          timeout: 2000,
+          timeoutMsg:
+            "expected Insert line below to focus ProseMirror after menu closes",
+        },
+      );
+      const afterInsertBelow = await browser.execute(() => {
+        const pm = document.querySelector<HTMLElement>(".ProseMirror");
+        const secondBlock = pm?.children[1];
+        return {
+          secondTag: secondBlock?.tagName ?? "",
+          secondText: secondBlock?.textContent ?? "",
+          pmHasFocus: Boolean(pm && pm.contains(document.activeElement)),
+        };
+      });
+      expect(afterInsertBelow).toEqual({
+        secondTag: "P",
+        secondText: "",
+        pmHasFocus: true,
+      });
+
+      // Hover `<h1>`, click "Copy", verify dual-channel clipboard payload (pure Markdown + HTML) and paste into the empty line below to verify identical block reproduction.
+      await browser.execute(() => {
+        const win = window as unknown as {
+          __copiedBlockPayload?: { plain: string; html: string } | null;
+        };
+        win.__copiedBlockPayload = null;
+        const origWrite = navigator.clipboard.write?.bind(navigator.clipboard);
+        navigator.clipboard.write = async (items: ClipboardItems) => {
+          const item = items[0];
+          const plain = item?.types.includes("text/plain")
+            ? await (await item.getType("text/plain")).text()
+            : "";
+          const html = item?.types.includes("text/html")
+            ? await (await item.getType("text/html")).text()
+            : "";
+          win.__copiedBlockPayload = { plain, html };
+          if (origWrite) {
+            try {
+              await origWrite(items);
+            } catch {
+              // Headless / unfocused WebView clipboard permission fallback.
+            }
+          }
+        };
+      });
+      await hoverFirstHeading();
+      await dragHandleBtn.waitForDisplayed({ timeout: 3000 });
+      await dragHandleBtn.click();
+      const copyItem = await $('[role="menu"]').$('[role="menuitem"]*=Copy');
+      await copyItem.waitForDisplayed();
+      await copyItem.click();
+
+      await browser.waitUntil(
+        async () =>
+          await browser.execute(() =>
+            Boolean(
+              (
+                window as unknown as {
+                  __copiedBlockPayload?: { plain: string; html: string } | null;
+                }
+              ).__copiedBlockPayload,
+            ),
+          ),
+        {
+          timeout: 3000,
+          timeoutMsg:
+            "expected BlockHandleMenu Copy to write clipboard payload",
+        },
+      );
+
+      const pastedCloneCount = await browser.execute(() => {
+        const payload = (
+          window as unknown as {
+            __copiedBlockPayload: { plain: string; html: string };
+          }
+        ).__copiedBlockPayload;
+        if (payload.plain !== "# Welcome to Inkstone") {
+          throw new Error(`unexpected plain Markdown: ${payload.plain}`);
+        }
+        const pm = document.querySelector<HTMLElement>(".ProseMirror");
+        if (!pm) throw new Error("ProseMirror missing");
+        const dt = new DataTransfer();
+        dt.setData("text/plain", payload.plain);
+        dt.setData("text/html", payload.html);
+        pm.dispatchEvent(
+          new ClipboardEvent("paste", {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          }),
+        );
+        return document.querySelectorAll(".ProseMirror h1").length;
+      });
+      expect(pastedCloneCount).toBe(2);
+
+      // Hover the first `<h1>` and trigger "Delete" -> removes one `<h1>`, leaving 1 remaining.
+      await hoverFirstHeading();
+      await dragHandleBtn.waitForDisplayed({ timeout: 3000 });
+      await dragHandleBtn.click();
+      const deleteItem = await $('[role="menu"]').$(
+        '[role="menuitem"]*=Delete',
+      );
+      await deleteItem.waitForDisplayed();
+      await deleteItem.click();
+
+      await browser.waitUntil(
+        async () =>
+          await browser.execute(
+            () => document.querySelectorAll(".ProseMirror h1").length === 1,
+          ),
+        {
+          timeout: 3000,
+          timeoutMsg: "expected BlockHandleMenu Delete to remove the h1 block",
+        },
+      );
+    } finally {
+      await browser.execute(() => {
+        const win = window as unknown as {
+          __origRafForDragHandle?: typeof window.requestAnimationFrame;
+        };
+        if (win.__origRafForDragHandle) {
+          window.requestAnimationFrame = win.__origRafForDragHandle;
+          delete win.__origRafForDragHandle;
+        }
+      });
+    }
   });
 
   it("creates a new note from the sidebar, edits across Edit / Source views, toggles Read-only Lock, and saves atomically to disk", async () => {
@@ -128,8 +333,44 @@ describe("Vault zero-intrusion open, Frontmatter, dual-mode editing, Lock & asse
     await $(cmSelector).waitForDisplayed();
     await typeIntoContentEditable(
       cmSelector,
-      "\n\n## Source Section\n\nAppended in CodeMirror source mode.",
+      "\n\n## Source Section\n\nAppended in CodeMirror source mode.\n\n```ts\nconst x = 1;\n```",
     );
+
+    const sourceGeometry = await browser.execute(() => {
+      const scroller = document.querySelector<HTMLElement>(".cm-scroller");
+      const gutters = document.querySelector<HTMLElement>(".cm-gutters");
+      const content = document.querySelector<HTMLElement>(".cm-content");
+      const lines = Array.from(
+        document.querySelectorAll<HTMLElement>(".cm-line"),
+      );
+      if (!scroller || !gutters || !content || lines.length === 0) {
+        return null;
+      }
+      const scrollerRect = scroller.getBoundingClientRect();
+      const gutterRect = gutters.getBoundingClientRect();
+      const contentRect = content.getBoundingClientRect();
+      const paddings = new Set(
+        lines.map((line) => getComputedStyle(line).paddingLeft),
+      );
+      const nonActiveBgs = lines
+        .filter((line) => !line.classList.contains("cm-activeLine"))
+        .map((line) => getComputedStyle(line).backgroundColor);
+      return {
+        gutterOffsetLeft: Math.abs(gutterRect.left - scrollerRect.left),
+        widthDelta: Math.abs(
+          gutterRect.width + contentRect.width - scroller.clientWidth,
+        ),
+        distinctLinePaddingCount: paddings.size,
+        hasOpaqueLineBg: nonActiveBgs.some(
+          (bg) => bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent",
+        ),
+      };
+    });
+    expect(sourceGeometry).not.toBeNull();
+    expect(sourceGeometry!.gutterOffsetLeft).toBeLessThanOrEqual(1);
+    expect(sourceGeometry!.widthDelta).toBeLessThanOrEqual(2);
+    expect(sourceGeometry!.distinctLinePaddingCount).toBe(1);
+    expect(sourceGeometry!.hasOpaqueLineBg).toBe(false);
 
     await browser.waitUntil(
       () =>

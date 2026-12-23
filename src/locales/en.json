@@ -53,6 +53,7 @@
     "locked": "Locked",
     "unlocked": "Lock",
     "versionHistory": "Version history",
+    "wechatExport": "Export for WeChat",
     "recoverDeletedNotes": "Recover deleted notes",
     "toggleOutline": "Toggle outline",
     "expandEditor": "Expand editor",
@@ -203,6 +204,8 @@
       "autoCjkSpacingDesc": "Insert spaces between Chinese characters and Latin/digits",
       "slashMenu": "Slash command menu",
       "slashMenuDesc": "Open the block insertion picker when typing /",
+      "bubbleMenu": "Floating formatting toolbar",
+      "bubbleMenuDesc": "Show inline formatting actions when selecting text",
       "typewriterFocus": "Typewriter & focus mode",
       "typewriterFocusDesc": "Dim surrounding paragraphs and keep the active line centered",
       "showStats": "Word count & reading time",
@@ -346,14 +349,13 @@
     },
     "closeImagePreview": "Close image preview",
     "followLinkHint": "{{shortcut}} to follow link",
+    "blockMenu": {
+      "menuLabel": "Block actions",
+      "copy": "Copy",
+      "insertBelow": "Insert line below",
+      "delete": "Delete"
+    },
     "bubbleMenu": {
-      "h1": "Heading 1",
-      "h2": "Heading 2",
-      "h3": "Heading 3",
-      "bulletList": "Bullet list",
-      "orderedList": "Ordered list",
-      "taskList": "Task list",
-      "blockquote": "Blockquote",
       "bold": "Bold",
       "italic": "Italic",
       "strike": "Strikethrough",
@@ -505,6 +507,73 @@
     "errors": {
       "conflictBeforeRestore": "Resolve external document conflicts before restoring a historical version.",
       "saveBeforeRestoreFailed": "Could not save all open notes before restoring a historical version."
+    }
+  },
+  "wechatExport": {
+    "title": "Export for WeChat",
+    "closeAriaLabel": "Close WeChat export preview",
+    "themeLabel": "Theme",
+    "accentLabel": "Accent ink",
+    "fontSizeLabel": "Font size",
+    "copyAction": "Copy for WeChat",
+    "copiedAction": "Copied",
+    "copiedToast": "Copied WeChat-ready article to clipboard",
+    "copyFailedToast": "Could not copy formatted article to clipboard",
+    "footnotesToggle": "External links as footnotes",
+    "footnotesDesc": "Append numbered reference URLs at the end of the article",
+    "hideH1Toggle": "Hide leading H1",
+    "hideH1Desc": "Avoid repeating the WeChat editor's standalone title field",
+    "viewportLabel": "375px mobile preview",
+    "localAssetsHint": "Contains {{count}} local image/diagram placeholder(s) to paste separately in WeChat.",
+    "emptyNote": "This note has no body content yet.",
+    "themes": {
+      "focused": {
+        "badge": "Focused",
+        "name": "Focused",
+        "subtitle": "Viewfinder & key highlights"
+      },
+      "pure": {
+        "badge": "Pure",
+        "name": "Pure",
+        "subtitle": "Warm Xuan paper & calm ink"
+      },
+      "digest": {
+        "badge": "Digest",
+        "name": "Digest",
+        "subtitle": "Tinted section banner"
+      },
+      "gorgeous": {
+        "badge": "Gorgeous",
+        "name": "Gorgeous",
+        "subtitle": "Marker highlight & lively bold"
+      },
+      "letterpress": {
+        "badge": "Letterpress",
+        "name": "Letterpress",
+        "subtitle": "Editorial serif & fine rules"
+      },
+      "report": {
+        "badge": "Report",
+        "name": "Report",
+        "subtitle": "Numbered capsule headers"
+      }
+    },
+    "accents": {
+      "vermilion": "Vermilion",
+      "ochre": "Ochre",
+      "gold": "Antique Gold",
+      "jade": "Jade Green",
+      "teal": "Peacock Teal",
+      "indigo": "Mineral Indigo",
+      "violet": "Sandalwood Violet",
+      "charcoal": "Sumi Slate"
+    },
+    "output": {
+      "referencesHeading": "References",
+      "localImagePlaceholder": "[Image {{index}}: {{fileName}} — paste local image here]",
+      "localImagePreviewCaption": "Local image #{{index}} ({{fileName}}) · paste separately in WeChat",
+      "mermaidPlaceholder": "[Diagram {{index}}: Mermaid diagram — paste diagram image here]",
+      "mermaidPreviewCaption": "Mermaid diagram #{{index}} · paste as image in WeChat"
     }
   }
 }

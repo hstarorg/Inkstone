@@ -9,6 +9,7 @@ export interface EditorPreferences {
   autoCjkSpacing: boolean;
   showStats: boolean;
   enableSlashMenu: boolean;
+  enableBubbleMenu: boolean;
   typewriterFocus: boolean;
   showCodeLineNumbers: boolean;
   collapsibleCodeBlocks: boolean;
@@ -23,6 +24,7 @@ export const DEFAULT_PREFERENCES: EditorPreferences = {
   autoCjkSpacing: false,
   showStats: true,
   enableSlashMenu: true,
+  enableBubbleMenu: false,
   typewriterFocus: false,
   showCodeLineNumbers: true,
   collapsibleCodeBlocks: true,
@@ -102,6 +104,10 @@ export function loadPreferences(
         typeof parsed.enableSlashMenu === "boolean"
           ? parsed.enableSlashMenu
           : DEFAULT_PREFERENCES.enableSlashMenu,
+      enableBubbleMenu:
+        typeof parsed.enableBubbleMenu === "boolean"
+          ? parsed.enableBubbleMenu
+          : DEFAULT_PREFERENCES.enableBubbleMenu,
       typewriterFocus:
         typeof parsed.typewriterFocus === "boolean"
           ? parsed.typewriterFocus

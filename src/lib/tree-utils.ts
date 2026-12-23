@@ -300,3 +300,16 @@ export function hasAnyVisibleExpandedFolder(
 ): boolean {
   return nodes.some((node) => node.kind === "folder" && isOpen(node.path));
 }
+
+export const TREE_DRAG_THRESHOLD_PX = 8;
+
+export function canAcceptTreeDrop(
+  draggedPath: string | null,
+  targetFolder: string | null,
+): targetFolder is string {
+  if (!draggedPath || targetFolder === null) return false;
+  if (draggedPath === targetFolder) return false;
+  if (targetFolder && targetFolder.startsWith(`${draggedPath}/`)) return false;
+  if (resolveParentDirectory(draggedPath) === targetFolder) return false;
+  return true;
+}

@@ -10,6 +10,32 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ---
 
+## [0.4.0] - 2026-12-22
+
+聚焦微信公众号纸墨排版预览与富文本一键导出工作台、块级拖拽手柄快捷菜单、克制化浮动格式工具栏以及侧栏文件树瞬时指针响应的特性与体验版本（`v0.4.0`）。
+Feature and editing ergonomics release (`v0.4.0`) delivering the split-pane WeChat Official Account export studio, block drag-handle action menu, distraction-free floating formatting toolbar controls, and instant pointer-driven file tree responsiveness.
+
+### 新增 · Added
+
+- **微信公众号排版预览与富文本导出工作台（R8.1）**：顶栏新增按需懒加载「导出公众号」入口（所见即所得与源码视图均可只读预览，首屏零体积负担、零脏写盘）；采用左设置面板、右 `375px` 手机实时阅读画布的左右分栏布局，预置 **6 套差异化精品排版主题**（`聚焦 Focused`、`归真 Pure`、`周刊 Digest`、`绚丽 Gorgeous`、`活字 Letterpress`、`简报 Report`）× **8 款东方矿物墨色点缀**与三档字号（`14px` / `15px` / `16px`），内置「外链自动转文末脚注」（自动去重编号并保留 `mp.weixin.qq.com` 微信内链可点击）与「隐藏首行一级标题」开关；自研零 `<style>`、零 `class` 的微信兼容纯内联 CSS 编译层，全面适配微信新版 ProseMirror 编辑器清洗规则与深色模式（行内代码 `<span>` 胶囊保真、列表 `<section><p>` 叶子段落结构与嵌套列表拍平、引用块去双边框、`-webkit-box` + `&nbsp;`/`<br />` 横滑语法高亮代码块、宽度检测豁免及零宽字符语法脱敏以避免微信粘贴弹出“检测到 Markdown 语法”误报）。
+  **WeChat Official Account export studio (R8.1)**: Added a lazy-loaded split-pane WeChat export dialog accessible from the top bar in both Edit and Source views (zero initial bundle overhead, zero dirty writes); pairs a settings pane of **6 curated editorial layout themes** (`Focused`, `Pure`, `Digest`, `Gorgeous`, `Letterpress`, `Report`) × **8 mineral ink accents**, 3 font-size presets (`14px` / `15px` / `16px`), deduplicated external-link footnotes (preserving clickable `mp.weixin.qq.com` links), and leading-H1 hiding with a live `375px` mobile preview canvas and one-click rich HTML copy; powered by a class-free, `<style>`-free inline-CSS compiler hardened against WeChat's ProseMirror paste sanitizer, secondary save cleaner, Dark Mode color adaptation, and false-positive Markdown paste prompts.
+- **块级拖拽手柄快捷操作菜单**：编辑器左侧块手柄（`⋮⋮`）在保留按住拖拽重排的基础上支持单击展开快捷菜单，提供**复制**（同步写入纯净标准 Markdown 纯文本与 ProseMirror 富文本切片，应用内外粘贴无损）、**在下方插入空行**（自动定位光标）与**删除**（单步可撤销，全文末块安全重置为空段落），并在菜单开启期间锁定手柄位置、关闭后精准归还正文焦点。
+  **Block drag-handle action menu**: Clicking the block drag handle (`⋮⋮`) opens a streamlined menu with **Copy** (writing both clean Markdown plain text and ProseMirror HTML slices), **Insert line below**, and **Delete** (single-step undoable, safely resetting the last remaining block) while preserving hold-to-drag block reordering, handle position locking, and post-close editor focus restoration.
+- **浮动格式工具栏偏好开关**：在「偏好设置 → 写作」中新增「浮动格式工具栏」开关（默认关闭以保持纯净无遮挡的选字与阅读体验；表格、图片、行内公式悬浮控制栏及 `Cmd/Ctrl+Shift+K` 链接快捷键始终可用）。
+  **Floating formatting toolbar preference**: Added a "Floating formatting toolbar" toggle under `Preferences → Writing` (defaulting to off for distraction-free text selection while keeping table, image, inline-math toolbars, and `Cmd/Ctrl+Shift+K` link editing active).
+
+### 优化与调整 · Changed
+
+- **浮动文本气泡菜单精简与触发时机打磨**：将选中文本浮动工具栏精简为纯行内格式操作（加粗、斜体、删除线、行内代码、链接与清除格式）；优化为鼠标拖拽选字松开后再平滑浮现，屏蔽 `Cmd/Ctrl+A` 全选时的浮层干扰，并支持按 `Esc` 键原位收起当前选区的气泡菜单而不丢失文字选区。
+  **Streamlined text Bubble Menu & selection timing**: Slimmed the text selection toolbar down to inline-only formatting actions (`Bold`, `Italic`, `Strikethrough`, `Inline code`, `Link`, `Clear formatting`), deferred appearance until pointer drag selection release, suppressed popups on `Cmd/Ctrl+A` Select All, and added `Escape` dismissal without clearing the active text selection.
+
+### 修复 · Fixed
+
+- **侧栏文件树点击瞬时响应与纯指针手势拖拽**：移除 `FileTree` 行在 macOS `WKWebView` 下微移 `3px` 即进入系统原生模态拖拽回弹动画从而吞掉点击事件的 HTML5 `draggable` 属性，重构为纯 Pointer Events 内部拖拽手势（`8px` 位移阈值 + `pointerup` 即时切换文档/折叠目录），并通过 `after:-inset-y-px` 消除相邻文件行之间的 `2px` 点击缝隙盲区。
+  **Instant FileTree click responsiveness & pointer-gesture drag**: Replaced native HTML5 `draggable` rows in `FileTree` (which entered macOS `WKWebView`'s modal drag-snapback session on `3px` micro-movements and swallowed clicks) with pure Pointer Events gestures (`8px` drag threshold + immediate `pointerup` activation) and bridged `2px` inter-row hit-target gaps.
+
+---
+
 ## [0.3.0] - 2026-12-21
 
 聚焦全栈模块化架构重构、首屏包体积与输入性能精简、Markdown 往返保真边界加固以及多标签异步保存/文件监听/版本历史并发可靠性的架构与质量里程碑版本（`v0.3.0`）。
@@ -21,6 +47,8 @@ Architecture, performance, and reliability milestone release (`v0.3.0`) deliveri
   **Full-stack domain modularization**: Decomposed the frontend bidirectional `remark` (`mdast`) converter & LCS block preservation, workspace collaborators (vault, tabs, tree, external FS sync), polymorphic selection bubble menu, editor session & typewriter hooks, CodeMirror state/theme modules, and Preferences panels into focused domain modules; split monolithic Rust command handlers and version history into `commands/*` and `history/{registry,storage,diff}` modules and replaced static config caching with an instance-owned `ConfigStore`.
 - **首屏包体积瘦身、按需错误边界与高频输入渲染减负**：将偏好设置、版本历史、知识库管理器、页内查找面板与图片灯箱统一改为按需懒加载并包裹 `LazyOverlayBoundary` 独立错误恢复边界；消除 CodeMirror 预加载体积泄漏、隔离未使用的 `yjs` CRDT 运行时并复用 `computeReadingStats` 移除冗余 `CharacterCount` 扩展；减少逐键输入时的多余组件重渲染与高亮重算，为文件树补齐 WAI-ARIA 树形语义，并将阻塞式原生 `window.confirm` 全面升级为非阻塞 `AlertDialog` 确认流。
   **Initial bundle trimming, lazy overlay boundaries & typing render efficiency**: Lazy-loaded non-initial modals (Preferences, Version History, Vault Manager, Find/Replace, Image Lightbox) inside `LazyOverlayBoundary` recovery wrappers; eliminated CodeMirror preload leaks, stubbed unused `yjs` CRDT runtime code, and dropped the redundant `CharacterCount` extension in favor of shared `computeReadingStats`; reduced per-keystroke re-render/highlight overhead, added WAI-ARIA tree semantics to `FileTree`, and replaced blocking native `window.confirm` calls with non-blocking `AlertDialog` flows.
+- **纯等宽全宽源码模式重构**：源码视图升级为行号固定贴左、编辑区全宽铺满的标准代码编辑器布局，移除代码块伪卡片与行内胶囊装饰（修复下层选区遮挡与列首偏移），统一采用纸墨主题 `--hljs-*` 纯色彩语法着色。
+  **Pure full-width monospace Source mode**: Redesigned Source mode with a left-pinned line-number gutter and full-width code canvas, removing pseudo-card code block and inline-pill decorations (eliminating selection-layer occlusion and column shifts) in favor of pure `--hljs-*` token-color syntax highlighting.
 - **分域桌面 E2E 套件与三平台 CI 严格门禁**：将原生桌面 WebDriver E2E 拆分为 7 套正交领域测试规格（支持确定性工作区状态重置），并在 GitHub Actions 三平台矩阵 CI 中新增跨平台 Rust 集成测试、官方网站构建校验、前端包体积预算守卫与 ESLint `--max-warnings 0` 零警告门禁。
   **Domain-split native E2E suite & stricter CI gates**: Split the native desktop WebDriver E2E suite into 7 orthogonal domain specs with deterministic workspace resets, and added cross-platform Rust integration tests, VitePress docs build verification, bundle-size budget guards, and zero-warning ESLint (`--max-warnings 0`) checks to CI.
 
@@ -222,7 +250,8 @@ First official milestone release (`v0.1.0`), delivering the complete zero-intrus
 - **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
   **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
 
-[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.4.0
 [0.3.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.3.0
 [0.2.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.2.0
 [0.1.1]: https://github.com/hstarorg/Inkstone/releases/tag/v0.1.1

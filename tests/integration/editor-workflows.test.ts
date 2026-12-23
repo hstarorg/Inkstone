@@ -1,8 +1,9 @@
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { markdownLanguage } from "@codemirror/lang-markdown";
 import {
   EditorSelection as CmEditorSelection,
   EditorState as CmEditorState,
 } from "@codemirror/state";
+import { highlightTree } from "@lezer/highlight";
 import { getSchema } from "@tiptap/core";
 import { history as pmHistory, undo as pmUndo } from "@tiptap/pm/history";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -15,6 +16,12 @@ import {
 } from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
 import { updateSelectedImageAltCommand } from "@/components/md-editor/asset-image";
+import {
+  deleteTopLevelBlockAtCommand,
+  insertParagraphBelowAtCommand,
+  resolveTopLevelBlockAt,
+  serializeBlockMarkdown,
+} from "@/components/md-editor/block-handle-actions";
 import { computeInsertedSpaceOffsets } from "@/components/md-editor/cjk-spacing-extension";
 import {
   indentCodeBlockCommand,
@@ -79,14 +86,11 @@ import {
   wrapProseMirrorSelectionWithPair,
 } from "@/components/md-editor/smart-input";
 import {
-  buildSourceCodeDecorations,
-  formatSourceImageMarkdown,
-} from "@/components/source-code-decorations";
-import {
   buildSourceSelectionWrapSpec,
   buildSourceUrlPasteLinkSpec,
   extractCodeMirrorSingleLineSelectionSeed,
   extractSourceHeadingLocations,
+  formatSourceImageMarkdown,
   insertSourceLinkCommand,
   resolveActiveSourceHeadingIndex,
   toggleSourceBoldCommand,
@@ -94,6 +98,7 @@ import {
   toggleSourceItalicCommand,
   toggleSourceStrikeCommand,
 } from "@/components/source-editor-commands";
+import { inkstoneHighlightStyle } from "@/components/source-editor-theme";
 import {
   computeScrollRatio,
   EditorSessionCache,
@@ -113,6 +118,7 @@ import {
   resolveVaultImagePath,
   resolveVaultMarkdownLink,
   resolveVaultRelativeImagePath,
+  serializeMarkdownBody,
   serializeMarkdownDocument,
 } from "@/lib/markdown";
 
@@ -319,51 +325,38 @@ describe("Markdown-locked ProseMirror schema & editing pipeline", () => {
     );
   });
 
-  it("decorates fenced code blocks with contiguous full-line classes (including blank lines) while keeping inline code as inline pills in Source mode", () => {
+  it("applies pure color-only syntax highlighting in Source mode without font-weight, italic, or pill-padding glyph shifts", () => {
+    for (const spec of inkstoneHighlightStyle.specs) {
+      expect(spec.fontWeight).toBeUndefined();
+      expect(spec.fontStyle).toBeUndefined();
+      expect(spec.textDecoration).toBeUndefined();
+      expect(spec.backgroundColor).toBeUndefined();
+    }
+
     const raw = [
-      "## Heading with `inline` pill",
+      "## Heading with `inline` and **bold** and [link](https://example.com)",
       "",
       "```typescript",
-      "// db: dev01",
-      "",
-      "// redis",
+      "const x = 1;",
       "```",
-      "",
-      "Normal prose line.",
     ].join("\n");
 
-    const cmState = CmEditorState.create({
-      doc: raw,
-      extensions: [markdown({ base: markdownLanguage })],
-    });
-    const decos = buildSourceCodeDecorations(cmState);
-
-    const entries: { from: number; to: number; cls: string }[] = [];
-    decos.between(0, cmState.doc.length, (from, to, value) => {
-      const spec = (value as unknown as { spec?: { class?: string } }).spec;
-      entries.push({ from, to, cls: spec?.class ?? "" });
+    const tree = markdownLanguage.parser.parse(raw);
+    const tokens: { text: string; cls: string }[] = [];
+    highlightTree(tree, inkstoneHighlightStyle, (from, to, cls) => {
+      tokens.push({ text: raw.slice(from, to), cls });
     });
 
-    const inlineEntries = entries.filter((e) =>
-      e.cls.includes("cm-md-inline-code"),
-    );
-    expect(inlineEntries).toHaveLength(1);
-    expect(
-      cmState.doc.sliceString(inlineEntries[0].from, inlineEntries[0].to),
-    ).toBe("`inline`");
-
-    const lineEntries = entries.filter((e) =>
-      e.cls.includes("cm-md-code-line"),
-    );
-    expect(lineEntries.map((e) => cmState.doc.lineAt(e.from).number)).toEqual([
-      3, 4, 5, 6, 7,
-    ]);
-    expect(lineEntries[0].cls).toContain("cm-md-code-line-first");
-    expect(lineEntries[1].cls).toContain("cm-md-code-line-middle");
-    // Blank line 5 inside fenced code block gets seamless middle-line background too.
-    expect(lineEntries[2].cls).toContain("cm-md-code-line-middle");
-    expect(lineEntries[3].cls).toContain("cm-md-code-line-middle");
-    expect(lineEntries[4].cls).toContain("cm-md-code-line-last");
+    const tokenFor = (text: string) =>
+      tokens.find((entry) => entry.text === text)?.cls;
+    expect(tokenFor("##")).toBeTruthy();
+    expect(tokenFor(" Heading with ")).toBeTruthy();
+    expect(tokenFor("inline")).toBeTruthy();
+    expect(tokenFor("typescript")).toBeTruthy();
+    const monoClass = tokenFor("const x = 1;");
+    expect(monoClass).toBeTruthy();
+    expect(tokenFor("inline")).toContain(monoClass!);
+    expect(tokenFor("link")).not.toBe(tokenFor("https://example.com"));
   });
 });
 
@@ -2076,5 +2069,107 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     expect(
       getMountedEditorDom({ isDestroyed: false, editorView: fakeView }),
     ).toBe(fakeDom);
+  });
+
+  it("Executes block drag-handle menu commands: serialize Markdown, insert line below, and delete with undo", () => {
+    const schema = getSchema(createHeadlessMarkdownExtensions());
+    const initialMarkdown = [
+      "# Heading",
+      "",
+      "> Hey, nice to meet you",
+      "",
+      "> [!TIP]",
+      "> Helpful callout",
+      "",
+      "```ts",
+      "const x = 1;",
+      "```",
+    ].join("\n");
+
+    const parsedDoc = schema.nodeFromJSON(parseMarkdownBody(initialMarkdown));
+    let state = EditorState.create({
+      schema,
+      doc: parsedDoc,
+      plugins: [pmHistory()],
+    });
+
+    // 1. Resolve top-level blocks from both boundary pos and nested inner positions, and serialize pure Markdown.
+    const topPositions: number[] = [];
+    state.doc.forEach((_child, offset) => {
+      topPositions.push(offset);
+    });
+    expect(topPositions).toHaveLength(4);
+
+    const quoteFromBoundary = resolveTopLevelBlockAt(
+      state.doc,
+      topPositions[1],
+    );
+    const quoteFromInner = resolveTopLevelBlockAt(
+      state.doc,
+      topPositions[1] + 3,
+    );
+    expect(quoteFromBoundary?.node.type.name).toBe("blockquote");
+    expect(quoteFromInner?.pos).toBe(topPositions[1]);
+    expect(serializeBlockMarkdown(quoteFromBoundary!.node)).toBe(
+      "> Hey, nice to meet you",
+    );
+
+    const calloutTarget = resolveTopLevelBlockAt(state.doc, topPositions[2]);
+    expect(calloutTarget?.node.type.name).toBe("callout");
+    expect(serializeBlockMarkdown(calloutTarget!.node)).toBe(
+      "> [!TIP]\n> Helpful callout",
+    );
+
+    // 2. Insert empty paragraph directly below blockquote and place caret inside it.
+    expect(
+      insertParagraphBelowAtCommand(state, topPositions[1], (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.childCount).toBe(5);
+    expect(state.doc.child(2).type.name).toBe("paragraph");
+    expect(state.doc.child(2).textContent).toBe("");
+    expect(state.selection.$from.parent).toBe(state.doc.child(2));
+
+    expect(
+      pmUndo(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.childCount).toBe(4);
+
+    // 3. Delete middle callout block, emit hideDragHandle meta, and verify single-step undo.
+    let sawHideMeta = false;
+    expect(
+      deleteTopLevelBlockAtCommand(state, topPositions[2], (tr) => {
+        sawHideMeta = Boolean(tr.getMeta("hideDragHandle"));
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(sawHideMeta).toBe(true);
+    expect(state.doc.childCount).toBe(3);
+    expect(serializeMarkdownBody(state.doc.toJSON()).trimEnd()).toBe(
+      "# Heading\n\n> Hey, nice to meet you\n\n```ts\nconst x = 1;\n```",
+    );
+
+    expect(
+      pmUndo(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.childCount).toBe(4);
+
+    // 4. Deleting the sole block in a 1-block document leaves a clean empty paragraph at caret pos 1.
+    const singleDoc = schema.nodeFromJSON(parseMarkdownBody("> Sole quote"));
+    let singleState = EditorState.create({ schema, doc: singleDoc });
+    expect(
+      deleteTopLevelBlockAtCommand(singleState, 0, (tr) => {
+        singleState = singleState.apply(tr);
+      }),
+    ).toBe(true);
+    expect(singleState.doc.childCount).toBe(1);
+    expect(singleState.doc.firstChild?.type.name).toBe("paragraph");
+    expect(singleState.doc.firstChild?.textContent).toBe("");
+    expect(singleState.selection.from).toBe(1);
   });
 });

@@ -1,4 +1,10 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
 import { describe, expect, it } from "vitest";
+import { FileTree } from "@/features/sidebar/file-tree";
+import { i18n } from "@/i18n";
+import { TREE_DRAG_THRESHOLD_PX, canAcceptTreeDrop } from "@/lib/tree-utils";
 import {
   collectFolderPaths,
   hasAnyVisibleExpandedFolder,
@@ -72,6 +78,87 @@ describe("file tree expand/collapse helpers", () => {
       hasAnyVisibleExpandedFolder(
         SAMPLE_TREE,
         (path) => topLevelOpen.get(path) ?? false,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("file tree pointer drag guards & full-row hit area", () => {
+  it("Validates valid and invalid folder drop destinations across root, self, parent, and descendants", () => {
+    expect(TREE_DRAG_THRESHOLD_PX).toBe(8);
+    expect(canAcceptTreeDrop("README.md", "notes")).toBe(true);
+    expect(canAcceptTreeDrop("README.md", "notes/2026")).toBe(true);
+    expect(canAcceptTreeDrop("notes/2026/jan.md", "")).toBe(true);
+    expect(canAcceptTreeDrop("notes/2026/jan.md", "notes")).toBe(true);
+
+    expect(canAcceptTreeDrop("README.md", "")).toBe(false);
+    expect(canAcceptTreeDrop("notes/2026/jan.md", "notes/2026")).toBe(false);
+    expect(canAcceptTreeDrop("notes", "notes")).toBe(false);
+    expect(canAcceptTreeDrop("notes", "notes/2026")).toBe(false);
+    expect(canAcceptTreeDrop(null, "notes")).toBe(false);
+    expect(canAcceptTreeDrop("README.md", null)).toBe(false);
+  });
+
+  it("Omits native HTML5 draggable attributes and places full padding plus 1px vertical gap bridges on row buttons", () => {
+    const treeWithAsset: TreeNode[] = [
+      ...SAMPLE_TREE,
+      {
+        kind: "file",
+        name: "cover.png",
+        displayName: "cover.png",
+        path: "cover.png",
+        mtimeMs: 300,
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(FileTree, {
+          nodes: treeWithAsset,
+          activePath: "README.md",
+          inlineCreate: null,
+          onCancelCreate: () => {},
+          onCommitCreate: () => {},
+          onSelectFile: () => {},
+          onStartCreateInFolder: () => {},
+          onRename: () => {},
+          onMove: () => {},
+          onDelete: () => {},
+          onReveal: () => {},
+        }),
+      ),
+    );
+
+    expect(html).not.toContain('draggable="true"');
+
+    const rowClassMatches = [
+      ...html.matchAll(/<div data-tree-row="[^"]+" class="([^"]+)"/g),
+    ].map((match) => match[1]);
+    expect(rowClassMatches.length).toBeGreaterThanOrEqual(4);
+    for (const rowClass of rowClassMatches) {
+      expect(rowClass).not.toMatch(/\b(px-1\.5|pl-\[26px\]|pl-1\.5|pr-2)\b/);
+    }
+
+    const buttonTokenLists = [
+      ...html.matchAll(/<button[^>]*class="([^"]+)"/g),
+    ].map((match) => match[1].split(/\s+/));
+
+    expect(
+      buttonTokenLists.every((tokens) => tokens.includes("after:-inset-y-px")),
+    ).toBe(true);
+    expect(buttonTokenLists.some((tokens) => tokens.includes("px-1.5"))).toBe(
+      true,
+    );
+    expect(
+      buttonTokenLists.some(
+        (tokens) => tokens.includes("pr-2") && tokens.includes("pl-[26px]"),
+      ),
+    ).toBe(true);
+    expect(
+      buttonTokenLists.some(
+        (tokens) => tokens.includes("pr-2") && tokens.includes("pl-1.5"),
       ),
     ).toBe(true);
   });

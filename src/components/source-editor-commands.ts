@@ -333,3 +333,7 @@ export function buildSourceUrlPasteLinkSpec(
     userEvent: "input.paste",
   };
 }
+
+export function formatSourceImageMarkdown(paths: readonly string[]): string {
+  return paths.map((src) => `![](${src})`).join("\n");
+}

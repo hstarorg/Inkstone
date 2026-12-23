@@ -165,7 +165,7 @@ export function EditorPane({
                   docKey={`${vaultPath}:${activeDoc.path}`}
                   value={activeDoc.rawMarkdown}
                   lineEnding={activeDoc.lineEnding}
-                  typographyKey={`${preferences.fontSize}:${preferences.lineHeight}:${preferences.pageWidth}`}
+                  typographyKey={`${preferences.fontSize}:${preferences.lineHeight}`}
                   editable={!noteLocked}
                   showStats={preferences.showStats}
                   readingStats={readingStats}
@@ -190,6 +190,7 @@ export function EditorPane({
                 smartTypography={preferences.smartTypography}
                 autoCjkSpacing={preferences.autoCjkSpacing}
                 enableSlashMenu={preferences.enableSlashMenu}
+                enableBubbleMenu={preferences.enableBubbleMenu}
                 focusMode={preferences.typewriterFocus}
                 readingStats={readingStats}
                 onChange={workspace.handleEditorChange}

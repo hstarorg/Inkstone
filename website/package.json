@@ -1,7 +1,7 @@
 {
   "name": "inkstone-website",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Official website and documentation for Inkstone",
   "type": "module",
   "scripts": {

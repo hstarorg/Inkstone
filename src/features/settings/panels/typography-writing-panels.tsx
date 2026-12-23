@@ -147,6 +147,12 @@ export function WritingSectionPanel({
         onChange={(enableSlashMenu) => onUpdate({ enableSlashMenu })}
       />
       <ToggleRow
+        label={t("settings.writing.bubbleMenu")}
+        description={t("settings.writing.bubbleMenuDesc")}
+        checked={preferences.enableBubbleMenu}
+        onChange={(enableBubbleMenu) => onUpdate({ enableBubbleMenu })}
+      />
+      <ToggleRow
         label={t("settings.writing.typewriterFocus")}
         description={t("settings.writing.typewriterFocusDesc")}
         checked={preferences.typewriterFocus}

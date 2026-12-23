@@ -77,6 +77,7 @@ export function isActionBlockedByOverlay(
     Number(st.settingsOpen) +
     Number(ly.searchOpen) +
     Number(ly.historyOpen) +
+    Number(ly.wechatExportOpen) +
     Number(ly.vaultManagerOpen);
   if (openCount === 0) return false;
   if (openCount === 1) {

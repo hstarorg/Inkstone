@@ -53,6 +53,7 @@
     "locked": "已锁定",
     "unlocked": "锁定",
     "versionHistory": "版本历史",
+    "wechatExport": "导出公众号",
     "recoverDeletedNotes": "恢复已删笔记",
     "toggleOutline": "切换大纲",
     "expandEditor": "展开编辑区",
@@ -203,6 +204,8 @@
       "autoCjkSpacingDesc": "在中文与英文/数字之间自动插入空格",
       "slashMenu": "斜杠命令菜单",
       "slashMenuDesc": "输入 / 时打开内容块插入面板",
+      "bubbleMenu": "浮动格式工具栏",
+      "bubbleMenuDesc": "选中文字时弹出紧凑的行内格式操作栏",
       "typewriterFocus": "打字机与专注模式",
       "typewriterFocusDesc": "淡化周围段落并保持当前行居中",
       "showStats": "字数与阅读时长",
@@ -346,14 +349,13 @@
     },
     "closeImagePreview": "关闭图片预览",
     "followLinkHint": "按 {{shortcut}} 打开链接",
+    "blockMenu": {
+      "menuLabel": "块操作",
+      "copy": "复制",
+      "insertBelow": "在下方插入空行",
+      "delete": "删除"
+    },
     "bubbleMenu": {
-      "h1": "一级标题",
-      "h2": "二级标题",
-      "h3": "三级标题",
-      "bulletList": "无序列表",
-      "orderedList": "有序列表",
-      "taskList": "任务列表",
-      "blockquote": "引用",
       "bold": "加粗",
       "italic": "斜体",
       "strike": "删除线",
@@ -505,6 +507,73 @@
     "errors": {
       "conflictBeforeRestore": "请先解决外部文档冲突，再恢复历史版本。",
       "saveBeforeRestoreFailed": "无法在恢复历史版本前保存所有已打开的笔记。"
+    }
+  },
+  "wechatExport": {
+    "title": "导出公众号",
+    "closeAriaLabel": "关闭公众号导出预览",
+    "themeLabel": "排版主题",
+    "accentLabel": "主题墨色",
+    "fontSizeLabel": "正文字号",
+    "copyAction": "复制公众号格式",
+    "copiedAction": "已复制",
+    "copiedToast": "已复制公众号排版格式到剪贴板",
+    "copyFailedToast": "无法复制公众号排版格式到剪贴板",
+    "footnotesToggle": "外链转文末脚注",
+    "footnotesDesc": "将非微信外链自动编号并在文末汇总参考链接",
+    "hideH1Toggle": "隐藏首行一级标题",
+    "hideH1Desc": "避免与公众号后台独立标题栏重复",
+    "viewportLabel": "375px 手机阅读预览",
+    "localAssetsHint": "含 {{count}} 处本地图片/图表占位，粘贴正文后请在公众号后台单独贴入。",
+    "emptyNote": "当前笔记暂无可导出的正文内容。",
+    "themes": {
+      "focused": {
+        "badge": "Focused",
+        "name": "聚焦",
+        "subtitle": "取景框标题与重点提亮"
+      },
+      "pure": {
+        "badge": "Pure",
+        "name": "归真",
+        "subtitle": "宣纸竖线与沉稳浓墨"
+      },
+      "digest": {
+        "badge": "Digest",
+        "name": "周刊",
+        "subtitle": "通栏浅底色带分节"
+      },
+      "gorgeous": {
+        "badge": "Gorgeous",
+        "name": "绚丽",
+        "subtitle": "荧光底纹承托与灵动重音"
+      },
+      "letterpress": {
+        "badge": "Letterpress",
+        "name": "活字",
+        "subtitle": "刊头双线与书卷衬线"
+      },
+      "report": {
+        "badge": "Report",
+        "name": "简报",
+        "subtitle": "胶囊编号与清晰分隔"
+      }
+    },
+    "accents": {
+      "vermilion": "朱砂红",
+      "ochre": "赭石棕",
+      "gold": "古铜金",
+      "jade": "松石翠绿",
+      "teal": "孔雀青",
+      "indigo": "黛蓝",
+      "violet": "紫檀",
+      "charcoal": "玄墨灰"
+    },
+    "output": {
+      "referencesHeading": "参考链接",
+      "localImagePlaceholder": "【配图 {{index}}：{{fileName}} — 请在此处粘贴本地图片】",
+      "localImagePreviewCaption": "本地配图 #{{index}}（{{fileName}}）· 公众号内需单独粘贴",
+      "mermaidPlaceholder": "【图表 {{index}}：Mermaid 图表 — 请在此处粘贴图表图片】",
+      "mermaidPreviewCaption": "Mermaid 图表 #{{index}} · 公众号内需作为图片粘贴"
     }
   }
 }

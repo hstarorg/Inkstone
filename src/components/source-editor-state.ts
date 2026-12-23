@@ -36,11 +36,11 @@ import type {
   PasteNativeClipboardImages,
   UploadImage,
 } from "@/components/md-editor/asset-image";
-import { formatSourceImageMarkdown } from "@/components/source-code-decorations";
 import {
   buildSourceSelectionWrapSpec,
   buildSourceUrlPasteLinkSpec,
   extractCodeMirrorSingleLineSelectionSeed,
+  formatSourceImageMarkdown,
   insertSourceLinkCommand,
   toggleSourceBoldCommand,
   toggleSourceInlineCodeCommand,
@@ -50,7 +50,6 @@ import {
 import {
   inkstoneHighlightStyle,
   inkstoneSourceTheme,
-  markdownCodeBlockDecorations,
 } from "@/components/source-editor-theme";
 import {
   extractImageFilesFromDataTransfer,
@@ -185,7 +184,6 @@ export function createSourceEditorFreshState(options: {
         EditorState.phrases.of(phrasesMap),
       ]),
       markdown({ base: markdownLanguage }),
-      markdownCodeBlockDecorations,
       syntaxHighlighting(inkstoneHighlightStyle),
       search({ top: true }),
       keymap.of([
