@@ -1,5 +1,5 @@
-use crate::{index, paths, session::WorkspaceSession, vault};
-use std::path::{Path, PathBuf};
+use crate::{index, session::WorkspaceSession, vault};
+use std::path::PathBuf;
 use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
@@ -89,17 +89,32 @@ pub(crate) async fn entry_reveal(
     vault: String,
     path: Option<String>,
 ) -> Result<(), String> {
-    let active_vault = session.active_vault.clone();
+    let session = session.inner().clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let active = active_vault.verify(&vault)?;
-        let target = match path.as_deref() {
-            Some(rel) if !rel.is_empty() => paths::resolve_vault_path(Path::new(&active), rel)?,
-            _ => paths::canonicalize_clean(Path::new(&active))?,
-        };
+        let target = session.resolve_entry_path(&vault, path.as_deref())?;
         app.opener()
             .reveal_item_in_dir(&target)
             .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn entry_resolve_path(
+    session: tauri::State<'_, WorkspaceSession>,
+    vault: String,
+    path: Option<String>,
+) -> Result<String, String> {
+    let session = session.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = session.resolve_entry_path(&vault, path.as_deref())?;
+        target
+            .into_os_string()
+            .into_string()
+            .map_err(|_| "path contains invalid UTF-8".to_string())
     })
     .await
     .map_err(|err| err.to_string())?

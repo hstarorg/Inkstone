@@ -19,6 +19,7 @@ export type AppMenuActionId =
   | "save"
   | "version_history"
   | "close_tab_or_window"
+  | "select_all"
   | "search_notes"
   | "find_in_note"
   | "toggle_sidebar"
@@ -34,6 +35,7 @@ export interface MenuActionTarget {
   isMac: boolean;
   hideMainWindow: () => Promise<void>;
   openFindInNote: () => void;
+  selectAll?: () => void;
 }
 
 const KNOWN_MENU_ACTIONS = new Set<AppMenuActionId>([
@@ -45,6 +47,7 @@ const KNOWN_MENU_ACTIONS = new Set<AppMenuActionId>([
   "save",
   "version_history",
   "close_tab_or_window",
+  "select_all",
   "search_notes",
   "find_in_note",
   "toggle_sidebar",
@@ -53,6 +56,65 @@ const KNOWN_MENU_ACTIONS = new Set<AppMenuActionId>([
   "toggle_lock",
   "toggle_zen",
 ]);
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+export function runContextualSelectAll(): void {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return;
+  }
+  const activeEl = document.activeElement;
+  if (activeEl instanceof HTMLTextAreaElement) {
+    activeEl.select();
+    return;
+  }
+  if (
+    activeEl instanceof HTMLInputElement &&
+    !NON_TEXT_INPUT_TYPES.has(activeEl.type.toLowerCase())
+  ) {
+    activeEl.select();
+    return;
+  }
+
+  // Keep `Cmd+A` inside open modal overlays instead of selecting text in the background editor.
+  const openOverlays = document.querySelectorAll(
+    '[role="dialog"], [role="alertdialog"], [data-testid="editor-image-lightbox"]',
+  );
+  if (openOverlays.length > 0) {
+    const topOverlay = openOverlays[openOverlays.length - 1];
+    if (
+      activeEl instanceof HTMLElement &&
+      activeEl.isContentEditable &&
+      topOverlay.contains(activeEl)
+    ) {
+      document.execCommand("selectAll");
+    }
+    return;
+  }
+
+  const customEvent = new CustomEvent("inkstone:select-all", {
+    cancelable: true,
+  });
+  window.dispatchEvent(customEvent);
+  if (customEvent.defaultPrevented) {
+    return;
+  }
+
+  if (activeEl instanceof HTMLElement && activeEl.isContentEditable) {
+    document.execCommand("selectAll");
+  }
+}
 
 function hasActiveTopOverlay(): boolean {
   return (
@@ -67,6 +129,9 @@ export function isActionBlockedByOverlay(
   action: AppMenuActionId,
   target: Pick<MenuActionTarget, "workspace" | "layout" | "settings">,
 ): boolean {
+  if (action === "select_all") {
+    return false;
+  }
   const ws = target.workspace.getState();
   if (ws.pendingDelete !== null || hasActiveTopOverlay()) {
     return true;
@@ -152,6 +217,13 @@ export async function dispatchWorkspaceMenuAction(
         await hideMainWindow().catch(() => {});
       }
       return true;
+    case "select_all":
+      if (target.selectAll) {
+        target.selectAll();
+      } else {
+        runContextualSelectAll();
+      }
+      return true;
     case "search_notes":
       if (hasVault) {
         layout.toggleSearchOpen();
@@ -218,7 +290,18 @@ export function useWorkspaceShortcuts({
       openFindInNote: () => {
         window.dispatchEvent(new CustomEvent("inkstone:open-find-in-note"));
       },
+      selectAll: runContextualSelectAll,
     });
+
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (
+        isPrimaryModifierEvent(event) &&
+        performance.now() - lastMenuHandledAt <= MENU_DEDUP_WINDOW_MS
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -283,6 +366,7 @@ export function useWorkspaceShortcuts({
       }
     };
 
+    window.addEventListener("keydown", onKeyDownCapture, true);
     window.addEventListener("keydown", onKeyDown);
 
     let disposed = false;
@@ -304,6 +388,7 @@ export function useWorkspaceShortcuts({
 
     return () => {
       disposed = true;
+      window.removeEventListener("keydown", onKeyDownCapture, true);
       window.removeEventListener("keydown", onKeyDown);
       unlistenMenu?.();
     };

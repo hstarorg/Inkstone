@@ -1,10 +1,12 @@
 import {
+  AllSelection,
   type EditorState,
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
 
 export const CODE_BLOCK_INDENT = "  ";
+export const INKSTONE_SELECT_ALL_META = "inkstoneSelectAll";
 
 type DispatchFn = ((tr: Transaction) => void) | undefined;
 
@@ -173,9 +175,26 @@ export function selectAllInCodeBlockCommand(
 
   if (dispatch) {
     dispatch(
-      state.tr.setSelection(
-        TextSelection.create(state.doc, blockStart, blockEnd),
-      ),
+      state.tr
+        .setSelection(TextSelection.create(state.doc, blockStart, blockEnd))
+        .setMeta(INKSTONE_SELECT_ALL_META, true),
+    );
+  }
+  return true;
+}
+
+export function selectAllTwoStageCommand(
+  state: EditorState,
+  dispatch?: DispatchFn,
+): boolean {
+  if (selectAllInCodeBlockCommand(state, dispatch)) {
+    return true;
+  }
+  if (dispatch) {
+    dispatch(
+      state.tr
+        .setSelection(new AllSelection(state.doc))
+        .setMeta(INKSTONE_SELECT_ALL_META, true),
     );
   }
   return true;

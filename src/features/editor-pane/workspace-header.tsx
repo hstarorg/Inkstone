@@ -175,6 +175,7 @@ export function WorkspaceHeader({
               void workspace.renameEntry(oldPath, newName, false)
             }
             onReveal={workspace.revealEntry}
+            onCopyFullPath={(path) => void workspace.copyFullPath(path)}
             onNewTab={() => void workspace.openNewBlankTab()}
           />
         ) : (

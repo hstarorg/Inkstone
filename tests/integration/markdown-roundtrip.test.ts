@@ -365,6 +365,19 @@ const GOLDEN_SAMPLES: { name: string; markdown: string }[] = [
       "",
     ].join("\n"),
   },
+  {
+    name: '29. Fenced code blocks with title="..." and extra info-string meta',
+    markdown: [
+      '```ts title="src/app.ts" {2,4-6} showLineNumbers',
+      "export const answer = 42;",
+      "```",
+      "",
+      '```text title="首次部署备注"',
+      "pnpm build",
+      "```",
+      "",
+    ].join("\n"),
+  },
 ];
 
 describe("Markdown golden corpus round-trip idempotency", () => {
@@ -411,6 +424,30 @@ describe("Markdown golden corpus round-trip idempotency", () => {
     expect(md2).toBe(md1);
     expect(md3).toBe(md1);
     expect(md3).not.toContain("\\\\*");
+  });
+
+  it("promotes untyped code blocks with non-empty meta to `text` fence lang for CommonMark round-trip idempotency", () => {
+    const pmNode = ProseMirrorNode.fromJSON(schema, {
+      type: "doc",
+      content: [
+        {
+          type: "codeBlock",
+          attrs: {
+            language: null,
+            meta: 'title="无语言备注"',
+          },
+          content: [{ type: "text", text: "plain body" }],
+        },
+      ],
+    });
+    const md1 = serializeMarkdownDocument({
+      doc: pmNode.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(md1).toBe('```text title="无语言备注"\nplain body\n```\n');
+    const md2 = roundTrip(md1);
+    expect(md2).toBe(md1);
   });
 });
 

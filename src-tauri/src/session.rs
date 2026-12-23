@@ -777,4 +777,13 @@ impl WorkspaceSession {
     pub fn search_docs(&self, query: &str, limit: usize) -> Vec<index::SearchHit> {
         self.search_index.search(query, limit)
     }
+
+    pub fn resolve_entry_path(&self, vault: &str, path: Option<&str>) -> Result<PathBuf, String> {
+        let active = self.active_vault.verify(vault)?;
+        match path {
+            Some(rel) if !rel.is_empty() => paths::resolve_vault_path(Path::new(&active), rel),
+            _ => paths::canonicalize_clean(Path::new(&active))
+                .map_err(|err| format!("failed to resolve vault root: {err}")),
+        }
+    }
 }

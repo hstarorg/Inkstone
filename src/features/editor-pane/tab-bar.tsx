@@ -49,6 +49,7 @@ export function TabBar({
   onReorder,
   onRename,
   onReveal,
+  onCopyFullPath,
   onNewTab,
 }: {
   tabs: TabBarItem[];
@@ -65,6 +66,7 @@ export function TabBar({
   ) => void;
   onRename?: (oldPath: string, newName: string) => void;
   onReveal?: (path: string) => void;
+  onCopyFullPath?: (path: string) => void;
   onNewTab: () => void;
 }) {
   const { t } = useTranslation();
@@ -506,6 +508,19 @@ export function TabBar({
                       {t("fileTree.copyRelativePath")}
                     </span>
                   </ContextMenuItem>
+                  {onCopyFullPath && (
+                    <ContextMenuItem
+                      className="gap-2 rounded-lg px-2.5 py-2 text-xs"
+                      onClick={() => {
+                        onCopyFullPath(menuTarget.path);
+                      }}
+                    >
+                      <Copy className="size-3.5 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">
+                        {t("fileTree.copyFullPath")}
+                      </span>
+                    </ContextMenuItem>
+                  )}
                   {onReveal && (
                     <ContextMenuItem
                       className="gap-2 rounded-lg px-2.5 py-2 text-xs"

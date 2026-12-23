@@ -1556,7 +1556,18 @@ describe("Platform window close and application quit lifecycle", () => {
     ws.requestDeleteEntry("root.md", "root", false);
     await dispatchWorkspaceMenuAction("close_tab_or_window", target);
     expect(ws.getState().activeTabPath).toBe("root.md");
+
+    // `select_all` (`Cmd+A`) must never be blocked by open modals or delete confirmation inputs.
+    const selectAllSpy = vi.fn();
+    const targetWithSelectAll = { ...target, selectAll: selectAllSpy };
+    await dispatchWorkspaceMenuAction("select_all", targetWithSelectAll);
+    expect(selectAllSpy).toHaveBeenCalledTimes(1);
     ws.cancelDeleteEntry();
+
+    layout.setSearchOpen(true);
+    await dispatchWorkspaceMenuAction("select_all", targetWithSelectAll);
+    expect(selectAllSpy).toHaveBeenCalledTimes(2);
+    layout.setSearchOpen(false);
 
     ws.dispose();
     layout.dispose();

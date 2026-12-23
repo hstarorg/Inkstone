@@ -301,6 +301,7 @@ export function WorkspaceSidebar({
         }
         onDelete={workspace.requestDeleteEntry}
         onReveal={workspace.revealEntry}
+        onCopyFullPath={(path) => void workspace.copyFullPath(path)}
       />
 
       <UpdateBanner

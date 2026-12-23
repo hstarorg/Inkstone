@@ -8,6 +8,7 @@ import {
   lowlight,
 } from "@/components/md-editor/code-block-highlight";
 import { COMMON_LANGUAGE_ALIASES } from "@/components/md-editor/code-block-languages";
+import { extractCodeBlockTitle } from "@/components/md-editor/code-block-meta";
 import { isMermaidLanguage } from "@/components/md-editor/mermaid-renderer";
 import { parseMarkdownDocument } from "@/lib/markdown";
 import {
@@ -1060,14 +1061,25 @@ export function compileMarkdownToWeChat(
     }
 
     const langLabel = (rawLanguage ?? "").trim();
+    const codeTitle = extractCodeBlockTitle(
+      (node.attrs?.meta as string | null) ?? null,
+    );
+    const showLang = Boolean(
+      langLabel &&
+      langLabel.toLowerCase() !== "plaintext" &&
+      !(codeTitle && langLabel.toLowerCase() === "text"),
+    );
     const buildBlock = (forClipboard: boolean) => {
-      const headerText = forClipboard
-        ? escapeClipboardText(langLabel)
-        : escapeHtml(langLabel);
-      const headerHtml =
-        langLabel && langLabel.toLowerCase() !== "plaintext"
-          ? `<section style="padding: 6px 14px; background-color: ${theme.codeHeaderBg}; border-bottom: 1px solid ${theme.codeBorder}; border-radius: 7px 7px 0 0; text-align: right;"><p style="margin: 0; font-family: ${WECHAT_FONT_MONO}; font-size: 11.5px; line-height: 1.4; color: ${theme.codeMuted}; text-align: right;">${headerText}</p></section>`
+      const escapeText = forClipboard ? escapeClipboardText : escapeHtml;
+      let headerHtml = "";
+      if (codeTitle) {
+        const langBadge = showLang
+          ? `<span style="margin-left: 8px; font-family: ${WECHAT_FONT_MONO}; font-size: 11px; color: ${theme.codeMuted};">${escapeText(langLabel)}</span>`
           : "";
+        headerHtml = `<section style="padding: 6px 14px; background-color: ${theme.codeHeaderBg}; border-bottom: 1px solid ${theme.codeBorder}; border-radius: 7px 7px 0 0; text-align: left;"><p style="margin: 0; font-family: ${WECHAT_FONT_MONO}; font-size: 12px; line-height: 1.45; color: ${theme.codeFg}; text-align: left;"><span style="font-weight: 600;">${escapeText(codeTitle)}</span>${langBadge}</p></section>`;
+      } else if (showLang) {
+        headerHtml = `<section style="padding: 6px 14px; background-color: ${theme.codeHeaderBg}; border-bottom: 1px solid ${theme.codeBorder}; border-radius: 7px 7px 0 0; text-align: right;"><p style="margin: 0; font-family: ${WECHAT_FONT_MONO}; font-size: 11.5px; line-height: 1.4; color: ${theme.codeMuted}; text-align: right;">${escapeText(langLabel)}</p></section>`;
+      }
       const codeLinesHtml = renderCodeLinesHtml(
         rawCode,
         rawLanguage,

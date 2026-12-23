@@ -5,6 +5,7 @@ import type {
   WorkspaceState,
 } from "@/features/workspace/workspace-types";
 import { i18n } from "@/i18n";
+import { joinVaultDiskPath } from "@/lib/markdown";
 import { isDraftTabId } from "@/lib/tabs";
 import {
   findTreeFilePathCaseInsensitive,
@@ -38,6 +39,7 @@ export interface WorkspaceTreeOpsHost {
   bumpOpenDocGen: () => void;
   onExitZenMode?: () => void;
   onToast?: (message: string) => void;
+  writeClipboardText?: (text: string) => Promise<void>;
 }
 
 export class WorkspaceTreeCollaborator {
@@ -342,6 +344,28 @@ export class WorkspaceTreeCollaborator {
     void this.#host.vault
       .revealEntry(vault, path)
       .catch((err) => this.#host.setState({ error: String(err) }));
+  };
+
+  copyFullPath = async (path?: string): Promise<string | null> => {
+    const vault = this.#host.getState().vaultInfo?.path;
+    if (!vault) return null;
+    try {
+      const fullPath = this.#host.vault.resolveEntryPath
+        ? await this.#host.vault.resolveEntryPath(vault, path ?? null)
+        : path
+          ? joinVaultDiskPath(vault, path)
+          : vault;
+      const writeText =
+        this.#host.writeClipboardText ??
+        ((text: string) => navigator.clipboard.writeText(text));
+      await writeText(fullPath);
+      return fullPath;
+    } catch (err) {
+      if (this.#isActiveVault(vault)) {
+        this.#host.setState({ error: String(err) });
+      }
+      return null;
+    }
   };
 
   saveImageAsset = async (

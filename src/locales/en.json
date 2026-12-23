@@ -117,6 +117,7 @@
     "newFolder": "New folder",
     "newSubfolder": "New subfolder",
     "copyRelativePath": "Copy relative path",
+    "copyFullPath": "Copy full path",
     "revealInFinder": "Reveal in Finder",
     "revealInExplorer": "Show in Explorer",
     "revealInFileManager": "Show in file manager"
@@ -422,6 +423,9 @@
       "searchLanguagePlaceholder": "Filter languages…",
       "noMatchingLanguage": "No matching language",
       "plain": "plain",
+      "addTitle": "Add title…",
+      "titlePlaceholder": "File name or short note…",
+      "titleAriaLabel": "Code block title",
       "lineOne": "1 line",
       "lineMany": "{{count}} lines",
       "copy": "Copy code"

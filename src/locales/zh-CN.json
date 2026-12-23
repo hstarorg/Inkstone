@@ -117,6 +117,7 @@
     "newFolder": "新建文件夹",
     "newSubfolder": "新建子文件夹",
     "copyRelativePath": "复制相对路径",
+    "copyFullPath": "复制完整路径",
     "revealInFinder": "在访达中显示",
     "revealInExplorer": "在资源管理器中显示",
     "revealInFileManager": "在文件管理器中显示"
@@ -422,6 +423,9 @@
       "searchLanguagePlaceholder": "搜索代码语言…",
       "noMatchingLanguage": "无匹配语言",
       "plain": "纯文本",
+      "addTitle": "添加标题…",
+      "titlePlaceholder": "文件名或简短备注…",
+      "titleAriaLabel": "代码块标题",
       "lineOne": "1 行",
       "lineMany": "{{count}} 行",
       "copy": "复制代码"

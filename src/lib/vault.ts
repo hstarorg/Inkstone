@@ -143,6 +143,8 @@ export const vaultApi = {
     invoke<void>("entry_delete", { vault, path }),
   revealEntry: (vault: string, path?: string | null) =>
     invoke<void>("entry_reveal", { vault, path: path ?? null }),
+  resolveEntryPath: (vault: string, path?: string | null) =>
+    invoke<string>("entry_resolve_path", { vault, path: path ?? null }),
   saveAsset: (vault: string, docPath: string, data: string, ext: string) =>
     invoke<string>("asset_save", { vault, docPath, data, ext }),
   pasteClipboardAssets: (vault: string, docPath: string) =>

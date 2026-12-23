@@ -20,7 +20,12 @@ const CodeBlockMeta = Extension.create({
       {
         types: ["codeBlock"],
         attributes: {
-          meta: { default: null },
+          meta: {
+            default: null,
+            parseHTML: (element) => element.getAttribute("data-meta") || null,
+            renderHTML: (attributes) =>
+              attributes.meta ? { "data-meta": String(attributes.meta) } : {},
+          },
         },
       },
     ];
