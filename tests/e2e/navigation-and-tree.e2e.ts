@@ -145,7 +145,7 @@ describe("Outline navigation, Zen mode, FileTree context actions, DeleteConfirmD
 
     await assertVerticalStackLayout('[role="menu"]', '[role="menuitem"]', {
       label: "FileTree ContextMenu",
-      exactCount: 5,
+      exactCount: 6,
       minItemWidth: 130,
       minItemHeight: 24,
       maxItemHeight: 38,
@@ -178,7 +178,8 @@ describe("Outline navigation, Zen mode, FileTree context actions, DeleteConfirmD
       };
     });
     expect(fileMenuAudit).not.toBeNull();
-    expect(fileMenuAudit!.items.length).toBe(5);
+    expect(fileMenuAudit!.items.length).toBe(6);
+    expect(fileMenuAudit!.items).toContain("Copy full path");
     expect(fileMenuAudit!.uniqueCount).toBe(fileMenuAudit!.items.length);
     expect(fileMenuAudit!.hasAdjacentSeparators).toBe(false);
     expect(fileMenuAudit!.portaledToBody).toBe(true);

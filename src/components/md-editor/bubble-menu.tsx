@@ -293,30 +293,7 @@ export function MdEditorBubbleMenu({
     const dom = editor.view.dom;
     const onKeyDownCapture = (event: KeyboardEvent) => {
       if (event.isComposing || !editor.isEditable) return;
-      if (
-        hasPrimaryModifier(event) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "a"
-      ) {
-        selectAllPendingRef.current = true;
-        queueMicrotask(() => {
-          if (!selectAllPendingRef.current) return;
-          selectAllPendingRef.current = false;
-          if (!editor.isDestroyed && !editor.state.selection.empty) {
-            suppressedSelectionKeyRef.current = formatBubbleSelectionKey(
-              editor.state.selection,
-            );
-            syncMenuVisibility();
-          }
-        });
-      }
-    };
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || !editor.isEditable) {
-        return;
-      }
+      // Handle Escape in capture phase before prosemirror-view's captureKeyDown always calls preventDefault() on keyCode 27.
       if (
         event.key === "Escape" &&
         !event.defaultPrevented &&
@@ -346,6 +323,30 @@ export function MdEditorBubbleMenu({
           );
           return;
         }
+      }
+      if (
+        hasPrimaryModifier(event) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "a"
+      ) {
+        selectAllPendingRef.current = true;
+        queueMicrotask(() => {
+          if (!selectAllPendingRef.current) return;
+          selectAllPendingRef.current = false;
+          if (!editor.isDestroyed && !editor.state.selection.empty) {
+            suppressedSelectionKeyRef.current = formatBubbleSelectionKey(
+              editor.state.selection,
+            );
+            syncMenuVisibility();
+          }
+        });
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || !editor.isEditable) {
+        return;
       }
       if (editor.isActive("codeBlock")) {
         return;
