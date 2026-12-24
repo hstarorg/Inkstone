@@ -460,62 +460,16 @@ export class HistoryController extends ExternalStore<HistoryState> {
     safetyGate: InstallSafetyGate,
     onApplyRestored: (payload: DocPayload) => Promise<void>,
   ): Promise<boolean> => {
-    if (!this.#deps.isTauriRuntime() || this.getState().restoring) {
+    const { docPath, selectedSnapshotId } = this.getState();
+    if (!docPath || !selectedSnapshotId) {
       return false;
     }
-    const { vaultPath, docPath, selectedSnapshotId } = this.getState();
-    if (!vaultPath || !docPath || !selectedSnapshotId) {
-      return false;
-    }
-
-    if (safetyGate.hasConflict()) {
-      this.setState({
-        error: "Resolve external document conflicts before restoring.",
-        errorKey: "conflictBeforeRestore",
-      });
-      return false;
-    }
-
-    const gen = this.#contextGen;
-    this.setState({ restoring: true, error: null, errorKey: null });
-    try {
-      await safetyGate.flushAllPendingSaves();
-      if (gen !== this.#contextGen) return false;
-      if (safetyGate.hasConflict()) {
-        this.setState({
-          error: "Resolve external document conflicts before restoring.",
-          errorKey: "conflictBeforeRestore",
-        });
-        return false;
-      }
-      if (safetyGate.hasUnsavedChanges()) {
-        this.setState({
-          error: "Could not save all open notes before restoring.",
-          errorKey: "saveBeforeRestoreFailed",
-        });
-        return false;
-      }
-
-      const payload = await this.#deps.restoreSnapshot(
-        vaultPath,
-        docPath,
-        selectedSnapshotId,
-      );
-      if (gen !== this.#contextGen) return false;
-      await onApplyRestored(payload);
-      return true;
-    } catch (err) {
-      if (gen === this.#contextGen) {
-        this.setState({
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-      return false;
-    } finally {
-      if (this.getState().restoring) {
-        this.setState({ restoring: false });
-      }
-    }
+    return this.#restoreSnapshotById(
+      docPath,
+      selectedSnapshotId,
+      safetyGate,
+      onApplyRestored,
+    );
   };
 
   setDeletedQuery = async (query: string): Promise<void> => {
@@ -580,6 +534,20 @@ export class HistoryController extends ExternalStore<HistoryState> {
     safetyGate: InstallSafetyGate,
     onApplyRestored: (payload: DocPayload) => Promise<void>,
   ): Promise<boolean> => {
+    return this.#restoreSnapshotById(
+      entry.path,
+      entry.latestSnapshotId,
+      safetyGate,
+      onApplyRestored,
+    );
+  };
+
+  async #restoreSnapshotById(
+    docPath: string,
+    snapshotId: string,
+    safetyGate: InstallSafetyGate,
+    onApplyRestored: (payload: DocPayload) => Promise<void>,
+  ): Promise<boolean> {
     if (!this.#deps.isTauriRuntime() || this.getState().restoring) {
       return false;
     }
@@ -616,8 +584,8 @@ export class HistoryController extends ExternalStore<HistoryState> {
 
       const payload = await this.#deps.restoreSnapshot(
         vaultPath,
-        entry.path,
-        entry.latestSnapshotId,
+        docPath,
+        snapshotId,
       );
       if (gen !== this.#contextGen) return false;
       await onApplyRestored(payload);
@@ -634,7 +602,7 @@ export class HistoryController extends ExternalStore<HistoryState> {
         this.setState({ restoring: false });
       }
     }
-  };
+  }
 
   async #loadSnapshotDetail(
     snapshotId: string,

@@ -82,56 +82,21 @@ export function SettingsProvider({
     [controller, installUpdate],
   );
 
-  const modalSlice = useStore(controller, (state) =>
-    state.settingsOpen
-      ? {
-          settingsSection: state.settingsSection,
-          preferences: state.preferences,
-          themePreference: state.themePreference,
-          activeTheme: state.activeTheme,
-          updater: state.updater,
-          backup: state.backup,
-          historyStats: state.historyStats,
-          clearingHistory: state.clearingHistory,
-        }
-      : null,
+  const activeModalSection = useStore(controller, (state) =>
+    state.settingsOpen ? state.settingsSection : null,
   );
 
   return (
     <SettingsContext.Provider value={contextValue}>
       {children}
-      {modalSlice && (
+      {activeModalSection && (
         <LazyOverlayBoundary
-          resetKey={modalSlice.settingsSection}
+          resetKey={activeModalSection}
           onClose={() => controller.setSettingsOpen(false)}
         >
           <SettingsModal
-            activeSection={modalSlice.settingsSection}
-            preferences={modalSlice.preferences}
-            themePreference={modalSlice.themePreference}
-            activeTheme={modalSlice.activeTheme}
-            updater={modalSlice.updater}
-            backup={modalSlice.backup}
-            historyStats={modalSlice.historyStats}
-            clearingHistory={modalSlice.clearingHistory}
-            onSelectSection={controller.setSettingsSection}
-            onUpdate={controller.updatePreferences}
-            onSelectTheme={controller.selectTheme}
-            onToggleFollowSystem={controller.setFollowSystem}
-            onReset={controller.resetPreferences}
-            onCheckForUpdates={() =>
-              controller.checkForUpdates({ silent: false })
-            }
-            onInstallUpdate={installUpdate}
-            onOpenReleasePage={controller.openReleasePage}
             onRunManualBackup={runManualBackup}
-            onUpdateBackupSettings={controller.updateBackupSettings}
-            onPickBackupDirectory={controller.pickBackupDirectory}
-            onResetBackupDirectory={controller.resetBackupDirectory}
-            onResetBackupExcludes={controller.resetBackupExcludes}
-            onRevealBackupDirectory={controller.revealBackupDirectory}
             onClearVaultHistory={clearVaultHistory}
-            onClose={() => controller.setSettingsOpen(false)}
           />
         </LazyOverlayBoundary>
       )}

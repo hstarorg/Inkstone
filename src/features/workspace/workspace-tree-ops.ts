@@ -90,10 +90,14 @@ export class WorkspaceTreeCollaborator {
     const vaultPath = this.#host.getState().vaultInfo?.path;
     if (!vaultPath) return null;
 
-    if (this.#host.getState().tabs[relPath]) {
+    const openMatched = async (target: string): Promise<string | null> => {
       this.clearMissingLinkTarget();
-      await this.#host.openDocument(relPath);
-      return this.#host.getState().activeTabPath === relPath ? relPath : null;
+      await this.#host.openDocument(target);
+      return this.#host.getState().activeTabPath === target ? target : null;
+    };
+
+    if (this.#host.getState().tabs[relPath]) {
+      return openMatched(relPath);
     }
 
     const matchedInTree = findTreeFilePathCaseInsensitive(
@@ -101,11 +105,7 @@ export class WorkspaceTreeCollaborator {
       relPath,
     );
     if (matchedInTree) {
-      this.clearMissingLinkTarget();
-      await this.#host.openDocument(matchedInTree);
-      return this.#host.getState().activeTabPath === matchedInTree
-        ? matchedInTree
-        : null;
+      return openMatched(matchedInTree);
     }
 
     // Re-check disk tree once in case an external tool just created the linked file before watcher debounce fired.
@@ -116,11 +116,7 @@ export class WorkspaceTreeCollaborator {
       relPath,
     );
     if (matchedAfterRefresh) {
-      this.clearMissingLinkTarget();
-      await this.#host.openDocument(matchedAfterRefresh);
-      return this.#host.getState().activeTabPath === matchedAfterRefresh
-        ? matchedAfterRefresh
-        : null;
+      return openMatched(matchedAfterRefresh);
     }
 
     this.#host.setState({
@@ -168,19 +164,12 @@ export class WorkspaceTreeCollaborator {
     }
   };
 
-  renameEntry = async (
+  async #performRename(
+    vault: string,
     oldPath: string,
-    newName: string,
+    newPath: string,
     isFolder: boolean,
-  ): Promise<void> => {
-    const vault = this.#host.getState().vaultInfo?.path;
-    if (!vault) return;
-    this.#host.setState({ error: null });
-
-    const slash = oldPath.lastIndexOf("/");
-    const parent = slash === -1 ? "" : oldPath.slice(0, slash);
-    const finalName = resolveRenamedFileName(oldPath, newName, isFolder);
-    const newPath = parent ? `${parent}/${finalName}` : finalName;
+  ): Promise<void> {
     if (newPath === oldPath) return;
 
     this.#host.bumpOpenDocGen();
@@ -205,6 +194,22 @@ export class WorkspaceTreeCollaborator {
     } finally {
       this.#activeRenames.delete(token);
     }
+  }
+
+  renameEntry = async (
+    oldPath: string,
+    newName: string,
+    isFolder: boolean,
+  ): Promise<void> => {
+    const vault = this.#host.getState().vaultInfo?.path;
+    if (!vault) return;
+    this.#host.setState({ error: null });
+
+    const slash = oldPath.lastIndexOf("/");
+    const parent = slash === -1 ? "" : oldPath.slice(0, slash);
+    const finalName = resolveRenamedFileName(oldPath, newName, isFolder);
+    const newPath = parent ? `${parent}/${finalName}` : finalName;
+    await this.#performRename(vault, oldPath, newPath, isFolder);
   };
 
   moveEntry = async (oldPath: string, targetFolder: string): Promise<void> => {
@@ -214,30 +219,10 @@ export class WorkspaceTreeCollaborator {
 
     const name = oldPath.split("/").pop() ?? oldPath;
     const newPath = targetFolder ? `${targetFolder}/${name}` : name;
-    if (newPath === oldPath) return;
-
     const isFolder =
       (!isMarkdownPath(oldPath) && !isImagePath(oldPath)) ||
       this.#host.getState().tabOrder.some((p) => p.startsWith(`${oldPath}/`));
-
-    this.#host.bumpOpenDocGen();
-    await this.#host.flushAllPendingSaves();
-    if (!this.#isActiveVault(vault)) return;
-    const token = { path: oldPath, isFolder };
-    this.#activeRenames.add(token);
-    try {
-      const moved = await this.#host.vault.renameEntry(vault, oldPath, newPath);
-      if (!this.#isActiveVault(vault)) return;
-      this.#host.remapOpenTabsPath(oldPath, moved, isFolder);
-      this.#activeRenames.delete(token);
-      await this.#host.refreshTree(vault);
-    } catch (moveError) {
-      if (this.#isActiveVault(vault)) {
-        this.#host.setState({ error: String(moveError) });
-      }
-    } finally {
-      this.#activeRenames.delete(token);
-    }
+    await this.#performRename(vault, oldPath, newPath, isFolder);
   };
 
   requestDeleteEntry = (
@@ -400,42 +385,46 @@ export class WorkspaceTreeCollaborator {
     }
   };
 
-  pasteNativeClipboardImages = async (
-    expectedDocPath?: string,
-    expectedVaultPath?: string,
-  ): Promise<string[]> => {
-    if (!this.#host.vault.pasteClipboardAssets) return [];
+  async #importAssetsBatch(
+    expectedDocPath: string | undefined,
+    expectedVaultPath: string | undefined,
+    run: (vault: string, docPath: string) => Promise<string[]>,
+  ): Promise<string[]> {
     const vault = expectedVaultPath ?? this.#host.getState().vaultInfo?.path;
     const docPath = expectedDocPath ?? this.#host.getState().activeTabPath;
-    if (
-      !vault ||
-      !docPath ||
-      isDraftTabId(docPath) ||
-      this.#host.getState().vaultInfo?.path !== vault ||
-      (expectedDocPath &&
-        this.#host.getState().activeTabPath !== expectedDocPath)
-    ) {
+    const matchesTarget = () =>
+      this.#host.getState().vaultInfo?.path === vault &&
+      (!expectedDocPath ||
+        this.#host.getState().activeTabPath === expectedDocPath);
+
+    if (!vault || !docPath || isDraftTabId(docPath) || !matchesTarget()) {
       return [];
     }
     try {
-      const saved = await this.#host.vault.pasteClipboardAssets(vault, docPath);
+      const saved = await run(vault, docPath);
       if (saved.length > 0 && this.#host.getState().vaultInfo?.path === vault) {
         void this.#host.refreshTree(vault);
       }
-      if (
-        this.#host.getState().vaultInfo?.path !== vault ||
-        (expectedDocPath &&
-          this.#host.getState().activeTabPath !== expectedDocPath)
-      ) {
-        return [];
-      }
-      return saved;
+      return matchesTarget() ? saved : [];
     } catch (err) {
       if (this.#host.getState().vaultInfo?.path === vault) {
         this.#host.setState({ error: String(err) });
       }
       throw err;
     }
+  }
+
+  pasteNativeClipboardImages = async (
+    expectedDocPath?: string,
+    expectedVaultPath?: string,
+  ): Promise<string[]> => {
+    const paste = this.#host.vault.pasteClipboardAssets;
+    if (!paste) return [];
+    return this.#importAssetsBatch(
+      expectedDocPath,
+      expectedVaultPath,
+      (vault, docPath) => paste(vault, docPath),
+    );
   };
 
   importImageAssets = async (
@@ -443,41 +432,12 @@ export class WorkspaceTreeCollaborator {
     expectedDocPath?: string,
     expectedVaultPath?: string,
   ): Promise<string[]> => {
-    if (!this.#host.vault.importAssetFiles || filePaths.length === 0) return [];
-    const vault = expectedVaultPath ?? this.#host.getState().vaultInfo?.path;
-    const docPath = expectedDocPath ?? this.#host.getState().activeTabPath;
-    if (
-      !vault ||
-      !docPath ||
-      isDraftTabId(docPath) ||
-      this.#host.getState().vaultInfo?.path !== vault ||
-      (expectedDocPath &&
-        this.#host.getState().activeTabPath !== expectedDocPath)
-    ) {
-      return [];
-    }
-    try {
-      const saved = await this.#host.vault.importAssetFiles(
-        vault,
-        docPath,
-        filePaths,
-      );
-      if (saved.length > 0 && this.#host.getState().vaultInfo?.path === vault) {
-        void this.#host.refreshTree(vault);
-      }
-      if (
-        this.#host.getState().vaultInfo?.path !== vault ||
-        (expectedDocPath &&
-          this.#host.getState().activeTabPath !== expectedDocPath)
-      ) {
-        return [];
-      }
-      return saved;
-    } catch (err) {
-      if (this.#host.getState().vaultInfo?.path === vault) {
-        this.#host.setState({ error: String(err) });
-      }
-      throw err;
-    }
+    const importFiles = this.#host.vault.importAssetFiles;
+    if (!importFiles || filePaths.length === 0) return [];
+    return this.#importAssetsBatch(
+      expectedDocPath,
+      expectedVaultPath,
+      (vault, docPath) => importFiles(vault, docPath, filePaths),
+    );
   };
 }

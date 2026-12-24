@@ -153,7 +153,7 @@ function isSafePreviewSrc(rawUrl: string): boolean {
   );
 }
 
-function extractImageFileName(rawSrc: string): string {
+export function extractImageFileName(rawSrc: string): string {
   const withoutQuery = rawSrc.trim().split(/[?#]/, 1)[0] ?? "";
   const normalized = withoutQuery.replace(/\\/g, "/");
   const base = normalized.split("/").filter(Boolean).pop() ?? "image";
