@@ -467,11 +467,10 @@ impl WorkspaceSession {
             if let Some(h_root) = self.resolved_history_root() {
                 if target.is_file() && paths::is_markdown_file(target) {
                     if let Ok(bytes) = std::fs::read(target) {
-                        let _ = self.history.record_before_delete(
+                        let _ = self.history.record_before_delete_batch(
                             &h_root,
                             &active,
-                            &actual_rel,
-                            &bytes,
+                            &[(actual_rel.as_str(), bytes.as_slice())],
                             None,
                         );
                     }

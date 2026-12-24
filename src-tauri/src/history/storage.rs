@@ -267,7 +267,6 @@ pub(crate) fn try_reconcile_external_rename(
     None
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn append_snapshot_unlocked(
     vault_history_dir: &Path,
     index: &mut VaultHistoryIndex,
@@ -275,7 +274,6 @@ pub(crate) fn append_snapshot_unlocked(
     raw_bytes: &[u8],
     hash: &str,
     source: SnapshotSource,
-    label: Option<String>,
     now_ms: u64,
 ) -> Result<(Option<SnapshotEntry>, Vec<String>), String> {
     let stream = index.streams.entry(norm_rel.to_string()).or_default();
@@ -313,7 +311,7 @@ pub(crate) fn append_snapshot_unlocked(
         created_at_ms: now_ms,
         byte_size: raw_bytes.len() as u64,
         source,
-        label,
+        label: None,
         window_started_at_ms: (source == SnapshotSource::AutoSave).then_some(now_ms),
     };
     stream.snapshots.push(entry.clone());

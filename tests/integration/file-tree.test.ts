@@ -6,12 +6,13 @@ import { FileTree } from "@/features/sidebar/file-tree";
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import type { VaultGateway } from "@/features/workspace/workspace-types";
 import { i18n } from "@/i18n";
-import { TREE_DRAG_THRESHOLD_PX, canAcceptTreeDrop } from "@/lib/tree-utils";
 import {
+  TREE_DRAG_THRESHOLD_PX,
+  canAcceptTreeDrop,
   collectFolderPaths,
   hasAnyVisibleExpandedFolder,
-  type TreeNode,
-} from "@/lib/vault";
+} from "@/lib/tree-utils";
+import type { TreeNode } from "@/lib/vault";
 
 const SAMPLE_TREE: TreeNode[] = [
   {
@@ -182,10 +183,7 @@ describe("file tree pointer drag guards & full-row hit area", () => {
       open: async () => {
         throw new Error("unused");
       },
-      recent: async () => [vaultRoot],
-      getLastDoc: async () => null,
       setLastDoc: async () => {},
-      getOpenTabs: async () => [],
       setOpenTabs: async () => {},
       listTree: async () => SAMPLE_TREE,
       readDoc: async (_v, path) => ({

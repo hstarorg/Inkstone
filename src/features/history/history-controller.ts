@@ -127,8 +127,6 @@ export interface HistoryDeps {
     vault: string,
     query?: string | null,
   ) => Promise<DeletedDocHistoryEntry[]>;
-  getStorageStats: (vault?: string | null) => Promise<HistoryStorageStats>;
-  clearVaultHistory: (vault: string) => Promise<HistoryStorageStats>;
 }
 
 export const historyApi = {

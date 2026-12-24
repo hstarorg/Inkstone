@@ -474,22 +474,6 @@ pub(crate) async fn vault_recent(
 }
 
 #[tauri::command]
-pub(crate) async fn vault_get_last_doc(
-    config_store: tauri::State<'_, config::ConfigStore>,
-    session: tauri::State<'_, WorkspaceSession>,
-    vault: String,
-) -> Result<Option<String>, String> {
-    let store = config_store.inner().clone();
-    let active_vault = session.active_vault.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let active = active_vault.verify(&vault).ok()?;
-        store.get_last_doc(&active)
-    })
-    .await
-    .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
 pub(crate) async fn vault_set_last_doc(
     config_store: tauri::State<'_, config::ConfigStore>,
     session: tauri::State<'_, WorkspaceSession>,
@@ -502,24 +486,6 @@ pub(crate) async fn vault_set_last_doc(
         if let Ok(active) = active_vault.verify(&vault) {
             store.set_last_doc(&active, path);
         }
-    })
-    .await
-    .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-pub(crate) async fn vault_get_open_tabs(
-    config_store: tauri::State<'_, config::ConfigStore>,
-    session: tauri::State<'_, WorkspaceSession>,
-    vault: String,
-) -> Result<Vec<String>, String> {
-    let store = config_store.inner().clone();
-    let active_vault = session.active_vault.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        active_vault
-            .verify(&vault)
-            .map(|active| store.get_open_tabs(&active))
-            .unwrap_or_default()
     })
     .await
     .map_err(|err| err.to_string())

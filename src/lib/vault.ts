@@ -101,17 +101,11 @@ export const vaultApi = {
   open: (path: string) => invoke<VaultSessionSnapshot>("vault_open", { path }),
   create: (parentDir: string, name: string) =>
     invoke<VaultSessionSnapshot>("vault_create", { parentDir, name }),
-  close: () => invoke<VaultSessionSnapshot>("vault_close"),
-  recent: () => invoke<string[]>("vault_recent"),
   removeRecent: (path: string) =>
     invoke<RemoveRecentVaultResult>("vault_remove_recent", { path }),
   revealVault: (path: string) => invoke<void>("vault_reveal", { path }),
-  getLastDoc: (vault: string) =>
-    invoke<string | null>("vault_get_last_doc", { vault }),
   setLastDoc: (vault: string, path: string | null) =>
     invoke<void>("vault_set_last_doc", { vault, path }),
-  getOpenTabs: (vault: string) =>
-    invoke<string[]>("vault_get_open_tabs", { vault }),
   setOpenTabs: (vault: string, paths: string[]) =>
     invoke<void>("vault_set_open_tabs", { vault, paths }),
   listTree: (vault: string) => invoke<TreeNode[]>("vault_list_tree", { vault }),
@@ -162,9 +156,3 @@ export const vaultApi = {
       handler(event.payload),
     ),
 };
-
-export {
-  buildRecentSearchHits,
-  collectFolderPaths,
-  hasAnyVisibleExpandedFolder,
-} from "@/lib/tree-utils";

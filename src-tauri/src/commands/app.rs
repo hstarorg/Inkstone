@@ -21,7 +21,7 @@ pub struct UpdateCapability {
 
 /// All desktop platforms attempt verified in-place updates first and fall back
 /// to opening GitHub Releases in the browser if download or installation fails.
-pub fn resolve_update_mode(target_os: &str, _has_appimage_env: bool) -> &'static str {
+pub fn resolve_update_mode(target_os: &str) -> &'static str {
     match target_os {
         "macos" | "windows" | "linux" => "install",
         _ => "download",
@@ -53,10 +53,9 @@ pub(crate) async fn app_set_window_theme(
 
 #[tauri::command]
 pub(crate) fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
-    let has_appimage_env = std::env::var_os("APPIMAGE").is_some();
     UpdateCapability {
         current_version: app.package_info().version.to_string(),
-        mode: resolve_update_mode(std::env::consts::OS, has_appimage_env).to_string(),
+        mode: resolve_update_mode(std::env::consts::OS).to_string(),
         release_url: RELEASES_LATEST_URL.to_string(),
     }
 }

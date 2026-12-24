@@ -190,9 +190,8 @@ impl HistoryManager {
             return Ok((None, index_mutated, evicted));
         };
 
-        let (created, ev) = append_snapshot_unlocked(
-            vault_dir, index, norm_rel, raw_bytes, &hash, src, None, now_ms,
-        )?;
+        let (created, ev) =
+            append_snapshot_unlocked(vault_dir, index, norm_rel, raw_bytes, &hash, src, now_ms)?;
         evicted.extend(ev);
         Ok((created.clone(), index_mutated || created.is_some(), evicted))
     }
@@ -238,7 +237,6 @@ impl HistoryManager {
                         prev_bytes,
                         &prev_hash,
                         SnapshotSource::Baseline,
-                        None,
                         now_ms.saturating_sub(1),
                     )?;
                     evicted.extend(ev);
@@ -253,7 +251,6 @@ impl HistoryManager {
                         prev_bytes,
                         &prev_hash,
                         SnapshotSource::External,
-                        None,
                         now_ms.saturating_sub(1),
                     )?;
                     evicted.extend(ev);
@@ -271,7 +268,6 @@ impl HistoryManager {
             new_bytes,
             &new_hash,
             SnapshotSource::AutoSave,
-            None,
             now_ms,
         )?;
         evicted.extend(ev);
@@ -376,7 +372,6 @@ impl HistoryManager {
                         prev_bytes,
                         &prev_hash,
                         SnapshotSource::BeforeExternal,
-                        None,
                         now_ms.saturating_sub(1),
                     )?;
                     evicted.extend(ev);
@@ -408,7 +403,6 @@ impl HistoryManager {
             new_disk_bytes,
             &new_hash,
             SnapshotSource::External,
-            None,
             now_ms,
         )?;
         evicted.extend(ev);
@@ -422,22 +416,6 @@ impl HistoryManager {
             refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
         }
         Ok(())
-    }
-
-    pub fn record_before_delete(
-        &self,
-        history_root: &Path,
-        vault_path: &str,
-        rel_path: &str,
-        last_known_bytes: &[u8],
-        now_override_ms: Option<u64>,
-    ) -> Result<(), String> {
-        self.record_before_delete_batch(
-            history_root,
-            vault_path,
-            &[(rel_path, last_known_bytes)],
-            now_override_ms,
-        )
     }
 
     pub fn record_before_delete_batch(
@@ -478,7 +456,6 @@ impl HistoryManager {
                     last_known_bytes,
                     &hash,
                     SnapshotSource::BeforeExternal,
-                    None,
                     now_ms,
                 )?;
                 evicted_all.extend(evicted);
@@ -583,19 +560,6 @@ impl HistoryManager {
         rel_path: &str,
         snapshot_id: &str,
     ) -> Result<String, String> {
-        let bytes = self.read_snapshot_bytes(history_root, vault_path, rel_path, snapshot_id)?;
-        let raw = String::from_utf8(bytes)
-            .map_err(|_| "historical snapshot contains invalid UTF-8".to_string())?;
-        Ok(strip_utf8_bom_str(&raw).to_string())
-    }
-
-    pub fn read_snapshot_bytes(
-        &self,
-        history_root: &Path,
-        vault_path: &str,
-        rel_path: &str,
-        snapshot_id: &str,
-    ) -> Result<Vec<u8>, String> {
         let _guard = self.lock_guard()?;
         let canonical = canonicalize_clean(Path::new(vault_path))?;
         let norm_rel = normalize_rel_posix(rel_path)?;
@@ -612,7 +576,10 @@ impl HistoryManager {
             .iter()
             .find(|s| s.id == snapshot_id)
             .ok_or_else(|| format!("snapshot '{snapshot_id}' not found"))?;
-        read_blob(&vault_dir, &snap.content_hash)
+        let bytes = read_blob(&vault_dir, &snap.content_hash)?;
+        let raw = String::from_utf8(bytes)
+            .map_err(|_| "historical snapshot contains invalid UTF-8".to_string())?;
+        Ok(strip_utf8_bom_str(&raw).to_string())
     }
 
     pub fn diff_snapshot_against_text(
@@ -690,7 +657,6 @@ impl HistoryManager {
                         curr_bytes,
                         &curr_hash,
                         SnapshotSource::BeforeRestore,
-                        None,
                         now_ms.saturating_sub(1),
                     )?;
                     evicted.extend(ev);
@@ -734,7 +700,6 @@ impl HistoryManager {
             restored_bytes,
             &target_hash,
             SnapshotSource::Restored,
-            None,
             now_ms,
         )?;
         if restored_snap.is_some() {

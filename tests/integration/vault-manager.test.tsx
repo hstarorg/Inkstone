@@ -33,10 +33,7 @@ function createTestVaultGateway(
   return {
     bootstrap: async () => makeSnapshot(activePath),
     open: async (path) => makeSnapshot(path),
-    recent: async () => recentVaults,
-    getLastDoc: async () => null,
     setLastDoc: async () => {},
-    getOpenTabs: async () => [],
     setOpenTabs: async () => {},
     listTree: async () => [],
     readDoc: async (_vault, path) => ({
