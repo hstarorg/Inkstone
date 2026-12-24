@@ -2376,5 +2376,46 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       updateCodeBlockMetaTitle('{1,3-5} title="old.ts" showLineNumbers', "   "),
     ).toBe("{1,3-5} showLineNumbers");
     expect(updateCodeBlockMetaTitle('title="only.ts"', "")).toBeNull();
+
+    // Preserves multi-space runs inside neighboring attributes when clearing or updating title.
+    expect(
+      updateCodeBlockMetaTitle('title="old.ts" caption="two  spaces"', ""),
+    ).toBe('caption="two  spaces"');
+    expect(
+      updateCodeBlockMetaTitle(
+        '{1,3-5} title="old.ts" caption="two  spaces"',
+        "",
+      ),
+    ).toBe('{1,3-5} caption="two  spaces"');
+    expect(
+      updateCodeBlockMetaTitle('caption="two  spaces" title="old.ts"', ""),
+    ).toBe('caption="two  spaces"');
+
+    // Never matches or mutates `title=` substrings embedded inside other quoted attributes.
+    const quotedTitleLikeOnly =
+      'caption="example title=fake  value" note=\'other title="inner" end\'';
+    expect(extractCodeBlockTitle(quotedTitleLikeOnly)).toBe("");
+    expect(updateCodeBlockMetaTitle(quotedTitleLikeOnly, "")).toBe(
+      quotedTitleLikeOnly,
+    );
+    expect(updateCodeBlockMetaTitle(quotedTitleLikeOnly, "real.ts")).toBe(
+      `title="real.ts" ${quotedTitleLikeOnly}`,
+    );
+
+    const quotedPlusTopLevel =
+      'caption="see title=fake  and \\"title=escaped\\" here" title="old.ts" showLineNumbers';
+    expect(extractCodeBlockTitle(quotedPlusTopLevel)).toBe("old.ts");
+    expect(updateCodeBlockMetaTitle(quotedPlusTopLevel, "new.ts")).toBe(
+      'caption="see title=fake  and \\"title=escaped\\" here" title="new.ts" showLineNumbers',
+    );
+    expect(updateCodeBlockMetaTitle(quotedPlusTopLevel, "")).toBe(
+      'caption="see title=fake  and \\"title=escaped\\" here" showLineNumbers',
+    );
+
+    // Leaves malformed unclosed quotes untouched instead of corrupting interior text.
+    expect(extractCodeBlockTitle('caption="unclosed title=fake')).toBe("");
+    expect(updateCodeBlockMetaTitle('caption="unclosed title=fake', "")).toBe(
+      'caption="unclosed title=fake',
+    );
   });
 });

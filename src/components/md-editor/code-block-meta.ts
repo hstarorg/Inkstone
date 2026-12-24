@@ -1,10 +1,100 @@
-const TITLE_TOKEN_RE =
-  /(^|\s)title=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\s"']+))(?=\s|$)/;
+interface TopLevelTitleToken {
+  start: number;
+  end: number;
+  value: string;
+}
 
 function unescapeQuoted(value: string, quote: '"' | "'"): string {
   return value.replace(/\\(.)/g, (_match, ch: string) =>
     ch === quote || ch === "\\" ? ch : `\\${ch}`,
   );
+}
+
+// Returns the index right after the closing quote, or -1 if unclosed.
+function findClosedQuoteEnd(source: string, openQuoteIndex: number): number {
+  const quote = source[openQuoteIndex];
+  let idx = openQuoteIndex + 1;
+  while (idx < source.length) {
+    const ch = source[idx];
+    if (ch === "\\" && idx + 1 < source.length) {
+      idx += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return idx + 1;
+    }
+    idx += 1;
+  }
+  return -1;
+}
+
+function findTopLevelTitleTokens(meta: string): TopLevelTitleToken[] {
+  const tokens: TopLevelTitleToken[] = [];
+  const len = meta.length;
+  let idx = 0;
+
+  while (idx < len) {
+    while (idx < len && /\s/.test(meta[idx])) {
+      idx += 1;
+    }
+    if (idx >= len) break;
+
+    const tokenStart = idx;
+    let hasUnclosedQuote = false;
+    while (idx < len && !/\s/.test(meta[idx])) {
+      const ch = meta[idx];
+      if (ch === '"' || ch === "'") {
+        const closedEnd = findClosedQuoteEnd(meta, idx);
+        if (closedEnd === -1) {
+          hasUnclosedQuote = true;
+          idx = len;
+          break;
+        }
+        idx = closedEnd;
+      } else {
+        idx += 1;
+      }
+    }
+
+    if (hasUnclosedQuote) {
+      break;
+    }
+
+    const tokenEnd = idx;
+    const token = meta.slice(tokenStart, tokenEnd);
+    if (!token.startsWith("title=") || token.length <= 6) {
+      continue;
+    }
+
+    const rawValue = token.slice(6);
+    const first = rawValue[0];
+    if (first === '"' || first === "'") {
+      if (findClosedQuoteEnd(rawValue, 0) === rawValue.length) {
+        tokens.push({
+          start: tokenStart,
+          end: tokenEnd,
+          value: unescapeQuoted(rawValue.slice(1, -1), first),
+        });
+      }
+    } else if (!rawValue.includes('"') && !rawValue.includes("'")) {
+      tokens.push({
+        start: tokenStart,
+        end: tokenEnd,
+        value: rawValue,
+      });
+    }
+  }
+
+  return tokens;
+}
+
+function removeSpanAtSeam(source: string, start: number, end: number): string {
+  const left = source.slice(0, start).replace(/\s+$/, "");
+  const right = source.slice(end).replace(/^\s+/, "");
+  if (left && right) {
+    return `${left} ${right}`;
+  }
+  return left || right;
 }
 
 export function sanitizeCodeBlockTitleInput(raw: string): string {
@@ -16,18 +106,9 @@ export function sanitizeCodeBlockTitleInput(raw: string): string {
 
 export function extractCodeBlockTitle(meta: string | null | undefined): string {
   if (!meta) return "";
-  const match = TITLE_TOKEN_RE.exec(meta);
-  if (!match) return "";
-  if (match[2] !== undefined) {
-    return sanitizeCodeBlockTitleInput(unescapeQuoted(match[2], '"'));
-  }
-  if (match[3] !== undefined) {
-    return sanitizeCodeBlockTitleInput(unescapeQuoted(match[3], "'"));
-  }
-  if (match[4] !== undefined) {
-    return sanitizeCodeBlockTitleInput(match[4]);
-  }
-  return "";
+  const tokens = findTopLevelTitleTokens(meta);
+  if (tokens.length === 0) return "";
+  return sanitizeCodeBlockTitleInput(tokens[0].value);
 }
 
 function encodeTitleToken(sanitizedTitle: string): string {
@@ -41,26 +122,29 @@ export function updateCodeBlockMetaTitle(
 ): string | null {
   const nextTitle = sanitizeCodeBlockTitleInput(rawNextTitle);
   const base = (currentMeta ?? "").trim();
-  const match = base ? TITLE_TOKEN_RE.exec(base) : null;
+  const matches = base ? findTopLevelTitleTokens(base) : [];
 
   if (!nextTitle) {
-    if (!match) {
+    if (matches.length === 0) {
       return base.length > 0 ? base : null;
     }
-    const prefix = base.slice(0, match.index);
-    const suffix = base.slice(match.index + match[0].length);
-    const joined = `${prefix} ${suffix}`.replace(/\s+/g, " ").trim();
-    return joined.length > 0 ? joined : null;
+    let out = base;
+    for (let idx = matches.length - 1; idx >= 0; idx -= 1) {
+      out = removeSpanAtSeam(out, matches[idx].start, matches[idx].end);
+    }
+    return out.length > 0 ? out : null;
   }
 
   const encoded = encodeTitleToken(nextTitle);
   if (!base) {
     return encoded;
   }
-  if (match) {
-    const tokenStart = match.index + match[1].length;
-    const tokenEnd = match.index + match[0].length;
-    return `${base.slice(0, tokenStart)}${encoded}${base.slice(tokenEnd)}`;
+  if (matches.length > 0) {
+    let out = base;
+    for (let idx = matches.length - 1; idx >= 1; idx -= 1) {
+      out = removeSpanAtSeam(out, matches[idx].start, matches[idx].end);
+    }
+    return `${out.slice(0, matches[0].start)}${encoded}${out.slice(matches[0].end)}`;
   }
   return `${encoded} ${base}`;
 }
