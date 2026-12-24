@@ -169,51 +169,54 @@ impl ConfigStore {
         self.ensure_loaded(&mut cache).clone()
     }
 
-    pub fn record_recent_vault(&self, vault_path: &str) {
+    fn update<R>(&self, default: R, f: impl FnOnce(&mut AppConfig) -> (bool, R)) -> R {
         let Ok(mut cache) = self.0.cache.lock() else {
-            return;
-        };
-        let _ = self.ensure_loaded(&mut cache);
-        let unreadable = cache.unreadable;
-        if let Some(config) = cache.config.as_mut() {
-            record_vault_in_config(config, vault_path);
-            self.save_unlocked(config, unreadable);
-        }
-    }
-
-    pub fn remove_recent_vault(&self, vault_path: &str) -> Vec<String> {
-        let Ok(mut cache) = self.0.cache.lock() else {
-            return Vec::new();
+            return default;
         };
         let _ = self.ensure_loaded(&mut cache);
         let unreadable = cache.unreadable;
         let Some(config) = cache.config.as_mut() else {
-            return Vec::new();
+            return default;
         };
-        if remove_vault_from_config(config, vault_path) {
+        let (changed, result) = f(config);
+        if changed {
             self.save_unlocked(config, unreadable);
         }
-        config
-            .recent_vaults
-            .iter()
-            .filter(|path| Path::new(path).is_dir())
-            .cloned()
-            .collect()
+        result
+    }
+
+    fn mutate(&self, f: impl FnOnce(&mut AppConfig) -> bool) {
+        self.update((), |config| (f(config), ()));
+    }
+
+    pub fn record_recent_vault(&self, vault_path: &str) {
+        self.mutate(|config| {
+            record_vault_in_config(config, vault_path);
+            true
+        });
+    }
+
+    pub fn remove_recent_vault(&self, vault_path: &str) -> Vec<String> {
+        self.update(Vec::new(), |config| {
+            let changed = remove_vault_from_config(config, vault_path);
+            let existing = config
+                .recent_vaults
+                .iter()
+                .filter(|path| Path::new(path).is_dir())
+                .cloned()
+                .collect();
+            (changed, existing)
+        })
     }
 
     pub fn set_active_vault_closed(&self, closed: bool) {
-        let Ok(mut cache) = self.0.cache.lock() else {
-            return;
-        };
-        let _ = self.ensure_loaded(&mut cache);
-        let unreadable = cache.unreadable;
-        if let Some(config) = cache.config.as_mut() {
+        self.mutate(|config| {
             if config.active_vault_closed == closed {
-                return;
+                return false;
             }
             config.active_vault_closed = closed;
-            self.save_unlocked(config, unreadable);
-        }
+            true
+        });
     }
 
     pub fn recent_existing_vaults(&self) -> Vec<String> {
@@ -229,14 +232,9 @@ impl ConfigStore {
     }
 
     pub fn set_last_doc(&self, vault_path: &str, rel_path: Option<String>) {
-        let Ok(mut cache) = self.0.cache.lock() else {
-            return;
-        };
-        let _ = self.ensure_loaded(&mut cache);
-        let unreadable = cache.unreadable;
-        if let Some(config) = cache.config.as_mut() {
+        self.mutate(|config| {
             if config.last_docs.get(vault_path) == rel_path.as_ref() {
-                return;
+                return false;
             }
             match rel_path {
                 Some(doc) => {
@@ -246,8 +244,8 @@ impl ConfigStore {
                     config.last_docs.remove(vault_path);
                 }
             }
-            self.save_unlocked(config, unreadable);
-        }
+            true
+        });
     }
 
     pub fn get_open_tabs(&self, vault_path: &str) -> Vec<String> {
@@ -259,45 +257,35 @@ impl ConfigStore {
     }
 
     pub fn set_open_tabs(&self, vault_path: &str, paths: Vec<String>) {
-        let Ok(mut cache) = self.0.cache.lock() else {
-            return;
-        };
-        let _ = self.ensure_loaded(&mut cache);
-        let unreadable = cache.unreadable;
-        if let Some(config) = cache.config.as_mut() {
+        self.mutate(|config| {
             let unchanged = if paths.is_empty() {
                 !config.open_tabs.contains_key(vault_path)
             } else {
                 config.open_tabs.get(vault_path) == Some(&paths)
             };
             if unchanged {
-                return;
+                return false;
             }
             if paths.is_empty() {
                 config.open_tabs.remove(vault_path);
             } else {
                 config.open_tabs.insert(vault_path.to_string(), paths);
             }
-            self.save_unlocked(config, unreadable);
-        }
+            true
+        });
     }
 
     pub fn set_window_theme(&self, theme: &str, follow_system: bool) {
-        let Ok(mut cache) = self.0.cache.lock() else {
-            return;
-        };
-        let _ = self.ensure_loaded(&mut cache);
-        let unreadable = cache.unreadable;
-        if let Some(config) = cache.config.as_mut() {
+        self.mutate(|config| {
             if config.window_theme.as_deref() == Some(theme)
                 && config.window_follow_system == follow_system
             {
-                return;
+                return false;
             }
             config.window_theme = Some(theme.to_string());
             config.window_follow_system = follow_system;
-            self.save_unlocked(config, unreadable);
-        }
+            true
+        });
     }
 
     pub fn get_backup_settings(&self) -> BackupSettings {
@@ -306,18 +294,13 @@ impl ConfigStore {
 
     pub fn set_backup_settings(&self, next: BackupSettings) -> BackupSettings {
         let sanitized = next.sanitized();
-        let Ok(mut cache) = self.0.cache.lock() else {
-            return sanitized;
-        };
-        let _ = self.ensure_loaded(&mut cache);
-        let unreadable = cache.unreadable;
-        if let Some(config) = cache.config.as_mut() {
+        self.mutate(|config| {
             if config.backup == sanitized {
-                return sanitized;
+                return false;
             }
             config.backup = sanitized.clone();
-            self.save_unlocked(config, unreadable);
-        }
+            true
+        });
         sanitized
     }
 
@@ -326,18 +309,13 @@ impl ConfigStore {
     }
 
     pub fn set_vault_backup_record(&self, vault_path: &str, record: VaultBackupRecord) {
-        let Ok(mut cache) = self.0.cache.lock() else {
-            return;
-        };
-        let _ = self.ensure_loaded(&mut cache);
-        let unreadable = cache.unreadable;
-        if let Some(config) = cache.config.as_mut() {
+        self.mutate(|config| {
             if config.vault_backups.get(vault_path) == Some(&record) {
-                return;
+                return false;
             }
             config.vault_backups.insert(vault_path.to_string(), record);
-            self.save_unlocked(config, unreadable);
-        }
+            true
+        });
     }
 
     fn read_from_disk(&self) -> Result<AppConfig, String> {

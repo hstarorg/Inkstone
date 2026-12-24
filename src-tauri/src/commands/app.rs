@@ -1,3 +1,4 @@
+use super::run_blocking_ok;
 use crate::config;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
@@ -44,11 +45,7 @@ pub(crate) async fn app_set_window_theme(
         let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
     }
     let store = config_store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        store.set_window_theme(&theme, follow);
-    })
-    .await
-    .map_err(|err| err.to_string())
+    run_blocking_ok(move || store.set_window_theme(&theme, follow)).await
 }
 
 #[tauri::command]
