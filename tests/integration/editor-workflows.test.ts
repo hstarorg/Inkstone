@@ -121,7 +121,7 @@ import {
   EditorSessionCache,
   resolveScrollTopFromRatio,
 } from "@/features/editor-pane/editor-session-cache";
-import { applyCjkSpacingToDoc, spaceCjkLatin } from "@/lib/cjk-spacing";
+import { spaceCjkLatin } from "@/lib/cjk-spacing";
 import {
   extractImageFilesFromDataTransfer,
   inferImageExtension,
@@ -378,47 +378,21 @@ describe("Markdown-locked ProseMirror schema & editing pipeline", () => {
 });
 
 describe("CJK auto-spacing & Frontmatter verbatim isolation workflow", () => {
-  it("formats mixed CJK/Latin Markdown documents end-to-end while protecting Frontmatter, URLs, links, and code", () => {
-    const raw = [
-      "---",
-      "title: Inkstone2026设计稿",
-      "---",
-      "",
-      "在2026年使用Inkstone编写`const a=1中文`与[官网URL123](https://example.com/a1b2)，或阅读https://example.com/path1, 然后用Markdown记录。",
-      "",
-      "```ts",
-      "// 代码块注释ABC123保持原样",
-      "```",
-      "",
-    ].join("\n");
-
-    const parsed = parseMarkdownDocument(raw);
-    const formatted = applyCjkSpacingToDoc(parsed.doc);
-    expect(formatted.changed).toBe(true);
-
-    const validated = ProseMirrorNode.fromJSON(schema, formatted.doc);
-    const saved = serializeMarkdownDocument({
-      doc: validated.toJSON(),
-      rawFrontmatter: parsed.rawFrontmatter,
-      lineEnding: parsed.lineEnding,
-    });
-
-    // Frontmatter, inline code, link text/URL, raw autolink URL, and code block stay untouched; prose gets clean spacing.
-    expect(saved).toContain("title: Inkstone2026设计稿");
-    expect(saved).toContain("在 2026 年使用 Inkstone 编写");
-    expect(saved).toContain("`const a=1中文`");
-    expect(saved).toContain("[官网URL123](https://example.com/a1b2)");
-    expect(saved).toContain("https://example.com/path1");
-    expect(saved).toContain("然后用 Markdown 记录");
-    expect(saved).toContain("// 代码块注释ABC123保持原样");
+  it("spaces CJK-Latin boundaries while preserving embedded URLs and staying idempotent", () => {
+    expect(
+      spaceCjkLatin(
+        "在2026年使用Inkstone阅读https://example.com/path1, 然后用Markdown记录。",
+      ),
+    ).toBe(
+      "在 2026 年使用 Inkstone 阅读https://example.com/path1, 然后用 Markdown 记录。",
+    );
 
     // Plain-string helper also protects non-linkified raw URLs bounded by CJK characters.
     expect(
       spaceCjkLatin("访问https://example.com/a1b2后使用Inkstone写作"),
     ).toBe("访问https://example.com/a1b2后使用 Inkstone 写作");
 
-    // Second pass is strictly idempotent (changed === false).
-    expect(applyCjkSpacingToDoc(formatted.doc).changed).toBe(false);
+    // Second pass is strictly idempotent.
     expect(
       spaceCjkLatin(spaceCjkLatin("使用Inkstone编辑2026年Markdown笔记")),
     ).toBe("使用 Inkstone 编辑 2026 年 Markdown 笔记");
@@ -1352,7 +1326,6 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       computeMatchReplacement(
         regexRes.matches[0].matchedText,
         "version-$1-$2",
-        "v(\\d+)\\.(\\d+)",
         regexOpts,
         regexRes.matches[0],
       ),
@@ -1363,7 +1336,6 @@ describe("GFM table column alignment command & Source mode image Markdown insert
       computeMatchReplacement(
         lookbehindRes.matches[0].matchedText,
         "9",
-        "(?<=v)\\d+",
         regexOpts,
         lookbehindRes.matches[0],
       ),

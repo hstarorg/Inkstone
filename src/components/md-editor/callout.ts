@@ -6,7 +6,6 @@ import type { CalloutVariant } from "./callout-variants";
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
     callout: {
-      setCallout: (attributes?: { variant: CalloutVariant }) => ReturnType;
       toggleCallout: (attributes?: { variant: CalloutVariant }) => ReturnType;
     };
   }
@@ -42,10 +41,6 @@ export const CalloutBase = Node.create({
 
   addCommands() {
     return {
-      setCallout:
-        (attributes) =>
-        ({ commands }) =>
-          commands.wrapIn(this.name, attributes),
       toggleCallout:
         (attributes) =>
         ({ commands }) =>

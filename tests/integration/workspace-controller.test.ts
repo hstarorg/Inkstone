@@ -17,7 +17,6 @@ import {
 } from "@/hooks/use-platform-window";
 import { parseMarkdownDocument } from "@/lib/markdown";
 import {
-  findFirstFile,
   isSameVaultPath,
   parentDirectoryOfVaultPath,
   treeContainsFile,
@@ -158,7 +157,7 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
       const first =
         Array.from(vaults.get(vaultPath)?.keys() ?? [])
           .filter((k) => !k.endsWith("/.keep") && /\.(md|markdown)$/i.test(k))
-          .sort()[0] ?? findFirstFile(tree);
+          .sort()[0] ?? null;
       if (first) {
         openTabs.push(first);
         activePath = first;

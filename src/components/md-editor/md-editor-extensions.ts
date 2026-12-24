@@ -118,7 +118,6 @@ export function createMdEditorExtensions(options: {
   pickImages?: PickImages;
   autoCjkSpacing: boolean;
   enableSlashMenu: boolean;
-  placeholder?: string;
 }): AnyExtension[] {
   return [
     createAssetImage(options.resolveAssetSrc),
@@ -144,7 +143,7 @@ export function createMdEditorExtensions(options: {
     ToggleableTypography,
     CjkAutoSpacing.configure({ enabled: options.autoCjkSpacing }),
     Placeholder.configure({
-      placeholder: () => options.placeholder ?? i18n.t("editor.placeholder"),
+      placeholder: () => i18n.t("editor.placeholder"),
     }),
     Search,
     FocusMode,

@@ -3,7 +3,6 @@ type MermaidModule = typeof import("mermaid");
 export interface MermaidRenderSuccess {
   ok: true;
   svg: string;
-  diagramType: string;
 }
 
 export interface MermaidRenderFailure {
@@ -15,7 +14,6 @@ export type MermaidRenderOutcome = MermaidRenderSuccess | MermaidRenderFailure;
 
 interface CachedDiagram {
   svg: string;
-  diagramType: string;
 }
 
 const MAX_CACHE_ENTRIES = 64;
@@ -189,7 +187,6 @@ export async function renderMermaidDiagram(
     return {
       ok: true,
       svg: cached.svg,
-      diagramType: cached.diagramType,
     };
   }
 
@@ -211,12 +208,10 @@ export async function renderMermaidDiagram(
     }
     const stored = rememberCachedDiagram(cacheKey, {
       svg: cleanSvg,
-      diagramType: result.diagramType,
     });
     return {
       ok: true,
       svg: stored.svg,
-      diagramType: stored.diagramType,
     };
   } catch (err) {
     const message =

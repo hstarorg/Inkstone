@@ -20,7 +20,7 @@ export interface SearchMatch {
   from: number;
   to: number;
   matchedText: string;
-  captures?: (string | undefined)[];
+  captures: (string | undefined)[];
   namedGroups?: Record<string, string | undefined>;
   context?: string;
   contextIndex?: number;
@@ -44,7 +44,6 @@ declare module "@tiptap/core" {
         term: string,
         options?: Partial<SearchOptions>,
       ) => ReturnType;
-      setSearchOptions: (options: Partial<SearchOptions>) => ReturnType;
       clearSearch: () => ReturnType;
       findNext: () => ReturnType;
       findPrevious: () => ReturnType;
@@ -229,36 +228,20 @@ function expandRegexReplacement(
 export function computeMatchReplacement(
   matchedText: string,
   replacement: string,
-  term: string,
   options: SearchOptions,
-  match?: SearchMatch,
+  match: SearchMatch,
 ): string {
   if (!options.useRegex) {
     return replacement;
   }
-  if (match?.captures) {
-    return expandRegexReplacement(
-      matchedText,
-      replacement,
-      match.captures,
-      match.namedGroups,
-      match.context,
-      match.contextIndex,
-    );
-  }
-  const flags = options.caseSensitive ? "u" : "iu";
-  try {
-    return matchedText.replace(new RegExp(term, flags), replacement);
-  } catch {
-    try {
-      return matchedText.replace(
-        new RegExp(term, options.caseSensitive ? "" : "i"),
-        replacement,
-      );
-    } catch {
-      return replacement;
-    }
-  }
+  return expandRegexReplacement(
+    matchedText,
+    replacement,
+    match.captures,
+    match.namedGroups,
+    match.context,
+    match.contextIndex,
+  );
 }
 
 export function extractSingleLineSelectionSearchSeed(
@@ -376,14 +359,6 @@ export const Search = Extension.create({
           }
           return true;
         },
-      setSearchOptions:
-        (options) =>
-        ({ state, dispatch }) => {
-          if (dispatch) {
-            dispatch(state.tr.setMeta(searchPluginKey, { options }));
-          }
-          return true;
-        },
       clearSearch:
         () =>
         ({ state, dispatch }) => {
@@ -419,7 +394,6 @@ export const Search = Extension.create({
           const computed = computeMatchReplacement(
             match.matchedText,
             replacement,
-            pluginState.term,
             pluginState.options,
             match,
           );
@@ -460,7 +434,6 @@ export const Search = Extension.create({
               const computed = computeMatchReplacement(
                 match.matchedText,
                 replacement,
-                pluginState.term,
                 pluginState.options,
                 match,
               );
