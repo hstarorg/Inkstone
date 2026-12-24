@@ -102,6 +102,54 @@ export function useMdEditorSession({
     editor!.view.updateState(freshState);
   };
 
+  const saveEditSnapshot = (activeEditor: Editor, key: string) => {
+    const cache = sessionCacheRef.current;
+    if (!cache || activeEditor.isDestroyed) return;
+    const scroller = scrollContainerRef.current;
+    const top = scroller?.scrollTop ?? 0;
+    const ratio = scroller
+      ? computeScrollRatio(top, scroller.scrollHeight, scroller.clientHeight)
+      : 0;
+    cache.saveEditSnapshot(key, {
+      state: activeEditor.state,
+      externalRevision: lastExternalRevisionRef.current,
+      scrollTop: top,
+      scrollRatio: ratio,
+      ownerInstanceId: instanceId,
+    });
+  };
+
+  const finalizeRestoredState = (activeEditor: Editor) => {
+    if (!searchOpen && searchPluginKey.getState(activeEditor.state)?.term) {
+      activeEditor.commands.clearSearch();
+    }
+    activeEditor.view.dispatch(
+      activeEditor.state.tr
+        .setMeta("externalReload", true)
+        .setMeta("addToHistory", false),
+    );
+  };
+
+  const applyRestoredScroll = (
+    container: HTMLDivElement | null,
+    crossViewRatio: number | null | undefined,
+    cachedScrollTop: number | null,
+    fallbackTop?: number,
+  ) => {
+    if (!container) return;
+    if (crossViewRatio !== null && crossViewRatio !== undefined) {
+      container.scrollTop = resolveScrollTopFromRatio(
+        crossViewRatio,
+        container.scrollHeight,
+        container.clientHeight,
+      );
+    } else if (cachedScrollTop !== null) {
+      container.scrollTop = cachedScrollTop;
+    } else if (fallbackTop !== undefined) {
+      container.scrollTop = fallbackTop;
+    }
+  };
+
   // Persist the outgoing tab's ProseMirror EditorState (including cursor selection & undo stack)
   // and scroll offset, and restore cached state on returning to an already-open tab.
   useLayoutEffect(() => {
@@ -111,23 +159,7 @@ export function useMdEditorSession({
 
     const prevDocKey = lastDocKeyRef.current;
     if (prevDocKey !== docKey) {
-      if (cache) {
-        const prevScrollTop = container?.scrollTop ?? 0;
-        const prevRatio = container
-          ? computeScrollRatio(
-              prevScrollTop,
-              container.scrollHeight,
-              container.clientHeight,
-            )
-          : 0;
-        cache.saveEditSnapshot(prevDocKey, {
-          state: editor.state,
-          externalRevision: lastExternalRevisionRef.current,
-          scrollTop: prevScrollTop,
-          scrollRatio: prevRatio,
-          ownerInstanceId: instanceId,
-        });
-      }
+      saveEditSnapshot(editor, prevDocKey);
 
       lastDocKeyRef.current = docKey;
       lastExternalRevisionRef.current = externalRevision;
@@ -154,14 +186,7 @@ export function useMdEditorSession({
           });
           editor.view.updateState(freshState);
         }
-        if (!searchOpen && searchPluginKey.getState(editor.state)?.term) {
-          editor.commands.clearSearch();
-        }
-        editor.view.dispatch(
-          editor.state.tr
-            .setMeta("externalReload", true)
-            .setMeta("addToHistory", false),
-        );
+        finalizeRestoredState(editor);
 
         const activeFocus = editable && focusMode;
         editor.commands.setFocusMode(activeFocus);
@@ -170,19 +195,12 @@ export function useMdEditorSession({
         suppressingUpdateRef.current = false;
       }
 
-      if (container) {
-        if (crossViewRatio !== null && crossViewRatio !== undefined) {
-          container.scrollTop = resolveScrollTopFromRatio(
-            crossViewRatio,
-            container.scrollHeight,
-            container.clientHeight,
-          );
-        } else if (cached) {
-          container.scrollTop = cached.scrollTop;
-        } else {
-          container.scrollTop = 0;
-        }
-      }
+      applyRestoredScroll(
+        container,
+        crossViewRatio,
+        cached?.scrollTop ?? null,
+        0,
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultValue, docKey, editable, editor, externalRevision, focusMode]);
@@ -206,48 +224,18 @@ export function useMdEditorSession({
         suppressingUpdateRef.current = true;
         try {
           restoreCachedEditState(cached, lastExternalRevisionRef.current);
-          if (!searchOpen && searchPluginKey.getState(editor.state)?.term) {
-            editor.commands.clearSearch();
-          }
-          editor.view.dispatch(
-            editor.state.tr
-              .setMeta("externalReload", true)
-              .setMeta("addToHistory", false),
-          );
+          finalizeRestoredState(editor);
         } finally {
           suppressingUpdateRef.current = false;
         }
       }
 
-      if (container) {
-        if (crossViewRatio !== null) {
-          container.scrollTop = resolveScrollTopFromRatio(
-            crossViewRatio,
-            container.scrollHeight,
-            container.clientHeight,
-          );
-        } else if (cached) {
-          container.scrollTop = cached.scrollTop;
-        }
-      }
+      applyRestoredScroll(container, crossViewRatio, cached?.scrollTop ?? null);
     }
 
     /* eslint-disable react-hooks/exhaustive-deps */
     return () => {
-      const activeCache = sessionCacheRef.current;
-      if (!activeCache || editor.isDestroyed) return;
-      const scroller = scrollContainerRef.current;
-      const top = scroller?.scrollTop ?? 0;
-      const ratio = scroller
-        ? computeScrollRatio(top, scroller.scrollHeight, scroller.clientHeight)
-        : 0;
-      activeCache.saveEditSnapshot(docKeyRef.current, {
-        state: editor.state,
-        externalRevision: lastExternalRevisionRef.current,
-        scrollTop: top,
-        scrollRatio: ratio,
-        ownerInstanceId: instanceId,
-      });
+      saveEditSnapshot(editor, docKeyRef.current);
     };
   }, [editor]);
   /* eslint-enable react-hooks/exhaustive-deps */

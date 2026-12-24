@@ -481,86 +481,72 @@ const lockedSpanAttribute = {
 
 // Lock table cells to `inline*` so users cannot create multi-paragraph or
 // nested-block cells that cannot be serialized to valid GFM tables.
-export const MarkdownTableCell = TableCell.extend({
-  content: "inline*",
+function createMarkdownTableCellExtension<
+  T extends typeof TableCell | typeof TableHeader,
+>(base: T, nodeName: "tableCell" | "tableHeader") {
+  return base.extend({
+    content: "inline*",
 
-  addAttributes() {
-    return {
-      ...this.parent?.(),
-      colspan: lockedSpanAttribute,
-      rowspan: lockedSpanAttribute,
-      align: alignAttribute,
+    addAttributes() {
+      return {
+        ...this.parent?.(),
+        colspan: lockedSpanAttribute,
+        rowspan: lockedSpanAttribute,
+        align: alignAttribute,
+      };
+    },
+
+    addKeyboardShortcuts() {
+      return {
+        Enter: () => {
+          if (!this.editor.isActive(nodeName)) return false;
+          return this.editor.commands.goToNextCell();
+        },
+      };
+    },
+  });
+}
+
+export const MarkdownTableCell = createMarkdownTableCellExtension(
+  TableCell,
+  "tableCell",
+);
+
+export const MarkdownTableHeader = createMarkdownTableCellExtension(
+  TableHeader,
+  "tableHeader",
+);
+
+function withHeaderAlignedRow(rowCommand: typeof addRowBefore) {
+  return () =>
+    ({
+      state,
+      dispatch,
+    }: {
+      state: Parameters<typeof addRowBefore>[0];
+      dispatch?: Parameters<typeof addRowBefore>[1];
+    }) => {
+      const tablePos = resolveEnclosingTablePos(state);
+      return rowCommand(
+        state,
+        dispatch
+          ? (tr) => {
+              if (tablePos !== null) {
+                syncTableColumnAlignFromHeader(tr, tablePos);
+              }
+              dispatch(tr);
+            }
+          : undefined,
+      );
     };
-  },
-
-  addKeyboardShortcuts() {
-    return {
-      Enter: () => {
-        if (!this.editor.isActive("tableCell")) return false;
-        return this.editor.commands.goToNextCell();
-      },
-    };
-  },
-});
-
-export const MarkdownTableHeader = TableHeader.extend({
-  content: "inline*",
-
-  addAttributes() {
-    return {
-      ...this.parent?.(),
-      colspan: lockedSpanAttribute,
-      rowspan: lockedSpanAttribute,
-      align: alignAttribute,
-    };
-  },
-
-  addKeyboardShortcuts() {
-    return {
-      Enter: () => {
-        if (!this.editor.isActive("tableHeader")) return false;
-        return this.editor.commands.goToNextCell();
-      },
-    };
-  },
-});
+}
 
 export const MarkdownTable = Table.extend({
   addCommands() {
     return {
       ...this.parent?.(),
-      addRowBefore:
-        () =>
-        ({ state, dispatch }) => {
-          const tablePos = resolveEnclosingTablePos(state);
-          return addRowBefore(
-            state,
-            dispatch
-              ? (tr) => {
-                  if (tablePos !== null) {
-                    syncTableColumnAlignFromHeader(tr, tablePos);
-                  }
-                  dispatch(tr);
-                }
-              : undefined,
-          );
-        },
-      addRowAfter:
-        () =>
-        ({ state, dispatch }) => {
-          const tablePos = resolveEnclosingTablePos(state);
-          return addRowAfter(
-            state,
-            dispatch
-              ? (tr) => {
-                  if (tablePos !== null) {
-                    syncTableColumnAlignFromHeader(tr, tablePos);
-                  }
-                  dispatch(tr);
-                }
-              : undefined,
-          );
-        },
+      addRowBefore: withHeaderAlignedRow(addRowBefore),
+      addRowAfter: withHeaderAlignedRow(addRowAfter),
     };
   },
 

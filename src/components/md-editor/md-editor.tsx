@@ -158,6 +158,20 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       onOpenLinkRef.current = onOpenLink;
     }, [onOpenLink]);
 
+    const openImageLightboxIfReady = (target: HTMLElement): boolean => {
+      if (target.tagName !== "IMG") return false;
+      const wrapper = target.closest<HTMLElement>(".inkstone-image-node");
+      if (wrapper?.dataset.status === "broken") return false;
+      const img = target as HTMLImageElement;
+      if (!img.src) return false;
+      setLightbox({
+        docKey: docKeyRef.current,
+        src: img.src,
+        alt: img.alt ?? "",
+      });
+      return true;
+    };
+
     const rawEditor = useEditor({
       immediatelyRender: true,
       extensions: createMdEditorExtensions({
@@ -201,20 +215,8 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             return true;
           }
 
-          if (!editableRef.current && target.tagName === "IMG") {
-            const wrapper = target.closest<HTMLElement>(".inkstone-image-node");
-            if (wrapper?.dataset.status === "broken") {
-              return false;
-            }
-            const img = target as HTMLImageElement;
-            if (img.src) {
-              setLightbox({
-                docKey: docKeyRef.current,
-                src: img.src,
-                alt: img.alt ?? "",
-              });
-              return true;
-            }
+          if (!editableRef.current) {
+            return openImageLightboxIfReady(target);
           }
           return false;
         },
@@ -223,21 +225,11 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             event.target instanceof Element
               ? (event.target as HTMLElement)
               : null;
-          if (!target || !editableRef.current || target.tagName !== "IMG") {
+          if (!target || !editableRef.current) {
             return false;
           }
-          const wrapper = target.closest<HTMLElement>(".inkstone-image-node");
-          if (wrapper?.dataset.status === "broken") {
-            return false;
-          }
-          const img = target as HTMLImageElement;
-          if (img.src) {
+          if (openImageLightboxIfReady(target)) {
             event.preventDefault();
-            setLightbox({
-              docKey: docKeyRef.current,
-              src: img.src,
-              alt: img.alt ?? "",
-            });
             return true;
           }
           return false;

@@ -71,11 +71,13 @@ export function MdEditorBubbleMenu({
   );
 
   const evaluateVisibilityNow = useCallback(
-    (targetState = editor.state) => {
+    (
+      targetState = editor.state,
+      menuEl: HTMLElement | null = menuRef.current,
+    ) => {
       if (editor.isDestroyed) return false;
       const dom = getMountedEditorDom(editor);
       const activeEl = dom?.ownerDocument.activeElement ?? null;
-      const menuEl = menuRef.current;
       const hasFocusWithin = Boolean(
         linkOpenRef.current ||
         editor.isFocused ||
@@ -452,26 +454,7 @@ export function MdEditorBubbleMenu({
       resizeDelay={0}
       options={floatingOptions}
       onBlur={scheduleHideIfFocusOutside}
-      shouldShow={({ editor, element, state }) => {
-        const dom = getMountedEditorDom(editor);
-        const activeEl = dom?.ownerDocument.activeElement ?? null;
-        const hasFocusWithin = Boolean(
-          linkOpenRef.current ||
-          editor.isFocused ||
-          (activeEl && (activeEl === dom || element.contains(activeEl))),
-        );
-        return shouldShowEditorBubbleMenu({
-          state,
-          isEditable: editor.isEditable,
-          isCodeBlockActive: editor.isActive("codeBlock"),
-          isTableActive: editor.isActive("table"),
-          hasFocusWithin,
-          linkOpen: linkOpenRef.current,
-          enableTextBubble: enableTextBubbleRef.current,
-          pointerSelecting: pointerSelectingRef.current,
-          suppressedSelectionKey: suppressedSelectionKeyRef.current,
-        });
-      }}
+      shouldShow={({ element, state }) => evaluateVisibilityNow(state, element)}
       className="print-hide z-50 flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
     >
       {state.mathInlineSelected && !linkOpen ? (
