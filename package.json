@@ -82,7 +82,6 @@
     "@eslint/js": "^10.0.1",
     "@tailwindcss/typography": "^0.5.20",
     "@tauri-apps/cli": "^2.13.1",
-    "@types/katex": "^0.16.8",
     "@types/mdast": "^4.0.4",
     "@types/node": "^26.1.0",
     "@types/react": "^19.1.8",
