@@ -296,14 +296,10 @@ pub fn write_doc_with_bytes(
     } else if expected_hash.is_some() {
         return Err("CONFLICT: file was deleted or moved externally on disk".to_string());
     } else {
-        if let (Some(parent), Some(name)) = (abs.parent(), abs.file_name().and_then(|s| s.to_str()))
-        {
-            if sibling_exists_case_insensitive(parent, name) {
-                return Err(format!(
-                    "a file or folder with a conflicting name already exists: {normalized}"
-                ));
-            }
-        }
+        ensure_no_case_conflict(
+            &abs,
+            &format!("a file or folder with a conflicting name already exists: {normalized}"),
+        )?;
         (false, None)
     };
 
@@ -343,6 +339,17 @@ pub(crate) fn sibling_exists_case_insensitive(parent: &Path, target_name: &str) 
     })
 }
 
+pub(crate) fn ensure_no_case_conflict(target: &Path, err_msg: &str) -> Result<(), String> {
+    if let (Some(parent), Some(name)) =
+        (target.parent(), target.file_name().and_then(|s| s.to_str()))
+    {
+        if sibling_exists_case_insensitive(parent, name) {
+            return Err(err_msg.to_string());
+        }
+    }
+    Ok(())
+}
+
 pub fn create_file(
     vault: &str,
     rel_path: &str,
@@ -360,14 +367,11 @@ pub fn create_file(
     }
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-        if let Some(name) = abs.file_name().and_then(|s| s.to_str()) {
-            if sibling_exists_case_insensitive(parent, name) {
-                return Err(format!(
-                    "a file or folder with a conflicting name already exists: {normalized}"
-                ));
-            }
-        }
     }
+    ensure_no_case_conflict(
+        &abs,
+        &format!("a file or folder with a conflicting name already exists: {normalized}"),
+    )?;
 
     let outgoing = apply_line_ending(initial_content, false);
     atomic_write(&abs, outgoing.as_bytes())?;
@@ -390,14 +394,11 @@ pub fn create_folder(vault: &str, rel_path: &str) -> Result<(String, PathBuf), S
     }
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-        if let Some(name) = abs.file_name().and_then(|s| s.to_str()) {
-            if sibling_exists_case_insensitive(parent, name) {
-                return Err(format!(
-                    "a file or folder with a conflicting name already exists: {normalized}"
-                ));
-            }
-        }
     }
+    ensure_no_case_conflict(
+        &abs,
+        &format!("a file or folder with a conflicting name already exists: {normalized}"),
+    )?;
     fs::create_dir(&abs).map_err(|err| err.to_string())?;
     let actual_rel = to_rel_posix(Path::new(vault), &abs).unwrap_or(normalized);
     Ok((actual_rel, abs))
@@ -469,14 +470,7 @@ pub fn rename_entry(
         if new_abs.exists() {
             return Err(format!("destination already exists: {new_norm}"));
         }
-        if let (Some(parent), Some(name)) = (
-            new_abs.parent(),
-            new_abs.file_name().and_then(|s| s.to_str()),
-        ) {
-            if sibling_exists_case_insensitive(parent, name) {
-                return Err(format!("destination name conflict: {new_norm}"));
-            }
-        }
+        ensure_no_case_conflict(&new_abs, &format!("destination name conflict: {new_norm}"))?;
     }
 
     if let Some(parent) = new_abs.parent() {

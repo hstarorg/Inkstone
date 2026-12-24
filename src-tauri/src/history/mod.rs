@@ -47,6 +47,58 @@ pub struct HistoryStorageStats {
     pub total_size_bytes: u64,
 }
 
+struct VaultHistoryCtx<'a> {
+    history_root: &'a Path,
+    canonical: PathBuf,
+    vault_id: String,
+    vault_dir: PathBuf,
+    index: VaultHistoryIndex,
+}
+
+impl<'a> VaultHistoryCtx<'a> {
+    fn open(history_root: &'a Path, vault_path: &str) -> Result<Self, String> {
+        let canonical = canonicalize_clean(Path::new(vault_path))?;
+        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
+        let vault_dir = history_root.join(&vault_id);
+        let index = load_vault_index(&vault_dir)?;
+        Ok(Self {
+            history_root,
+            canonical,
+            vault_id,
+            vault_dir,
+            index,
+        })
+    }
+
+    fn commit(&self, evicted: &[String], refresh_fingerprints: bool) -> Result<(), String> {
+        save_vault_index(&self.vault_dir, &self.index)?;
+        gc_evicted_blobs(&self.vault_dir, &self.index, evicted);
+        if refresh_fingerprints {
+            refresh_registry_fingerprints(
+                self.history_root,
+                &self.canonical,
+                &self.vault_id,
+                &self.index,
+            );
+        }
+        Ok(())
+    }
+
+    fn find_snapshot_hash(&self, norm_rel: &str, snapshot_id: &str) -> Result<String, String> {
+        let stream = self
+            .index
+            .streams
+            .get(norm_rel)
+            .ok_or_else(|| format!("no version history found for '{norm_rel}'"))?;
+        let snap = stream
+            .snapshots
+            .iter()
+            .find(|s| s.id == snapshot_id)
+            .ok_or_else(|| format!("snapshot '{snapshot_id}' not found"))?;
+        Ok(snap.content_hash.clone())
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct HistoryManager {
     root_override: Option<PathBuf>,
@@ -86,22 +138,20 @@ impl HistoryManager {
         now_override_ms: Option<u64>,
     ) -> Result<Option<SnapshotEntry>, String> {
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
         let norm_rel = normalize_rel_posix(rel_path)?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir)?;
+        let mut ctx = VaultHistoryCtx::open(history_root, vault_path)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
 
         let (created, index_mutated, evicted) = Self::record_baseline_in_index(
-            &canonical, &vault_dir, &mut index, &norm_rel, raw_bytes, now_ms,
+            &ctx.canonical,
+            &ctx.vault_dir,
+            &mut ctx.index,
+            &norm_rel,
+            raw_bytes,
+            now_ms,
         )?;
         if index_mutated {
-            save_vault_index(&vault_dir, &index)?;
-            gc_evicted_blobs(&vault_dir, &index, &evicted);
-            if created.is_some() {
-                refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
-            }
+            ctx.commit(&evicted, created.is_some())?;
         }
         Ok(created)
     }
@@ -117,10 +167,7 @@ impl HistoryManager {
             return Ok(0);
         }
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir)?;
+        let mut ctx = VaultHistoryCtx::open(history_root, vault_path)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
 
         let mut created_count = 0usize;
@@ -131,7 +178,12 @@ impl HistoryManager {
                 continue;
             };
             let (created, mutated, evicted) = Self::record_baseline_in_index(
-                &canonical, &vault_dir, &mut index, &norm_rel, raw_bytes, now_ms,
+                &ctx.canonical,
+                &ctx.vault_dir,
+                &mut ctx.index,
+                &norm_rel,
+                raw_bytes,
+                now_ms,
             )?;
             if created.is_some() {
                 created_count += 1;
@@ -141,11 +193,7 @@ impl HistoryManager {
         }
 
         if any_mutated {
-            save_vault_index(&vault_dir, &index)?;
-            gc_evicted_blobs(&vault_dir, &index, &evicted_all);
-            if created_count > 0 {
-                refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
-            }
+            ctx.commit(&evicted_all, created_count > 0)?;
         }
         Ok(created_count)
     }
@@ -206,11 +254,8 @@ impl HistoryManager {
         now_override_ms: Option<u64>,
     ) -> Result<Option<SnapshotEntry>, String> {
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
         let norm_rel = normalize_rel_posix(rel_path)?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir)?;
+        let mut ctx = VaultHistoryCtx::open(history_root, vault_path)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let new_hash = sha256_hex(new_bytes);
 
@@ -219,38 +264,29 @@ impl HistoryManager {
         if let Some(prev_bytes) = previous_disk_bytes {
             let prev_hash = sha256_hex(prev_bytes);
             if prev_hash != new_hash {
-                let (stream_empty, matches_tip) = match index.streams.get(&norm_rel) {
-                    None => (true, false),
-                    Some(stream) if stream.snapshots.is_empty() => (true, false),
-                    Some(stream) => (
-                        false,
-                        stream_tip_matches_bytes_or_bom_stripped(
-                            &vault_dir, stream, prev_bytes, &prev_hash,
-                        ),
-                    ),
-                };
-                if stream_empty {
-                    let (snap, ev) = append_snapshot_unlocked(
-                        &vault_dir,
-                        &mut index,
-                        &norm_rel,
-                        prev_bytes,
-                        &prev_hash,
-                        SnapshotSource::Baseline,
-                        now_ms.saturating_sub(1),
-                    )?;
-                    evicted.extend(ev);
-                    if snap.is_some() {
-                        mutated = true;
+                let prev_source = match ctx.index.streams.get(&norm_rel) {
+                    None => Some(SnapshotSource::Baseline),
+                    Some(stream) if stream.snapshots.is_empty() => Some(SnapshotSource::Baseline),
+                    Some(stream)
+                        if !stream_tip_matches_bytes_or_bom_stripped(
+                            &ctx.vault_dir,
+                            stream,
+                            prev_bytes,
+                            &prev_hash,
+                        ) =>
+                    {
+                        Some(SnapshotSource::External)
                     }
-                } else if !matches_tip {
+                    _ => None,
+                };
+                if let Some(src) = prev_source {
                     let (snap, ev) = append_snapshot_unlocked(
-                        &vault_dir,
-                        &mut index,
+                        &ctx.vault_dir,
+                        &mut ctx.index,
                         &norm_rel,
                         prev_bytes,
                         &prev_hash,
-                        SnapshotSource::External,
+                        src,
                         now_ms.saturating_sub(1),
                     )?;
                     evicted.extend(ev);
@@ -262,8 +298,8 @@ impl HistoryManager {
         }
 
         let (created, ev) = append_snapshot_unlocked(
-            &vault_dir,
-            &mut index,
+            &ctx.vault_dir,
+            &mut ctx.index,
             &norm_rel,
             new_bytes,
             &new_hash,
@@ -272,9 +308,7 @@ impl HistoryManager {
         )?;
         evicted.extend(ev);
         if mutated || created.is_some() {
-            save_vault_index(&vault_dir, &index)?;
-            gc_evicted_blobs(&vault_dir, &index, &evicted);
-            refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
+            ctx.commit(&evicted, true)?;
         }
         Ok(created)
     }
@@ -289,19 +323,16 @@ impl HistoryManager {
         now_override_ms: Option<u64>,
     ) -> Result<SnapshotEntry, String> {
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
         let norm_rel = normalize_rel_posix(rel_path)?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir)?;
+        let mut ctx = VaultHistoryCtx::open(history_root, vault_path)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let hash = sha256_hex(raw_bytes);
         let clean_label = label
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        write_blob(&vault_dir, &hash, raw_bytes)?;
-        let stream = index.streams.entry(norm_rel).or_default();
+        write_blob(&ctx.vault_dir, &hash, raw_bytes)?;
+        let stream = ctx.index.streams.entry(norm_rel).or_default();
 
         if let Some(last) = stream.snapshots.last_mut() {
             if last.content_hash == hash {
@@ -313,7 +344,7 @@ impl HistoryManager {
                     last.label = clean_label;
                 }
                 let promoted = last.clone();
-                save_vault_index(&vault_dir, &index)?;
+                save_vault_index(&ctx.vault_dir, &ctx.index)?;
                 return Ok(promoted);
             }
         }
@@ -329,9 +360,7 @@ impl HistoryManager {
         };
         stream.snapshots.push(entry.clone());
         let evicted = trim_stream_snapshots(stream);
-        save_vault_index(&vault_dir, &index)?;
-        gc_evicted_blobs(&vault_dir, &index, &evicted);
-        refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
+        ctx.commit(&evicted, true)?;
         Ok(entry)
     }
 
@@ -345,11 +374,8 @@ impl HistoryManager {
         now_override_ms: Option<u64>,
     ) -> Result<(), String> {
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
         let norm_rel = normalize_rel_posix(rel_path)?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir)?;
+        let mut ctx = VaultHistoryCtx::open(history_root, vault_path)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let new_hash = sha256_hex(new_disk_bytes);
 
@@ -359,15 +385,18 @@ impl HistoryManager {
         if let Some(prev_bytes) = previous_known_bytes {
             let prev_hash = sha256_hex(prev_bytes);
             if prev_hash != new_hash {
-                let already_at_tip = index.streams.get(&norm_rel).is_some_and(|stream| {
+                let already_at_tip = ctx.index.streams.get(&norm_rel).is_some_and(|stream| {
                     stream_tip_matches_bytes_or_bom_stripped(
-                        &vault_dir, stream, prev_bytes, &prev_hash,
+                        &ctx.vault_dir,
+                        stream,
+                        prev_bytes,
+                        &prev_hash,
                     )
                 });
                 if !already_at_tip {
                     let (snap, ev) = append_snapshot_unlocked(
-                        &vault_dir,
-                        &mut index,
+                        &ctx.vault_dir,
+                        &mut ctx.index,
                         &norm_rel,
                         prev_bytes,
                         &prev_hash,
@@ -380,13 +409,18 @@ impl HistoryManager {
                     }
                 }
             }
-        } else if !index.streams.get(&norm_rel).is_some_and(|stream| {
-            stream_tip_matches_bytes_or_bom_stripped(&vault_dir, stream, new_disk_bytes, &new_hash)
+        } else if !ctx.index.streams.get(&norm_rel).is_some_and(|stream| {
+            stream_tip_matches_bytes_or_bom_stripped(
+                &ctx.vault_dir,
+                stream,
+                new_disk_bytes,
+                &new_hash,
+            )
         }) {
             if let Some(reconcile_evicted) = try_reconcile_external_rename(
-                &canonical,
-                &vault_dir,
-                &mut index,
+                &ctx.canonical,
+                &ctx.vault_dir,
+                &mut ctx.index,
                 &norm_rel,
                 new_disk_bytes,
                 &new_hash,
@@ -397,8 +431,8 @@ impl HistoryManager {
         }
 
         let (ext_snap, ev) = append_snapshot_unlocked(
-            &vault_dir,
-            &mut index,
+            &ctx.vault_dir,
+            &mut ctx.index,
             &norm_rel,
             new_disk_bytes,
             &new_hash,
@@ -411,9 +445,7 @@ impl HistoryManager {
         }
 
         if mutated {
-            save_vault_index(&vault_dir, &index)?;
-            gc_evicted_blobs(&vault_dir, &index, &evicted);
-            refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
+            ctx.commit(&evicted, true)?;
         }
         Ok(())
     }
@@ -429,10 +461,7 @@ impl HistoryManager {
             return Ok(());
         }
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir)?;
+        let mut ctx = VaultHistoryCtx::open(history_root, vault_path)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
 
         let mut mutated = false;
@@ -440,9 +469,9 @@ impl HistoryManager {
         for (rel_path, last_known_bytes) in docs {
             let norm_rel = normalize_rel_posix(rel_path)?;
             let hash = sha256_hex(last_known_bytes);
-            let already_at_tip = index.streams.get(&norm_rel).is_some_and(|stream| {
+            let already_at_tip = ctx.index.streams.get(&norm_rel).is_some_and(|stream| {
                 stream_tip_matches_bytes_or_bom_stripped(
-                    &vault_dir,
+                    &ctx.vault_dir,
                     stream,
                     last_known_bytes,
                     &hash,
@@ -450,8 +479,8 @@ impl HistoryManager {
             });
             if !already_at_tip {
                 let (snap, evicted) = append_snapshot_unlocked(
-                    &vault_dir,
-                    &mut index,
+                    &ctx.vault_dir,
+                    &mut ctx.index,
                     &norm_rel,
                     last_known_bytes,
                     &hash,
@@ -466,9 +495,7 @@ impl HistoryManager {
         }
 
         if mutated {
-            save_vault_index(&vault_dir, &index)?;
-            gc_evicted_blobs(&vault_dir, &index, &evicted_all);
-            refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
+            ctx.commit(&evicted_all, true)?;
         }
         Ok(())
     }
@@ -481,19 +508,17 @@ impl HistoryManager {
         new_rel: &str,
     ) -> Result<(), String> {
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
         let old_norm = normalize_rel_posix(old_rel)?;
         let new_norm = normalize_rel_posix(new_rel)?;
         if old_norm == new_norm {
             return Ok(());
         }
 
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir)?;
+        let mut ctx = VaultHistoryCtx::open(history_root, vault_path)?;
 
         let folder_prefix = format!("{old_norm}/");
-        let affected_keys: Vec<String> = index
+        let affected_keys: Vec<String> = ctx
+            .index
             .streams
             .keys()
             .filter(|k| *k == &old_norm || k.starts_with(&folder_prefix))
@@ -506,7 +531,7 @@ impl HistoryManager {
 
         let mut evicted = Vec::new();
         for old_key in affected_keys {
-            let Some(moved_stream) = index.streams.remove(&old_key) else {
+            let Some(moved_stream) = ctx.index.streams.remove(&old_key) else {
                 continue;
             };
             let target_key = if old_key == old_norm {
@@ -515,18 +540,17 @@ impl HistoryManager {
                 format!("{new_norm}{}", &old_key[old_norm.len()..])
             };
 
-            match index.streams.get_mut(&target_key) {
+            match ctx.index.streams.get_mut(&target_key) {
                 Some(existing_dest) => {
                     evicted.extend(merge_streams(existing_dest, moved_stream));
                 }
                 None => {
-                    index.streams.insert(target_key, moved_stream);
+                    ctx.index.streams.insert(target_key, moved_stream);
                 }
             }
         }
 
-        save_vault_index(&vault_dir, &index)?;
-        gc_evicted_blobs(&vault_dir, &index, &evicted);
+        ctx.commit(&evicted, false)?;
         Ok(())
     }
 
@@ -537,13 +561,11 @@ impl HistoryManager {
         rel_path: &str,
     ) -> Result<Vec<SnapshotEntry>, String> {
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
         let norm_rel = normalize_rel_posix(rel_path)?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let index = load_vault_index(&vault_dir)?;
+        let ctx = VaultHistoryCtx::open(history_root, vault_path)?;
 
-        let mut list = index
+        let mut list = ctx
+            .index
             .streams
             .get(&norm_rel)
             .map(|s| s.snapshots.clone())
@@ -561,22 +583,11 @@ impl HistoryManager {
         snapshot_id: &str,
     ) -> Result<String, String> {
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
         let norm_rel = normalize_rel_posix(rel_path)?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let index = load_vault_index(&vault_dir)?;
+        let ctx = VaultHistoryCtx::open(history_root, vault_path)?;
 
-        let stream = index
-            .streams
-            .get(&norm_rel)
-            .ok_or_else(|| format!("no version history found for '{norm_rel}'"))?;
-        let snap = stream
-            .snapshots
-            .iter()
-            .find(|s| s.id == snapshot_id)
-            .ok_or_else(|| format!("snapshot '{snapshot_id}' not found"))?;
-        let bytes = read_blob(&vault_dir, &snap.content_hash)?;
+        let hash = ctx.find_snapshot_hash(&norm_rel, snapshot_id)?;
+        let bytes = read_blob(&ctx.vault_dir, &hash)?;
         let raw = String::from_utf8(bytes)
             .map_err(|_| "historical snapshot contains invalid UTF-8".to_string())?;
         Ok(strip_utf8_bom_str(&raw).to_string())
@@ -609,25 +620,11 @@ impl HistoryManager {
         now_override_ms: Option<u64>,
     ) -> Result<Vec<u8>, String> {
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
         let norm_rel = normalize_rel_posix(rel_path)?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir)?;
+        let mut ctx = VaultHistoryCtx::open(history_root, vault_path)?;
 
-        let target_hash = {
-            let stream = index
-                .streams
-                .get(&norm_rel)
-                .ok_or_else(|| format!("no version history found for '{norm_rel}'"))?;
-            let snap = stream
-                .snapshots
-                .iter()
-                .find(|s| s.id == snapshot_id)
-                .ok_or_else(|| format!("snapshot '{snapshot_id}' not found"))?;
-            snap.content_hash.clone()
-        };
-        let target_bytes = read_blob(&vault_dir, &target_hash)?;
+        let target_hash = ctx.find_snapshot_hash(&norm_rel, snapshot_id)?;
+        let target_bytes = read_blob(&ctx.vault_dir, &target_hash)?;
         let _ = std::str::from_utf8(&target_bytes)
             .map_err(|_| "historical snapshot contains invalid UTF-8".to_string())?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
@@ -637,7 +634,8 @@ impl HistoryManager {
         if let Some(curr_bytes) = current_disk_bytes {
             let curr_hash = sha256_hex(curr_bytes);
             if curr_hash != target_hash {
-                let promoted_tip = index
+                let promoted_tip = ctx
+                    .index
                     .streams
                     .get_mut(&norm_rel)
                     .and_then(|s| s.snapshots.last_mut())
@@ -651,8 +649,8 @@ impl HistoryManager {
                     }
                 } else {
                     let (snap, ev) = append_snapshot_unlocked(
-                        &vault_dir,
-                        &mut index,
+                        &ctx.vault_dir,
+                        &mut ctx.index,
                         &norm_rel,
                         curr_bytes,
                         &curr_hash,
@@ -668,9 +666,7 @@ impl HistoryManager {
         }
 
         if mutated {
-            save_vault_index(&vault_dir, &index)?;
-            gc_evicted_blobs(&vault_dir, &index, &evicted);
-            refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
+            ctx.commit(&evicted, true)?;
         }
 
         Ok(target_bytes)
@@ -685,17 +681,14 @@ impl HistoryManager {
         now_override_ms: Option<u64>,
     ) -> Result<(), String> {
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
         let norm_rel = normalize_rel_posix(rel_path)?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let mut index = load_vault_index(&vault_dir)?;
+        let mut ctx = VaultHistoryCtx::open(history_root, vault_path)?;
         let now_ms = now_override_ms.unwrap_or_else(unix_ms_now);
         let target_hash = sha256_hex(restored_bytes);
 
         let (restored_snap, evicted) = append_snapshot_unlocked(
-            &vault_dir,
-            &mut index,
+            &ctx.vault_dir,
+            &mut ctx.index,
             &norm_rel,
             restored_bytes,
             &target_hash,
@@ -703,9 +696,7 @@ impl HistoryManager {
             now_ms,
         )?;
         if restored_snap.is_some() {
-            save_vault_index(&vault_dir, &index)?;
-            gc_evicted_blobs(&vault_dir, &index, &evicted);
-            refresh_registry_fingerprints(history_root, &canonical, &vault_id, &index);
+            ctx.commit(&evicted, true)?;
         }
         Ok(())
     }
@@ -717,24 +708,21 @@ impl HistoryManager {
         query: Option<&str>,
     ) -> Result<Vec<DeletedDocHistoryEntry>, String> {
         let _guard = self.lock_guard()?;
-        let canonical = canonicalize_clean(Path::new(vault_path))?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let index = load_vault_index(&vault_dir)?;
+        let ctx = VaultHistoryCtx::open(history_root, vault_path)?;
 
         let needle = query.map(str::trim).filter(|q| !q.is_empty());
         let needle_lower = needle.map(str::to_lowercase);
 
         let mut results = Vec::new();
-        for (rel_path, stream) in &index.streams {
+        for (rel_path, stream) in &ctx.index.streams {
             let Some(latest) = stream.snapshots.last() else {
                 continue;
             };
-            if exact_rel_exists(&canonical, rel_path) {
+            if exact_rel_exists(&ctx.canonical, rel_path) {
                 continue;
             }
             let display_name = display_name_from_rel(rel_path);
-            let body_text = read_blob(&vault_dir, &latest.content_hash)
+            let body_text = read_blob(&ctx.vault_dir, &latest.content_hash)
                 .ok()
                 .and_then(|b| String::from_utf8(b).ok())
                 .unwrap_or_default();
@@ -783,17 +771,16 @@ impl HistoryManager {
             });
         };
 
-        let canonical = canonicalize_clean(Path::new(v_path))?;
-        let vault_id = resolve_or_register_vault_id(history_root, &canonical, false)?;
-        let vault_dir = history_root.join(&vault_id);
-        let index = load_vault_index(&vault_dir)?;
-        let vault_stream_count = index
+        let ctx = VaultHistoryCtx::open(history_root, v_path)?;
+        let vault_stream_count = ctx
+            .index
             .streams
             .values()
             .filter(|s| !s.snapshots.is_empty())
             .count();
-        let vault_snapshot_count: usize = index.streams.values().map(|s| s.snapshots.len()).sum();
-        let vault_size_bytes = dir_size_bytes(&vault_dir);
+        let vault_snapshot_count: usize =
+            ctx.index.streams.values().map(|s| s.snapshots.len()).sum();
+        let vault_size_bytes = dir_size_bytes(&ctx.vault_dir);
 
         Ok(HistoryStorageStats {
             vault_snapshot_count,
