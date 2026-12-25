@@ -5,7 +5,8 @@ import {
 } from "@/features/search/search-utils";
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import type { VaultGateway } from "@/features/workspace/workspace-types";
-import { buildRecentSearchHits, type TreeNode } from "@/lib/vault";
+import { buildRecentSearchHits } from "@/lib/tree-utils";
+import type { TreeNode } from "@/lib/vault";
 
 describe("buildRecentSearchHits", () => {
   it("flattens nested folders, sorts by mtime desc then case-insensitive path, and honors limit", () => {
@@ -190,10 +191,7 @@ describe("SearchPalette match highlight & create-note fallback helpers", () => {
         activeDoc: null,
         rustElapsedMs: 1,
       }),
-      recent: async () => ["/vault"],
-      getLastDoc: async () => "a.md",
       setLastDoc: async () => {},
-      getOpenTabs: async () => ["a.md"],
       setOpenTabs: async () => {},
       listTree: async () => [],
       readDoc: async (_v, path) => ({

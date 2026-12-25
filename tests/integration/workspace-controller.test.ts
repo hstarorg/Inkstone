@@ -17,7 +17,6 @@ import {
 } from "@/hooks/use-platform-window";
 import { parseMarkdownDocument } from "@/lib/markdown";
 import {
-  findFirstFile,
   isSameVaultPath,
   parentDirectoryOfVaultPath,
   treeContainsFile,
@@ -158,7 +157,7 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
       const first =
         Array.from(vaults.get(vaultPath)?.keys() ?? [])
           .filter((k) => !k.endsWith("/.keep") && /\.(md|markdown)$/i.test(k))
-          .sort()[0] ?? findFirstFile(tree);
+          .sort()[0] ?? null;
       if (first) {
         openTabs.push(first);
         activePath = first;
@@ -221,10 +220,6 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
       activeVaultPath = fullPath;
       return buildSnapshot(fullPath);
     },
-    close: async (): Promise<VaultSessionSnapshot> => {
-      activeVaultPath = null;
-      return buildSnapshot(null);
-    },
     removeRecent: async (path: string) => {
       const wasActive = isSameVaultPath(activeVaultPath, path);
       for (let i = recentVaults.length - 1; i >= 0; i -= 1) {
@@ -251,12 +246,9 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
       };
     },
     revealVault: async () => {},
-    recent: async () => [...recentVaults],
-    getLastDoc: async (vault) => lastDocByVault.get(vault) ?? null,
     setLastDoc: async (vault, path) => {
       lastDocByVault.set(vault, path);
     },
-    getOpenTabs: async (vault) => openTabsByVault.get(vault) ?? [],
     setOpenTabs: async (vault, paths) => {
       openTabsByVault.set(vault, [...paths]);
     },
@@ -344,6 +336,7 @@ function createFakeVault(initialFiles: Record<string, Record<string, string>>) {
 
   return {
     gateway,
+    getOpenTabs: (vault: string) => openTabsByVault.get(vault) ?? [],
     setBootstrapVault: (v: string | null) => {
       activeVaultPath = v;
     },
@@ -1136,7 +1129,7 @@ describe("Platform window close and application quit lifecycle", () => {
     // 1. Reorder `d.md` before `b.md` -> ["a.md", "d.md", "b.md", "c.md"] and persists to config.
     ws.reorderTabs("d.md", "b.md", "before");
     expect(ws.getState().tabOrder).toEqual(["a.md", "d.md", "b.md", "c.md"]);
-    expect(await fake.gateway.getOpenTabs("/vaults/main")).toEqual([
+    expect(fake.getOpenTabs("/vaults/main")).toEqual([
       "a.md",
       "d.md",
       "b.md",

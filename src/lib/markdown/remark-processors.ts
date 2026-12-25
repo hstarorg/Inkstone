@@ -13,48 +13,33 @@ export const parser = unified()
   .use(remarkGfm)
   .use(remarkPandocMath);
 
-export const serializer = unified()
-  .use(remarkGfm)
-  .use(remarkPandocMath)
-  .use(remarkStringify, {
-    bullet: "-",
-    emphasis: "*",
-    strong: "*",
-    rule: "-",
-    fence: "`",
-    fences: true,
-    listItemIndent: "one",
-    tightDefinitions: true,
-  });
+type StringifyOptions = NonNullable<Parameters<typeof remarkStringify>[0]>;
 
-export const altBulletSerializer = unified()
-  .use(remarkGfm)
-  .use(remarkPandocMath)
-  .use(remarkStringify, {
-    bullet: "*",
-    emphasis: "*",
-    strong: "*",
-    rule: "-",
-    fence: "`",
-    fences: true,
-    listItemIndent: "one",
-    tightDefinitions: true,
-  });
+const BASE_STRINGIFY_OPTIONS: StringifyOptions = {
+  bullet: "-",
+  emphasis: "*",
+  strong: "*",
+  rule: "-",
+  fence: "`",
+  fences: true,
+  listItemIndent: "one",
+  tightDefinitions: true,
+};
 
-export const altOrderedSerializer = unified()
-  .use(remarkGfm)
-  .use(remarkPandocMath)
-  .use(remarkStringify, {
-    bullet: "-",
-    bulletOrdered: ")",
-    emphasis: "*",
-    strong: "*",
-    rule: "-",
-    fence: "`",
-    fences: true,
-    listItemIndent: "one",
-    tightDefinitions: true,
-  });
+function createMarkdownSerializer(overrides?: StringifyOptions) {
+  return unified()
+    .use(remarkGfm)
+    .use(remarkPandocMath)
+    .use(remarkStringify, { ...BASE_STRINGIFY_OPTIONS, ...overrides });
+}
+
+export const serializer = createMarkdownSerializer();
+
+export const altBulletSerializer = createMarkdownSerializer({ bullet: "*" });
+
+export const altOrderedSerializer = createMarkdownSerializer({
+  bulletOrdered: ")",
+});
 
 export function stripTrailingNewlines(value: string): string {
   let end = value.length;

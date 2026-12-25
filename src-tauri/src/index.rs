@@ -1,7 +1,4 @@
-use crate::paths::{
-    canonicalize_clean, display_name_from_rel, is_ignored_name, is_markdown_file, mtime_ms,
-    strip_utf8_bom_str,
-};
+use crate::paths::{canonicalize_clean, display_name_from_rel, mtime_ms, strip_utf8_bom_str};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -388,41 +385,15 @@ fn build_indexed_doc(rel_path: String, content: String, mtime_ms: u64) -> Indexe
 }
 
 fn collect_docs(dir: &Path, prefix: &str, out: &mut HashMap<String, IndexedDoc>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let os_name = entry.file_name();
-        let Some(name) = os_name.to_str() else {
-            continue;
-        };
-        if is_ignored_name(name) {
-            continue;
+    crate::paths::walk_markdown_files(dir, prefix, &mut |rel, abs| {
+        if let Ok(content) = fs::read_to_string(abs) {
+            let clean = strip_utf8_bom_str(&content);
+            out.insert(
+                rel.clone(),
+                build_indexed_doc(rel, clean.to_string(), mtime_ms(abs)),
+            );
         }
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_symlink() {
-            continue;
-        }
-        let abs = entry.path();
-        let rel = if prefix.is_empty() {
-            name.to_string()
-        } else {
-            format!("{prefix}/{name}")
-        };
-        if file_type.is_dir() {
-            collect_docs(&abs, &rel, out);
-        } else if file_type.is_file() && is_markdown_file(&abs) {
-            if let Ok(content) = fs::read_to_string(&abs) {
-                let clean = strip_utf8_bom_str(&content);
-                out.insert(
-                    rel.clone(),
-                    build_indexed_doc(rel, clean.to_string(), mtime_ms(&abs)),
-                );
-            }
-        }
-    }
+    });
 }
 
 fn make_hit(

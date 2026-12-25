@@ -1,5 +1,3 @@
-import type { JSONContent } from "@tiptap/core";
-
 const CJK = "[\\u4e00-\\u9fff\\u3400-\\u4dbf\\uf900-\\ufaff]";
 const LATIN_OR_DIGIT = "[A-Za-z0-9]";
 const CJK_THEN_LATIN = new RegExp(`(${CJK})(${LATIN_OR_DIGIT})`, "g");
@@ -20,49 +18,4 @@ export function spaceCjkLatin(text: string): string {
         .replace(LATIN_THEN_CJK, "$1 $2");
     })
     .join("");
-}
-
-const SKIP_NODE_TYPES = new Set([
-  "codeBlock",
-  "rawBlock",
-  "rawInline",
-  "mathBlock",
-  "mathInline",
-]);
-
-export function applyCjkSpacingToDoc(doc: JSONContent): {
-  doc: JSONContent;
-  changed: boolean;
-} {
-  let changed = false;
-
-  const visit = (node: JSONContent): JSONContent => {
-    if (node.type && SKIP_NODE_TYPES.has(node.type)) {
-      return node;
-    }
-
-    if (node.type === "text" && typeof node.text === "string") {
-      const hasProtectedMark = (node.marks ?? []).some(
-        (m) => m.type === "code" || m.type === "link",
-      );
-      if (hasProtectedMark) return node;
-
-      const spaced = spaceCjkLatin(node.text);
-      if (spaced !== node.text) {
-        changed = true;
-        return { ...node, text: spaced };
-      }
-      return node;
-    }
-
-    if (!node.content || node.content.length === 0) {
-      return node;
-    }
-
-    const nextChildren = node.content.map(visit);
-    return { ...node, content: nextChildren };
-  };
-
-  const nextDoc = visit(doc);
-  return { doc: nextDoc, changed };
 }

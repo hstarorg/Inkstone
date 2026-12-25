@@ -64,8 +64,6 @@ export interface MdEditorProps {
   onChange?: (value: JSONContent) => void;
   onActiveHeadingChange?: (index: number) => void;
   editable?: boolean;
-  autofocus?: boolean;
-  placeholder?: string;
   showStats?: boolean;
   smartTypography?: boolean;
   autoCjkSpacing?: boolean;
@@ -82,8 +80,6 @@ export interface MdEditorProps {
   onOpenLink?: (href: string) => void;
   sessionCache?: EditorSessionCache<EditorState, unknown>;
   topSlot?: React.ReactNode;
-  className?: string;
-  contentClassName?: string;
 }
 
 export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
@@ -96,8 +92,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       onChange,
       onActiveHeadingChange,
       editable = true,
-      autofocus = false,
-      placeholder,
       showStats = true,
       smartTypography = true,
       autoCjkSpacing = false,
@@ -114,8 +108,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       onOpenLink,
       sessionCache,
       topSlot,
-      className,
-      contentClassName,
     },
     ref,
   ) {
@@ -166,6 +158,20 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       onOpenLinkRef.current = onOpenLink;
     }, [onOpenLink]);
 
+    const openImageLightboxIfReady = (target: HTMLElement): boolean => {
+      if (target.tagName !== "IMG") return false;
+      const wrapper = target.closest<HTMLElement>(".inkstone-image-node");
+      if (wrapper?.dataset.status === "broken") return false;
+      const img = target as HTMLImageElement;
+      if (!img.src) return false;
+      setLightbox({
+        docKey: docKeyRef.current,
+        src: img.src,
+        alt: img.alt ?? "",
+      });
+      return true;
+    };
+
     const rawEditor = useEditor({
       immediatelyRender: true,
       extensions: createMdEditorExtensions({
@@ -175,17 +181,14 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         pickImages,
         autoCjkSpacing,
         enableSlashMenu,
-        placeholder,
       }),
       content: defaultValue,
       editable,
       autofocus: false,
       editorProps: {
         attributes: {
-          class: cn(
+          class:
             "prose prose-neutral dark:prose-invert inkstone-prose-measure mx-auto px-8 py-10 focus:outline-none",
-            contentClassName,
-          ),
         },
         handleClick: (_view, _pos, event) => {
           const target =
@@ -212,20 +215,8 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             return true;
           }
 
-          if (!editableRef.current && target.tagName === "IMG") {
-            const wrapper = target.closest<HTMLElement>(".inkstone-image-node");
-            if (wrapper?.dataset.status === "broken") {
-              return false;
-            }
-            const img = target as HTMLImageElement;
-            if (img.src) {
-              setLightbox({
-                docKey: docKeyRef.current,
-                src: img.src,
-                alt: img.alt ?? "",
-              });
-              return true;
-            }
+          if (!editableRef.current) {
+            return openImageLightboxIfReady(target);
           }
           return false;
         },
@@ -234,21 +225,11 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
             event.target instanceof Element
               ? (event.target as HTMLElement)
               : null;
-          if (!target || !editableRef.current || target.tagName !== "IMG") {
+          if (!target || !editableRef.current) {
             return false;
           }
-          const wrapper = target.closest<HTMLElement>(".inkstone-image-node");
-          if (wrapper?.dataset.status === "broken") {
-            return false;
-          }
-          const img = target as HTMLImageElement;
-          if (img.src) {
+          if (openImageLightboxIfReady(target)) {
             event.preventDefault();
-            setLightbox({
-              docKey: docKeyRef.current,
-              src: img.src,
-              alt: img.alt ?? "",
-            });
             return true;
           }
           return false;
@@ -304,17 +285,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       suppressingUpdateRef,
     });
 
-    // Only autofocus when explicitly requested and no other input owns focus.
-    const didAutofocusRef = useRef(false);
-    useEffect(() => {
-      if (!editor || editor.isDestroyed || didAutofocusRef.current) return;
-      didAutofocusRef.current = true;
-      if (!autofocus || !editable) return;
-      const activeTag = document.activeElement?.tagName;
-      if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
-      editor.commands.focus("end");
-    }, [editor, autofocus, editable]);
-
     // Synchronize edit vs reading mode in place without remounting or marking dirty.
     useEffect(() => {
       if (!editor || editor.isDestroyed) return;
@@ -324,11 +294,11 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
       editor.setEditable(editable, false);
     }, [editor, editable]);
 
-    // Refresh Placeholder decorations in place when the UI language or placeholder prop changes.
+    // Refresh Placeholder decorations in place when the UI language changes.
     useEffect(() => {
       if (!editor || editor.isDestroyed) return;
       editor.view.dispatch(editor.state.tr.setMeta("addToHistory", false));
-    }, [editor, activeI18n.language, placeholder]);
+    }, [editor, activeI18n.language]);
 
     // Sync runtime writing preference toggles directly via commands without remounting.
     useEffect(() => {
@@ -560,7 +530,6 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         className={cn(
           "relative flex h-full flex-col",
           !editable && "inkstone-reading-view",
-          className,
         )}
       >
         {editor && editable && (

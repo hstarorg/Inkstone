@@ -29,6 +29,7 @@ import {
 } from "./wechat-clipboard";
 import {
   compileMarkdownToWeChat,
+  extractImageFileName,
   type WeChatExportLabels,
   type WeChatResolvedPreviewImage,
 } from "./wechat-compiler";
@@ -51,17 +52,6 @@ export interface WeChatExportModalProps {
   markdown: string;
   onToast?: (message: string) => void;
   onClose: () => void;
-}
-
-function extractFileBaseName(rawSrc: string): string {
-  const clean = rawSrc.trim().split(/[?#]/, 1)[0] ?? "";
-  const base = clean.replace(/\\/g, "/").split("/").filter(Boolean).pop();
-  if (!base) return "image";
-  try {
-    return decodeURIComponent(base);
-  } catch {
-    return base;
-  }
 }
 
 function ThemeCardMotif({
@@ -241,7 +231,7 @@ export function WeChatExportModal({
   const resolveImage = useCallback(
     (rawSrc: string): WeChatResolvedPreviewImage => {
       const trimmed = rawSrc.trim();
-      const fileName = extractFileBaseName(trimmed);
+      const fileName = extractImageFileName(trimmed);
       if (/^https?:\/\/\S+/i.test(trimmed)) {
         return {
           previewSrc: trimmed,

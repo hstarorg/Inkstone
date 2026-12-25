@@ -306,15 +306,10 @@ fn collect_fs_changes(
         }
     }
 
-    // Process deletions before creations/edits so external renames preserve pre-move history first.
-    if !missing_items.is_empty() {
+    let record_deleted_docs = |docs: &[(String, String)]| {
         if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
-            let mut deleted_docs: Vec<(String, String)> = Vec::new();
-            for (_path, rel) in &missing_items {
-                deleted_docs.extend(index.collect_docs_under_path(rel));
-            }
-            if !deleted_docs.is_empty() {
-                let refs: Vec<(&str, &[u8])> = deleted_docs
+            if !docs.is_empty() {
+                let refs: Vec<(&str, &[u8])> = docs
                     .iter()
                     .map(|(doc_rel, content)| (doc_rel.as_str(), content.as_bytes()))
                     .collect();
@@ -322,6 +317,17 @@ fn collect_fs_changes(
                     .manager
                     .record_before_delete_batch(&hook.root, v_str, &refs, None);
             }
+        }
+    };
+
+    // Process deletions before creations/edits so external renames preserve pre-move history first.
+    if !missing_items.is_empty() {
+        if history.is_some() && vault_root_str.is_some() {
+            let mut deleted_docs: Vec<(String, String)> = Vec::new();
+            for (_path, rel) in &missing_items {
+                deleted_docs.extend(index.collect_docs_under_path(rel));
+            }
+            record_deleted_docs(&deleted_docs);
         }
         for (_path, rel) in missing_items {
             index.remove_path(&rel);
@@ -333,17 +339,9 @@ fn collect_fs_changes(
     for (path, rel) in existing_items {
         for stale_key in index.collect_case_colliding_keys(&rel) {
             if !exact_rel_exists(vault_root, &stale_key) {
-                if let (Some(hook), Some(v_str)) = (history, vault_root_str) {
+                if history.is_some() && vault_root_str.is_some() {
                     let stale_docs = index.collect_docs_under_path(&stale_key);
-                    if !stale_docs.is_empty() {
-                        let refs: Vec<(&str, &[u8])> = stale_docs
-                            .iter()
-                            .map(|(doc_rel, content)| (doc_rel.as_str(), content.as_bytes()))
-                            .collect();
-                        let _ = hook
-                            .manager
-                            .record_before_delete_batch(&hook.root, v_str, &refs, None);
-                    }
+                    record_deleted_docs(&stale_docs);
                 }
                 index.remove_path(&stale_key);
                 changed_paths.insert(stale_key);

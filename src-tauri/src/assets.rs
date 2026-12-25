@@ -166,7 +166,6 @@ pub fn save_assets_from_paths(
     Ok(saved)
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn paste_system_clipboard_images(
     vault: &str,
     doc_rel_path: &str,
@@ -193,13 +192,5 @@ pub fn paste_system_clipboard_images(
         return Ok(vec![saved]);
     }
 
-    Ok(Vec::new())
-}
-
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub fn paste_system_clipboard_images(
-    _vault: &str,
-    _doc_rel_path: &str,
-) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(Vec::new())
 }

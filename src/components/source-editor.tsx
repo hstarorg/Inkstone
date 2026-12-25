@@ -181,6 +181,68 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
         },
       });
 
+    const getEditorI18n = () => ({
+      placeholderText: t("sourceEditor.placeholder"),
+      phrasesMap: t("sourceEditor.phrases", {
+        returnObjects: true,
+      }) as Record<string, string>,
+    });
+
+    const saveSnapshot = (view: EditorView, key: string) => {
+      const cache = sessionCacheRef.current;
+      if (!cache) return;
+      const scroller = view.scrollDOM;
+      const top = scroller.scrollTop;
+      cache.saveSourceSnapshot(key, {
+        state: view.state,
+        rawMarkdown: view.state.doc.sliceString(
+          0,
+          undefined,
+          lineEndingRef.current,
+        ),
+        scrollTop: top,
+        scrollRatio: computeScrollRatio(
+          top,
+          scroller.scrollHeight,
+          scroller.clientHeight,
+        ),
+        ownerInstanceId: instanceId,
+      });
+    };
+
+    const restoreClampedSelection = (
+      view: EditorView,
+      cachedState: EditorState,
+    ) => {
+      const sel = cachedState.selection.main;
+      const maxLen = view.state.doc.length;
+      view.dispatch({
+        selection: {
+          anchor: Math.min(sel.anchor, maxLen),
+          head: Math.min(sel.head, maxLen),
+        },
+      });
+    };
+
+    const applyRestoredScroll = (
+      scroller: HTMLElement,
+      crossViewRatio: number | null,
+      cachedScrollTop: number | null,
+      fallbackTop?: number,
+    ) => {
+      if (crossViewRatio !== null) {
+        scroller.scrollTop = resolveScrollTopFromRatio(
+          crossViewRatio,
+          scroller.scrollHeight,
+          scroller.clientHeight,
+        );
+      } else if (cachedScrollTop !== null) {
+        scroller.scrollTop = cachedScrollTop;
+      } else if (fallbackTop !== undefined) {
+        scroller.scrollTop = fallbackTop;
+      }
+    };
+
     useLayoutEffect(() => {
       const parent = containerRef.current;
       if (!parent) return;
@@ -189,10 +251,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       const initialKey = docKeyRef.current;
       const initialValue = valueRef.current;
       const initialEditable = editableRef.current;
-      const placeholderText = t("sourceEditor.placeholder");
-      const phrasesMap = t("sourceEditor.phrases", {
-        returnObjects: true,
-      }) as Record<string, string>;
+      const { placeholderText, phrasesMap } = getEditorI18n();
 
       const cached = cache?.getSourceSnapshot(initialKey);
       const crossViewRatio =
@@ -210,28 +269,15 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       lastDocKeyRef.current = initialKey;
 
       if (cached) {
-        const sel = cached.state.selection.main;
-        const maxLen = view.state.doc.length;
-        view.dispatch({
-          selection: {
-            anchor: Math.min(sel.anchor, maxLen),
-            head: Math.min(sel.head, maxLen),
-          },
-        });
+        restoreClampedSelection(view, cached.state);
       }
 
-      const applyInitialScroll = () => {
-        const scroller = view.scrollDOM;
-        if (crossViewRatio !== null) {
-          scroller.scrollTop = resolveScrollTopFromRatio(
-            crossViewRatio,
-            scroller.scrollHeight,
-            scroller.clientHeight,
-          );
-        } else if (cached) {
-          scroller.scrollTop = cached.scrollTop;
-        }
-      };
+      const applyInitialScroll = () =>
+        applyRestoredScroll(
+          view.scrollDOM,
+          crossViewRatio,
+          cached?.scrollTop ?? null,
+        );
       applyInitialScroll();
       const rafId = requestAnimationFrame(applyInitialScroll);
 
@@ -278,27 +324,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
         window.removeEventListener("inkstone:open-find-in-note", onOpenFind);
         window.removeEventListener("inkstone:select-all", onSelectAll);
 
-        const activeCache = sessionCacheRef.current;
-        if (activeCache) {
-          const scroller = view.scrollDOM;
-          const top = scroller.scrollTop;
-          const ratio = computeScrollRatio(
-            top,
-            scroller.scrollHeight,
-            scroller.clientHeight,
-          );
-          activeCache.saveSourceSnapshot(lastDocKeyRef.current, {
-            state: view.state,
-            rawMarkdown: view.state.doc.sliceString(
-              0,
-              undefined,
-              lineEndingRef.current,
-            ),
-            scrollTop: top,
-            scrollRatio: ratio,
-            ownerInstanceId: instanceId,
-          });
-        }
+        saveSnapshot(view, lastDocKeyRef.current);
 
         view.destroy();
         viewRef.current = null;
@@ -312,35 +338,13 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       if (!view || lastDocKeyRef.current === docKey) return;
 
       const cache = sessionCacheRef.current;
-      const scroller = view.scrollDOM;
-      if (cache) {
-        const prevTop = scroller.scrollTop;
-        const prevRatio = computeScrollRatio(
-          prevTop,
-          scroller.scrollHeight,
-          scroller.clientHeight,
-        );
-        cache.saveSourceSnapshot(lastDocKeyRef.current, {
-          state: view.state,
-          rawMarkdown: view.state.doc.sliceString(
-            0,
-            undefined,
-            lineEndingRef.current,
-          ),
-          scrollTop: prevTop,
-          scrollRatio: prevRatio,
-          ownerInstanceId: instanceId,
-        });
-      }
+      saveSnapshot(view, lastDocKeyRef.current);
 
       lastDocKeyRef.current = docKey;
       lineEndingRef.current =
         lineEnding ?? (value.includes("\r\n") ? "\r\n" : "\n");
 
-      const placeholderText = t("sourceEditor.placeholder");
-      const phrasesMap = t("sourceEditor.phrases", {
-        returnObjects: true,
-      }) as Record<string, string>;
+      const { placeholderText, phrasesMap } = getEditorI18n();
 
       const cached = cache?.getSourceSnapshot(docKey);
       const canReuseCachedState = Boolean(
@@ -370,28 +374,16 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
           buildFreshState(value, editable, placeholderText, phrasesMap),
         );
         if (cached) {
-          const sel = cached.state.selection.main;
-          const maxLen = view.state.doc.length;
-          view.dispatch({
-            selection: {
-              anchor: Math.min(sel.anchor, maxLen),
-              head: Math.min(sel.head, maxLen),
-            },
-          });
+          restoreClampedSelection(view, cached.state);
         }
       }
 
-      if (crossViewRatio !== null) {
-        scroller.scrollTop = resolveScrollTopFromRatio(
-          crossViewRatio,
-          scroller.scrollHeight,
-          scroller.clientHeight,
-        );
-      } else if (cached) {
-        scroller.scrollTop = cached.scrollTop;
-      } else {
-        scroller.scrollTop = 0;
-      }
+      applyRestoredScroll(
+        view.scrollDOM,
+        crossViewRatio,
+        cached?.scrollTop ?? null,
+        0,
+      );
       syncActiveHeadingFromView(view);
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [docKey]);
@@ -402,10 +394,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       if (!view) return;
       const currentLf = view.state.doc.sliceString(0, undefined, "\n");
       if (normalizeLf(value) === currentLf) return;
-      const placeholderText = t("sourceEditor.placeholder");
-      const phrasesMap = t("sourceEditor.phrases", {
-        returnObjects: true,
-      }) as Record<string, string>;
+      const { placeholderText, phrasesMap } = getEditorI18n();
       view.setState(
         buildFreshState(
           value,
@@ -439,15 +428,14 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
-      const phrases = t("sourceEditor.phrases", {
-        returnObjects: true,
-      }) as Record<string, string>;
+      const { placeholderText, phrasesMap } = getEditorI18n();
       view.dispatch({
         effects: i18nCompartment.reconfigure([
-          placeholder(t("sourceEditor.placeholder")),
-          EditorState.phrases.of(phrases),
+          placeholder(placeholderText),
+          EditorState.phrases.of(phrasesMap),
         ]),
       });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [i18n.language, t]);
 
     // Reveal and scroll to full-text search matches opened from SearchPalette.

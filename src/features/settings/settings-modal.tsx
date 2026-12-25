@@ -18,11 +18,6 @@ import {
 } from "@/components/navigation-tabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
-import type { HistoryStorageStats } from "@/features/history/history-controller";
-import type {
-  BackupSettings,
-  BackupState,
-} from "@/features/settings/backup-controller";
 import { AppearanceSectionPanel } from "@/features/settings/panels/appearance-panel";
 import { BackupSectionPanel } from "@/features/settings/panels/backup-panel";
 import {
@@ -32,9 +27,12 @@ import {
 } from "@/features/settings/panels/typography-writing-panels";
 import { UpdatesSectionPanel } from "@/features/settings/panels/updates-panel";
 import type { SettingsSectionId } from "@/features/settings/settings-controller";
-import type { UpdaterState } from "@/features/settings/updater-controller";
-import { DEFAULT_PREFERENCES, type EditorPreferences } from "@/lib/preferences";
-import type { ThemeId, ThemePreference, ThemePreset } from "@/lib/theme";
+import {
+  useSettingsController,
+  useSettingsInstallUpdate,
+  useSettingsSelector,
+} from "@/features/settings/use-settings";
+import { DEFAULT_PREFERENCES } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
 
 const SETTINGS_SECTIONS: readonly {
@@ -61,57 +59,34 @@ const SETTINGS_SECTIONS: readonly {
 ];
 
 export function SettingsModal({
-  activeSection,
-  preferences,
-  themePreference,
-  activeTheme,
-  updater,
-  backup,
-  historyStats,
-  clearingHistory,
-  onSelectSection,
-  onUpdate,
-  onSelectTheme,
-  onToggleFollowSystem,
-  onReset,
-  onCheckForUpdates,
-  onInstallUpdate,
-  onOpenReleasePage,
   onRunManualBackup,
-  onUpdateBackupSettings,
-  onPickBackupDirectory,
-  onResetBackupDirectory,
-  onResetBackupExcludes,
-  onRevealBackupDirectory,
   onClearVaultHistory,
-  onClose,
 }: {
-  activeSection: SettingsSectionId;
-  preferences: EditorPreferences;
-  themePreference: ThemePreference;
-  activeTheme: ThemePreset;
-  updater: UpdaterState;
-  backup: BackupState;
-  historyStats: HistoryStorageStats | null;
-  clearingHistory: boolean;
-  onSelectSection: (section: SettingsSectionId) => void;
-  onUpdate: (patch: Partial<EditorPreferences>) => void;
-  onSelectTheme: (id: ThemeId) => void;
-  onToggleFollowSystem: (follow: boolean) => void;
-  onReset: () => void;
-  onCheckForUpdates: () => void;
-  onInstallUpdate: () => void;
-  onOpenReleasePage: () => void;
   onRunManualBackup: () => void;
-  onUpdateBackupSettings: (patch: Partial<BackupSettings>) => Promise<boolean>;
-  onPickBackupDirectory: () => void;
-  onResetBackupDirectory: () => void;
-  onResetBackupExcludes: () => void;
-  onRevealBackupDirectory: () => void;
   onClearVaultHistory: () => void;
-  onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const controller = useSettingsController();
+  const installUpdate = useSettingsInstallUpdate();
+  const {
+    activeSection,
+    preferences,
+    themePreference,
+    activeTheme,
+    updater,
+    backup,
+    historyStats,
+    clearingHistory,
+  } = useSettingsSelector((state) => ({
+    activeSection: state.settingsSection,
+    preferences: state.preferences,
+    themePreference: state.themePreference,
+    activeTheme: state.activeTheme,
+    updater: state.updater,
+    backup: state.backup,
+    historyStats: state.historyStats,
+    clearingHistory: state.clearingHistory,
+  }));
 
   const isDefault =
     JSON.stringify(preferences) === JSON.stringify(DEFAULT_PREFERENCES);
@@ -127,7 +102,7 @@ export function SettingsModal({
       open
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
-          onClose();
+          controller.setSettingsOpen(false);
         }
       }}
     >
@@ -141,7 +116,7 @@ export function SettingsModal({
           value={activeSection}
           onValueChange={(next) => {
             if (next) {
-              onSelectSection(next as SettingsSectionId);
+              controller.setSettingsSection(next as SettingsSectionId);
             }
           }}
           className="min-h-0 flex-1 flex-row gap-0"
@@ -184,7 +159,7 @@ export function SettingsModal({
                 variant="ghost"
                 size="sm"
                 disabled={isDefault}
-                onClick={onReset}
+                onClick={controller.resetPreferences}
                 className="w-full justify-start gap-2 rounded-lg px-2.5 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
               >
                 <RotateCcw className="size-3.5 shrink-0" />
@@ -220,29 +195,29 @@ export function SettingsModal({
                 <AppearanceSectionPanel
                   themePreference={themePreference}
                   activeTheme={activeTheme}
-                  onSelectTheme={onSelectTheme}
-                  onToggleFollowSystem={onToggleFollowSystem}
+                  onSelectTheme={controller.selectTheme}
+                  onToggleFollowSystem={controller.setFollowSystem}
                 />
               </AppTabsContent>
 
               <AppTabsContent value="typography">
                 <TypographySectionPanel
                   preferences={preferences}
-                  onUpdate={onUpdate}
+                  onUpdate={controller.updatePreferences}
                 />
               </AppTabsContent>
 
               <AppTabsContent value="writing">
                 <WritingSectionPanel
                   preferences={preferences}
-                  onUpdate={onUpdate}
+                  onUpdate={controller.updatePreferences}
                 />
               </AppTabsContent>
 
               <AppTabsContent value="codeAndMarkdown">
                 <CodeAndMarkdownSectionPanel
                   preferences={preferences}
-                  onUpdate={onUpdate}
+                  onUpdate={controller.updatePreferences}
                 />
               </AppTabsContent>
 
@@ -252,11 +227,11 @@ export function SettingsModal({
                   historyStats={historyStats}
                   clearingHistory={clearingHistory}
                   onRunManualBackup={onRunManualBackup}
-                  onUpdateBackupSettings={onUpdateBackupSettings}
-                  onPickBackupDirectory={onPickBackupDirectory}
-                  onResetBackupDirectory={onResetBackupDirectory}
-                  onResetBackupExcludes={onResetBackupExcludes}
-                  onRevealBackupDirectory={onRevealBackupDirectory}
+                  onUpdateBackupSettings={controller.updateBackupSettings}
+                  onPickBackupDirectory={controller.pickBackupDirectory}
+                  onResetBackupDirectory={controller.resetBackupDirectory}
+                  onResetBackupExcludes={controller.resetBackupExcludes}
+                  onRevealBackupDirectory={controller.revealBackupDirectory}
                   onClearVaultHistory={onClearVaultHistory}
                 />
               </AppTabsContent>
@@ -264,9 +239,11 @@ export function SettingsModal({
               <AppTabsContent value="updates">
                 <UpdatesSectionPanel
                   updater={updater}
-                  onCheckForUpdates={onCheckForUpdates}
-                  onInstallUpdate={onInstallUpdate}
-                  onOpenReleasePage={onOpenReleasePage}
+                  onCheckForUpdates={() =>
+                    controller.checkForUpdates({ silent: false })
+                  }
+                  onInstallUpdate={installUpdate}
+                  onOpenReleasePage={controller.openReleasePage}
                 />
               </AppTabsContent>
             </div>

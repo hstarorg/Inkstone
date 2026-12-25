@@ -188,11 +188,6 @@ pub fn safe_vault_archive_name(vault_root: &Path) -> String {
     }
 }
 
-pub fn vault_path_short_hash(canonical_vault_str: &str) -> String {
-    let full = sha256_hex(canonical_vault_str.as_bytes());
-    full[..8].to_string()
-}
-
 pub fn validate_backup_target_path(
     target_dir: &Path,
     canonical_vault: Option<&Path>,
@@ -239,7 +234,7 @@ pub fn resolve_vault_backup_directory(
         }
         Ok((validated_target, true))
     } else {
-        let hash8 = vault_path_short_hash(canonical_str);
+        let hash8 = &sha256_hex(canonical_str.as_bytes())[..8];
         let folder_name = format!("{safe_name}-{hash8}");
         let target = default_backups_root.join(folder_name);
         let validated = validate_backup_target_path(&target, Some(canonical_vault))?;
@@ -476,16 +471,11 @@ fn zip_datetime_from_ms(epoch_ms: u64) -> DateTime {
     DateTime::from_date_and_time(clamped_year, month, day, hour, minute, second).unwrap_or_default()
 }
 
-fn archive_prefix(safe_vault_name: &str) -> String {
-    format!("{safe_vault_name}-")
-}
-
 fn parse_vault_archive_sort_key<'a>(
     file_name: &'a str,
     safe_vault_name: &str,
 ) -> Option<(&'a str, u32)> {
-    let prefix = archive_prefix(safe_vault_name);
-    let rest = file_name.strip_prefix(&prefix)?;
+    let rest = file_name.strip_prefix(safe_vault_name)?.strip_prefix('-')?;
     let stamp = rest.strip_suffix(".zip")?;
     let bytes = stamp.as_bytes();
     if bytes.len() < 15 {
@@ -738,40 +728,30 @@ pub fn execute_vault_backup(
     let active_previous_record =
         previous_record.filter(|rec| record_lives_in_backup_dir(rec, &backup_dir));
 
+    let skipped = |reason: &str, record: Option<&VaultBackupRecord>| BackupRunResult {
+        performed: false,
+        skipped_reason: Some(reason.to_string()),
+        record: record.cloned(),
+        pruned_count: 0,
+        resolved_directory: resolved_directory.clone(),
+    };
+
     match trigger {
         BackupTrigger::Manual => {}
         BackupTrigger::Scheduled => {
             let Some(interval_ms) = sanitized.interval.duration_ms() else {
-                return Ok(BackupRunResult {
-                    performed: false,
-                    skipped_reason: Some("disabled".to_string()),
-                    record: active_previous_record.cloned(),
-                    pruned_count: 0,
-                    resolved_directory,
-                });
+                return Ok(skipped("disabled", active_previous_record));
             };
             if let Some(prev) = active_previous_record {
                 let elapsed = now_ms.saturating_sub(prev.last_backup_at_ms);
                 if elapsed < interval_ms {
-                    return Ok(BackupRunResult {
-                        performed: false,
-                        skipped_reason: Some("not_due".to_string()),
-                        record: Some(prev.clone()),
-                        pruned_count: 0,
-                        resolved_directory,
-                    });
+                    return Ok(skipped("not_due", Some(prev)));
                 }
             }
         }
         BackupTrigger::ExitOrSwitch => {
             if sanitized.interval == BackupInterval::Off {
-                return Ok(BackupRunResult {
-                    performed: false,
-                    skipped_reason: Some("disabled".to_string()),
-                    record: active_previous_record.cloned(),
-                    pruned_count: 0,
-                    resolved_directory,
-                });
+                return Ok(skipped("disabled", active_previous_record));
             }
         }
     }
@@ -782,13 +762,7 @@ pub fn execute_vault_backup(
     if trigger != BackupTrigger::Manual {
         if let Some(prev) = active_previous_record {
             if prev.last_manifest_hash == manifest_hash {
-                return Ok(BackupRunResult {
-                    performed: false,
-                    skipped_reason: Some("unchanged".to_string()),
-                    record: Some(prev.clone()),
-                    pruned_count: 0,
-                    resolved_directory,
-                });
+                return Ok(skipped("unchanged", Some(prev)));
             }
         }
     }

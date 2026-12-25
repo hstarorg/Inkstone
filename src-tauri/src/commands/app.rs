@@ -1,3 +1,4 @@
+use super::run_blocking_ok;
 use crate::config;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
@@ -21,7 +22,7 @@ pub struct UpdateCapability {
 
 /// All desktop platforms attempt verified in-place updates first and fall back
 /// to opening GitHub Releases in the browser if download or installation fails.
-pub fn resolve_update_mode(target_os: &str, _has_appimage_env: bool) -> &'static str {
+pub fn resolve_update_mode(target_os: &str) -> &'static str {
     match target_os {
         "macos" | "windows" | "linux" => "install",
         _ => "download",
@@ -44,19 +45,14 @@ pub(crate) async fn app_set_window_theme(
         let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
     }
     let store = config_store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        store.set_window_theme(&theme, follow);
-    })
-    .await
-    .map_err(|err| err.to_string())
+    run_blocking_ok(move || store.set_window_theme(&theme, follow)).await
 }
 
 #[tauri::command]
 pub(crate) fn app_update_capability(app: tauri::AppHandle) -> UpdateCapability {
-    let has_appimage_env = std::env::var_os("APPIMAGE").is_some();
     UpdateCapability {
         current_version: app.package_info().version.to_string(),
-        mode: resolve_update_mode(std::env::consts::OS, has_appimage_env).to_string(),
+        mode: resolve_update_mode(std::env::consts::OS).to_string(),
         release_url: RELEASES_LATEST_URL.to_string(),
     }
 }

@@ -25,7 +25,6 @@ use tauri::Manager;
 pub const APP_QUIT_REQUESTED_EVENT: &str = "inkstone://quit-requested";
 pub const APP_MENU_ACTION_EVENT: &str = "inkstone://menu-action";
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
         .on_page_load(|window, payload| {
@@ -40,10 +39,8 @@ pub fn run() {
         })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_process::init());
-
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
 
     #[cfg(feature = "e2e-webdriver")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
@@ -115,9 +112,7 @@ pub fn run() {
             commands::vault::vault_recent,
             commands::vault::vault_remove_recent,
             commands::vault::vault_reveal,
-            commands::vault::vault_get_last_doc,
             commands::vault::vault_set_last_doc,
-            commands::vault::vault_get_open_tabs,
             commands::vault::vault_set_open_tabs,
             commands::vault::vault_list_tree,
             commands::document::doc_read,

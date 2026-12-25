@@ -5,16 +5,6 @@ import {
   mergeAttributes,
 } from "@tiptap/core";
 
-declare module "@tiptap/core" {
-  interface Commands<ReturnType> {
-    code: {
-      setCode: () => ReturnType;
-      toggleCode: () => ReturnType;
-      unsetCode: () => ReturnType;
-    };
-  }
-}
-
 // Lookbehind avoids capturing the preceding character, which markInputRule would otherwise delete.
 export const CODE_INPUT_REGEX = /(?<!`)(`([^`]+)`)$/;
 export const CODE_PASTE_REGEX = /(?<!`)(`([^`]+)`)(?!`)/g;
@@ -37,18 +27,10 @@ export const MarkdownCode = Mark.create({
 
   addCommands() {
     return {
-      setCode:
-        () =>
-        ({ commands }) =>
-          commands.setMark(this.name),
       toggleCode:
         () =>
         ({ commands }) =>
           commands.toggleMark(this.name),
-      unsetCode:
-        () =>
-        ({ commands }) =>
-          commands.unsetMark(this.name),
     };
   },
 

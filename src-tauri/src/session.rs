@@ -220,6 +220,47 @@ impl WorkspaceSession {
         Ok(payload)
     }
 
+    fn with_self_write_guard<T>(
+        &self,
+        v_gen: u64,
+        target: Option<&Path>,
+        is_dir: bool,
+        op: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        if let Some(path) = target {
+            if self.active_vault.is_gen(v_gen) {
+                if is_dir {
+                    self.watcher.expect_self_write_dir_prefix(path);
+                } else {
+                    self.watcher.expect_self_write(path, None);
+                }
+            }
+        }
+        match op() {
+            Ok(val) => Ok(val),
+            Err(err) => {
+                if let Some(path) = target {
+                    if self.active_vault.is_gen(v_gen) {
+                        self.watcher.clear_unhashed_self_write(path);
+                    }
+                }
+                Err(err)
+            }
+        }
+    }
+
+    fn collect_saved_assets(&self, v_gen: u64, saved: Vec<(String, PathBuf)>) -> Vec<String> {
+        let is_current = self.active_vault.is_gen(v_gen);
+        let mut markdown_paths = Vec::with_capacity(saved.len());
+        for (markdown_rel, abs) in saved {
+            if is_current {
+                self.register_saved_asset(&abs);
+            }
+            markdown_paths.push(markdown_rel);
+        }
+        markdown_paths
+    }
+
     pub fn write_doc(
         &self,
         vault: &str,
@@ -229,22 +270,9 @@ impl WorkspaceSession {
     ) -> Result<vault::WriteResult, String> {
         let (active, v_gen) = self.active_vault.verify_with_gen(vault)?;
         let target = paths::resolve_vault_path(Path::new(&active), path).ok();
-        if let Some(ref t) = target {
-            if self.active_vault.is_gen(v_gen) {
-                self.watcher.expect_self_write(t, None);
-            }
-        }
-        let outcome = match vault::write_doc_with_bytes(&active, path, content, expected_hash) {
-            Ok(out) => out,
-            Err(err) => {
-                if let Some(ref t) = target {
-                    if self.active_vault.is_gen(v_gen) {
-                        self.watcher.clear_unhashed_self_write(t);
-                    }
-                }
-                return Err(err);
-            }
-        };
+        let outcome = self.with_self_write_guard(v_gen, target.as_deref(), false, || {
+            vault::write_doc_with_bytes(&active, path, content, expected_hash)
+        })?;
         if self.active_vault.is_gen(v_gen) {
             self.watcher
                 .expect_self_write(&outcome.abs_path, Some(outcome.result.content_hash.clone()));
@@ -281,22 +309,10 @@ impl WorkspaceSession {
         let pre_target = paths::resolve_vault_path(Path::new(&active), path)
             .ok()
             .filter(|p| !p.exists());
-        if let Some(ref t) = pre_target {
-            if self.active_vault.is_gen(v_gen) {
-                self.watcher.expect_self_write(t, None);
-            }
-        }
-        let (payload, abs) = match vault::create_file(&active, path, content) {
-            Ok(res) => res,
-            Err(err) => {
-                if let Some(ref t) = pre_target {
-                    if self.active_vault.is_gen(v_gen) {
-                        self.watcher.clear_unhashed_self_write(t);
-                    }
-                }
-                return Err(err);
-            }
-        };
+        let (payload, abs) =
+            self.with_self_write_guard(v_gen, pre_target.as_deref(), false, || {
+                vault::create_file(&active, path, content)
+            })?;
         if self.active_vault.is_gen(v_gen) {
             self.watcher
                 .expect_self_write(&abs, Some(payload.content_hash.clone()));
@@ -325,22 +341,10 @@ impl WorkspaceSession {
         let pre_target = paths::resolve_vault_path(Path::new(&active), path)
             .ok()
             .filter(|p| !p.exists());
-        if let Some(ref target) = pre_target {
-            if self.active_vault.is_gen(v_gen) {
-                self.watcher.expect_self_write(target, None);
-            }
-        }
-        let (created, abs) = match vault::create_folder(&active, path) {
-            Ok(res) => res,
-            Err(err) => {
-                if let Some(ref target) = pre_target {
-                    if self.active_vault.is_gen(v_gen) {
-                        self.watcher.clear_unhashed_self_write(target);
-                    }
-                }
-                return Err(err);
-            }
-        };
+        let (created, abs) =
+            self.with_self_write_guard(v_gen, pre_target.as_deref(), false, || {
+                vault::create_folder(&active, path)
+            })?;
         if self.active_vault.is_gen(v_gen) {
             self.watcher.expect_self_write(&abs, None);
         }
@@ -360,27 +364,10 @@ impl WorkspaceSession {
             .filter(|p| p.exists())
             .and_then(|p| paths::to_rel_posix(Path::new(&active), p).ok());
         let was_dir = old_target.as_ref().is_some_and(|p| p.is_dir());
-        if let Some(ref t) = old_target {
-            if self.active_vault.is_gen(v_gen) {
-                if was_dir {
-                    self.watcher.expect_self_write_dir_prefix(t);
-                } else {
-                    self.watcher.expect_self_write(t, None);
-                }
-            }
-        }
-
-        let (renamed, old_abs, new_abs) = match vault::rename_entry(&active, old_path, new_path) {
-            Ok(res) => res,
-            Err(err) => {
-                if let Some(ref t) = old_target {
-                    if self.active_vault.is_gen(v_gen) {
-                        self.watcher.clear_unhashed_self_write(t);
-                    }
-                }
-                return Err(err);
-            }
-        };
+        let (renamed, old_abs, new_abs) =
+            self.with_self_write_guard(v_gen, old_target.as_deref(), was_dir, || {
+                vault::rename_entry(&active, old_path, new_path)
+            })?;
         let old_rel = match old_actual {
             Some(rel) => rel,
             None => paths::normalize_rel_posix(old_path)?,
@@ -467,11 +454,10 @@ impl WorkspaceSession {
             if let Some(h_root) = self.resolved_history_root() {
                 if target.is_file() && paths::is_markdown_file(target) {
                     if let Ok(bytes) = std::fs::read(target) {
-                        let _ = self.history.record_before_delete(
+                        let _ = self.history.record_before_delete_batch(
                             &h_root,
                             &active,
-                            &actual_rel,
-                            &bytes,
+                            &[(actual_rel.as_str(), bytes.as_slice())],
                             None,
                         );
                     }
@@ -613,15 +599,10 @@ impl WorkspaceSession {
                 })?)
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                if let (Some(parent), Some(name)) =
-                    (target.parent(), target.file_name().and_then(|s| s.to_str()))
-                {
-                    if vault::sibling_exists_case_insensitive(parent, name) {
-                        return Err(format!(
-                            "a file or folder with a conflicting name already exists: {norm}"
-                        ));
-                    }
-                }
+                vault::ensure_no_case_conflict(
+                    &target,
+                    &format!("a file or folder with a conflicting name already exists: {norm}"),
+                )?;
                 None
             }
             Err(err) => {
@@ -644,15 +625,9 @@ impl WorkspaceSession {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
-        if self.active_vault.is_gen(v_gen) {
-            self.watcher.expect_self_write(&target, None);
-        }
-        if let Err(err) = paths::atomic_write(&target, &snapshot_bytes) {
-            if self.active_vault.is_gen(v_gen) {
-                self.watcher.clear_unhashed_self_write(&target);
-            }
-            return Err(err);
-        }
+        self.with_self_write_guard(v_gen, Some(&target), false, || {
+            paths::atomic_write(&target, &snapshot_bytes)
+        })?;
 
         let actual_rel =
             paths::to_rel_posix(Path::new(&active), &target).unwrap_or_else(|_| norm.clone());
@@ -744,15 +719,7 @@ impl WorkspaceSession {
     ) -> Result<Vec<String>, String> {
         let (active, v_gen) = self.active_vault.verify_with_gen(vault)?;
         let saved = assets::paste_system_clipboard_images(&active, doc_path)?;
-        let is_current = self.active_vault.is_gen(v_gen);
-        let mut markdown_paths = Vec::with_capacity(saved.len());
-        for (markdown_rel, abs) in saved {
-            if is_current {
-                self.register_saved_asset(&abs);
-            }
-            markdown_paths.push(markdown_rel);
-        }
-        Ok(markdown_paths)
+        Ok(self.collect_saved_assets(v_gen, saved))
     }
 
     pub fn import_asset_files(
@@ -763,15 +730,7 @@ impl WorkspaceSession {
     ) -> Result<Vec<String>, String> {
         let (active, v_gen) = self.active_vault.verify_with_gen(vault)?;
         let saved = assets::save_assets_from_paths(&active, doc_path, file_paths)?;
-        let is_current = self.active_vault.is_gen(v_gen);
-        let mut markdown_paths = Vec::with_capacity(saved.len());
-        for (markdown_rel, abs) in saved {
-            if is_current {
-                self.register_saved_asset(&abs);
-            }
-            markdown_paths.push(markdown_rel);
-        }
-        Ok(markdown_paths)
+        Ok(self.collect_saved_assets(v_gen, saved))
     }
 
     pub fn search_docs(&self, query: &str, limit: usize) -> Vec<index::SearchHit> {

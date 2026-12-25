@@ -158,7 +158,6 @@ export function HistoryModal({
   const [controller] = useState(() => new HistoryController());
   const state = useStore(controller, (s) => s);
   const [snapshotLabel, setSnapshotLabel] = useState("");
-  const snapshotLabelInputRef = useRef<HTMLInputElement>(null);
   const timelineRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const deletedRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const liveDocRef = useRef({ currentContent, currentContentHash });
@@ -342,7 +341,6 @@ export function HistoryModal({
               <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar/55">
                 <div className="space-y-1.5 border-b p-2.5">
                   <CompactInput
-                    ref={snapshotLabelInputRef}
                     type="text"
                     value={snapshotLabel}
                     maxLength={80}

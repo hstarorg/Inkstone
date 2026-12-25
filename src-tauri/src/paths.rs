@@ -333,7 +333,7 @@ pub fn exact_rel_exists(canonical_vault: &Path, rel_posix: &str) -> bool {
         .is_some_and(|actual| actual == rel_posix)
 }
 
-pub fn collect_dir_markdown_files(dir: &Path, rel_prefix: &str, out: &mut Vec<(String, Vec<u8>)>) {
+pub fn walk_markdown_files(dir: &Path, rel_prefix: &str, visit: &mut impl FnMut(String, &Path)) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -358,13 +358,19 @@ pub fn collect_dir_markdown_files(dir: &Path, rel_prefix: &str, out: &mut Vec<(S
             format!("{rel_prefix}/{name}")
         };
         if ft.is_dir() {
-            collect_dir_markdown_files(&abs, &rel, out);
+            walk_markdown_files(&abs, &rel, visit);
         } else if ft.is_file() && is_markdown_file(&abs) {
-            if let Ok(bytes) = fs::read(&abs) {
-                out.push((rel, bytes));
-            }
+            visit(rel, &abs);
         }
     }
+}
+
+pub fn collect_dir_markdown_files(dir: &Path, rel_prefix: &str, out: &mut Vec<(String, Vec<u8>)>) {
+    walk_markdown_files(dir, rel_prefix, &mut |rel, abs| {
+        if let Ok(bytes) = fs::read(abs) {
+            out.push((rel, bytes));
+        }
+    });
 }
 
 pub fn atomic_write(target: &Path, bytes: &[u8]) -> Result<(), String> {

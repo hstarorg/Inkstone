@@ -122,10 +122,7 @@ function createHeaderVaultGateway(withActiveNote: boolean): VaultGateway {
     open: async () => {
       throw new Error("not used");
     },
-    recent: async () => [vaultPath],
-    getLastDoc: async () => (withActiveNote ? "post.md" : null),
     setLastDoc: async () => {},
-    getOpenTabs: async () => (withActiveNote ? ["post.md"] : []),
     setOpenTabs: async () => {},
     listTree: async () => [],
     readDoc: async (_vault, path) => ({

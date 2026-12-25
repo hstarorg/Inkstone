@@ -4,7 +4,6 @@ import { ExternalStore, shallowEqual } from "@/lib/store";
 import {
   buildRecentSearchHits,
   countFolderDescendants,
-  findFirstFile,
   folderDisplayName,
   isImagePath,
   isMarkdownPath,
@@ -156,10 +155,7 @@ describe("tree-utils & cross-platform shortcut helpers", () => {
     expect(noteDisplayName("README.MD")).toBe("README");
   });
 
-  it("finds first file, checks membership, and counts nested folder descendants accurately", () => {
-    expect(findFirstFile(SAMPLE_TREE)).toBe("projects/2026/roadmap.md");
-    expect(findFirstFile([SAMPLE_TREE[0]])).toBeNull();
-
+  it("checks membership and counts nested folder descendants accurately", () => {
     expect(treeContainsFile(SAMPLE_TREE, "projects/2026/spec.markdown")).toBe(
       true,
     );

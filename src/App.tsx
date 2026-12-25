@@ -20,9 +20,9 @@ import { i18n } from "@/i18n";
 import { normalizeDialogDirectoryPath } from "@/lib/vault";
 import { WorkspacePage } from "@/pages/workspace-page";
 
-const WelcomePage = lazy(() =>
-  import("@/pages/welcome-page").then((mod) => ({
-    default: mod.WelcomePage,
+const VaultManagerView = lazy(() =>
+  import("@/features/workspace/vault-manager").then((mod) => ({
+    default: mod.VaultManagerView,
   })),
 );
 
@@ -97,7 +97,7 @@ function App() {
               <div className="h-screen bg-background" />
             ) : !hasVault ? (
               <Suspense fallback={<div className="h-screen bg-background" />}>
-                <WelcomePage />
+                <VaultManagerView mode="standalone" />
               </Suspense>
             ) : (
               <WorkspacePage toastMessage={toastMessage} onToast={showToast} />

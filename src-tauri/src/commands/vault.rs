@@ -1,3 +1,4 @@
+use super::{run_blocking, run_blocking_ok};
 use crate::{config, paths, session::WorkspaceSession, vault};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -284,14 +285,13 @@ pub(crate) async fn vault_bootstrap(
     let cancelled = prefetch.begin();
     let store = config_store.inner().clone();
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let token = cancelled;
         compute_bootstrap_cancellable(&app, &session, &store, Some(&token))
             .filter(|_| !token.load(Ordering::SeqCst))
             .ok_or_else(|| "bootstrap cancelled".to_string())
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -306,7 +306,7 @@ pub(crate) async fn vault_open(
     let store = config_store.inner().clone();
     let session = session.inner().clone();
 
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let _lifecycle = session.lock_lifecycle()?;
         let started = Instant::now();
         let (info, canonical, generation) = session.open_vault_fast(&path)?;
@@ -315,7 +315,6 @@ pub(crate) async fn vault_open(
         ))
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -331,7 +330,7 @@ pub(crate) async fn vault_create(
     let store = config_store.inner().clone();
     let session = session.inner().clone();
 
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let _lifecycle = session.lock_lifecycle()?;
         let started = Instant::now();
         let (info, canonical, generation) = session.create_vault_fast(&parent_dir, &name)?;
@@ -340,7 +339,6 @@ pub(crate) async fn vault_create(
         ))
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -352,7 +350,7 @@ pub(crate) async fn vault_close(
     prefetch.cancel();
     let store = config_store.inner().clone();
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let _lifecycle = session.lock_lifecycle()?;
         let started = Instant::now();
         session.close_vault();
@@ -361,7 +359,6 @@ pub(crate) async fn vault_close(
         Ok(empty_vault_snapshot(recent_vaults, started))
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -375,7 +372,7 @@ pub(crate) async fn vault_remove_recent(
     prefetch.cancel();
     let store = config_store.inner().clone();
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let _lifecycle = session.lock_lifecycle()?;
         let started = Instant::now();
         let target_canonical = paths::canonicalize_clean(Path::new(&path)).ok();
@@ -426,7 +423,6 @@ pub(crate) async fn vault_remove_recent(
         })
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -438,7 +434,7 @@ pub(crate) async fn vault_reveal(
 ) -> Result<(), String> {
     let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let canonical = paths::canonicalize_clean(Path::new(&path))?;
         if !canonical.is_dir() {
             return Err(format!("path is not a directory: {path}"));
@@ -460,7 +456,6 @@ pub(crate) async fn vault_reveal(
             .map_err(|err| err.to_string())
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -468,25 +463,7 @@ pub(crate) async fn vault_recent(
     config_store: tauri::State<'_, config::ConfigStore>,
 ) -> Result<Vec<String>, String> {
     let store = config_store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || load_existing_recent_vaults(&store))
-        .await
-        .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-pub(crate) async fn vault_get_last_doc(
-    config_store: tauri::State<'_, config::ConfigStore>,
-    session: tauri::State<'_, WorkspaceSession>,
-    vault: String,
-) -> Result<Option<String>, String> {
-    let store = config_store.inner().clone();
-    let active_vault = session.active_vault.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let active = active_vault.verify(&vault).ok()?;
-        store.get_last_doc(&active)
-    })
-    .await
-    .map_err(|err| err.to_string())
+    run_blocking_ok(move || load_existing_recent_vaults(&store)).await
 }
 
 #[tauri::command]
@@ -498,31 +475,12 @@ pub(crate) async fn vault_set_last_doc(
 ) -> Result<(), String> {
     let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_ok(move || {
         if let Ok(active) = active_vault.verify(&vault) {
             store.set_last_doc(&active, path);
         }
     })
     .await
-    .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-pub(crate) async fn vault_get_open_tabs(
-    config_store: tauri::State<'_, config::ConfigStore>,
-    session: tauri::State<'_, WorkspaceSession>,
-    vault: String,
-) -> Result<Vec<String>, String> {
-    let store = config_store.inner().clone();
-    let active_vault = session.active_vault.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        active_vault
-            .verify(&vault)
-            .map(|active| store.get_open_tabs(&active))
-            .unwrap_or_default()
-    })
-    .await
-    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -534,13 +492,12 @@ pub(crate) async fn vault_set_open_tabs(
 ) -> Result<(), String> {
     let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_ok(move || {
         if let Ok(active) = active_vault.verify(&vault) {
             store.set_open_tabs(&active, paths);
         }
     })
     .await
-    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -549,7 +506,5 @@ pub(crate) async fn vault_list_tree(
     vault: String,
 ) -> Result<Vec<vault::TreeNode>, String> {
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || session.list_tree(&vault))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || session.list_tree(&vault)).await
 }

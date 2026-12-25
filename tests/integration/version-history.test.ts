@@ -119,20 +119,6 @@ function createFakeHistoryDeps() {
         : [...deletedDocs];
     },
   );
-  const getStorageStats = vi.fn<HistoryDeps["getStorageStats"]>(async () => ({
-    vaultSnapshotCount: 5,
-    vaultStreamCount: 2,
-    vaultSizeBytes: 8192,
-    totalSizeBytes: 8192,
-  }));
-  const clearVaultHistory = vi.fn<HistoryDeps["clearVaultHistory"]>(
-    async () => ({
-      vaultSnapshotCount: 0,
-      vaultStreamCount: 0,
-      vaultSizeBytes: 0,
-      totalSizeBytes: 0,
-    }),
-  );
 
   return {
     deps: {
@@ -143,8 +129,6 @@ function createFakeHistoryDeps() {
       diffSnapshot,
       restoreSnapshot,
       listDeletedDocs,
-      getStorageStats,
-      clearVaultHistory,
     } satisfies HistoryDeps,
     listSnapshots,
     readSnapshot,
@@ -272,10 +256,7 @@ describe("HistoryController and WorkspaceController version restoration", () => 
         activeDoc: null,
         rustElapsedMs: 1,
       }),
-      recent: async () => ["/vault"],
-      getLastDoc: async () => "notes/idea.md",
       setLastDoc: async () => {},
-      getOpenTabs: async () => ["notes/idea.md"],
       setOpenTabs: async () => {},
       listTree: async () =>
         Array.from(filesOnDisk.keys()).map((p) => ({

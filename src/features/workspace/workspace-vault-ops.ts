@@ -132,7 +132,9 @@ export class WorkspaceVaultCollaborator {
     return false;
   };
 
-  openVault = async (path: string): Promise<boolean> => {
+  async #activateVault(
+    loadSnapshot: () => Promise<VaultSessionSnapshot>,
+  ): Promise<boolean> {
     const gen = ++this.#openVaultGen;
     const previousVaultPath = this.#host.getState().vaultInfo?.path ?? null;
     if (!(await this.#prepareVaultTransition(gen))) {
@@ -142,7 +144,7 @@ export class WorkspaceVaultCollaborator {
     this.#host.setState({ error: null });
     this.#host.setVaultHydrating(true);
     try {
-      const snapshot = await this.#host.vault.open(path);
+      const snapshot = await loadSnapshot();
       if (this.#host.isDisposed() || gen !== this.#openVaultGen) return false;
       this.#applyVaultSnapshot(snapshot);
       this.#triggerSwitchBackupInBackground(
@@ -150,11 +152,11 @@ export class WorkspaceVaultCollaborator {
         snapshot.vault?.path ?? null,
       );
       return true;
-    } catch (openError) {
+    } catch (loadError) {
       if (!this.#host.isDisposed() && gen === this.#openVaultGen) {
         this.#host.setState({
           error: i18n.t("app.couldNotOpenFolder", {
-            detail: String(openError),
+            detail: String(loadError),
           }),
         });
       }
@@ -164,42 +166,36 @@ export class WorkspaceVaultCollaborator {
         this.#host.setVaultHydrating(false);
       }
     }
+  }
+
+  openVault = async (path: string): Promise<boolean> => {
+    return this.#activateVault(() => this.#host.vault.open(path));
   };
 
   createVault = async (parentDir: string, name: string): Promise<boolean> => {
-    if (!this.#host.vault.create) return false;
-    const gen = ++this.#openVaultGen;
-    const previousVaultPath = this.#host.getState().vaultInfo?.path ?? null;
-    if (!(await this.#prepareVaultTransition(gen))) {
-      return false;
-    }
+    const create = this.#host.vault.create;
+    if (!create) return false;
+    return this.#activateVault(() => create(parentDir, name));
+  };
 
-    this.#host.setState({ error: null });
-    this.#host.setVaultHydrating(true);
-    try {
-      const snapshot = await this.#host.vault.create(parentDir, name);
-      if (this.#host.isDisposed() || gen !== this.#openVaultGen) return false;
-      this.#applyVaultSnapshot(snapshot);
+  #applyRemoveRecentResult(
+    result: {
+      recentVaults: VaultSessionSnapshot["recentVaults"];
+      sessionChanged: boolean;
+      snapshot?: VaultSessionSnapshot | null;
+    },
+    previousVaultPath: string | null,
+  ): void {
+    if (result.sessionChanged && result.snapshot) {
+      this.#applyVaultSnapshot(result.snapshot);
       this.#triggerSwitchBackupInBackground(
         previousVaultPath,
-        snapshot.vault?.path ?? null,
+        result.snapshot.vault?.path ?? null,
       );
-      return true;
-    } catch (createError) {
-      if (!this.#host.isDisposed() && gen === this.#openVaultGen) {
-        this.#host.setState({
-          error: i18n.t("app.couldNotOpenFolder", {
-            detail: String(createError),
-          }),
-        });
-      }
-      return false;
-    } finally {
-      if (gen === this.#openVaultGen) {
-        this.#host.setVaultHydrating(false);
-      }
+    } else {
+      this.#host.setState({ recentVaults: result.recentVaults });
     }
-  };
+  }
 
   removeRecentVault = async (targetPath: string): Promise<boolean> => {
     if (!this.#host.vault.removeRecent) return false;
@@ -210,15 +206,7 @@ export class WorkspaceVaultCollaborator {
     if (!isRemovingActive) {
       try {
         const result = await this.#host.vault.removeRecent(normalizedTarget);
-        if (result.sessionChanged && result.snapshot) {
-          this.#applyVaultSnapshot(result.snapshot);
-          this.#triggerSwitchBackupInBackground(
-            activePath,
-            result.snapshot.vault?.path ?? null,
-          );
-        } else {
-          this.#host.setState({ recentVaults: result.recentVaults });
-        }
+        this.#applyRemoveRecentResult(result, activePath);
         return true;
       } catch (removeError) {
         this.#host.setState({ error: String(removeError) });
@@ -236,15 +224,7 @@ export class WorkspaceVaultCollaborator {
     try {
       const result = await this.#host.vault.removeRecent(normalizedTarget);
       if (this.#host.isDisposed() || gen !== this.#openVaultGen) return false;
-      if (result.sessionChanged && result.snapshot) {
-        this.#applyVaultSnapshot(result.snapshot);
-        this.#triggerSwitchBackupInBackground(
-          activePath,
-          result.snapshot.vault?.path ?? null,
-        );
-      } else {
-        this.#host.setState({ recentVaults: result.recentVaults });
-      }
+      this.#applyRemoveRecentResult(result, activePath);
       return true;
     } catch (removeError) {
       if (!this.#host.isDisposed() && gen === this.#openVaultGen) {

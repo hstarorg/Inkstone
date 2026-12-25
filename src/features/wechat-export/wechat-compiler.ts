@@ -153,7 +153,7 @@ function isSafePreviewSrc(rawUrl: string): boolean {
   );
 }
 
-function extractImageFileName(rawSrc: string): string {
+export function extractImageFileName(rawSrc: string): string {
   const withoutQuery = rawSrc.trim().split(/[?#]/, 1)[0] ?? "";
   const normalized = withoutQuery.replace(/\\/g, "/");
   const base = normalized.split("/").filter(Boolean).pop() ?? "image";
@@ -684,9 +684,6 @@ export function compileMarkdownToWeChat(
 
   const renderHeading = (node: JSONContent): DualHtml => {
     const level = Math.min(6, Math.max(1, Number(node.attrs?.level ?? 2)));
-    const isTintedH2 =
-      level === 2 &&
-      (theme.h2Variant === "focus-frame" || theme.h2Variant === "tinted-band");
 
     const wrapTag = (
       tag: string,
@@ -785,10 +782,7 @@ export function compileMarkdownToWeChat(
         };
       }
 
-      const inlines = renderInlines(node.content, {
-        inHeading: true,
-        inTintedHeading: isTintedH2,
-      });
+      const inlines = renderInlines(node.content, { inHeading: true });
       return wrapTag(
         "h2",
         `margin: 28px 0 14px; padding-left: 11px; border-left: 3.5px solid ${theme.accent}; font-size: ${h2Px}px; font-weight: 700; line-height: 1.45; letter-spacing: 0.01em; color: ${theme.headingInk}; text-align: left; box-sizing: border-box;`,

@@ -144,18 +144,6 @@ export function sortTreeNodes(
   return [...folders, ...files];
 }
 
-export function findFirstFile(nodes: readonly TreeNode[]): string | null {
-  for (const node of nodes) {
-    if (node.kind === "file") {
-      if (isMarkdownPath(node.path)) return node.path;
-      continue;
-    }
-    const nested = findFirstFile(node.children);
-    if (nested) return nested;
-  }
-  return null;
-}
-
 export function treeContainsFile(
   nodes: readonly TreeNode[],
   target: string,

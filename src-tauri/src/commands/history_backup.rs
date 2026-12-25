@@ -1,3 +1,4 @@
+use super::{run_blocking, run_blocking_ok};
 use crate::{backup, config, history, paths, session::WorkspaceSession, vault};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -11,9 +12,7 @@ pub(crate) async fn backup_get_settings(
     config_store: tauri::State<'_, config::ConfigStore>,
 ) -> Result<backup::BackupSettings, String> {
     let store = config_store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || store.get_backup_settings())
-        .await
-        .map_err(|err| err.to_string())
+    run_blocking_ok(move || store.get_backup_settings()).await
 }
 
 #[tauri::command]
@@ -25,7 +24,7 @@ pub(crate) async fn backup_set_settings(
 ) -> Result<backup::BackupSettings, String> {
     let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let sanitized = settings.sanitized();
         if let Some(custom) = sanitized.custom_directory.as_deref() {
             let canonical_vault = active_vault
@@ -41,7 +40,6 @@ pub(crate) async fn backup_set_settings(
         Ok(store.set_backup_settings(sanitized))
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -53,7 +51,7 @@ pub(crate) async fn backup_get_vault_status(
 ) -> Result<backup::VaultBackupStatus, String> {
     let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let active = active_vault.verify(&vault)?;
         let default_root = config::default_backups_root(&app)?;
         let settings = store.get_backup_settings();
@@ -61,7 +59,6 @@ pub(crate) async fn backup_get_vault_status(
         backup::inspect_vault_backup_status(&active, &default_root, &settings, last_record)
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -76,7 +73,7 @@ pub(crate) async fn backup_run(
     let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
     let lock = run_lock.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let _guard = lock
             .0
             .lock()
@@ -117,7 +114,6 @@ pub(crate) async fn backup_run(
         Ok(res)
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -129,7 +125,7 @@ pub(crate) async fn backup_reveal_dir(
 ) -> Result<(), String> {
     let store = config_store.inner().clone();
     let active_vault = session.active_vault.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let default_root = config::default_backups_root(&app)?;
         let settings = store.get_backup_settings();
         let target_dir = if let Some(req_vault) = vault {
@@ -160,7 +156,6 @@ pub(crate) async fn backup_reveal_dir(
             .map_err(|err| err.to_string())
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -170,9 +165,7 @@ pub(crate) async fn history_list_snapshots(
     path: String,
 ) -> Result<Vec<history::SnapshotEntry>, String> {
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || session.list_snapshots(&vault, &path))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || session.list_snapshots(&vault, &path)).await
 }
 
 #[tauri::command]
@@ -183,9 +176,7 @@ pub(crate) async fn history_read_snapshot(
     snapshot_id: String,
 ) -> Result<String, String> {
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || session.read_snapshot(&vault, &path, &snapshot_id))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || session.read_snapshot(&vault, &path, &snapshot_id)).await
 }
 
 #[tauri::command]
@@ -196,11 +187,7 @@ pub(crate) async fn history_create_snapshot(
     label: Option<String>,
 ) -> Result<history::SnapshotEntry, String> {
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        session.create_manual_snapshot(&vault, &path, label)
-    })
-    .await
-    .map_err(|err| err.to_string())?
+    run_blocking(move || session.create_manual_snapshot(&vault, &path, label)).await
 }
 
 #[tauri::command]
@@ -212,11 +199,10 @@ pub(crate) async fn history_diff_snapshot(
     current_content: Option<String>,
 ) -> Result<history::TextDiffResult, String> {
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         session.diff_snapshot(&vault, &path, &snapshot_id, current_content.as_deref())
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -227,11 +213,7 @@ pub(crate) async fn history_restore_snapshot(
     snapshot_id: String,
 ) -> Result<vault::DocPayload, String> {
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        session.restore_snapshot(&vault, &path, &snapshot_id)
-    })
-    .await
-    .map_err(|err| err.to_string())?
+    run_blocking(move || session.restore_snapshot(&vault, &path, &snapshot_id)).await
 }
 
 #[tauri::command]
@@ -241,11 +223,7 @@ pub(crate) async fn history_list_deleted_docs(
     query: Option<String>,
 ) -> Result<Vec<history::DeletedDocHistoryEntry>, String> {
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        session.list_deleted_docs(&vault, query.as_deref())
-    })
-    .await
-    .map_err(|err| err.to_string())?
+    run_blocking(move || session.list_deleted_docs(&vault, query.as_deref())).await
 }
 
 #[tauri::command]
@@ -254,9 +232,7 @@ pub(crate) async fn history_storage_stats(
     vault: Option<String>,
 ) -> Result<history::HistoryStorageStats, String> {
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || session.history_storage_stats(vault.as_deref()))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || session.history_storage_stats(vault.as_deref())).await
 }
 
 #[tauri::command]
@@ -265,7 +241,5 @@ pub(crate) async fn history_clear_vault(
     vault: String,
 ) -> Result<history::HistoryStorageStats, String> {
     let session = session.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || session.clear_vault_history(&vault))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || session.clear_vault_history(&vault)).await
 }

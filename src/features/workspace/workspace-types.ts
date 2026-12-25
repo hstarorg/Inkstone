@@ -87,13 +87,9 @@ export interface VaultGateway {
   bootstrap(): Promise<VaultSessionSnapshot>;
   open(path: string): Promise<VaultSessionSnapshot>;
   create?(parentDir: string, name: string): Promise<VaultSessionSnapshot>;
-  close?(): Promise<VaultSessionSnapshot>;
-  recent(): Promise<string[]>;
   removeRecent?(path: string): Promise<RemoveRecentVaultResult>;
   revealVault?(path: string): Promise<void>;
-  getLastDoc(vault: string): Promise<string | null>;
   setLastDoc(vault: string, path: string | null): Promise<void>;
-  getOpenTabs(vault: string): Promise<string[]>;
   setOpenTabs(vault: string, paths: string[]): Promise<void>;
   listTree(vault: string): Promise<TreeNode[]>;
   readDoc(vault: string, path: string): Promise<DocPayload>;
