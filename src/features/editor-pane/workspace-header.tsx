@@ -149,17 +149,22 @@ export function WorkspaceHeader({
       />
 
       <div className="flex h-full min-w-0 flex-1 items-center">
-        <ActionTooltip label={t("app.toggleSidebar")} align="start">
-          <Button
-            variant="ghost"
-            size="icon"
-            className={cn("relative z-20", ICON_BTN_CLASS)}
-            aria-label={t("app.toggleSidebar")}
-            onClick={layout.toggleSidebar}
-          >
-            <PanelLeft className="size-4" />
-          </Button>
-        </ActionTooltip>
+        <div
+          data-tauri-drag-region="false"
+          className="relative z-20 flex h-full shrink-0 items-center"
+        >
+          <ActionTooltip label={t("app.toggleSidebar")} align="start">
+            <Button
+              variant="ghost"
+              size="icon"
+              className={ICON_BTN_CLASS}
+              aria-label={t("app.toggleSidebar")}
+              onClick={layout.toggleSidebar}
+            >
+              <PanelLeft className="size-4" />
+            </Button>
+          </ActionTooltip>
+        </div>
 
         {tabBarItems.length > 0 ? (
           <TabBar
@@ -179,7 +184,10 @@ export function WorkspaceHeader({
             onNewTab={() => void workspace.openNewBlankTab()}
           />
         ) : (
-          <div className="relative z-20 flex items-center gap-1 pl-2">
+          <div
+            data-tauri-drag-region="false"
+            className="relative z-20 flex h-full items-center gap-1 pl-2"
+          >
             <span className="truncate text-xs text-muted-foreground">
               {vaultName}
             </span>
@@ -201,7 +209,10 @@ export function WorkspaceHeader({
         )}
       </div>
 
-      <div className="relative z-20 flex shrink-0 items-center gap-1.5">
+      <div
+        data-tauri-drag-region="false"
+        className="relative z-20 flex h-full shrink-0 items-center gap-1.5"
+      >
         {hasActiveDoc && (
           <AppTabs
             value={viewMode}

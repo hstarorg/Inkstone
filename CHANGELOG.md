@@ -10,6 +10,29 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ---
 
+## [0.4.2] - 2026-12-28
+
+聚焦目录树、标签栏与顶栏全链路点击跟手性重构、拖拽交互加固、代码块 `meta` 引号解析与浮动工具栏 `Esc` 收起修复及全栈代码精简的体验优化与修复版本（`v0.4.2`）。
+Click-responsiveness and bug-fix patch release (`v0.4.2`) restoring native `onClick` across `FileTree` and `TabBar`, eliminating hit-area dead zones and HTML5 tab-drag interference, making loaded tab switching non-blocking, fixing code block `meta` quote parsing and `BubbleMenu` `Escape` dismissal, and pruning/deduplicating full-stack internals.
+
+### 优化与调整 · Changed
+
+- **目录树、标签栏与顶栏点击跟手性重构**：抽离通用纯拖拽手势工具 `startPointerDrag`（小于 `8px` 阈值完全放行浏览器原生 `onClick`，达到阈值后才进入拖拽并锁定页面文本选区；仅吞掉单次拖拽尾随 `click` 且在下一次 `pointerdown` 时即时解除抑制，避免 macOS 后台/遮挡窗口下 `rAF` 节流误吞关闭按钮点击）；移除 `TabBar` 标签页 HTML5 `draggable` 改用水平指针拖拽重排并过滤相邻无变化落点指示线，将标签关闭按钮热区扩大至 `24×24px` 并改用纯 CSS `opacity` 过渡替代未保存圆点与 `×` 图标切换；将嵌套目录行缩进内置进全宽 `<button>` 并连通纵向缩进引导线，彻底消除深层目录左侧点击盲区；为顶栏、侧栏按钮组及空标签栏标题区补充 `data-tauri-drag-region="false"` 隔离窗口拖拽热区（保留空白顶栏拖拽与双击缩放）。
+  **Native `onClick` & pointer-drag responsiveness across `FileTree`, `TabBar`, and headers**: Introduced a shared drag-only `startPointerDrag` helper (leaving clicks below the `8px` threshold completely on native `onClick`, locking `user-select` during active drags with deterministic `onSettled` cleanup, and disarming single trailing-click suppression on the next `pointerdown` instead of `requestAnimationFrame` so occluded macOS `WKWebView` windows never swallow subsequent clicks); replaced HTML5 `draggable` tabs in `TabBar` with horizontal pointer reordering and filtered no-op adjacent drop indicators; enlarged the tab close button hit area to `24×24px` (`size-6`) with CSS `opacity` dirty-dot/close overlays; moved nested `FileTree` indentation inside full-width `<button>` elements with continuous `-inset-y-px` guides to eliminate left hit-area dead zones; and guarded interactive header/sidebar/empty-tab controls with `data-tauri-drag-region="false"` while preserving blank titlebar drag and double-click zoom.
+- **标签切换与大纲跳转瞬时响应**：切换已加载标签页与新建空白标签页改为即时响应、后台串行刷新前页未保存内容（关闭标签与打开未加载文档仍保持同步刷盘与冲突安全守卫）；移除大纲标题条目间的垂直缝隙并将标题跳转改为无缓动即时定位。
+  **Non-blocking loaded tab switching & instant Outline jumps**: Made switching between already-loaded tabs and opening blank tabs respond immediately while flushing the previous tab's save in the background (preserving awaited flushes and conflict guards for `closeTab` and unloaded documents), removed vertical gaps between Outline buttons, and switched heading scroll jumps from `"smooth"` to `"auto"`.
+- **全栈死代码清理与重复逻辑收敛**：移除未使用的 `@types/katex` 依赖、空 `wdio` feature、移动端残留桩代码及废弃的前后端封装，并统一抽离 Rust 命令 `spawn_blocking` / `ConfigStore` / 历史 / 备份与前端编辑器会话、表格、`remark` 及工作区控制器中的重复模板代码。
+  **Full-stack dead-code pruning & deduplication**: Dropped unused `@types/katex`, empty `wdio` feature flags, mobile stubs, and dead vault/history/editor wrappers, and deduplicated repeated helpers across Rust commands/config/history/session/backup modules and frontend workspace/editor/remark layers.
+
+### 修复 · Fixed
+
+- **代码块 Info String 引号解析与内部空白保真**：将围栏代码块 `meta` 解析重构为顶层引号扫描器，完整保留 `title="..."` 及其他自定义属性内部的空格与嵌套引号。
+  **Code block Info String quote scanning & inner-space preservation**: Rebuilt fenced code block `meta` parsing as a top-level quote scanner so spaces and nested quotes inside `title="..."` and other custom attributes survive edits verbatim.
+- **浮动格式工具栏按 `Esc` 收起失效**：将 `BubbleMenu` 的 `Escape` 监听迁移至捕获阶段，修复被 `prosemirror-view` 原生 `captureKeyDown` 拦截导致无法按 `Esc` 收起浮动工具栏的问题。
+  **`BubbleMenu` `Escape` dismissal in capture phase**: Moved `BubbleMenu`'s `Escape` key handler to the capture phase so `prosemirror-view`'s `captureKeyDown` no longer intercepts dismissal.
+
+---
+
 ## [0.4.1] - 2026-12-23
 
 聚焦代码块 Info String 单行标题/备注内联编辑、两段式 `Cmd/Ctrl+A` 代码块全选修复以及右键菜单复制完整路径的小幅体验增强与修复版本（`v0.4.1`）。
@@ -269,7 +292,8 @@ First official milestone release (`v0.1.0`), delivering the complete zero-intrus
 - **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
   **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
 
-[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/hstarorg/Inkstone/releases/tag/v0.4.2
 [0.4.1]: https://github.com/hstarorg/Inkstone/releases/tag/v0.4.1
 [0.4.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.4.0
 [0.3.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.3.0

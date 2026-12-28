@@ -530,7 +530,8 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
     expect(remainingTabs).toHaveLength(1);
     expect(remainingTabs[0]).toContain("README");
 
-    // Verify FileTree full-pill left-indent click, micro-drag click recovery, and empty inline-create blur stability.
+    // Verify FileTree full-row left-indent click (including nested rows with 0px left dead zone),
+    // drag preview/suppression, TabBar pointer reorder, and empty inline-create blur stability.
     const expandAllAfterClose = await $(
       'aside button[aria-label="Expand all folders"]',
     );
@@ -540,36 +541,26 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
     await $("aside").$("button=search-created").waitForDisplayed();
 
     const leftIndentHit = await browser.execute(() => {
+      const aside = document.querySelector<HTMLElement>("aside");
       const row = Array.from(
         document.querySelectorAll<HTMLElement>("aside [data-tree-row]"),
       ).find((el) => el.textContent?.trim() === "search-created");
-      if (!row) return null;
+      if (!aside || !row) return null;
+      const asideRect = aside.getBoundingClientRect();
       const rect = row.getBoundingClientRect();
-      const x = rect.left + 6;
+      // Click near the far-left edge of the nested row (inside the sidebar padding + indent area).
+      const x = Math.max(rect.left + 6, asideRect.left + 12);
       const y = rect.top + rect.height / 2;
       const hit = document.elementFromPoint(x, y) as HTMLElement | null;
       if (!hit) return null;
-      hit.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          cancelable: true,
-          button: 0,
-          clientX: x,
-          clientY: y,
-        }),
-      );
-      hit.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          cancelable: true,
-          button: 0,
-          clientX: x,
-          clientY: y,
-        }),
-      );
-      return hit.tagName;
+      hit.click();
+      return {
+        tagName: hit.tagName,
+        leftOffsetFromAside: Math.round(rect.left - asideRect.left),
+      };
     });
-    expect(leftIndentHit).toBe("BUTTON");
+    expect(leftIndentHit?.tagName).toBe("BUTTON");
+    expect(leftIndentHit!.leftOffsetFromAside).toBeLessThanOrEqual(10);
     await browser.waitUntil(
       async () =>
         await browser.execute(
@@ -583,7 +574,7 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
       {
         timeout: 3000,
         timeoutMsg:
-          "expected clicking inside the left 26px indent zone of a FileTree row to open the note",
+          "expected clicking inside the left indent zone of a nested FileTree row to open the note",
       },
     );
 
@@ -655,7 +646,7 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
     );
     expect(activeAfterLargeDrag).toContain("search-created");
 
-    // Cross-edge micro-slip (< 8px drift crossing out of the 28px row box before pointerup, without button click) MUST still switch editor immediately.
+    // Sub-threshold pointer jitter (< 8px) must leave native button `click` completely untouched.
     await browser.execute(() => {
       const row = Array.from(
         document.querySelectorAll<HTMLElement>("aside [data-tree-row]"),
@@ -664,7 +655,7 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
       if (!row || !btn) throw new Error("README row not found");
       const rect = row.getBoundingClientRect();
       const startX = rect.left + 20;
-      const startY = rect.bottom - 2;
+      const startY = rect.top + rect.height / 2;
       btn.dispatchEvent(
         new PointerEvent("pointerdown", {
           bubbles: true,
@@ -678,20 +669,157 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
         new PointerEvent("pointermove", {
           bubbles: true,
           cancelable: true,
-          clientX: startX + 2,
-          clientY: startY + 5,
+          clientX: startX + 3,
+          clientY: startY + 2,
         }),
       );
-      document.body.dispatchEvent(
+      btn.dispatchEvent(
         new PointerEvent("pointerup", {
           bubbles: true,
           cancelable: true,
           button: 0,
-          clientX: startX + 2,
-          clientY: startY + 5,
+          clientX: startX + 3,
+          clientY: startY + 2,
+        }),
+      );
+      btn.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: startX + 3,
+          clientY: startY + 2,
         }),
       );
     });
+    await $("h1*=Welcome to Inkstone").waitForDisplayed({ timeout: 3000 });
+
+    // Verify TabBar omits HTML5 draggable, reorders via pointer drag, and closes tabs cleanly via 24x24 close button.
+    await browser.execute((mac: boolean) => {
+      const btn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("aside button"),
+      ).find((b) => b.textContent?.trim() === "search-created");
+      btn?.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          metaKey: mac,
+          ctrlKey: !mac,
+        }),
+      );
+    }, isMacPlatform);
+    await $("h1*=Storage Architecture").waitForDisplayed({ timeout: 3000 });
+
+    const tabBarHygiene = await browser.execute(() => {
+      const tabs = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+        ),
+      );
+      const firstClose = tabs[0]
+        ?.querySelector("button")
+        ?.getBoundingClientRect();
+      return {
+        count: tabs.length,
+        anyDraggable: tabs.some((t) => t.getAttribute("draggable") === "true"),
+        closeBtnWidth: firstClose ? Math.round(firstClose.width) : 0,
+        orderBefore: tabs.map((t) => t.textContent?.trim() ?? ""),
+      };
+    });
+    expect(tabBarHygiene.count).toBe(2);
+    expect(tabBarHygiene.anyDraggable).toBe(false);
+    expect(tabBarHygiene.closeBtnWidth).toBeGreaterThanOrEqual(24);
+
+    const noOpIndicatorCount = await browser.execute(() => {
+      const tabs = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+        ),
+      );
+      const second = tabs[1];
+      const first = tabs[0];
+      if (!first || !second) throw new Error("expected 2 tabs");
+      const from = second.getBoundingClientRect();
+      const to = first.getBoundingClientRect();
+      second.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: from.left + 40,
+          clientY: from.top + from.height / 2,
+        }),
+      );
+      // Moving over the adjacent right half of tab 0 is a no-op placement and must not show a drop indicator.
+      window.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          clientX: to.right - 12,
+          clientY: to.top + to.height / 2,
+        }),
+      );
+      return document.querySelectorAll('[data-testid="tab-drop-indicator"]')
+        .length;
+    });
+    expect(noOpIndicatorCount).toBe(0);
+
+    await browser.execute(() => {
+      const first = document.querySelector<HTMLElement>(
+        'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+      );
+      if (!first) throw new Error("expected first tab");
+      const to = first.getBoundingClientRect();
+      window.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          clientX: to.left + 12,
+          clientY: to.top + to.height / 2,
+        }),
+      );
+    });
+    await $('[data-testid="tab-drop-indicator"]').waitForDisplayed({
+      timeout: 2000,
+    });
+
+    await browser.execute(() => {
+      const first = document.querySelector<HTMLElement>(
+        'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+      );
+      if (!first) throw new Error("expected first tab");
+      const to = first.getBoundingClientRect();
+      window.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: to.left + 12,
+          clientY: to.top + to.height / 2,
+        }),
+      );
+    });
+
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() => {
+          const tabs = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+            ),
+          );
+          return tabs[0]?.textContent?.includes("search-created") ?? false;
+        }),
+      {
+        timeout: 3000,
+        timeoutMsg:
+          "expected pointer-dragging second tab before first tab to reorder tabs",
+      },
+    );
+
+    const searchTabCloseBtn = await $(
+      'header [role="tablist"][aria-label="Open notes"] [role="tab"] button[aria-label*="search-created"]',
+    );
+    await searchTabCloseBtn.click();
     await $("h1*=Welcome to Inkstone").waitForDisplayed({ timeout: 3000 });
 
     // Real pointer drag-and-drop move: drag README.md into `projects` folder, then back to vault root.

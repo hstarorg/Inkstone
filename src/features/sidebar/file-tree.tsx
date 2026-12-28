@@ -3,7 +3,6 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -30,11 +29,8 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import type { InlineCreateTarget } from "@/features/workspace/workspace-types";
-import {
-  IS_MAC,
-  hasPrimaryModifier,
-  revealInFileManagerKey,
-} from "@/lib/platform";
+import { hasPrimaryModifier, revealInFileManagerKey } from "@/lib/platform";
+import { startPointerDrag, type PointerDragHandle } from "@/lib/pointer-drag";
 import {
   TREE_DRAG_THRESHOLD_PX,
   canAcceptTreeDrop,
@@ -47,17 +43,8 @@ import { cn } from "@/lib/utils";
 import type { TreeNode } from "@/lib/vault";
 
 const DRAG_AUTO_EXPAND_DELAY_MS = 500;
-
-interface PointerRowSession {
-  kind: "folder" | "file";
-  path: string;
-  label: string;
-  isImage: boolean;
-  newTab: boolean;
-  startX: number;
-  startY: number;
-  dragging: boolean;
-}
+const INDENT_STEP_PX = 18;
+const GUIDE_BASE_LEFT_PX = 12;
 
 interface DragPreviewState {
   path: string;
@@ -150,12 +137,11 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       kind: "root",
     });
     const treeRootRef = useRef<HTMLDivElement | null>(null);
-    const pointerSessionRef = useRef<PointerRowSession | null>(null);
-    const pointerSessionCleanupRef = useRef<(() => void) | null>(null);
-    const suppressNextClickRef = useRef(false);
-    const suppressClickTimerRef = useRef<number | null>(null);
+    const dragHandleRef = useRef<PointerDragHandle | null>(null);
+    const pressingRowRef = useRef(false);
     const deferredCancelCleanupRef = useRef<(() => void) | null>(null);
     const onCancelCreateRef = useRef(onCancelCreate);
+    const onMoveRef = useRef(onMove);
     const nodesRef = useRef(nodes);
 
     useEffect(() => {
@@ -166,13 +152,14 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       onCancelCreateRef.current = onCancelCreate;
     }, [onCancelCreate]);
 
+    useEffect(() => {
+      onMoveRef.current = onMove;
+    }, [onMove]);
+
     useEffect(
       () => () => {
-        pointerSessionCleanupRef.current?.();
+        dragHandleRef.current?.cancel();
         deferredCancelCleanupRef.current?.();
-        if (suppressClickTimerRef.current !== null) {
-          window.clearTimeout(suppressClickTimerRef.current);
-        }
       },
       [],
     );
@@ -266,22 +253,6 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       [isFolderOpen],
     );
 
-    const latestActionsRef = useRef({
-      toggleFolder,
-      onSelectFile,
-      onPreviewImage,
-      onMove,
-    });
-
-    useLayoutEffect(() => {
-      latestActionsRef.current = {
-        toggleFolder,
-        onSelectFile,
-        onPreviewImage,
-        onMove,
-      };
-    }, [onMove, onPreviewImage, onSelectFile, toggleFolder]);
-
     const startRename = (path: string, initialName: string) => {
       setRenamingPath(path);
       setRenameValue(initialName);
@@ -301,8 +272,8 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       if (!trimmed) {
         // Defer removing the empty create row until button release when the user
         // pressed directly onto a tree item below it; removing the 28px row during
-        // mousedown would shift sibling rows upward before pointerup.
-        if (pointerSessionRef.current) {
+        // mousedown would shift sibling rows upward before click completes.
+        if (pressingRowRef.current) {
           deferredCancelCleanupRef.current?.();
           let timeoutId: number | null = null;
           const onRelease = () => {
@@ -329,17 +300,6 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       onCommitCreate(inlineCreate.parentDir, inlineCreate.kind, trimmed);
     };
 
-    const armSuppressTrailingClick = () => {
-      suppressNextClickRef.current = true;
-      if (suppressClickTimerRef.current !== null) {
-        window.clearTimeout(suppressClickTimerRef.current);
-      }
-      suppressClickTimerRef.current = window.setTimeout(() => {
-        suppressNextClickRef.current = false;
-        suppressClickTimerRef.current = null;
-      }, 0);
-    };
-
     const resolveDropFolderAtPoint = (
       draggedPath: string,
       clientX: number,
@@ -358,161 +318,100 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       return canAcceptTreeDrop(draggedPath, candidate) ? candidate : null;
     };
 
-    const cancelPointerSession = () => {
-      pointerSessionCleanupRef.current?.();
-      pointerSessionCleanupRef.current = null;
-      pointerSessionRef.current = null;
+    const cancelDragGesture = () => {
+      dragHandleRef.current?.cancel();
+      dragHandleRef.current = null;
+      pressingRowRef.current = false;
       setDragPreview(null);
       setDragOverFolder(null);
     };
 
-    const activateRowTarget = (target: {
-      kind: "folder" | "file";
-      path: string;
-      isImage: boolean;
-      newTab: boolean;
-    }) => {
-      const actions = latestActionsRef.current;
-      if (target.kind === "folder") {
-        actions.toggleFolder(target.path);
-      } else if (target.isImage) {
-        actions.onPreviewImage?.(target.path);
-      } else {
-        actions.onSelectFile(target.path, { newTab: target.newTab });
-      }
-    };
-
-    const beginPointerSession = (
+    const beginRowDrag = (
       event: React.PointerEvent<HTMLButtonElement>,
-      target: {
-        kind: "folder" | "file";
-        path: string;
-        label: string;
-        isImage: boolean;
-      },
+      path: string,
+      label: string,
     ) => {
-      if (event.button !== 0 || (IS_MAC && event.ctrlKey)) return;
-      cancelPointerSession();
-      suppressNextClickRef.current = false;
-      if (suppressClickTimerRef.current !== null) {
-        window.clearTimeout(suppressClickTimerRef.current);
-        suppressClickTimerRef.current = null;
-      }
-
-      const session: PointerRowSession = {
-        ...target,
-        newTab: hasPrimaryModifier(event),
-        startX: event.clientX,
-        startY: event.clientY,
-        dragging: false,
-      };
-      pointerSessionRef.current = session;
-
-      const onPointerMove = (moveEvent: PointerEvent) => {
-        if (pointerSessionRef.current !== session) return;
-        if (
-          moveEvent.isTrusted &&
-          moveEvent.pointerType === "mouse" &&
-          (moveEvent.buttons & 1) === 0
-        ) {
-          cancelPointerSession();
-          return;
-        }
-        const distance = Math.hypot(
-          moveEvent.clientX - session.startX,
-          moveEvent.clientY - session.startY,
-        );
-        if (!session.dragging && distance >= TREE_DRAG_THRESHOLD_PX) {
-          session.dragging = true;
-        }
-        if (!session.dragging) return;
-
-        setDragPreview({
-          path: session.path,
-          label: session.label,
-          x: moveEvent.clientX,
-          y: moveEvent.clientY,
-        });
-        const nextDropFolder = resolveDropFolderAtPoint(
-          session.path,
-          moveEvent.clientX,
-          moveEvent.clientY,
-        );
-        setDragOverFolder((prev) =>
-          prev === nextDropFolder ? prev : nextDropFolder,
-        );
-      };
-
-      const onPointerUp = (upEvent: PointerEvent) => {
-        if (pointerSessionRef.current !== session) return;
-        if (upEvent.button !== 0) return;
-
-        const wasDragging = session.dragging;
-        const dropFolder = wasDragging
-          ? resolveDropFolderAtPoint(
-              session.path,
-              upEvent.clientX,
-              upEvent.clientY,
-            )
-          : null;
-
-        cancelPointerSession();
-        armSuppressTrailingClick();
-
-        if (wasDragging) {
-          if (canAcceptTreeDrop(session.path, dropFolder)) {
-            latestActionsRef.current.onMove(session.path, dropFolder);
+      cancelDragGesture();
+      const handle = startPointerDrag({
+        event,
+        thresholdPx: TREE_DRAG_THRESHOLD_PX,
+        onMove: (moveEvent) => {
+          setDragPreview({
+            path,
+            label,
+            x: moveEvent.clientX,
+            y: moveEvent.clientY,
+          });
+          const nextDropFolder = resolveDropFolderAtPoint(
+            path,
+            moveEvent.clientX,
+            moveEvent.clientY,
+          );
+          setDragOverFolder((prev) =>
+            prev === nextDropFolder ? prev : nextDropFolder,
+          );
+        },
+        onEnd: (upEvent) => {
+          const dropFolder = resolveDropFolderAtPoint(
+            path,
+            upEvent.clientX,
+            upEvent.clientY,
+          );
+          setDragPreview(null);
+          setDragOverFolder(null);
+          if (canAcceptTreeDrop(path, dropFolder)) {
+            onMoveRef.current(path, dropFolder);
           }
-          return;
-        }
-
-        activateRowTarget(session);
-      };
-
-      const onAbort = () => {
-        if (pointerSessionRef.current?.dragging) {
-          armSuppressTrailingClick();
-        }
-        cancelPointerSession();
-      };
-
-      const onKeyDown = (keyEvent: KeyboardEvent) => {
-        if (keyEvent.key === "Escape" && pointerSessionRef.current?.dragging) {
-          keyEvent.preventDefault();
-          keyEvent.stopPropagation();
-          onAbort();
-        }
-      };
-
-      window.addEventListener("pointermove", onPointerMove, true);
-      window.addEventListener("pointerup", onPointerUp, true);
-      window.addEventListener("pointercancel", onAbort, true);
-      window.addEventListener("blur", onAbort);
-      window.addEventListener("keydown", onKeyDown, true);
-
-      pointerSessionCleanupRef.current = () => {
-        window.removeEventListener("pointermove", onPointerMove, true);
-        window.removeEventListener("pointerup", onPointerUp, true);
-        window.removeEventListener("pointercancel", onAbort, true);
-        window.removeEventListener("blur", onAbort);
-        window.removeEventListener("keydown", onKeyDown, true);
-      };
+        },
+        onCancel: () => {
+          setDragPreview(null);
+          setDragOverFolder(null);
+        },
+        onSettled: () => {
+          dragHandleRef.current = null;
+          pressingRowRef.current = false;
+        },
+      });
+      if (!handle) return;
+      dragHandleRef.current = handle;
+      pressingRowRef.current = true;
     };
 
     const runAfterMenuClose = (action: () => void) => {
       window.setTimeout(action, 0);
     };
 
-    const renderInlineCreateInput = (parentDir: string) => {
+    const renderIndentGuides = (depth: number) =>
+      depth > 0
+        ? Array.from({ length: depth }, (_, level) => (
+            <span
+              key={level}
+              aria-hidden="true"
+              style={{
+                left: `${GUIDE_BASE_LEFT_PX + level * INDENT_STEP_PX}px`,
+              }}
+              className="pointer-events-none absolute -inset-y-px w-px bg-sidebar-border/75"
+            />
+          ))
+        : null;
+
+    const renderInlineCreateInput = (parentDir: string, depth: number) => {
       if (!inlineCreate || inlineCreate.parentDir !== parentDir) return null;
       const isFolder = inlineCreate.kind === "folder";
+      const baseLeft = isFolder ? 6 : 26;
       return (
         <div
+          style={
+            depth > 0
+              ? { paddingLeft: `${baseLeft + depth * INDENT_STEP_PX}px` }
+              : undefined
+          }
           className={cn(
-            "flex h-7 items-center gap-1.5 pr-1.5",
-            isFolder ? "pl-1.5" : "pl-[26px]",
+            "relative flex h-7 items-center gap-1.5 pr-1.5",
+            depth === 0 && (isFolder ? "pl-1.5" : "pl-[26px]"),
           )}
         >
+          {renderIndentGuides(depth)}
           {isFolder && (
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/60" />
           )}
@@ -544,21 +443,24 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
       );
     };
 
-    const renderNodes = (list: TreeNode[]) =>
+    const renderNodes = (list: TreeNode[], depth = 0) =>
       list.map((node) => {
         if (node.kind === "folder") {
           const isOpen = isFolderOpen(node.path);
           const isRenaming = renamingPath === node.path;
           const isDropTarget = dragOverFolder === node.path;
-
           const isDraggingSource = dragPreview?.path === node.path;
+          const indentStyle =
+            depth > 0
+              ? { paddingLeft: `${6 + depth * INDENT_STEP_PX}px` }
+              : undefined;
 
           return (
             <div key={node.path} data-folder-branch={node.path}>
               <div
                 data-tree-row={node.path}
                 onContextMenuCapture={() => {
-                  cancelPointerSession();
+                  cancelDragGesture();
                   setMenuTarget({
                     kind: "folder",
                     path: node.path,
@@ -566,14 +468,18 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                   });
                 }}
                 className={cn(
-                  "flex h-7 items-center rounded-md text-sidebar-foreground transition-colors duration-100 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
+                  "relative flex h-7 items-center rounded-md text-sidebar-foreground transition-colors duration-100 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
                   isDropTarget &&
                     "bg-sidebar-accent ring-1 ring-ring/70 ring-inset",
                   isDraggingSource && "opacity-55",
                 )}
               >
+                {renderIndentGuides(depth)}
                 {isRenaming ? (
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
+                  <div
+                    style={indentStyle}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5"
+                  >
                     <ChevronRight
                       className={cn(
                         "size-3.5 shrink-0 text-muted-foreground/75 transition-transform duration-150",
@@ -605,13 +511,9 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                   <button
                     type="button"
                     aria-expanded={isOpen}
+                    style={indentStyle}
                     onPointerDown={(event) =>
-                      beginPointerSession(event, {
-                        kind: "folder",
-                        path: node.path,
-                        label: node.name,
-                        isImage: false,
-                      })
+                      beginRowDrag(event, node.path, node.name)
                     }
                     onClick={() => toggleFolder(node.path)}
                     className="relative flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left after:absolute after:inset-x-0 after:-inset-y-px after:content-[''] focus:outline-none"
@@ -629,9 +531,9 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                 )}
               </div>
               {isOpen && (
-                <div className="mt-0.5 ml-3 space-y-0.5 border-l border-sidebar-border/75 pl-1.5">
-                  {renderInlineCreateInput(node.path)}
-                  {renderNodes(node.children)}
+                <div className="mt-0.5 space-y-0.5">
+                  {renderInlineCreateInput(node.path, depth + 1)}
+                  {renderNodes(node.children, depth + 1)}
                 </div>
               )}
             </div>
@@ -643,13 +545,18 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
         const isRenaming = renamingPath === node.path;
         const isDraggingSource = dragPreview?.path === node.path;
         const filePaddingClass = cn("pr-2", isImage ? "pl-1.5" : "pl-[26px]");
+        const baseLeft = isImage ? 6 : 26;
+        const indentStyle =
+          depth > 0
+            ? { paddingLeft: `${baseLeft + depth * INDENT_STEP_PX}px` }
+            : undefined;
 
         return (
           <div
             key={node.path}
             data-tree-row={node.path}
             onContextMenuCapture={() => {
-              cancelPointerSession();
+              cancelDragGesture();
               setMenuTarget({
                 kind: "file",
                 path: node.path,
@@ -659,15 +566,17 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
               });
             }}
             className={cn(
-              "flex h-7 items-center rounded-md transition-colors duration-100",
+              "relative flex h-7 items-center rounded-md transition-colors duration-100",
               active
                 ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                 : "text-sidebar-foreground/85 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
               isDraggingSource && "opacity-55",
             )}
           >
+            {renderIndentGuides(depth)}
             {isRenaming ? (
               <div
+                style={indentStyle}
                 className={cn(
                   "flex min-w-0 flex-1 items-center gap-1.5",
                   filePaddingClass,
@@ -701,13 +610,9 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
               <button
                 type="button"
                 aria-current={active ? "page" : undefined}
+                style={indentStyle}
                 onPointerDown={(event) =>
-                  beginPointerSession(event, {
-                    kind: "file",
-                    path: node.path,
-                    label: node.displayName,
-                    isImage,
-                  })
+                  beginRowDrag(event, node.path, node.displayName)
                 }
                 onClick={(event) => {
                   if (isImage) {
@@ -758,34 +663,24 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
                   "flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 py-1.5 [scrollbar-gutter:stable]",
                   dragOverFolder === "" && "bg-sidebar-accent/30",
                 )}
-                onClickCapture={(event) => {
-                  if (!suppressNextClickRef.current) return;
-                  suppressNextClickRef.current = false;
-                  if (suppressClickTimerRef.current !== null) {
-                    window.clearTimeout(suppressClickTimerRef.current);
-                    suppressClickTimerRef.current = null;
-                  }
-                  event.preventDefault();
-                  event.stopPropagation();
-                }}
                 onContextMenuCapture={(event) => {
                   if ((event.target as HTMLElement).closest("input")) {
                     event.stopPropagation();
                     return;
                   }
-                  cancelPointerSession();
+                  cancelDragGesture();
                   setMenuTarget({ kind: "root" });
                 }}
               />
             }
           >
-            {renderInlineCreateInput("")}
+            {renderInlineCreateInput("", 0)}
             {nodes.length === 0 && !inlineCreate ? (
               <p className="px-2 py-8 text-center text-xs text-muted-foreground">
                 {t("fileTree.empty")}
               </p>
             ) : (
-              renderNodes(nodes)
+              renderNodes(nodes, 0)
             )}
           </ContextMenuTrigger>
 

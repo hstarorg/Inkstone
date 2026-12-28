@@ -20,17 +20,17 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { formatModShortcut, revealInFileManagerKey } from "@/lib/platform";
+import { startPointerDrag, type PointerDragHandle } from "@/lib/pointer-drag";
 import {
   buildTabPresentation,
   collectOtherTabPaths,
   collectTabsToRightPaths,
   type TabBarItem,
 } from "@/lib/tabs";
+import { TREE_DRAG_THRESHOLD_PX } from "@/lib/tree-utils";
 import { cn } from "@/lib/utils";
 
 export type { TabBarItem } from "@/lib/tabs";
-
-const TAB_DRAG_MIME = "text/inkstone-tab";
 
 interface TabContextMenuTarget {
   path: string;
@@ -72,13 +72,15 @@ export function TabBar({
   const { t } = useTranslation();
   const trackRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const draggingTabRef = useRef<string | null>(null);
+  const dragHandleRef = useRef<PointerDragHandle | null>(null);
+  const onReorderRef = useRef(onReorder);
 
   const [menuTarget, setMenuTarget] = useState<TabContextMenuTarget | null>(
     null,
   );
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [draggingPath, setDraggingPath] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<{
     path: string;
     placement: "before" | "after";
@@ -87,6 +89,22 @@ export function TabBar({
   const presentationTabs = useMemo(
     () => buildTabPresentation(tabs, activePath),
     [tabs, activePath],
+  );
+  const presentationTabsRef = useRef(presentationTabs);
+
+  useEffect(() => {
+    onReorderRef.current = onReorder;
+  }, [onReorder]);
+
+  useEffect(() => {
+    presentationTabsRef.current = presentationTabs;
+  }, [presentationTabs]);
+
+  useEffect(
+    () => () => {
+      dragHandleRef.current?.cancel();
+    },
+    [],
   );
 
   const tabOrderPaths = useMemo(
@@ -115,9 +133,101 @@ export function TabBar({
     onRename?.(path, trimmed);
   };
 
-  const clearDragState = () => {
-    draggingTabRef.current = null;
+  const resolveTabDropTarget = (
+    draggedPath: string,
+    clientX: number,
+  ): { path: string; placement: "before" | "after" } | null => {
+    const items = presentationTabsRef.current;
+    const draggedIdx = items.findIndex((item) => item.path === draggedPath);
+    if (draggedIdx === -1) return null;
+
+    const toEffectiveDrop = (
+      targetIdx: number,
+      placement: "before" | "after",
+    ): { path: string; placement: "before" | "after" } | null => {
+      if (
+        targetIdx === draggedIdx ||
+        (placement === "before" && targetIdx === draggedIdx + 1) ||
+        (placement === "after" && targetIdx === draggedIdx - 1)
+      ) {
+        return null;
+      }
+      return { path: items[targetIdx].path, placement };
+    };
+
+    let closest: {
+      index: number;
+      placement: "before" | "after";
+      dist: number;
+    } | null = null;
+    for (let i = 0; i < items.length; i += 1) {
+      const el = tabRefs.current[i];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (clientX >= rect.left && clientX <= rect.right) {
+        return toEffectiveDrop(
+          i,
+          clientX < rect.left + rect.width / 2 ? "before" : "after",
+        );
+      }
+      const dist =
+        clientX < rect.left ? rect.left - clientX : clientX - rect.right;
+      if (!closest || dist < closest.dist) {
+        closest = {
+          index: i,
+          placement: clientX < rect.left ? "before" : "after",
+          dist,
+        };
+      }
+    }
+    if (!closest) return null;
+    return toEffectiveDrop(closest.index, closest.placement);
+  };
+
+  const cancelTabDrag = () => {
+    dragHandleRef.current?.cancel();
+    dragHandleRef.current = null;
+    setDraggingPath(null);
     setDropIndicator(null);
+  };
+
+  const beginTabDrag = (
+    event: React.PointerEvent<HTMLDivElement>,
+    tabPath: string,
+  ) => {
+    if (!onReorderRef.current) return;
+    cancelTabDrag();
+    const handle = startPointerDrag({
+      event,
+      thresholdPx: TREE_DRAG_THRESHOLD_PX,
+      onStart: () => {
+        setDraggingPath(tabPath);
+      },
+      onMove: (moveEvent) => {
+        const next = resolveTabDropTarget(tabPath, moveEvent.clientX);
+        setDropIndicator((prev) =>
+          prev?.path === next?.path && prev?.placement === next?.placement
+            ? prev
+            : next,
+        );
+      },
+      onEnd: (upEvent) => {
+        const target = resolveTabDropTarget(tabPath, upEvent.clientX);
+        setDraggingPath(null);
+        setDropIndicator(null);
+        if (target) {
+          onReorderRef.current?.(tabPath, target.path, target.placement);
+        }
+      },
+      onCancel: () => {
+        setDraggingPath(null);
+        setDropIndicator(null);
+      },
+      onSettled: () => {
+        dragHandleRef.current = null;
+      },
+    });
+    dragHandleRef.current = handle;
   };
 
   if (presentationTabs.length === 0) return null;
@@ -130,7 +240,10 @@ export function TabBar({
     : false;
 
   return (
-    <div className="relative z-20 -ml-1 flex h-full max-w-full min-w-0 items-center">
+    <div
+      data-tauri-drag-region="false"
+      className="relative z-20 -ml-1 flex h-full max-w-full min-w-0 items-center"
+    >
       <ContextMenu>
         <ContextMenuTrigger
           render={
@@ -165,6 +278,7 @@ export function TabBar({
         >
           {presentationTabs.map((tab, index) => {
             const isRenaming = renamingPath === tab.path;
+            const isDraggingSource = draggingPath === tab.path;
             const isDropBefore =
               dropIndicator?.path === tab.path &&
               dropIndicator.placement === "before";
@@ -186,69 +300,20 @@ export function TabBar({
                   }}
                   role="tab"
                   data-tauri-drag-region="false"
-                  draggable={Boolean(onReorder) && !isRenaming}
                   tabIndex={tab.active ? 0 : -1}
                   aria-selected={tab.active}
-                  onDragStart={(event) => {
-                    if (!onReorder || isRenaming) return;
-                    draggingTabRef.current = tab.path;
-                    event.dataTransfer.setData(TAB_DRAG_MIME, tab.path);
-                    event.dataTransfer.effectAllowed = "move";
-                  }}
-                  onDragEnd={clearDragState}
-                  onDragOver={(event) => {
-                    const dragged = draggingTabRef.current;
+                  onPointerDown={(event) => {
                     if (
+                      isRenaming ||
                       !onReorder ||
-                      !dragged ||
-                      dragged === tab.path ||
-                      !event.dataTransfer.types.includes(TAB_DRAG_MIME)
+                      (event.target as HTMLElement).closest("button, input")
                     ) {
                       return;
                     }
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    const placement =
-                      event.clientX < rect.left + rect.width / 2
-                        ? "before"
-                        : "after";
-                    if (
-                      dropIndicator?.path !== tab.path ||
-                      dropIndicator.placement !== placement
-                    ) {
-                      setDropIndicator({ path: tab.path, placement });
-                    }
-                  }}
-                  onDragLeave={(event) => {
-                    if (
-                      event.currentTarget.contains(
-                        event.relatedTarget as Node | null,
-                      )
-                    ) {
-                      return;
-                    }
-                    if (dropIndicator?.path === tab.path) {
-                      setDropIndicator(null);
-                    }
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const dragged =
-                      draggingTabRef.current ||
-                      event.dataTransfer.getData(TAB_DRAG_MIME);
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    const placement =
-                      event.clientX < rect.left + rect.width / 2
-                        ? "before"
-                        : "after";
-                    clearDragState();
-                    if (dragged && dragged !== tab.path) {
-                      onReorder?.(dragged, tab.path, placement);
-                    }
+                    beginTabDrag(event, tab.path);
                   }}
                   onContextMenuCapture={() => {
+                    cancelTabDrag();
                     setMenuTarget({
                       path: tab.path,
                       displayName: tab.displayName,
@@ -296,10 +361,11 @@ export function TabBar({
                     }
                   }}
                   className={cn(
-                    "group relative flex w-40 min-w-22 shrink cursor-pointer items-center gap-1.5 pr-1.5 pl-2.5 text-xs transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
+                    "group relative flex w-40 min-w-22 shrink cursor-pointer items-center gap-1 pr-1 pl-2.5 text-xs transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
                     tab.active
                       ? "z-20 h-[35px] self-end rounded-t-[10px] border-x border-t border-[var(--tabbar-border)] bg-background pb-1.5 font-medium text-foreground"
                       : "h-7 self-center rounded-lg text-muted-foreground hover:bg-[var(--tab-hover)] hover:text-foreground active:bg-background/80",
+                    isDraggingSource && "opacity-55",
                     tab.showDivider &&
                       "after:pointer-events-none after:absolute after:top-1/2 after:-right-[3px] after:h-3.5 after:w-px after:-translate-y-1/2 after:bg-[var(--tabbar-border)] after:transition-opacity hover:after:opacity-0 [&:has(+[role=tab]:hover)]:after:opacity-0",
                   )}
@@ -307,12 +373,14 @@ export function TabBar({
                   {isDropBefore && (
                     <span
                       aria-hidden="true"
+                      data-testid="tab-drop-indicator"
                       className="pointer-events-none absolute top-1 bottom-1 -left-0.5 z-30 w-0.5 rounded-full bg-primary"
                     />
                   )}
                   {isDropAfter && (
                     <span
                       aria-hidden="true"
+                      data-testid="tab-drop-indicator"
                       className="pointer-events-none absolute top-1 -right-0.5 bottom-1 z-30 w-0.5 rounded-full bg-primary"
                     />
                   )}
@@ -408,7 +476,7 @@ export function TabBar({
                         onClose(tab.path);
                       }}
                       className={cn(
-                        "inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 active:bg-foreground/[0.14]",
+                        "relative inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 active:bg-foreground/[0.14]",
                         tab.dirty && !tab.conflict
                           ? "opacity-100"
                           : tab.active
@@ -419,13 +487,13 @@ export function TabBar({
                       {tab.dirty && !tab.conflict ? (
                         <>
                           <span
-                            className="size-1.5 rounded-full bg-amber-500 group-hover:hidden"
+                            className="pointer-events-none size-1.5 rounded-full bg-amber-500 transition-opacity group-hover:opacity-0"
                             aria-label={t("tabs.unsavedChanges")}
                           />
-                          <X className="hidden size-3 group-hover:block" />
+                          <X className="pointer-events-none absolute size-3 opacity-0 transition-opacity group-hover:opacity-100" />
                         </>
                       ) : (
-                        <X className="size-3" />
+                        <X className="pointer-events-none size-3" />
                       )}
                     </button>
                   )}

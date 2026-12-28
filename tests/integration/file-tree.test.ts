@@ -2,10 +2,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { describe, expect, it } from "vitest";
+import { TabBar } from "@/features/editor-pane/tab-bar";
 import { FileTree } from "@/features/sidebar/file-tree";
 import { WorkspaceController } from "@/features/workspace/workspace-controller";
 import type { VaultGateway } from "@/features/workspace/workspace-types";
 import { i18n } from "@/i18n";
+import { startPointerDrag } from "@/lib/pointer-drag";
 import {
   TREE_DRAG_THRESHOLD_PX,
   canAcceptTreeDrop,
@@ -164,6 +166,212 @@ describe("file tree pointer drag guards & full-row hit area", () => {
         (tokens) => tokens.includes("pr-2") && tokens.includes("pl-1.5"),
       ),
     ).toBe(true);
+    // Nested branch containers must not push rows rightward with outer margin/padding dead zones.
+    expect(html).not.toContain("ml-3 space-y-0.5 border-l");
+
+    const tabBarHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(TabBar, {
+          tabs: [
+            {
+              path: "README.md",
+              displayName: "README",
+              dirty: false,
+              conflict: false,
+            },
+            {
+              path: "notes/2026/jan.md",
+              displayName: "jan",
+              dirty: true,
+              conflict: false,
+            },
+          ],
+          activePath: "README.md",
+          onSelect: () => {},
+          onClose: () => {},
+          onReorder: () => {},
+          onNewTab: () => {},
+        }),
+      ),
+    );
+    expect(tabBarHtml).not.toContain('draggable="true"');
+    expect(tabBarHtml).toContain('data-tauri-drag-region="false"');
+    expect(tabBarHtml).toContain("size-6");
+  });
+
+  it("leaves sub-threshold clicks untouched and suppresses only trailing clicks after a real pointer drag", () => {
+    const listeners = new Map<string, Set<EventListener>>();
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    const bodyStyle = { userSelect: "auto" };
+    const fakeWindow = {
+      addEventListener(type: string, fn: EventListener) {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: EventListener) {
+        listeners.get(type)?.delete(fn);
+      },
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+    };
+    Object.defineProperty(globalThis, "window", {
+      value: fakeWindow,
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "document", {
+      value: { body: { style: bodyStyle } },
+      configurable: true,
+    });
+
+    const emit = (type: string, event: Record<string, unknown>) => {
+      for (const fn of [...(listeners.get(type) ?? [])]) {
+        fn(event as unknown as Event);
+      }
+    };
+
+    try {
+      let started = 0;
+      let ended = 0;
+      let settled = 0;
+
+      // 1. Sub-threshold jitter (< 8px): no drag start/end, userSelect untouched, onSettled runs, native click NOT intercepted.
+      startPointerDrag({
+        event: { button: 0, ctrlKey: false, clientX: 10, clientY: 10 },
+        thresholdPx: TREE_DRAG_THRESHOLD_PX,
+        onStart: () => {
+          started += 1;
+        },
+        onMove: () => {},
+        onEnd: () => {
+          ended += 1;
+        },
+        onSettled: () => {
+          settled += 1;
+        },
+      });
+      emit("pointermove", {
+        isTrusted: true,
+        pointerType: "mouse",
+        buttons: 1,
+        clientX: 14,
+        clientY: 12,
+      });
+      expect(bodyStyle.userSelect).toBe("auto");
+      emit("pointerup", { button: 0, clientX: 14, clientY: 12 });
+      let clickPrevented = false;
+      emit("click", {
+        preventDefault: () => {
+          clickPrevented = true;
+        },
+        stopPropagation: () => {},
+      });
+      expect(started).toBe(0);
+      expect(ended).toBe(0);
+      expect(settled).toBe(1);
+      expect(clickPrevented).toBe(false);
+
+      // 2. Real drag (>= 8px): locks userSelect, triggers start/end/settled, restores userSelect, and suppresses the single trailing click.
+      startPointerDrag({
+        event: { button: 0, ctrlKey: false, clientX: 10, clientY: 10 },
+        thresholdPx: TREE_DRAG_THRESHOLD_PX,
+        onStart: () => {
+          started += 1;
+        },
+        onMove: () => {},
+        onEnd: () => {
+          ended += 1;
+        },
+        onSettled: () => {
+          settled += 1;
+        },
+      });
+      emit("pointermove", {
+        isTrusted: true,
+        pointerType: "mouse",
+        buttons: 1,
+        clientX: 25,
+        clientY: 10,
+      });
+      expect(bodyStyle.userSelect).toBe("none");
+      emit("pointerup", { button: 0, clientX: 25, clientY: 10 });
+      expect(bodyStyle.userSelect).toBe("auto");
+      emit("click", {
+        preventDefault: () => {
+          clickPrevented = true;
+        },
+        stopPropagation: () => {},
+      });
+      expect(started).toBe(1);
+      expect(ended).toBe(1);
+      expect(settled).toBe(2);
+      expect(clickPrevented).toBe(true);
+
+      // 2b. A fresh pointerdown immediately disarms any unconsumed drag click suppression.
+      startPointerDrag({
+        event: { button: 0, ctrlKey: false, clientX: 10, clientY: 10 },
+        thresholdPx: TREE_DRAG_THRESHOLD_PX,
+        onMove: () => {},
+        onEnd: () => {},
+      });
+      emit("pointermove", {
+        isTrusted: true,
+        pointerType: "mouse",
+        buttons: 1,
+        clientX: 25,
+        clientY: 10,
+      });
+      emit("pointerup", { button: 0, clientX: 25, clientY: 10 });
+      emit("pointerdown", { button: 0, clientX: 80, clientY: 10 });
+      clickPrevented = false;
+      emit("click", {
+        preventDefault: () => {
+          clickPrevented = true;
+        },
+        stopPropagation: () => {},
+      });
+      expect(clickPrevented).toBe(false);
+
+      // 3. Explicit cancel() cleans up listeners, restores userSelect, and invokes onSettled without leaking listeners.
+      const handle = startPointerDrag({
+        event: { button: 0, ctrlKey: false, clientX: 10, clientY: 10 },
+        thresholdPx: TREE_DRAG_THRESHOLD_PX,
+        onMove: () => {},
+        onEnd: () => {},
+        onSettled: () => {
+          settled += 1;
+        },
+      });
+      emit("pointermove", {
+        isTrusted: true,
+        pointerType: "mouse",
+        buttons: 1,
+        clientX: 30,
+        clientY: 10,
+      });
+      expect(bodyStyle.userSelect).toBe("none");
+      handle?.cancel();
+      expect(bodyStyle.userSelect).toBe("auto");
+      expect(settled).toBe(3);
+      for (const set of listeners.values()) {
+        expect(set.size).toBe(0);
+      }
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, "document", {
+        value: prevDocument,
+        configurable: true,
+      });
+    }
   });
 
   it("resolves canonical full paths via VaultGateway and copies them to clipboard for files, folders, and vault root", async () => {
