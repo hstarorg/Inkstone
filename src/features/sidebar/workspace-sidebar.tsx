@@ -153,107 +153,112 @@ export function WorkspaceSidebar({
       <div
         data-tauri-drag-region="deep"
         className={cn(
-          "flex h-10 items-center justify-end gap-1 border-b pr-2",
+          "flex h-10 items-center justify-end border-b pr-2",
           hasTrafficLightInset ? "pl-20" : "pl-2",
         )}
       >
-        <ActionTooltip
-          label={t("app.newNote")}
-          shortcut={formatModShortcut("N")}
+        <div
+          data-tauri-drag-region="false"
+          className="flex h-full items-center gap-1"
         >
-          <Button
-            variant="ghost"
-            size="icon"
-            className={SIDEBAR_ICON_BTN_CLASS}
-            aria-label={t("app.newNote")}
-            onClick={() =>
-              layout.setInlineCreate({
-                parentDir: defaultParentDir,
-                kind: "file",
-              })
-            }
+          <ActionTooltip
+            label={t("app.newNote")}
+            shortcut={formatModShortcut("N")}
           >
-            <FilePlus className="size-3.5" />
-          </Button>
-        </ActionTooltip>
-        <ActionTooltip label={t("app.newFolder")}>
-          <Button
-            variant="ghost"
-            size="icon"
-            className={SIDEBAR_ICON_BTN_CLASS}
-            aria-label={t("app.newFolder")}
-            onClick={() =>
-              layout.setInlineCreate({
-                parentDir: defaultParentDir,
-                kind: "folder",
-              })
-            }
-          >
-            <FolderPlus className="size-3.5" />
-          </Button>
-        </ActionTooltip>
-        <ActionTooltip
-          label={
-            fileTreeSort === "name"
-              ? t("app.sortByName")
-              : t("app.sortByModified")
-          }
-        >
-          <Button
-            variant="ghost"
-            size="icon"
-            className={cn(
-              SIDEBAR_ICON_BTN_CLASS,
-              fileTreeSort === "modified" &&
-                "bg-sidebar-accent/70 text-sidebar-accent-foreground",
-            )}
-            aria-label={
+            <Button
+              variant="ghost"
+              size="icon"
+              className={SIDEBAR_ICON_BTN_CLASS}
+              aria-label={t("app.newNote")}
+              onClick={() =>
+                layout.setInlineCreate({
+                  parentDir: defaultParentDir,
+                  kind: "file",
+                })
+              }
+            >
+              <FilePlus className="size-3.5" />
+            </Button>
+          </ActionTooltip>
+          <ActionTooltip label={t("app.newFolder")}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={SIDEBAR_ICON_BTN_CLASS}
+              aria-label={t("app.newFolder")}
+              onClick={() =>
+                layout.setInlineCreate({
+                  parentDir: defaultParentDir,
+                  kind: "folder",
+                })
+              }
+            >
+              <FolderPlus className="size-3.5" />
+            </Button>
+          </ActionTooltip>
+          <ActionTooltip
+            label={
               fileTreeSort === "name"
                 ? t("app.sortByName")
                 : t("app.sortByModified")
             }
-            onClick={layout.toggleFileTreeSort}
           >
-            {fileTreeSort === "name" ? (
-              <ArrowDownAZ className="size-3.5" />
-            ) : (
-              <Clock className="size-3.5" />
-            )}
-          </Button>
-        </ActionTooltip>
-        <ActionTooltip
-          label={
-            anyFolderExpanded
-              ? t("app.collapseAllFolders")
-              : t("app.expandAllFolders")
-          }
-          disabled={!hasFolders}
-        >
-          <Button
-            variant="ghost"
-            size="icon"
-            className={SIDEBAR_ICON_BTN_CLASS}
-            disabled={!hasFolders}
-            aria-label={
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(
+                SIDEBAR_ICON_BTN_CLASS,
+                fileTreeSort === "modified" &&
+                  "bg-sidebar-accent/70 text-sidebar-accent-foreground",
+              )}
+              aria-label={
+                fileTreeSort === "name"
+                  ? t("app.sortByName")
+                  : t("app.sortByModified")
+              }
+              onClick={layout.toggleFileTreeSort}
+            >
+              {fileTreeSort === "name" ? (
+                <ArrowDownAZ className="size-3.5" />
+              ) : (
+                <Clock className="size-3.5" />
+              )}
+            </Button>
+          </ActionTooltip>
+          <ActionTooltip
+            label={
               anyFolderExpanded
                 ? t("app.collapseAllFolders")
                 : t("app.expandAllFolders")
             }
-            onClick={() => {
-              if (anyFolderExpanded) {
-                fileTreeRef.current?.collapseAll();
-              } else {
-                fileTreeRef.current?.expandAll();
-              }
-            }}
+            disabled={!hasFolders}
           >
-            {anyFolderExpanded ? (
-              <ChevronsDownUp className="size-3.5" />
-            ) : (
-              <ChevronsUpDown className="size-3.5" />
-            )}
-          </Button>
-        </ActionTooltip>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={SIDEBAR_ICON_BTN_CLASS}
+              disabled={!hasFolders}
+              aria-label={
+                anyFolderExpanded
+                  ? t("app.collapseAllFolders")
+                  : t("app.expandAllFolders")
+              }
+              onClick={() => {
+                if (anyFolderExpanded) {
+                  fileTreeRef.current?.collapseAll();
+                } else {
+                  fileTreeRef.current?.expandAll();
+                }
+              }}
+            >
+              {anyFolderExpanded ? (
+                <ChevronsDownUp className="size-3.5" />
+              ) : (
+                <ChevronsUpDown className="size-3.5" />
+              )}
+            </Button>
+          </ActionTooltip>
+        </div>
       </div>
 
       <div className="px-2 pt-2 pb-1">

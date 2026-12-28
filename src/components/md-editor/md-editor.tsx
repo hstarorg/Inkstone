@@ -492,7 +492,7 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
           );
           const target = headings[index];
           if (target) {
-            target.scrollIntoView({ behavior: "smooth", block: "start" });
+            target.scrollIntoView({ behavior: "auto", block: "start" });
           }
         },
         revealSearchTerm(term: string) {

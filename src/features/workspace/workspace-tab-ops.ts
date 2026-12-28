@@ -61,19 +61,18 @@ export class WorkspaceTabCollaborator {
     this.#host.setState({ pendingSearchHighlight: null });
   };
 
+  #flushAndLeaveTab(prevPath: string | null): void {
+    if (!prevPath || isDraftTabId(prevPath)) return;
+    this.#host.syncSourceTabBeforeLeaving(prevPath);
+    void this.#host.flushTabSave(prevPath);
+  }
+
   openNewBlankTab = async (): Promise<void> => {
     const vaultPath = this.#host.getState().vaultInfo?.path;
     if (!vaultPath) return;
-    const docGen = ++this.#openDocGen;
+    this.#openDocGen += 1;
     this.#host.setState({ pendingOpenPath: null, missingLinkTarget: null });
-    const currentActive = this.#host.getState().activeTabPath;
-    if (currentActive && !isDraftTabId(currentActive)) {
-      await this.#host.flushTabSave(currentActive);
-      if (!this.#isActiveSession(vaultPath, docGen)) return;
-      if (this.#host.getState().activeTabPath === currentActive) {
-        this.#host.syncSourceTabBeforeLeaving(currentActive);
-      }
-    }
+    this.#flushAndLeaveTab(this.#host.getState().activeTabPath);
     this.#host.onExitZenMode?.();
 
     const draftId = createDraftTabId(++this.#draftTabSeq);
@@ -109,7 +108,7 @@ export class WorkspaceTabCollaborator {
       this.#host.getState().tabs[relPath] &&
       this.#host.getState().tabOrder.includes(relPath)
     ) {
-      const docGen = ++this.#openDocGen;
+      this.#openDocGen += 1;
       const nextHighlight = makeHighlight(relPath);
       if (currentActive === relPath) {
         this.#host.setState({
@@ -119,14 +118,7 @@ export class WorkspaceTabCollaborator {
         });
         return;
       }
-      this.#host.setState({ pendingOpenPath: null, missingLinkTarget: null });
-      if (currentActive && !isDraftTabId(currentActive)) {
-        await this.#host.flushTabSave(currentActive);
-        if (!this.#isActiveSession(vaultPath, docGen)) return;
-        if (this.#host.getState().activeTabPath === currentActive) {
-          this.#host.syncSourceTabBeforeLeaving(currentActive);
-        }
-      }
+      this.#flushAndLeaveTab(currentActive);
       const { nextOrder } = resolveTabOrderOnOpen(
         this.#host.getState().tabOrder,
         this.#host.getState().activeTabPath,
@@ -135,6 +127,8 @@ export class WorkspaceTabCollaborator {
       );
       this.#host.setTabOrderAndPersist(nextOrder, {
         activeTabPath: relPath,
+        pendingOpenPath: null,
+        missingLinkTarget: null,
         activeHeadingIdx: 0,
         pendingSearchHighlight: nextHighlight,
       });
@@ -222,18 +216,12 @@ export class WorkspaceTabCollaborator {
     const vault = this.#host.getState().vaultInfo?.path;
     if (!vault) return;
     const currentActive = this.#host.getState().activeTabPath;
-    const docGen = ++this.#openDocGen;
+    this.#openDocGen += 1;
     this.#host.setState({ pendingOpenPath: null, missingLinkTarget: null });
 
     if (isDraftTabId(path)) {
       if (currentActive === path) return;
-      if (currentActive && !isDraftTabId(currentActive)) {
-        await this.#host.flushTabSave(currentActive);
-        if (!this.#isActiveSession(vault, docGen)) return;
-        if (this.#host.getState().activeTabPath === currentActive) {
-          this.#host.syncSourceTabBeforeLeaving(currentActive);
-        }
-      }
+      this.#flushAndLeaveTab(currentActive);
       this.#host.setState({ activeTabPath: path, activeHeadingIdx: 0 });
       return;
     }
@@ -244,13 +232,7 @@ export class WorkspaceTabCollaborator {
     }
 
     if (currentActive === path) return;
-    if (currentActive && !isDraftTabId(currentActive)) {
-      await this.#host.flushTabSave(currentActive);
-      if (!this.#isActiveSession(vault, docGen)) return;
-      if (this.#host.getState().activeTabPath === currentActive) {
-        this.#host.syncSourceTabBeforeLeaving(currentActive);
-      }
-    }
+    this.#flushAndLeaveTab(currentActive);
     this.#host.setState({ activeTabPath: path, activeHeadingIdx: 0 });
     void this.#host.vault.setLastDoc(vault, path);
   };

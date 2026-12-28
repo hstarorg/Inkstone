@@ -30,7 +30,7 @@ export function OutlinePanel({
             {t("outline.empty")}
           </p>
         ) : (
-          <ul className="space-y-0.5">
+          <ul>
             {headings.map((heading) => {
               const indent = Math.max(0, heading.level - minLevel);
               const active = heading.index === activeIndex;
@@ -41,7 +41,7 @@ export function OutlinePanel({
                     onClick={() => onSelect(heading.index)}
                     style={{ paddingLeft: `${0.5 + indent * 0.75}rem` }}
                     className={cn(
-                      "block w-full truncate rounded-md py-1 pr-2 text-left text-xs transition-colors",
+                      "block w-full truncate rounded-md py-1.5 pr-2 text-left text-xs transition-colors",
                       active
                         ? "bg-accent font-medium text-accent-foreground"
                         : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
