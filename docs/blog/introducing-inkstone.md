@@ -1,8 +1,8 @@
 # 为什么在 AI 时代，我重新造了一块「零侵入」的 Markdown 砚台？
 
-> **砚台（Inkstone）**：一款开源、极简、本地优先的跨平台桌面 Markdown 知识库。没有账号、没有隐藏配置目录、没有复杂插件系统——只有真实的磁盘文件夹、干净到极致的 `.md` 纯文本，以及专为人类写作与 AI 协同打磨的纸墨读写体验。
+> **砚台（Inkstone）**：一款源码公开、极简、本地优先的跨平台桌面 Markdown 知识库。没有账号、没有隐藏配置目录、没有复杂插件系统——只有真实的磁盘文件夹、干净到极致的 `.md` 纯文本，以及专为人类写作与 AI 协同打磨的纸墨读写体验。
 >
-> - GitHub 开源仓库：<https://github.com/hstarorg/Inkstone>（MIT 协议）
+> - GitHub 代码仓库：<https://github.com/hstarorg/Inkstone>（MITNC-1.1 协议，Source-Available / Anti-Capture）
 > - 安装包下载（macOS / Windows / Linux）：<https://github.com/hstarorg/Inkstone/releases/latest>
 
 ---

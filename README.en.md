@@ -97,4 +97,4 @@ pnpm tauri dev
 
 ## License
 
-[MIT](./LICENSE)
+[MITNC-1.1](./LICENSE) (Source-Available / Anti-Capture)

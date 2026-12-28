@@ -26,7 +26,7 @@
 ## 基础假设与技术栈
 
 - **框架**：Tauri 2 + React 19 + TypeScript + Vite，包管理 pnpm；UI 组件 shadcn/ui + Tailwind v4
-- **License**：MIT
+- **License**：MITNC-1.1（Source-Available / Anti-Capture）
 - **后端（Rust）**：文件 IO、目录树操作、OS 回收站、文件系统监听（实时感知外部/AI 改动）、**纯内存检索索引**与**零侵入本地版本历史 & Diff 引擎**（无 SQLite / 无 C 原生编译依赖）；前端绝不直接碰文件系统
 - **编辑器（前端）**：Tiptap v3（负责交互与渲染）+ **自研 `remark`（`mdast`）双向转换层**（负责 `.md` 读写）
 - **跨平台约束**：路径处理全走 Rust 侧统一 API；快捷键用 Cmd/Ctrl 抽象
@@ -194,7 +194,7 @@
 3. 编辑器路线：保留 Tiptap v3 + 自研 `remark` 双向转换层 + 严格遵守 4 条 Markdown 一等公民工程铁律
 4. 裁剪范围：彻底移除静态加密（M5）与 Plait 画布（M3）
 5. 版本历史、整库备份与同步边界：内置零依赖单文档版本历史与纯 Rust Diff 引擎（存 OS `app_data_dir/history`），并提供标准 `.zip` 整库打包与运行期智能去重自动备份（默认存 OS `app_data_dir/backups` 或自定义外部目录，支持可配置排除规则与保留份数回收，不驻留系统级后台服务）；不在应用内做重型 Git 客户端，远端同步交由用户原生 Git 工具链或云盘
-6. 技术底座：Tauri 2 + React 19 + TS + Vite + Tailwind v4 + shadcn/ui，MIT License，macOS 一等公民
+6. 技术底座：Tauri 2 + React 19 + TS + Vite + Tailwind v4 + shadcn/ui，MITNC-1.1 License，macOS 一等公民
 7. 自动更新与签名策略：基于 GitHub Release + Tauri updater（minisign）；macOS / Windows / Linux 全桌面平台统一优先尝试应用内下载验签并重启安装，遇到权限或未公证拦截等失败时自动降级展示错误并提供一键跳转 GitHub Release 下载页；Windows 暂不采购代码签名证书
 8. 范围与优先级收敛：明确不做首次启动示例库引导、双链 `[[wikilink]]` 与标签系统；Mermaid/KaTeX 后移至低优先级可选扩展，主线聚焦本地版本历史 Diff（R6）与发布打磨（R7）
 9. 微信公众号发布集成边界（R8）：鉴于微信已回收个人主体订阅号草稿箱 `draft/add` 接口权限（报错 `48001`），放弃接入公众号 `AppID/AppSecret` 草稿箱 API 与多平台 Cookie 劫持同步；采用 100% 个人号可用的「按需懒加载 `375px` 纸墨内联排版预览 + 剪贴板富文本直粘 + 本地配图原生剪贴板接力（及可选自有 S3/R2 图床 HTTPS 中转直粘）」路线，不做花哨主题商城，严格保持 `.md` 源文件零污染

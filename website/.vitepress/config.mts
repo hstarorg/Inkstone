@@ -92,8 +92,9 @@ export default defineConfig({
         sidebarMenuLabel: "菜单",
         returnToTopLabel: "返回顶部",
         footer: {
-          message: "基于 MIT 开源协议发布。",
-          copyright: "Copyright © Inkstone Contributors",
+          message:
+            "基于 MITNC-1.1 协议发布（Source-Available / Anti-Capture）。",
+          copyright: "Copyright © 2026 hstarorg",
         },
       },
     },
@@ -129,8 +130,9 @@ export default defineConfig({
           ],
         },
         footer: {
-          message: "Released under the MIT License.",
-          copyright: "Copyright © Inkstone Contributors",
+          message:
+            "Released under the MITNC-1.1 License (Source-Available / Anti-Capture).",
+          copyright: "Copyright © 2026 hstarorg",
         },
       },
     },

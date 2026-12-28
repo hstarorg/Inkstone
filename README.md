@@ -95,6 +95,6 @@ pnpm tauri dev
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — 开发路线图、明确非目标与各里程碑验收标准（MVP R1–R4、R6 零依赖本地版本历史与 Diff 回溯、R6.5 整库 `.zip` 备份及 R7 发布收尾已全部完成）
 - [docs/FORMAT.md](./docs/FORMAT.md) — 零侵入目录布局、Markdown 方言基线、Frontmatter / 本地图片 / 外部变更冲突 / 本地历史与整库备份契约
 
-## 开源协议
+## 许可协议
 
-[MIT](./LICENSE)
+[MITNC-1.1](./LICENSE)（Source-Available / Anti-Capture）
