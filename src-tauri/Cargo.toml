@@ -2,7 +2,7 @@
 name = "inkstone"
 version = "0.4.2"
 description = "Minimal local-first Markdown knowledge base"
-authors = ["you"]
+authors = ["hstarorg"]
 edition = "2021"
 
 [lib]
