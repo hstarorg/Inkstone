@@ -39,7 +39,7 @@
     "category": "Productivity",
     "publisher": "hstarorg",
     "homepage": "https://github.com/hstarorg/Inkstone",
-    "license": "MIT",
+    "license": "LicenseRef-MITNC-1.1",
     "licenseFile": "../LICENSE",
     "shortDescription": "Minimal local-first Markdown knowledge base",
     "longDescription": "Inkstone is a minimalist, local-first cross-platform desktop Markdown knowledge base built directly on plain folders and .md files, ready for Git and AI tools.",
