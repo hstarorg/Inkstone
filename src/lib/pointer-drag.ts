@@ -24,12 +24,13 @@ let clearActiveClickSuppression: (() => void) | null = null;
 function armTrailingClickSuppression(): void {
   clearActiveClickSuppression?.();
 
-  let rafId: number | null = null;
+  let timerId: number | null = null;
   const clear = () => {
     window.removeEventListener("click", suppress, true);
-    if (rafId !== null) {
-      window.cancelAnimationFrame(rafId);
-      rafId = null;
+    window.removeEventListener("pointerdown", clear, true);
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+      timerId = null;
     }
     if (clearActiveClickSuppression === clear) {
       clearActiveClickSuppression = null;
@@ -44,7 +45,12 @@ function armTrailingClickSuppression(): void {
 
   clearActiveClickSuppression = clear;
   window.addEventListener("click", suppress, true);
-  rafId = window.requestAnimationFrame(clear);
+  // Any fresh pointer press (even on controls that stopPropagation in bubble phase)
+  // proves the previous drag's trailing click window is over.
+  window.addEventListener("pointerdown", clear, true);
+  // Use a macrotask timer rather than rAF so occluded/background WKWebView windows
+  // never leave suppression armed until a future unrelated click.
+  timerId = window.setTimeout(clear, 0);
 }
 
 // Drag-only pointer gesture: leaves normal clicks (< thresholdPx) completely

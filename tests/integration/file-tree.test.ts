@@ -218,8 +218,8 @@ describe("file tree pointer drag guards & full-row hit area", () => {
       removeEventListener(type: string, fn: EventListener) {
         listeners.get(type)?.delete(fn);
       },
-      requestAnimationFrame: () => 1,
-      cancelAnimationFrame: () => {},
+      setTimeout: () => 1,
+      clearTimeout: () => {},
     };
     Object.defineProperty(globalThis, "window", {
       value: fakeWindow,
@@ -312,6 +312,31 @@ describe("file tree pointer drag guards & full-row hit area", () => {
       expect(ended).toBe(1);
       expect(settled).toBe(2);
       expect(clickPrevented).toBe(true);
+
+      // 2b. A fresh pointerdown immediately disarms any unconsumed drag click suppression.
+      startPointerDrag({
+        event: { button: 0, ctrlKey: false, clientX: 10, clientY: 10 },
+        thresholdPx: TREE_DRAG_THRESHOLD_PX,
+        onMove: () => {},
+        onEnd: () => {},
+      });
+      emit("pointermove", {
+        isTrusted: true,
+        pointerType: "mouse",
+        buttons: 1,
+        clientX: 25,
+        clientY: 10,
+      });
+      emit("pointerup", { button: 0, clientX: 25, clientY: 10 });
+      emit("pointerdown", { button: 0, clientX: 80, clientY: 10 });
+      clickPrevented = false;
+      emit("click", {
+        preventDefault: () => {
+          clickPrevented = true;
+        },
+        stopPropagation: () => {},
+      });
+      expect(clickPrevented).toBe(false);
 
       // 3. Explicit cancel() cleans up listeners, restores userSelect, and invokes onSettled without leaking listeners.
       const handle = startPointerDrag({
