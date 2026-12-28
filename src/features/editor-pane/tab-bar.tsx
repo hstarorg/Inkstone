@@ -138,8 +138,25 @@ export function TabBar({
     clientX: number,
   ): { path: string; placement: "before" | "after" } | null => {
     const items = presentationTabsRef.current;
+    const draggedIdx = items.findIndex((item) => item.path === draggedPath);
+    if (draggedIdx === -1) return null;
+
+    const toEffectiveDrop = (
+      targetIdx: number,
+      placement: "before" | "after",
+    ): { path: string; placement: "before" | "after" } | null => {
+      if (
+        targetIdx === draggedIdx ||
+        (placement === "before" && targetIdx === draggedIdx + 1) ||
+        (placement === "after" && targetIdx === draggedIdx - 1)
+      ) {
+        return null;
+      }
+      return { path: items[targetIdx].path, placement };
+    };
+
     let closest: {
-      path: string;
+      index: number;
       placement: "before" | "after";
       dist: number;
     } | null = null;
@@ -148,25 +165,23 @@ export function TabBar({
       if (!el) continue;
       const rect = el.getBoundingClientRect();
       if (clientX >= rect.left && clientX <= rect.right) {
-        const targetPath = items[i].path;
-        if (targetPath === draggedPath) return null;
-        return {
-          path: targetPath,
-          placement: clientX < rect.left + rect.width / 2 ? "before" : "after",
-        };
+        return toEffectiveDrop(
+          i,
+          clientX < rect.left + rect.width / 2 ? "before" : "after",
+        );
       }
       const dist =
         clientX < rect.left ? rect.left - clientX : clientX - rect.right;
       if (!closest || dist < closest.dist) {
         closest = {
-          path: items[i].path,
+          index: i,
           placement: clientX < rect.left ? "before" : "after",
           dist,
         };
       }
     }
-    if (!closest || closest.path === draggedPath) return null;
-    return { path: closest.path, placement: closest.placement };
+    if (!closest) return null;
+    return toEffectiveDrop(closest.index, closest.placement);
   };
 
   const cancelTabDrag = () => {
@@ -197,7 +212,6 @@ export function TabBar({
         );
       },
       onEnd: (upEvent) => {
-        dragHandleRef.current = null;
         const target = resolveTabDropTarget(tabPath, upEvent.clientX);
         setDraggingPath(null);
         setDropIndicator(null);
@@ -206,9 +220,11 @@ export function TabBar({
         }
       },
       onCancel: () => {
-        dragHandleRef.current = null;
         setDraggingPath(null);
         setDropIndicator(null);
+      },
+      onSettled: () => {
+        dragHandleRef.current = null;
       },
     });
     dragHandleRef.current = handle;
@@ -357,12 +373,14 @@ export function TabBar({
                   {isDropBefore && (
                     <span
                       aria-hidden="true"
+                      data-testid="tab-drop-indicator"
                       className="pointer-events-none absolute top-1 bottom-1 -left-0.5 z-30 w-0.5 rounded-full bg-primary"
                     />
                   )}
                   {isDropAfter && (
                     <span
                       aria-hidden="true"
+                      data-testid="tab-drop-indicator"
                       className="pointer-events-none absolute top-1 -right-0.5 bottom-1 z-30 w-0.5 rounded-full bg-primary"
                     />
                   )}

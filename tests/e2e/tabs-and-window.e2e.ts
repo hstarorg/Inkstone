@@ -729,7 +729,7 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
     expect(tabBarHygiene.anyDraggable).toBe(false);
     expect(tabBarHygiene.closeBtnWidth).toBeGreaterThanOrEqual(24);
 
-    await browser.execute(() => {
+    const noOpIndicatorCount = await browser.execute(() => {
       const tabs = Array.from(
         document.querySelectorAll<HTMLElement>(
           'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
@@ -749,6 +749,26 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
           clientY: from.top + from.height / 2,
         }),
       );
+      // Moving over the adjacent right half of tab 0 is a no-op placement and must not show a drop indicator.
+      window.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          clientX: to.right - 12,
+          clientY: to.top + to.height / 2,
+        }),
+      );
+      return document.querySelectorAll('[data-testid="tab-drop-indicator"]')
+        .length;
+    });
+    expect(noOpIndicatorCount).toBe(0);
+
+    await browser.execute(() => {
+      const first = document.querySelector<HTMLElement>(
+        'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+      );
+      if (!first) throw new Error("expected first tab");
+      const to = first.getBoundingClientRect();
       window.dispatchEvent(
         new PointerEvent("pointermove", {
           bubbles: true,
@@ -757,6 +777,17 @@ describe("TabBar geometry, overlay titlebar gestures, tab context menu & breadcr
           clientY: to.top + to.height / 2,
         }),
       );
+    });
+    await $('[data-testid="tab-drop-indicator"]').waitForDisplayed({
+      timeout: 2000,
+    });
+
+    await browser.execute(() => {
+      const first = document.querySelector<HTMLElement>(
+        'header [role="tablist"][aria-label="Open notes"] [role="tab"]',
+      );
+      if (!first) throw new Error("expected first tab");
+      const to = first.getBoundingClientRect();
       window.dispatchEvent(
         new PointerEvent("pointerup", {
           bubbles: true,

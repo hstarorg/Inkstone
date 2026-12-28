@@ -184,7 +184,10 @@ export function WorkspaceHeader({
             onNewTab={() => void workspace.openNewBlankTab()}
           />
         ) : (
-          <div className="relative z-20 flex items-center gap-1 pl-2">
+          <div
+            data-tauri-drag-region="false"
+            className="relative z-20 flex h-full items-center gap-1 pl-2"
+          >
             <span className="truncate text-xs text-muted-foreground">
               {vaultName}
             </span>
