@@ -352,8 +352,6 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
           );
         },
         onEnd: (upEvent) => {
-          dragHandleRef.current = null;
-          pressingRowRef.current = false;
           const dropFolder = resolveDropFolderAtPoint(
             path,
             upEvent.clientX,
@@ -366,24 +364,17 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
           }
         },
         onCancel: () => {
-          dragHandleRef.current = null;
-          pressingRowRef.current = false;
           setDragPreview(null);
           setDragOverFolder(null);
+        },
+        onSettled: () => {
+          dragHandleRef.current = null;
+          pressingRowRef.current = false;
         },
       });
       if (!handle) return;
       dragHandleRef.current = handle;
       pressingRowRef.current = true;
-      const clearPressing = () => {
-        pressingRowRef.current = false;
-        window.removeEventListener("pointerup", clearPressing, true);
-        window.removeEventListener("pointercancel", clearPressing, true);
-        window.removeEventListener("blur", clearPressing);
-      };
-      window.addEventListener("pointerup", clearPressing, true);
-      window.addEventListener("pointercancel", clearPressing, true);
-      window.addEventListener("blur", clearPressing);
     };
 
     const runAfterMenuClose = (action: () => void) => {
@@ -399,7 +390,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(
               style={{
                 left: `${GUIDE_BASE_LEFT_PX + level * INDENT_STEP_PX}px`,
               }}
-              className="pointer-events-none absolute inset-y-0 w-px bg-sidebar-border/75"
+              className="pointer-events-none absolute -inset-y-px w-px bg-sidebar-border/75"
             />
           ))
         : null;

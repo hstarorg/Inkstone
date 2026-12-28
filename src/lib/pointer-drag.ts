@@ -12,10 +12,10 @@ export interface StartPointerDragOptions {
   onMove: (event: PointerEvent) => void;
   onEnd: (event: PointerEvent) => void;
   onCancel?: () => void;
+  onSettled?: () => void;
 }
 
 export interface PointerDragHandle {
-  isDragging: () => boolean;
   cancel: () => void;
 }
 
@@ -53,7 +53,8 @@ function armTrailingClickSuppression(): void {
 export function startPointerDrag(
   options: StartPointerDragOptions,
 ): PointerDragHandle | null {
-  const { event, thresholdPx, onStart, onMove, onEnd, onCancel } = options;
+  const { event, thresholdPx, onStart, onMove, onEnd, onCancel, onSettled } =
+    options;
   if (event.button !== 0 || (IS_MAC && event.ctrlKey)) {
     return null;
   }
@@ -64,15 +65,25 @@ export function startPointerDrag(
   const startY = event.clientY;
   let dragging = false;
   let disposed = false;
+  let prevUserSelect: string | null = null;
+
+  const restoreUserSelect = () => {
+    if (prevUserSelect !== null && typeof document !== "undefined") {
+      document.body.style.userSelect = prevUserSelect;
+      prevUserSelect = null;
+    }
+  };
 
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
+    restoreUserSelect();
     window.removeEventListener("pointermove", onPointerMove, true);
     window.removeEventListener("pointerup", onPointerUp, true);
     window.removeEventListener("pointercancel", onAbort, true);
     window.removeEventListener("blur", onAbort);
     window.removeEventListener("keydown", onKeyDown, true);
+    onSettled?.();
   };
 
   const abort = () => {
@@ -101,6 +112,10 @@ export function startPointerDrag(
     );
     if (!dragging && distance >= thresholdPx) {
       dragging = true;
+      if (typeof document !== "undefined") {
+        prevUserSelect = document.body.style.userSelect;
+        document.body.style.userSelect = "none";
+      }
       onStart?.();
     }
     if (!dragging) return;
@@ -136,7 +151,6 @@ export function startPointerDrag(
   window.addEventListener("keydown", onKeyDown, true);
 
   return {
-    isDragging: () => dragging,
     cancel: () => {
       if (disposed) return;
       const wasDragging = dragging;

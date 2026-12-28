@@ -204,6 +204,8 @@ describe("file tree pointer drag guards & full-row hit area", () => {
   it("leaves sub-threshold clicks untouched and suppresses only trailing clicks after a real pointer drag", () => {
     const listeners = new Map<string, Set<EventListener>>();
     const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    const bodyStyle = { userSelect: "auto" };
     const fakeWindow = {
       addEventListener(type: string, fn: EventListener) {
         let set = listeners.get(type);
@@ -223,6 +225,10 @@ describe("file tree pointer drag guards & full-row hit area", () => {
       value: fakeWindow,
       configurable: true,
     });
+    Object.defineProperty(globalThis, "document", {
+      value: { body: { style: bodyStyle } },
+      configurable: true,
+    });
 
     const emit = (type: string, event: Record<string, unknown>) => {
       for (const fn of [...(listeners.get(type) ?? [])]) {
@@ -233,8 +239,9 @@ describe("file tree pointer drag guards & full-row hit area", () => {
     try {
       let started = 0;
       let ended = 0;
+      let settled = 0;
 
-      // 1. Sub-threshold jitter (< 8px): no drag start/end, native click is NOT intercepted.
+      // 1. Sub-threshold jitter (< 8px): no drag start/end, userSelect untouched, onSettled runs, native click NOT intercepted.
       startPointerDrag({
         event: { button: 0, ctrlKey: false, clientX: 10, clientY: 10 },
         thresholdPx: TREE_DRAG_THRESHOLD_PX,
@@ -245,6 +252,9 @@ describe("file tree pointer drag guards & full-row hit area", () => {
         onEnd: () => {
           ended += 1;
         },
+        onSettled: () => {
+          settled += 1;
+        },
       });
       emit("pointermove", {
         isTrusted: true,
@@ -253,6 +263,7 @@ describe("file tree pointer drag guards & full-row hit area", () => {
         clientX: 14,
         clientY: 12,
       });
+      expect(bodyStyle.userSelect).toBe("auto");
       emit("pointerup", { button: 0, clientX: 14, clientY: 12 });
       let clickPrevented = false;
       emit("click", {
@@ -263,9 +274,10 @@ describe("file tree pointer drag guards & full-row hit area", () => {
       });
       expect(started).toBe(0);
       expect(ended).toBe(0);
+      expect(settled).toBe(1);
       expect(clickPrevented).toBe(false);
 
-      // 2. Real drag (>= 8px): triggers start/end and suppresses the single trailing click.
+      // 2. Real drag (>= 8px): locks userSelect, triggers start/end/settled, restores userSelect, and suppresses the single trailing click.
       startPointerDrag({
         event: { button: 0, ctrlKey: false, clientX: 10, clientY: 10 },
         thresholdPx: TREE_DRAG_THRESHOLD_PX,
@@ -276,6 +288,9 @@ describe("file tree pointer drag guards & full-row hit area", () => {
         onEnd: () => {
           ended += 1;
         },
+        onSettled: () => {
+          settled += 1;
+        },
       });
       emit("pointermove", {
         isTrusted: true,
@@ -284,7 +299,9 @@ describe("file tree pointer drag guards & full-row hit area", () => {
         clientX: 25,
         clientY: 10,
       });
+      expect(bodyStyle.userSelect).toBe("none");
       emit("pointerup", { button: 0, clientX: 25, clientY: 10 });
+      expect(bodyStyle.userSelect).toBe("auto");
       emit("click", {
         preventDefault: () => {
           clickPrevented = true;
@@ -293,10 +310,40 @@ describe("file tree pointer drag guards & full-row hit area", () => {
       });
       expect(started).toBe(1);
       expect(ended).toBe(1);
+      expect(settled).toBe(2);
       expect(clickPrevented).toBe(true);
+
+      // 3. Explicit cancel() cleans up listeners, restores userSelect, and invokes onSettled without leaking listeners.
+      const handle = startPointerDrag({
+        event: { button: 0, ctrlKey: false, clientX: 10, clientY: 10 },
+        thresholdPx: TREE_DRAG_THRESHOLD_PX,
+        onMove: () => {},
+        onEnd: () => {},
+        onSettled: () => {
+          settled += 1;
+        },
+      });
+      emit("pointermove", {
+        isTrusted: true,
+        pointerType: "mouse",
+        buttons: 1,
+        clientX: 30,
+        clientY: 10,
+      });
+      expect(bodyStyle.userSelect).toBe("none");
+      handle?.cancel();
+      expect(bodyStyle.userSelect).toBe("auto");
+      expect(settled).toBe(3);
+      for (const set of listeners.values()) {
+        expect(set.size).toBe(0);
+      }
     } finally {
       Object.defineProperty(globalThis, "window", {
         value: prevWindow,
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, "document", {
+        value: prevDocument,
         configurable: true,
       });
     }
