@@ -24,6 +24,22 @@ describe("Vault zero-intrusion open, Frontmatter, dual-mode editing, Lock & asse
     await proseHeading.waitForDisplayed({ timeout: 15000 });
     await expect(proseHeading).toHaveText("Welcome to Inkstone");
 
+    const editorInputAttrs = await browser.execute(() => {
+      const tiptap = document.querySelector(".tiptap");
+      return {
+        spellcheck: tiptap?.getAttribute("spellcheck"),
+        autocorrect: tiptap?.getAttribute("autocorrect"),
+        autocapitalize: tiptap?.getAttribute("autocapitalize"),
+        autocomplete: tiptap?.getAttribute("autocomplete"),
+      };
+    });
+    expect(editorInputAttrs).toEqual({
+      spellcheck: "false",
+      autocorrect: "off",
+      autocapitalize: "off",
+      autocomplete: "off",
+    });
+
     const propertiesBtn = await $("button*=Properties (2)");
     await expect(propertiesBtn).toBeDisplayed();
 
