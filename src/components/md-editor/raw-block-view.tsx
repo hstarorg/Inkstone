@@ -70,6 +70,9 @@ export function RawBlockView({
           }
           rows={Math.min(12, Math.max(2, markdown.split("\n").length))}
           spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="off"
+          autoComplete="off"
           className="w-full resize-y rounded border bg-background p-2 font-mono text-xs text-foreground focus:outline-none"
         />
       ) : (

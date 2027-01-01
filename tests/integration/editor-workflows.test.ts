@@ -61,6 +61,13 @@ import {
   CODE_INPUT_REGEX,
   CODE_PASTE_REGEX,
 } from "@/components/md-editor/markdown-code";
+import {
+  joinAdjacentOrderedListBackwardCommand,
+  joinAdjacentOrderedListForwardCommand,
+  MarkdownOrderedList,
+  shouldJoinAdjacentOrderedLists,
+} from "@/components/md-editor/markdown-list";
+import { MarkdownClipboard } from "@/components/md-editor/markdown-clipboard";
 import { createHeadlessMarkdownExtensions } from "@/components/md-editor/markdown-schema";
 import { createMdEditorExtensions } from "@/components/md-editor/md-editor-extensions";
 import {
@@ -2389,5 +2396,289 @@ describe("GFM table column alignment command & Source mode image Markdown insert
     expect(updateCodeBlockMetaTitle('caption="unclosed title=fake', "")).toBe(
       'caption="unclosed title=fake',
     );
+  });
+
+  it("maintains orderedList numbering continuity across middle insertions, deletions, pastes, and Backspace/Delete reconnection", () => {
+    const editorExtensions = createMdEditorExtensions({
+      resolveAssetSrc: (src) => src,
+      autoCjkSpacing: false,
+      enableSlashMenu: false,
+    });
+    const schema = getSchema(editorExtensions);
+
+    const resolvePluginsForTest = () => {
+      const orderedListPlugins =
+        getExtensionField<() => Plugin[]>(
+          MarkdownOrderedList,
+          "addProseMirrorPlugins",
+          {
+            name: MarkdownOrderedList.name,
+            options: MarkdownOrderedList.options,
+            storage: {},
+            editor: {} as Editor,
+            type: schema.nodes.orderedList,
+            parent: undefined,
+          },
+        )?.() ?? [];
+      return [pmHistory(), ...orderedListPlugins];
+    };
+
+    const orderedListPlugins = resolvePluginsForTest();
+    // Ensure @tiptap/extension-list's plain-text paste plugin is omitted so MarkdownClipboard owns list pastes.
+    expect(orderedListPlugins.some((p) => Boolean(p.props.handlePaste))).toBe(
+      false,
+    );
+
+    const createStateFromMarkdown = (markdown: string) =>
+      EditorState.create({
+        doc: ProseMirrorNode.fromJSON(
+          schema,
+          parseMarkdownDocument(markdown).doc,
+        ),
+        plugins: resolvePluginsForTest(),
+      });
+
+    // 1. Deleting an intervening paragraph between <ol>[1..2]</ol> and <ol start=1>[1..2]</ol> auto-joins into 1..4, and undo restores the split.
+    let state = createStateFromMarkdown(
+      "1. Dockge\n2. Lane\n\nIntervening note\n\n1. DB\n2. Redis\n",
+    );
+    expect(state.doc.childCount).toBe(3);
+    const middleBlockPos = state.doc.child(0).nodeSize;
+    expect(
+      deleteTopLevelBlockAtCommand(state, middleBlockPos, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.childCount).toBe(1);
+    expect(state.doc.firstChild?.type.name).toBe("orderedList");
+    expect(state.doc.firstChild?.childCount).toBe(4);
+    expect(state.doc.firstChild?.attrs.start).toBe(1);
+    const mergedMd = serializeMarkdownDocument({
+      doc: state.doc.toJSON(),
+      rawFrontmatter: null,
+      lineEnding: "\n",
+    });
+    expect(mergedMd).toBe("1. Dockge\n2. Lane\n3. DB\n4. Redis\n");
+
+    expect(
+      pmUndo(state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.childCount).toBe(3);
+
+    // 2. Inserting a new orderedList (start=1 or start=3) between two <ol>s joins both backwards and forwards into one list.
+    let insertState = createStateFromMarkdown(
+      "1. Dockge\n2. Lane\n\nplaceholder\n\n1. DB\n2. Redis\n",
+    );
+    const pStart = insertState.doc.child(0).nodeSize;
+    const pEnd = pStart + insertState.doc.child(1).nodeSize;
+    const insertedOl = schema.nodeFromJSON({
+      type: "orderedList",
+      attrs: { start: 1 },
+      content: [
+        {
+          type: "listItem",
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: "WeChat" }] },
+          ],
+        },
+      ],
+    });
+    insertState = insertState.apply(
+      insertState.tr.replaceWith(pStart, pEnd, insertedOl),
+    );
+    expect(insertState.doc.childCount).toBe(1);
+    expect(insertState.doc.firstChild?.childCount).toBe(5);
+    expect(
+      serializeMarkdownDocument({
+        doc: insertState.doc.toJSON(),
+        rawFrontmatter: null,
+        lineEnding: "\n",
+      }),
+    ).toBe("1. Dockge\n2. Lane\n3. WeChat\n4. DB\n5. Redis\n");
+
+    // 3. Deliberate custom start (e.g. start=5 after 1..2) is preserved, and untouched pre-existing split lists elsewhere are not mutated.
+    let customStartState = createStateFromMarkdown(
+      "1. Alpha\n2. Beta\n\nbreak\n\n5. Epsilon\n",
+    );
+    expect(
+      shouldJoinAdjacentOrderedLists(
+        customStartState.doc.child(0),
+        customStartState.doc.child(2),
+      ),
+    ).toBe(false);
+    expect(
+      deleteTopLevelBlockAtCommand(
+        customStartState,
+        customStartState.doc.child(0).nodeSize,
+        (tr) => {
+          customStartState = customStartState.apply(tr);
+        },
+      ),
+    ).toBe(true);
+    expect(customStartState.doc.childCount).toBe(2);
+    expect(customStartState.doc.child(1).attrs.start).toBe(5);
+
+    let untouchedSplitState = createStateFromMarkdown(
+      "Intro\n\n1. First\n\n1) Second\n",
+    );
+    expect(untouchedSplitState.doc.childCount).toBe(3);
+    untouchedSplitState = untouchedSplitState.apply(
+      untouchedSplitState.tr.insertText("!", 6),
+    );
+    expect(untouchedSplitState.doc.childCount).toBe(3);
+
+    // 4. Already-split adjacent ordered lists reconnect cleanly on Backspace at second list start or Delete at first list end.
+    let backState = createStateFromMarkdown(
+      "1. Dockge\n2. Lane\n\n1) DB\n2) Redis\n",
+    );
+    expect(backState.doc.childCount).toBe(2);
+    const secondListPos = backState.doc.child(0).nodeSize;
+    // Inside second <ol> -> first <li> -> first <p> start is `secondListPos + 3`.
+    backState = backState.apply(
+      backState.tr.setSelection(
+        TextSelection.create(backState.doc, secondListPos + 3),
+      ),
+    );
+    expect(
+      joinAdjacentOrderedListBackwardCommand(backState, (tr) => {
+        backState = backState.apply(tr);
+      }),
+    ).toBe(true);
+    expect(backState.doc.childCount).toBe(1);
+    expect(backState.doc.firstChild?.childCount).toBe(4);
+    expect(
+      serializeMarkdownDocument({
+        doc: backState.doc.toJSON(),
+        rawFrontmatter: null,
+        lineEnding: "\n",
+      }),
+    ).toBe("1. Dockge\n2. Lane\n3. DB\n4. Redis\n");
+
+    let fwdState = createStateFromMarkdown(
+      "1. Dockge\n2. Lane\n\n1) DB\n2) Redis\n",
+    );
+    const firstListEndTextPos = fwdState.doc.child(0).nodeSize - 3;
+    fwdState = fwdState.apply(
+      fwdState.tr.setSelection(
+        TextSelection.create(fwdState.doc, firstListEndTextPos),
+      ),
+    );
+    expect(
+      joinAdjacentOrderedListForwardCommand(fwdState, (tr) => {
+        fwdState = fwdState.apply(tr);
+      }),
+    ).toBe(true);
+    expect(fwdState.doc.childCount).toBe(1);
+    expect(fwdState.doc.firstChild?.childCount).toBe(4);
+
+    // 5. Pasting plain-text numbered items into an empty item in the middle of an orderedList merges into the same list without splitting.
+    let pasteState = EditorState.create({
+      doc: schema.nodeFromJSON({
+        type: "doc",
+        content: [
+          {
+            type: "orderedList",
+            attrs: { start: 1 },
+            content: [
+              {
+                type: "listItem",
+                content: [
+                  {
+                    type: "paragraph",
+                    content: [{ type: "text", text: "Dockge" }],
+                  },
+                ],
+              },
+              {
+                type: "listItem",
+                content: [{ type: "paragraph" }],
+              },
+              {
+                type: "listItem",
+                content: [
+                  {
+                    type: "paragraph",
+                    content: [{ type: "text", text: "Redis" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+      plugins: resolvePluginsForTest(),
+    });
+    const emptySecondItemTextPos =
+      1 + pasteState.doc.firstChild!.child(0).nodeSize + 2;
+    pasteState = pasteState.apply(
+      pasteState.tr.setSelection(
+        TextSelection.create(pasteState.doc, emptySecondItemTextPos),
+      ),
+    );
+    const fakeEditor = {
+      isEditable: true,
+      isActive: () => false,
+      get state() {
+        return pasteState;
+      },
+      commands: {
+        insertContent: () => true,
+      },
+    } as unknown as Editor;
+    const clipboardPlugins =
+      getExtensionField<() => Plugin[]>(
+        MarkdownClipboard,
+        "addProseMirrorPlugins",
+        {
+          name: MarkdownClipboard.name,
+          options: MarkdownClipboard.options,
+          storage: {},
+          editor: fakeEditor,
+          type: undefined,
+          parent: undefined,
+        },
+      )?.() ?? [];
+    const handlePaste = clipboardPlugins[0]?.props.handlePaste;
+    expect(handlePaste).toBeTypeOf("function");
+
+    let prevented = false;
+    const fakeView = {
+      get state() {
+        return pasteState;
+      },
+      dispatch(tr: import("@tiptap/pm/state").Transaction) {
+        pasteState = pasteState.apply(tr);
+      },
+    } as unknown as import("@tiptap/pm/view").EditorView;
+    const fakePasteEvent = {
+      clipboardData: {
+        getData: (mime: string) =>
+          mime === "text/plain" ? "9. WeChat\n10. DB" : "",
+      },
+      preventDefault: () => {
+        prevented = true;
+      },
+    } as unknown as ClipboardEvent;
+
+    const handled = handlePaste!.call(
+      clipboardPlugins[0],
+      fakeView,
+      fakePasteEvent,
+      pasteState.doc.slice(0, 0),
+    );
+    expect(handled).toBe(true);
+    expect(prevented).toBe(true);
+    expect(pasteState.doc.childCount).toBe(1);
+    expect(pasteState.doc.firstChild?.type.name).toBe("orderedList");
+    expect(pasteState.doc.firstChild?.childCount).toBe(4);
+    expect(
+      serializeMarkdownDocument({
+        doc: pasteState.doc.toJSON(),
+        rawFrontmatter: null,
+        lineEnding: "\n",
+      }),
+    ).toBe("1. Dockge\n2. WeChat\n3. DB\n4. Redis\n");
   });
 });

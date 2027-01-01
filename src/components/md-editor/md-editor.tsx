@@ -189,6 +189,10 @@ export const MdEditor = forwardRef<MdEditorHandle, MdEditorProps>(
         attributes: {
           class:
             "prose prose-neutral dark:prose-invert inkstone-prose-measure mx-auto px-8 py-10 focus:outline-none",
+          spellcheck: "false",
+          autocorrect: "off",
+          autocapitalize: "off",
+          autocomplete: "off",
         },
         handleClick: (_view, _pos, event) => {
           const target =

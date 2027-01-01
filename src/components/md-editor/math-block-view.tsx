@@ -145,6 +145,9 @@ export function MathBlockView({
             data-testid="math-block-input"
             value={latex}
             spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
             placeholder={t("editor.math.blockPlaceholder")}
             rows={Math.min(10, Math.max(2, latex.split("\n").length))}
             onChange={(event) =>

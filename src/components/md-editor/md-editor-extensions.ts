@@ -26,6 +26,7 @@ import { CodeBlockView } from "./code-block-view";
 import { FocusMode } from "./focus-mode";
 import { MarkdownClipboard } from "./markdown-clipboard";
 import { MarkdownCode } from "./markdown-code";
+import { MarkdownOrderedList } from "./markdown-list";
 import { MARKDOWN_LINK_OPTIONS } from "./markdown-schema";
 import {
   MarkdownTable,
@@ -129,9 +130,11 @@ export function createMdEditorExtensions(options: {
     StarterKit.configure({
       codeBlock: false,
       code: false,
+      orderedList: false,
       underline: false,
       link: MARKDOWN_LINK_OPTIONS,
     }),
+    MarkdownOrderedList,
     MarkdownCode,
     CodeBlock,
     MarkdownTable,

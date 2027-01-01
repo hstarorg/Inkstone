@@ -10,6 +10,25 @@ All notable changes to **Inkstone** are documented in this file. The format is b
 
 ---
 
+## [0.4.3] - 2026-12-31
+
+聚焦有序列表中间插队续号修复、编辑器关闭系统原生自动纠错与首字母大写干扰，以及统一升级至 `MITNC-1.1` 许可协议与包元数据完善的体验修复版本（`v0.4.3`）。
+Editing ergonomics and maintenance patch release (`v0.4.3`) fixing ordered list numbering continuity across mid-list edits/pastes, disabling disruptive OS autocorrect/autocapitalize in editor surfaces, upgrading the project license to `MITNC-1.1`, and updating package metadata.
+
+### 优化与调整 · Changed
+
+- **统一升级至 `MITNC-1.1` 许可协议与包元数据完善**：将项目协议统一升级为 `MIT + No Capture License (MITNC-1.1)`（`LicenseRef-MITNC-1.1`，Source-Available / Anti-Capture，署名 `Copyright (c) 2026 hstarorg`），同步更新 `LICENSE`、`src-tauri/tauri.conf.json`、官网页脚与中英文文档，并将 `src-tauri/Cargo.toml` 作者元数据由默认占位更新为 `hstarorg`。
+  **License upgrade to `MITNC-1.1` & package metadata alignment**: Upgraded the project license to `MIT + No Capture License (MITNC-1.1)` (`LicenseRef-MITNC-1.1`, Source-Available / Anti-Capture, `Copyright (c) 2026 hstarorg`) across `LICENSE`, `src-tauri/tauri.conf.json`, website footers, and bilingual docs, and updated `src-tauri/Cargo.toml` package `authors` to `hstarorg`.
+
+### 修复 · Fixed
+
+- **有序列表中间插队断号与一键续号接回**：以自定义 `MarkdownOrderedList` 替代 StarterKit 默认有序列表，移除绕过 `MarkdownClipboard` 的纯文本列表粘贴插件；当真实用户编辑（如删空行、插入新编号或移除中间段落）使两个有序列表紧邻且后段为默认起始号 `1` 或自然续号时自动合并为连续编号（跳过初始加载、外部重载与撤销/重做，并保留刻意指定的非连续起始编号）；在同类型列表内粘贴纯文本 Markdown 列表项时直接并入当前列表而不再劈裂；对已落盘断裂的相邻有序列表，支持在后段首项行首按 `Backspace` 或前段末项行尾按 `Delete` 一键续号接回。
+  **Ordered list numbering continuity & reconnection**: Replaced StarterKit's default `OrderedList` with `MarkdownOrderedList` (omitting Tiptap's plain-text list paste plugin that bypassed `MarkdownClipboard` and split active lists); automatically merges adjacent ordered lists touched by real user edits when the following list starts at `1` or continues sequentially (leaving initial loads, external reloads, undo/redo, untouched regions, and deliberate custom-start lists intact); merges pasted plain-text Markdown list items cleanly into matching active lists; and reconnects pre-existing split ordered lists in one keystroke via `Backspace` at the start of the second list or `Delete` at the end of the first.
+- **关闭编辑器系统原生自动纠错与自动首字母大写**：为所见即所得编辑器（`.tiptap`）以及 LaTeX 公式块、原始 Markdown 块编辑框显式关闭 `autocorrect`、`autocapitalize`、`autocomplete` 与 `spellcheck`（与源码模式 CodeMirror 6 保持一致），消除 macOS `WKWebView` 输入技术缩写（如 `tf`、`pnpm`、`ts`）时弹出并强制改写的干扰。
+  **Disable OS autocorrect & autocapitalize in editor surfaces**: Explicitly disabled `autocorrect`, `autocapitalize`, `autocomplete`, and `spellcheck` on the WYSIWYG `.tiptap` surface as well as math-block and raw-block textareas (matching Source mode's CodeMirror 6 defaults), preventing macOS `WKWebView` from auto-rewriting technical abbreviations such as `tf`, `pnpm`, or `ts`.
+
+---
+
 ## [0.4.2] - 2026-12-28
 
 聚焦目录树、标签栏与顶栏全链路点击跟手性重构、拖拽交互加固、代码块 `meta` 引号解析与浮动工具栏 `Esc` 收起修复及全栈代码精简的体验优化与修复版本（`v0.4.2`）。
@@ -292,7 +311,8 @@ First official milestone release (`v0.1.0`), delivering the complete zero-intrus
 - **纯内存全文检索、纸墨主题与跨平台自动更新**：内置毫秒级 Rust 内存全文检索（支持中英文短词，`Cmd/Ctrl+K`）、4 套高对比度纸墨主题（宣纸 / 青瓷 / 砚台 / 松烟，支持跟随系统）、实时大纲、全屏专注模式、本地相对路径 `assets/` 图片粘贴落盘，以及 macOS / Windows / Linux 打包流水线与带未保存数据保护的 GitHub Releases 自动更新。
   **In-memory full-text search, paper-and-ink themes & auto-updater**: Instant Rust in-memory search (`Cmd/Ctrl+K`) for English and CJK, 4 paper-and-ink themes with system sync, live outline, distraction-free expanded mode, relative `assets/` image saving, 3-OS release installers, and GitHub Releases auto-update with pre-restart dirty-save protection.
 
-[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/hstarorg/Inkstone/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/hstarorg/Inkstone/releases/tag/v0.4.3
 [0.4.2]: https://github.com/hstarorg/Inkstone/releases/tag/v0.4.2
 [0.4.1]: https://github.com/hstarorg/Inkstone/releases/tag/v0.4.1
 [0.4.0]: https://github.com/hstarorg/Inkstone/releases/tag/v0.4.0

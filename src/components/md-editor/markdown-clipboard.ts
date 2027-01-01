@@ -1,5 +1,5 @@
 import { Extension, isTextSelection, type JSONContent } from "@tiptap/core";
-import type { Slice } from "@tiptap/pm/model";
+import { Slice } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { parseMarkdownBody, serializeMarkdownBody } from "@/lib/markdown";
@@ -281,6 +281,46 @@ export function flattenBlocksToInline(blocks: JSONContent[]): JSONContent[] {
   return out;
 }
 
+const LIST_PASTE_TYPES = new Set(["orderedList", "bulletList", "taskList"]);
+
+function tryInsertMatchingListSlice(
+  view: EditorView,
+  pastedListJson: JSONContent,
+): boolean {
+  const pastedType = pastedListJson.type;
+  if (!pastedType || !LIST_PASTE_TYPES.has(pastedType)) return false;
+
+  const itemType = pastedType === "taskList" ? "taskItem" : "listItem";
+  const { $from, $to } = view.state.selection;
+  if (
+    $from.depth < 3 ||
+    $to.depth < 3 ||
+    $from.parent.type.name !== "paragraph" ||
+    $to.parent.type.name !== "paragraph" ||
+    $from.node($from.depth - 1).type.name !== itemType ||
+    $to.node($to.depth - 1).type.name !== itemType ||
+    $from.node($from.depth - 2).type.name !== pastedType ||
+    $to.node($to.depth - 2).type.name !== pastedType ||
+    $from.before($from.depth - 2) !== $to.before($to.depth - 2)
+  ) {
+    return false;
+  }
+
+  const listNode = view.state.schema.nodeFromJSON(pastedListJson);
+  if (listNode.childCount === 0) return false;
+
+  const firstItem = listNode.firstChild;
+  const lastItem = listNode.lastChild;
+  if (!firstItem || !lastItem) return false;
+
+  const openStart = firstItem.firstChild?.type.name === "paragraph" ? 2 : 1;
+  const openEnd = lastItem.lastChild?.type.name === "paragraph" ? 2 : 1;
+  const listSlice = new Slice(listNode.content, openStart, openEnd);
+
+  view.dispatch(view.state.tr.replaceSelection(listSlice).scrollIntoView());
+  return true;
+}
+
 export const MarkdownClipboard = Extension.create({
   name: "markdownClipboard",
 
@@ -415,6 +455,17 @@ export const MarkdownClipboard = Extension.create({
                 }
               }
 
+              if (
+                content.length === 1 &&
+                content[0].type &&
+                LIST_PASTE_TYPES.has(content[0].type) &&
+                tryInsertMatchingListSlice(_view, content[0])
+              ) {
+                event.preventDefault();
+                return true;
+              }
+
+              event.preventDefault();
               editor.commands.insertContent(content);
               return true;
             } catch {
