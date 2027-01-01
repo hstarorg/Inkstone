@@ -112,7 +112,7 @@ function formatError(err: unknown): {
 export class UpdaterController extends ExternalStore<UpdaterState> {
   private pendingHandle: UpdateHandle | null = null;
   private downloadedVersion: string | null = null;
-  private checkInFlight: Promise<void> | null = null;
+  private checkInFlight: Promise<boolean> | null = null;
   private installInFlight = false;
   private readonly deps: UpdaterDeps;
 
@@ -149,13 +149,13 @@ export class UpdaterController extends ExternalStore<UpdaterState> {
     }
   }
 
-  async checkForUpdates(options: { silent?: boolean } = {}): Promise<void> {
+  async checkForUpdates(options: { silent?: boolean } = {}): Promise<boolean> {
     const silent = options.silent ?? false;
-    if (!this.deps.isTauriRuntime()) return;
-    if (this.installInFlight) return;
+    if (!this.deps.isTauriRuntime()) return false;
+    if (this.installInFlight) return false;
     if (this.checkInFlight) return this.checkInFlight;
 
-    const run = async () => {
+    const run = async (): Promise<boolean> => {
       if (!silent) {
         this.setState({
           status: "checking",
@@ -178,8 +178,13 @@ export class UpdaterController extends ExternalStore<UpdaterState> {
         const update = await this.deps.checkUpdate();
         if (!update) {
           await this.releasePendingHandle();
+          const nextStatus = !silent
+            ? "up-to-date"
+            : this.getState().status === "up-to-date"
+              ? "up-to-date"
+              : "idle";
           this.setState({
-            status: silent ? "idle" : "up-to-date",
+            status: nextStatus,
             available: null,
             downloadedBytes: 0,
             totalBytes: null,
@@ -187,7 +192,7 @@ export class UpdaterController extends ExternalStore<UpdaterState> {
             errorKey: null,
             fallbackToDownload: false,
           });
-          return;
+          return true;
         }
 
         const nextInfo: AvailableUpdateInfo = {
@@ -199,36 +204,57 @@ export class UpdaterController extends ExternalStore<UpdaterState> {
           releaseUrl: capability.releaseUrl,
         };
 
-        await this.releasePendingHandle();
-        if (capability.mode === "install") {
-          this.pendingHandle = update;
-        } else {
-          // Download-only platforms (unsigned macOS, .deb) open GitHub Releases instead of installing in place.
+        const reuseDownloadedHandle =
+          capability.mode === "install" &&
+          this.pendingHandle !== null &&
+          this.downloadedVersion === update.version;
+
+        if (reuseDownloadedHandle) {
           try {
             await update.close();
           } catch {
-            // Ignore cleanup errors.
+            // Ignore cleanup errors for duplicate handle of an already-downloaded version.
+          }
+        } else {
+          await this.releasePendingHandle();
+          if (capability.mode === "install") {
+            this.pendingHandle = update;
+          } else {
+            // Download-only platforms (unsigned macOS, .deb) open GitHub Releases instead of installing in place.
+            try {
+              await update.close();
+            } catch {
+              // Ignore cleanup errors.
+            }
           }
         }
+
+        const preserveExistingSilentError =
+          silent &&
+          reuseDownloadedHandle &&
+          this.getState().available?.version === update.version;
 
         this.setState({
           status: "available",
           currentVersion: nextInfo.currentVersion,
           available: nextInfo,
-          downloadedBytes: 0,
-          totalBytes: null,
-          error: null,
-          errorKey: null,
-          fallbackToDownload: false,
+          ...(reuseDownloadedHandle
+            ? {}
+            : { downloadedBytes: 0, totalBytes: null }),
+          ...(preserveExistingSilentError
+            ? {}
+            : { error: null, errorKey: null, fallbackToDownload: false }),
         });
+        return true;
       } catch (err) {
         if (silent) {
-          return;
+          return false;
         }
         this.setState({
           status: "error",
           ...formatError(err),
         });
+        return false;
       }
     };
 

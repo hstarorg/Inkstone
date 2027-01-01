@@ -69,6 +69,60 @@ export interface SettingsControllerDeps {
   updater?: UpdaterController;
   backup?: BackupController;
   startupCheckDelayMs?: number | null;
+  hourlyCheckEnabled?: boolean;
+  hourlyFallbackPollMs?: number | null;
+  nowMs?: () => number;
+  observeWindowWake?: (onWake: () => void) => () => void;
+}
+
+const ONE_HOUR_MS = 60 * 60 * 1_000;
+const MIN_AUTO_CHECK_GAP_MS = 60 * 1_000;
+const DEFAULT_HOURLY_FALLBACK_POLL_MS = 5 * 60 * 1_000;
+
+export function getLocalHourKey(timestampMs: number): string {
+  const date = new Date(timestampMs);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hour = String(date.getHours()).padStart(2, "0");
+  return `${year}-${month}-${day}-${hour}`;
+}
+
+export function msUntilNextLocalHour(timestampMs: number): number {
+  const date = new Date(timestampMs);
+  const next = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    date.getHours() + 1,
+    0,
+    0,
+    0,
+  );
+  const delay = next.getTime() - timestampMs;
+  return delay > 0 ? delay : ONE_HOUR_MS;
+}
+
+function defaultObserveWindowWake(onWake: () => void): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  const onFocus = () => onWake();
+  const onVisibilityChange = () => {
+    if (typeof document === "undefined" || !document.hidden) {
+      onWake();
+    }
+  };
+  window.addEventListener("focus", onFocus);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  return () => {
+    window.removeEventListener("focus", onFocus);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+  };
 }
 
 function defaultGetInitialSystemDark(): boolean {
@@ -116,14 +170,24 @@ export class SettingsController extends ExternalStore<SettingsState> {
   readonly #backup: BackupController;
   readonly #ownsBackup: boolean;
   readonly #startupCheckDelayMs: number | null;
+  readonly #hourlyCheckEnabled: boolean;
+  readonly #hourlyFallbackPollMs: number | null;
+  readonly #nowMs: () => number;
+  readonly #observeWindowWake: (onWake: () => void) => () => void;
 
   #unlistenSystemDark: (() => void) | null = null;
   #unlistenUpdater: (() => void) | null = null;
   #unlistenBackup: (() => void) | null = null;
+  #unlistenWindowWake: (() => void) | null = null;
   #stopBackup: (() => void) | null = null;
   #startupUpdateTimer: ReturnType<typeof setTimeout> | null = null;
+  #hourlyUpdateTimer: ReturnType<typeof setTimeout> | null = null;
+  #hourlyFallbackTimer: ReturnType<typeof setInterval> | null = null;
   #active = false;
   #startupCheckedOnce = false;
+  #lastAutoCheckHourKey: string | null = null;
+  #lastAutoCheckAttemptAtMs: number | null = null;
+  #lastAutoCheckSucceededAtMs: number | null = null;
 
   constructor(deps: SettingsControllerDeps = {}) {
     const storage = deps.storage;
@@ -190,6 +254,15 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.#ownsBackup = !deps.backup;
     this.#startupCheckDelayMs =
       deps.startupCheckDelayMs === undefined ? 3000 : deps.startupCheckDelayMs;
+    this.#hourlyCheckEnabled =
+      deps.hourlyCheckEnabled ?? this.#startupCheckDelayMs !== null;
+    this.#hourlyFallbackPollMs =
+      deps.hourlyFallbackPollMs === undefined
+        ? DEFAULT_HOURLY_FALLBACK_POLL_MS
+        : deps.hourlyFallbackPollMs;
+    this.#nowMs = deps.nowMs ?? (() => Date.now());
+    this.#observeWindowWake =
+      deps.observeWindowWake ?? defaultObserveWindowWake;
     this.#observeSystemDark =
       deps.observeSystemDark ?? defaultObserveSystemDark;
 
@@ -219,6 +292,16 @@ export class SettingsController extends ExternalStore<SettingsState> {
       clearTimeout(this.#startupUpdateTimer);
       this.#startupUpdateTimer = null;
     }
+    if (this.#hourlyUpdateTimer) {
+      clearTimeout(this.#hourlyUpdateTimer);
+      this.#hourlyUpdateTimer = null;
+    }
+    if (this.#hourlyFallbackTimer) {
+      clearInterval(this.#hourlyFallbackTimer);
+      this.#hourlyFallbackTimer = null;
+    }
+    this.#unlistenWindowWake?.();
+    this.#unlistenWindowWake = null;
     this.#unlistenSystemDark?.();
     this.#unlistenSystemDark = null;
     this.#unlistenUpdater?.();
@@ -227,6 +310,60 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.#unlistenBackup = null;
     this.#stopBackup?.();
     this.#stopBackup = null;
+  }
+
+  #scheduleNextHourlyCheck(): void {
+    if (this.#hourlyUpdateTimer) {
+      clearTimeout(this.#hourlyUpdateTimer);
+      this.#hourlyUpdateTimer = null;
+    }
+    if (!this.#active || !this.#hourlyCheckEnabled) return;
+    const delay = msUntilNextLocalHour(this.#nowMs());
+    this.#hourlyUpdateTimer = setTimeout(() => {
+      this.#hourlyUpdateTimer = null;
+      this.#maybeRunHourlyUpdateCheck();
+      this.#scheduleNextHourlyCheck();
+    }, delay);
+  }
+
+  #maybeRunHourlyUpdateCheck(): void {
+    if (!this.#active || !this.#hourlyCheckEnabled) return;
+    const now = this.#nowMs();
+    const hourKey = getLocalHourKey(now);
+    if (this.#lastAutoCheckHourKey === hourKey) return;
+
+    if (
+      this.#lastAutoCheckSucceededAtMs !== null &&
+      now - this.#lastAutoCheckSucceededAtMs < MIN_AUTO_CHECK_GAP_MS
+    ) {
+      this.#lastAutoCheckHourKey = hourKey;
+      return;
+    }
+    if (
+      this.#lastAutoCheckAttemptAtMs !== null &&
+      now - this.#lastAutoCheckAttemptAtMs < MIN_AUTO_CHECK_GAP_MS
+    ) {
+      return;
+    }
+
+    if (this.#startupUpdateTimer) {
+      clearTimeout(this.#startupUpdateTimer);
+      this.#startupUpdateTimer = null;
+      this.#startupCheckedOnce = true;
+    }
+    this.#lastAutoCheckAttemptAtMs = now;
+    void this.#updater.checkForUpdates({ silent: true }).then((completed) => {
+      if (completed && this.#active) {
+        this.#lastAutoCheckHourKey = hourKey;
+        this.#lastAutoCheckSucceededAtMs = this.#nowMs();
+      }
+    });
+  }
+
+  #handleWindowWake(): void {
+    if (!this.#active || !this.#hourlyCheckEnabled) return;
+    this.#maybeRunHourlyUpdateCheck();
+    this.#scheduleNextHourlyCheck();
   }
 
   start = (): (() => void) => {
@@ -243,12 +380,37 @@ export class SettingsController extends ExternalStore<SettingsState> {
     this.#applyAndSyncTheme(activeTheme, themePreference);
 
     void this.#updater.loadCapability();
+    const now = this.#nowMs();
+    if (this.#hourlyCheckEnabled && this.#lastAutoCheckHourKey === null) {
+      this.#lastAutoCheckHourKey = getLocalHourKey(now);
+    }
     if (!this.#startupCheckedOnce && this.#startupCheckDelayMs !== null) {
       this.#startupUpdateTimer = setTimeout(() => {
         this.#startupUpdateTimer = null;
         this.#startupCheckedOnce = true;
-        void this.#updater.checkForUpdates({ silent: true });
+        const checkedAt = this.#nowMs();
+        const checkedHourKey = getLocalHourKey(checkedAt);
+        this.#lastAutoCheckHourKey = checkedHourKey;
+        this.#lastAutoCheckAttemptAtMs = checkedAt;
+        void this.#updater
+          .checkForUpdates({ silent: true })
+          .then((completed) => {
+            if (completed && this.#active) {
+              this.#lastAutoCheckSucceededAtMs = this.#nowMs();
+            }
+          });
       }, this.#startupCheckDelayMs);
+    }
+    if (this.#hourlyCheckEnabled) {
+      this.#scheduleNextHourlyCheck();
+      this.#unlistenWindowWake = this.#observeWindowWake(() => {
+        this.#handleWindowWake();
+      });
+      if (this.#hourlyFallbackPollMs !== null) {
+        this.#hourlyFallbackTimer = setInterval(() => {
+          this.#maybeRunHourlyUpdateCheck();
+        }, this.#hourlyFallbackPollMs);
+      }
     }
 
     return () => {
@@ -363,7 +525,15 @@ export class SettingsController extends ExternalStore<SettingsState> {
   checkForUpdates = (
     options: { silent?: boolean } = { silent: false },
   ): void => {
-    void this.#updater.checkForUpdates(options);
+    const now = this.#nowMs();
+    const hourKey = getLocalHourKey(now);
+    this.#lastAutoCheckAttemptAtMs = now;
+    void this.#updater.checkForUpdates(options).then((completed) => {
+      if (completed) {
+        this.#lastAutoCheckHourKey = hourKey;
+        this.#lastAutoCheckSucceededAtMs = this.#nowMs();
+      }
+    });
   };
 
   openReleasePage = (): void => {

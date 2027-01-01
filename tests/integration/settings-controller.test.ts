@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { SettingsController } from "@/features/settings/settings-controller";
+import {
+  getLocalHourKey,
+  msUntilNextLocalHour,
+  SettingsController,
+} from "@/features/settings/settings-controller";
 import {
   RELEASES_LATEST_URL,
   UpdaterController,
@@ -197,5 +201,182 @@ describe("SettingsController", () => {
 
     stopSecondMount();
     controller.dispose();
+  });
+
+  it("checks for updates at each local top-of-the-hour, catches up on wake across sleep, deduplicates near-boundary launches, and cleans up on stop", async () => {
+    vi.useFakeTimers();
+    try {
+      // Pure helper boundary checks (mid-hour, exact hour, and midnight rollover).
+      const midHour = new Date(2027, 0, 2, 9, 30, 0, 0).getTime();
+      expect(getLocalHourKey(midHour)).toBe("2027-01-02-09");
+      expect(msUntilNextLocalHour(midHour)).toBe(30 * 60 * 1000);
+      const exactHour = new Date(2027, 0, 2, 10, 0, 0, 0).getTime();
+      expect(msUntilNextLocalHour(exactHour)).toBe(60 * 60 * 1000);
+      const beforeMidnight = new Date(2026, 11, 31, 23, 59, 59, 0).getTime();
+      expect(getLocalHourKey(beforeMidnight)).toBe("2026-12-31-23");
+      expect(msUntilNextLocalHour(beforeMidnight)).toBe(1000);
+
+      // 1. Standard launch at 09:30 -> startup check at 09:30:03, then hourly at 10:00 and 11:00.
+      vi.setSystemTime(new Date(2027, 0, 2, 9, 30, 0, 0));
+      let wakeCallback: (() => void) | null = null;
+      const { updater, checkUpdate } = createFakeUpdater();
+      const controller = new SettingsController({
+        storage: createMemoryStorage(),
+        getInitialSystemDark: () => false,
+        observeSystemDark: () => () => {},
+        observeWindowWake: (cb) => {
+          wakeCallback = cb;
+          return () => {
+            wakeCallback = null;
+          };
+        },
+        applyTypography: () => {},
+        applyTheme: () => {},
+        syncNativeWindowTheme: async () => {},
+        updater,
+        startupCheckDelayMs: 3000,
+      });
+
+      const stop = controller.start();
+      // Immediate focus right after launch in the same hour must not trigger early.
+      wakeCallback!();
+      expect(checkUpdate).toHaveBeenCalledTimes(0);
+
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(checkUpdate).toHaveBeenCalledTimes(1);
+
+      // Just before 10:00:00 -> still 1 check.
+      await vi.advanceTimersByTimeAsync(29 * 60 * 1000 + 56_000);
+      expect(checkUpdate).toHaveBeenCalledTimes(1);
+
+      // Exactly at 10:00:00 -> 2nd check fires.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(checkUpdate).toHaveBeenCalledTimes(2);
+
+      // Exactly at 11:00:00 -> 3rd check fires.
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(checkUpdate).toHaveBeenCalledTimes(3);
+
+      // 2. Simulate laptop sleep from 11:05 across 12:00..14:00 -> wake at 14:20 catches up once and realigns to 15:00.
+      vi.setSystemTime(new Date(2027, 0, 2, 14, 20, 0, 0));
+      wakeCallback!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(checkUpdate).toHaveBeenCalledTimes(4);
+
+      // Repeated focus in the same 14:xx hour is deduplicated.
+      wakeCallback!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(checkUpdate).toHaveBeenCalledTimes(4);
+
+      // Realigned timer fires at 15:00:00 (40 min later).
+      await vi.advanceTimersByTimeAsync(40 * 60 * 1000);
+      expect(checkUpdate).toHaveBeenCalledTimes(5);
+
+      // Stop removes wake listener and timers completely.
+      stop();
+      expect(wakeCallback).toBeNull();
+      await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+      expect(checkUpdate).toHaveBeenCalledTimes(5);
+      controller.dispose();
+
+      // 3. Launch at 09:59:58 -> 10:00:00 hourly check runs and cancels redundant 10:00:01 startup check.
+      vi.setSystemTime(new Date(2027, 0, 2, 9, 59, 58, 0));
+      const nearBoundary = createFakeUpdater();
+      const boundaryController = new SettingsController({
+        storage: createMemoryStorage(),
+        getInitialSystemDark: () => false,
+        observeSystemDark: () => () => {},
+        observeWindowWake: () => () => {},
+        applyTypography: () => {},
+        applyTheme: () => {},
+        syncNativeWindowTheme: async () => {},
+        updater: nearBoundary.updater,
+        startupCheckDelayMs: 3000,
+      });
+      boundaryController.start();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(nearBoundary.checkUpdate).toHaveBeenCalledTimes(1);
+      boundaryController.dispose();
+
+      // 4. Launch at 09:59:50 -> startup check at 09:59:53 skips redundant 10:00:00 check (< 60s), resumes at 11:00:00.
+      vi.setSystemTime(new Date(2027, 0, 2, 9, 59, 50, 0));
+      const justBefore = createFakeUpdater();
+      const justBeforeController = new SettingsController({
+        storage: createMemoryStorage(),
+        getInitialSystemDark: () => false,
+        observeSystemDark: () => () => {},
+        observeWindowWake: () => () => {},
+        applyTypography: () => {},
+        applyTheme: () => {},
+        syncNativeWindowTheme: async () => {},
+        updater: justBefore.updater,
+        startupCheckDelayMs: 3000,
+      });
+      justBeforeController.start();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(justBefore.checkUpdate).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(justBefore.checkUpdate).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(justBefore.checkUpdate).toHaveBeenCalledTimes(2);
+      justBeforeController.dispose();
+
+      // 5. Offline wake fails silently without consuming the hour bucket; throttled within 60s, then succeeds on retry.
+      vi.setSystemTime(new Date(2027, 0, 2, 9, 15, 0, 0));
+      let offline = false;
+      let retryWake: (() => void) | null = null;
+      const flakyCheck = vi.fn(async () => {
+        if (offline) throw new Error("Network offline");
+        return null;
+      });
+      const flakyUpdater = createFakeUpdater({ checkUpdate: flakyCheck });
+      const flakyController = new SettingsController({
+        storage: createMemoryStorage(),
+        getInitialSystemDark: () => false,
+        observeSystemDark: () => () => {},
+        observeWindowWake: (cb) => {
+          retryWake = cb;
+          return () => {
+            retryWake = null;
+          };
+        },
+        applyTypography: () => {},
+        applyTheme: () => {},
+        syncNativeWindowTheme: async () => {},
+        updater: flakyUpdater.updater,
+        startupCheckDelayMs: 3000,
+      });
+      flakyController.start();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(flakyCheck).toHaveBeenCalledTimes(1);
+
+      // Wake at 12:20 while Wi-Fi is still offline -> fails, throttles rapid 5s refocus, then succeeds at 12:25 fallback poll.
+      offline = true;
+      vi.setSystemTime(new Date(2027, 0, 2, 12, 20, 0, 0));
+      retryWake!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(flakyCheck).toHaveBeenCalledTimes(2);
+
+      offline = false;
+      await vi.advanceTimersByTimeAsync(5000);
+      retryWake!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(flakyCheck).toHaveBeenCalledTimes(2);
+
+      // After 60s cooldown, wake retries and locks hour 12.
+      await vi.advanceTimersByTimeAsync(60_000);
+      retryWake!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(flakyCheck).toHaveBeenCalledTimes(3);
+
+      // Subsequent wake in hour 12 is deduplicated.
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      retryWake!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(flakyCheck).toHaveBeenCalledTimes(3);
+      flakyController.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

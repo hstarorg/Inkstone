@@ -289,4 +289,50 @@ describe("UpdaterController", () => {
     await controller.checkForUpdates({ silent: false });
     expect(controller.getState().dismissedVersion).toBeNull();
   });
+
+  it("preserves already-downloaded handle and banner dismissal on silent hourly re-checks, while surfacing newer versions", async () => {
+    const firstHandle = createFakeHandle({ version: "0.2.0" });
+    const duplicateHandle = createFakeHandle({ version: "0.2.0" });
+    const newerHandle = createFakeHandle({ version: "0.3.0" });
+    const queue = [firstHandle, duplicateHandle, newerHandle];
+
+    const deps = createDeps(
+      {
+        currentVersion: "0.1.0",
+        mode: "install",
+        releaseUrl: RELEASES_LATEST_URL,
+      },
+      { checkUpdate: async () => queue.shift() ?? null },
+    );
+    const controller = new UpdaterController(deps);
+
+    await controller.checkForUpdates({ silent: true });
+    // Download 0.2.0 but pause before install due to a document conflict.
+    await controller.installAndRelaunch(
+      createGate({
+        hasConflict: () => false,
+        hasUnsavedChanges: () => true,
+      }),
+    );
+    expect(firstHandle.downloadSpy).toHaveBeenCalledTimes(1);
+    controller.dismissBanner();
+    expect(controller.getState().dismissedVersion).toBe("0.2.0");
+
+    // Silent hourly re-check returning same 0.2.0 keeps dismissal, error state, and reuses downloaded handle.
+    await controller.checkForUpdates({ silent: true });
+    expect(duplicateHandle.closeSpy).toHaveBeenCalledTimes(1);
+    expect(firstHandle.closeSpy).not.toHaveBeenCalled();
+    expect(controller.getState().dismissedVersion).toBe("0.2.0");
+    expect(controller.getState().errorKey).toBeNull();
+
+    // Silent hourly re-check discovering newer 0.3.0 swaps handle and surfaces new version.
+    await controller.checkForUpdates({ silent: true });
+    expect(firstHandle.closeSpy).toHaveBeenCalledTimes(1);
+    expect(controller.getState().available?.version).toBe("0.3.0");
+    expect(controller.getState().dismissedVersion).toBe("0.2.0");
+
+    await controller.installAndRelaunch(createGate());
+    expect(newerHandle.downloadSpy).toHaveBeenCalledTimes(1);
+    expect(newerHandle.installSpy).toHaveBeenCalledTimes(1);
+  });
 });
